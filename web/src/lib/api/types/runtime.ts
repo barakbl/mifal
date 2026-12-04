@@ -62,6 +62,9 @@ export interface RuntimeStatus {
   github_calls_1h?: number | null
   github_not_modified_pct?: number | null
   github_remaining?: number | null
+  /** #359: free GB on the repo volume and the limit below which nothing starts */
+  disk_free_gb?: number | null
+  disk_min_gb?: number | null
 }
 
 

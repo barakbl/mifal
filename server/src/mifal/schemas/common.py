@@ -28,6 +28,8 @@ class Health(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ok: Literal[True] = True
     version: str
+    #: free GB on the volume of the mifal home (#359)
+    disk_free_gb: float | None = None
 
 
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)

@@ -173,9 +173,17 @@ class Board(BaseModel):
     quarantine_overdue: int = 0
     #: the base branch's checks, while the merge manager is on (None until they were read)
     base_health: "BaseHealth | None" = None
+    #: #359: the repo's volume has less free space than the limit, so nothing starts (None when space is fine)
+    disk: "DiskBanner | None" = None
     #: how long the last merge turns of this repo took (seconds, oldest first; start to merge, or to the end of Prod
     #: verify): the ETA of the merge line
     merge_turn_seconds: list[float] = Field(default_factory=list)
+
+
+class DiskBanner(BaseModel):
+    free_gb: float
+    need_gb: int
+    reason: str
 
 
 class IssueComment(BaseModel):

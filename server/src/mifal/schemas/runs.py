@@ -21,7 +21,7 @@ ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
     "interrupted", "invalid_workflow", "invalid_output", "verify_failed",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
-    "limit:run_duration",
+    "limit:run_duration", "disk_full",
 )
 
 
@@ -541,6 +541,9 @@ class RuntimeStatus(BaseModel):
     github_not_modified_pct: int | None = None
     #: the REST budget left, from the last response
     github_remaining: int | None = None
+    #: #359: free GB on the repo's volume and the limit below which nothing starts
+    disk_free_gb: float | None = None
+    disk_min_gb: int | None = None
 
 
 class StorySentence(BaseModel):

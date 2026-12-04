@@ -31,6 +31,7 @@ from .settings import load_settings
 from .schemas import (
     BlockerRef,
     Board,
+    DiskBanner,
     BoardCard,
     BoardColumn,
     BranchStatus,
@@ -761,9 +762,22 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         deploys_paused=deploys_paused,
         quarantine_overdue=flaky.overdue_count(engine),
         base_health=snapshot,
+        disk=_disk_banner(project),
         merge_turn_seconds=[float(h["seconds"]) for h in turn_history(engine) if isinstance(h.get("seconds"), (int, float))]
         if merge_on else [],
     )
+
+
+def _disk_banner(project: Project) -> DiskBanner | None:
+    """#359: set only while the free space is below the limit."""
+    from . import disk
+    from .settings import load_settings
+
+    need = load_settings(project).min_free_disk_gb
+    free = disk.free_gb(project.root)
+    if free >= need:
+        return None
+    return DiskBanner(free_gb=round(free, 1), need_gb=need, reason=disk.waiting_reason(free, need))
 
 
 def _flag_overlaps(cards: list[BoardCard], overlap_of: dict[int, set[int]]) -> None:

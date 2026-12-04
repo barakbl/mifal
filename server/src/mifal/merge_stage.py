@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import features, flaky, merge_ci, merge_summary, risk_diff
+from . import disk, features, flaky, merge_ci, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests, testmap
@@ -988,15 +988,21 @@ class MergeStage:
                                  suffix: str, quarantined_skipped: bool) -> _TestFailure | None:
         """Run the commands one after the other; the first that fails comes back (None: all passed). A timeout fails
         the stage at once (it is not rerun)."""
-        for cmd in commands:
-            self._step(f"Tests{suffix}", "running", running.format(_cap(cmd.command, 160)))
-            result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-            if result.timed_out:
-                raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
-            if result.exit_code == 5 and quarantined_skipped:  # pytest: every test of the files is quarantined
-                continue
-            if result.exit_code != 0:
-                return _TestFailure(cmd.command, result.exit_code, result.output)
+        need = load_settings(self.project).min_free_disk_gb
+        while (reason := disk.low(self.project.root, need)) is not None:  # #359: not on a nearly full disk
+            self._step(f"Tests{suffix}", "running", reason)
+            await asyncio.sleep(disk.WAIT_POLL_S)
+        with disk.bounded_pytest_temp(self.dir, env) as temp_env:  # gone when the tests end, pass or fail
+            env = {**env, **temp_env}
+            for cmd in commands:
+                self._step(f"Tests{suffix}", "running", running.format(_cap(cmd.command, 160)))
+                result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                if result.timed_out:
+                    raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
+                if result.exit_code == 5 and quarantined_skipped:  # pytest: every test of the files is quarantined
+                    continue
+                if result.exit_code != 0:
+                    return _TestFailure(cmd.command, result.exit_code, result.output)
         return None
 
     async def _record_test_flakes(self, ids: list[str]) -> None:
