@@ -208,9 +208,9 @@ export function MergeSection({ repo, children }: { repo: string; children?: Reac
     return () => window.removeEventListener('beforeunload', warn)
   }, [unsaved])
 
-  if (saved.isPending) return <SectionCard id="merge" title="Merge" description="Risk from the diff."><div className="p-4"><Skeleton className="h-24 w-full" /></div></SectionCard>
+  if (saved.isPending) return <SectionCard id="merge" title="Merge" description="Risk from the diff.">{children}<div className="p-4"><Skeleton className="h-24 w-full" /></div></SectionCard>
   if (saved.isError || !rules) {
-    return <SectionCard id="merge" title="Merge" description="Risk from the diff."><p role="alert" className="px-4 py-4 text-sm text-destructive sm:px-5">Could not load the rules: {(saved.error as Error | null)?.message}</p></SectionCard>
+    return <SectionCard id="merge" title="Merge" description="Risk from the diff.">{children}<p role="alert" className="px-4 py-4 text-sm text-destructive sm:px-5">Could not load the rules: {(saved.error as Error | null)?.message}</p></SectionCard>
   }
 
   const errors = validateRules(rules)
