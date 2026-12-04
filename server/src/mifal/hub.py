@@ -748,7 +748,7 @@ class Hub:
             if number is None:
                 continue
             key = (number, wid)
-            if is_review_run(status, started_at):  # the board's Review column rule (waiting or continuing)
+            if is_review_run(status, started_at, wait_reason):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
                 latest_by[key] = (seq, status, pr, risk_json, risk_diff_json, wait_reason)

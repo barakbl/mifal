@@ -74,7 +74,7 @@ def clock_text(when: datetime) -> str:
 
 
 class UsageLimit:
-    """The hub-wide state of the limit: when it ends, how often it hit, and the one-time notification flags."""
+    """The hub-wide state of the limit: when it ends, how often it hit, and the window's start."""
 
     def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -85,9 +85,6 @@ class UsageLimit:
         #: hits without a time to read since the last good agent call (the back-off step)
         self._blind_hits = 0
         self.last_resume: datetime | None = None
-        #: set by `hit` for a new window and read once by `take_start`; `take_end` likewise
-        self._start_due = False
-        self._end_due = False
         self._subs: list[Callable[[], None]] = []
 
     def now(self) -> datetime:
@@ -117,7 +114,6 @@ class UsageLimit:
             until = self.until  # calls that were already running when the window began report the same limit
         if self.until is None or self.now() >= self.until:
             self.since = now
-            self._start_due = True
         self.until = until
         self._notify()
         return until
@@ -132,18 +128,8 @@ class UsageLimit:
             return False
         self.last_resume = self.now()
         self.until = None
-        self._end_due = True
         self._notify()
         return True
-
-    def take_start(self) -> bool:
-        """True once per window: the start message and attention item go out."""
-        due, self._start_due = self._start_due, False
-        return due
-
-    def take_end(self) -> bool:
-        due, self._end_due = self._end_due, False
-        return due
 
     def subscribe(self, cb: Callable[[], None]) -> Callable[[], None]:
         self._subs.append(cb)

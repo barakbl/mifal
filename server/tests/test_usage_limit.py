@@ -6,10 +6,11 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from engine_stubs import Harness, wait_for
+from engine_stubs import Harness, ScriptedChecks, wait_for
 
 from mifal.runtime import usage_limit as ul
 from mifal.runtime.ports import AgentResult
+from mifal.runtime.runindex import is_review_run
 from mifal.runtime.usage_limit import UsageLimit
 
 MSG = "You've hit your 5-hour limit · resets 7:20pm (Asia/Jerusalem) (HTTP 429)"
@@ -92,15 +93,15 @@ def test_backoff_without_a_time_and_the_resume_gap():
     assert limit._blind_hits == 0
 
 
-def test_one_start_and_one_end_flag_per_window():
+def test_a_window_has_one_start_and_ends_once():
     clock = Clock(datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc))
     limit = UsageLimit(clock)
     limit.hit(clock.at + timedelta(minutes=5))
+    since = limit.since
     limit.hit(clock.at + timedelta(minutes=5))
-    assert limit.take_start() and not limit.take_start()
+    assert limit.since == since  # a second hit in the same window is not a new window
     clock.at += timedelta(minutes=10)
     assert limit.end() and not limit.end()
-    assert limit.take_end() and not limit.take_end()
 
 
 # ---- the engine -------------------------------------------------------------------------------------------
@@ -243,10 +244,11 @@ def test_one_start_and_one_end_notification_for_many_runs(tmp_path):
         h.issue("Two")
         await settle(h)
         limit = h.rt.usage_limit
-        assert limit.take_start() and not limit.take_start()
+        since = limit.since
+        assert since is not None and limit.active()
         clock.at = datetime(2026, 12, 4, 19, 21, 1, tzinfo=JLM)
         await h.rt.tick()
-        assert limit.take_end() and not limit.take_end()
+        assert not limit.end()  # the first runtime to tick already ended the window
         await h.rt.stop()
 
     run(main())
@@ -277,6 +279,43 @@ def test_the_fake_agent_rule_returns_a_usage_limit(tmp_path):
         a = h.issue()
         await h.run_to_idle()
         assert h.record(a).wait_reason == "usage_limit"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_check_step_still_runs_during_the_limit(tmp_path):
+    async def main():
+        h, clock, agent = _harness(tmp_path, checks=ScriptedChecks(delay_s=1.0))
+        agent.left = 0
+        await h.rt.start()
+        a = h.issue("First")
+        await h.rt.sync_now()
+        await wait_for(lambda: bool(h.checks.calls))  # the run is inside a check step
+        h.rt.usage_limit.hit(clock.at + timedelta(minutes=30))
+        await h.rt.run_until_idle(30)
+        rec = h.record(a)
+        checked = [s for s in rec.steps if s.node_name in ("Lint", "Run tests", "lint", "run-tests")]
+        assert checked and all(s.status not in ("failed", "cancelled") for s in checked)
+        assert rec.status == "waiting" and rec.wait_reason == "usage_limit"  # the next agent step paused it
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_paused_run_is_not_on_the_review_column_of_the_board(tmp_path):
+    async def main():
+        h, clock, agent = _harness(tmp_path)
+        await h.rt.start()
+        a = h.issue()
+        await h.run_to_idle()
+        assert h.record(a).wait_reason == "usage_limit"
+        from mifal.board import is_review_card
+
+        rec = h.record(a)
+        assert not is_review_card(rec, rec.status)
+        assert not is_review_run(rec.status, rec.started_at, rec.wait_reason)
+        assert is_review_run("waiting", rec.started_at)  # an ordinary waiting run is
         await h.rt.stop()
 
     run(main())
