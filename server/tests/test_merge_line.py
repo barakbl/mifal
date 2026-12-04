@@ -298,3 +298,39 @@ def test_a_test_that_fails_and_passes_on_its_rerun_is_a_flake_not_a_failure(live
     assert len(ran) == 2 and ran[1].endswith("tests/test_move_rules.py::test_x")  # only the failed test, once
     row = flaky.get(ctx_of(live).engine, "tests/test_move_rules.py::test_x")
     assert row is not None and row.count == 1
+
+
+def test_the_cards_in_line_follow_the_queue_when_the_first_merges_and_none_runs_a_checks_step(live):
+    occupy(live)
+    for n in (700, 701, 702):
+        seed(live, n, "low")
+    merge_started(live)
+    assert [(n, board_card(live, n)["merge_line_pos"], board_card(live, n)["merge_line_after"]) for n in (700, 701, 702)] \
+        == [(700, 2, 999), (701, 3, 700), (702, 4, 701)]  # 999 holds the turn
+    free(live)
+    merge_started(live)  # 700 takes the turn; 701 and 702 only wait
+    wait_for_stages(live)
+    records = merge_manager.stage_records(ctx_of(live).engine)
+    assert set(records) == {700}  # a waiting card has no stage, so no running "Checks" step
+    card = board_card(live, 701)
+    assert card["merge_line_pos"] == 1 and card["merge_line_after"] is None
+    assert "700" not in (card["merge_detail"] or "")
+    card = board_card(live, 702)
+    assert card["merge_line_pos"] == 2 and card["merge_line_after"] == 701
+    assert "700" not in (card["merge_detail"] or "")
+
+
+def test_a_card_that_leaves_the_line_moves_the_ones_behind_it_up(live):
+    occupy(live)
+    prs = {n: seed(live, n, "low") for n in (710, 711, 712)}
+    merge_started(live)
+    fake(live).set_checks(fake(live).get_pr(prs[710]).head_sha, [GhCheck(name="test", state="failure")])
+    with fake(live)._mutate() as s:
+        s.pr_checks[str(prs[710])] = "unstable"
+    merge_started(live)  # 710 stops passing the gates and leaves the line
+    assert positions(live) == [711, 712]
+    assert board_card(live, 711)["merge_line_pos"] == 2 and board_card(live, 711)["merge_line_after"] == 999
+    assert board_card(live, 712)["merge_line_pos"] == 3 and board_card(live, 712)["merge_line_after"] == 711
+    free(live)  # the holder is gone: 711 is next
+    assert board_card(live, 711)["merge_line_pos"] == 1 and board_card(live, 711)["merge_line_after"] is None
+    assert board_card(live, 712)["merge_line_pos"] == 2 and board_card(live, 712)["merge_line_after"] == 711
