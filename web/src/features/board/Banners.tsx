@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { usePauseResume } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
-import type { BaseHealth, RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import type { BaseHealth, DiskBanner as DiskBannerInfo, RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useOverrideBaseHealth } from './merge'
@@ -176,14 +176,28 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
   )
 }
 
+/** "Waiting for disk space: 4.2 GB free, needs 10 GB": nothing starts until space is back (#359). */
+export function DiskBanner({ disk }: { disk: DiskBannerInfo | null | undefined }) {
+  if (!disk) return null
+  return (
+    <div data-testid="disk-banner">
+      <Banner tone="warn" icon={<TriangleAlertIcon className="size-4" />}>
+        <strong className="font-medium break-words">{disk.reason}</strong>{' '}
+        <span className="text-muted-foreground">Runs, checks and merges start again when space is free.</span>
+      </Banner>
+    </div>
+  )
+}
+
 /** Paused, sync error, setup, verify and quarantine banners above the board. `no_active_workflow` is handled by onboarding. */
-export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, workflow = 'default' }: {
-  runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; workflow?: string
+export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk, workflow = 'default' }: {
+  runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; disk?: DiskBannerInfo | null; workflow?: string
 }) {
   return (
     <>
       <RuntimeBanners runtime={runtime} />
       <VerifyBanner runtime={runtime} />
+      <DiskBanner disk={disk} />
       <BaseRedBanner health={baseHealth} workflow={workflow} />
       <QuarantineBanner overdue={quarantineOverdue} />
     </>

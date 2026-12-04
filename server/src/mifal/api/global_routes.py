@@ -78,7 +78,10 @@ router = APIRouter(prefix="/api")
 
 @router.get("/health")
 def health() -> Health:
-    return Health(version=__version__)
+    from .. import disk
+    from ..home import home_dir
+
+    return Health(version=__version__, disk_free_gb=round(disk.free_gb(home_dir()), 1))
 
 
 @router.get("/time-report")

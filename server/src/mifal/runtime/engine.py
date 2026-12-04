@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from .states import (
     can_hold_label_request,
@@ -31,6 +31,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
+from .. import disk
 from ..config import Project
 from ..db import IssueRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -269,6 +270,9 @@ class Runtime:
         self._issue_touched: dict[int, float] = {}
         self._syncer = Syncer(self)
         self._sync_error: str | None = None
+        #: #359: why nothing starts (low free disk), None when space is fine; `_disk_warned` = the 2x-limit warning was logged
+        self._disk_wait: str | None = None
+        self._disk_warned = False
         self._sync_digest: str | None = None
         self._last_runtime_at = float('-inf')
         #: GitHub's API rate limit is used up: no sync pass (manual or polled) talks to GitHub before this time
@@ -377,6 +381,7 @@ class Runtime:
                     asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
                     asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
                     asyncio.create_task(self._findings_backfill()),  # one-time, no agent calls
+                    asyncio.create_task(self._disk_loop()),
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -499,6 +504,7 @@ class Runtime:
         idle = self.is_idle()
         return RuntimeStatus(
             github_calls_1h=calls, github_not_modified_pct=notmod, github_remaining=remaining,
+            disk_free_gb=round(disk.free_gb(self.project.root), 1), disk_min_gb=settings.min_free_disk_gb,
             state=state, external_owner=self._external.describe() if self._external else None,
             active_workflows=[m.id for m in active], repo=settings.repo or self._repo,
             running=running, queued=queued,
@@ -808,6 +814,11 @@ class Runtime:
             return self.status()
         if self._sync_paused_until is not None and datetime.now(timezone.utc) < self._sync_paused_until:
             return self.status()  # each call would fail anyway; the error already says when syncing resumes
+        hard_free = disk.free_gb(self.project.root)
+        if hard_free < disk.HARD_MIN_GB:
+            # a sync writes the database and git refs: on a nearly full disk it would only fail in odd ways
+            self._sync_error = f"Sync stopped, disk almost full: {disk.fmt_gb(hard_free)} GB free, needs {disk.HARD_MIN_GB} GB"
+            return self.status()
         async with self._sync_lock:
             try:
                 gh = self.ports.github
@@ -947,6 +958,67 @@ class Runtime:
                 await self._merge_tick()
             await self._nap(started, self.merge_delay, self._merge_kick)
 
+    async def _disk_loop(self) -> None:
+        """Owner only (#359): sweep old pytest temp at start and hourly; every minute check free space."""
+        last_sweep = float("-inf")
+        while True:
+            with repo_context(self.repo_key):
+                if time.monotonic() - last_sweep >= 3600:
+                    last_sweep = time.monotonic()
+                    gone = await asyncio.to_thread(disk.sweep_pytest_temp)
+                    if gone:
+                        log.info("temp sweep: removed %d old pytest folders", len(gone))
+                try:
+                    await self._disk_tick()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a failing probe never stops the loop
+                    log.exception("disk tick failed")
+            await asyncio.sleep(60)
+
+    async def _disk_tick(self) -> None:
+        """Free space: warn once below 2x the limit, wake the scheduler when space is back, and resume each run that died
+        of a full disk once (a second ENOSPC failure of the same ticket is left alone)."""
+        need = load_settings(self.project).min_free_disk_gb
+        free = disk.free_gb(self.project.root)
+        if free < 2 * need:
+            if not self._disk_warned:
+                self._disk_warned = True
+                log.warning("low disk space: %.1f GB free on the volume of %s (limit %d GB)", free, self.project.root, need)
+        else:
+            self._disk_warned = False
+        if free < need:
+            self._disk_wait = disk.waiting_reason(free, need)
+            return
+        if self._disk_wait is not None:
+            self._disk_wait = None
+            self._wake.set()
+        for number in await asyncio.to_thread(self._disk_full_tickets):
+            try:
+                latest = self.index.latest_for_issue(number)
+                if latest is None or not latest.error or latest.error.reason != "disk_full":
+                    continue
+                mode: Literal["scratch", "resume"] = "resume" if latest.started_at and latest.steps else "scratch"
+                log.info("disk space is back: retrying #%s once (%s)", number, mode)
+                await self.retry_issue(number, mode, ask_replace=False)
+            except (MoveRefused, LookupError, ValueError, OSError) as exc:
+                log.warning("could not retry #%s after a full disk: %s", number, exc)
+
+    def _disk_full_tickets(self) -> list[int]:
+        """Tickets whose latest run failed with `disk_full` and whose run before it did not (one retry only)."""
+        found: list[int] = []
+        with Session(self.engine) as s:
+            rows = s.exec(select(RunRow).where(RunRow.error_reason == "disk_full")).all()
+            for number in sorted({int(r.ticket) for r in rows if r.ticket.isdigit()}):
+                runs = s.exec(select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc())).all()
+                runs = [r for r in runs if r.kind not in ("review", "verify")]
+                if not runs or runs[0].error_reason != "disk_full" or not is_failed_or_cancelled(runs[0].status):
+                    continue
+                if len(runs) > 1 and runs[1].error_reason == "disk_full":
+                    continue
+                found.append(number)
+        return found
+
     async def _follow_up_triage_tick(self) -> None:
         """The follow-up close pass and the weekly cleanup ticket (docs/phase2.md "Follow-up triage"). Never raises."""
         from .. import followup_triage
@@ -1062,6 +1134,8 @@ class Runtime:
         """Start the merge stage of a task (any thread). False when the runtime is not running or the task already has
         a stage."""
         loop = self._loop
+        if disk.low(self.project.root, load_settings(self.project).min_free_disk_gb) is not None:
+            return False  # #359: the merge tick asks again in a minute
         with self._stages_guard:
             if loop is None or not self._started or request.number in self._stages:
                 return False
@@ -1168,6 +1242,11 @@ class Runtime:
             self._slot_wait = {}
             return
         settings = load_settings(self.project)
+        self._disk_wait = disk.low(self.project.root, settings.min_free_disk_gb)
+        if self._disk_wait is not None:  # #359: nothing starts on a nearly full disk; the disk tick wakes us when space is back
+            self.slots.acquire(key, 0)
+            self._slot_wait = {}
+            return
         room = settings.max_concurrent - len(self._run_tasks)
         with Session(self.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}

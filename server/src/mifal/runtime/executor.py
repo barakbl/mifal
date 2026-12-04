@@ -26,7 +26,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
-from .. import claude_memory, env_problems, envvars, explorer, followup_triage
+from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
@@ -2671,8 +2671,11 @@ class RunExecutor:
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
             on_acquired=lambda waited_s: self._slot_acquired(step, waited_s),
         )
+        await self._wait_for_disk(step)
         started = datetime.now(timezone.utc)
-        result = await env.ports.checks.run(request)
+        with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
+            request.env = {**request.env, **temp_env}
+            result = await env.ports.checks.run(request)
         step.load_end, step.cpus = load_snapshot()
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
@@ -2707,6 +2710,23 @@ class RunExecutor:
         """#351: the wait for a check slot and the machine's load when the check starts."""
         step.slot_wait_ms = int(waited_s * 1000)
         step.load_start, step.cpus = load_snapshot()
+
+    async def _wait_for_disk(self, step: StepRecord) -> None:
+        """#359: a check does not start on a nearly full disk. Polls every 30 s; a cancel ends the wait like any step."""
+        need = self.env.settings.min_free_disk_gb
+        reason = disk.low(self.env.project.root, need)
+        if reason is None:
+            return
+        previous = step.summary
+        try:
+            while reason is not None:
+                step.summary = reason
+                self._event("info", f"{step.node_name}: {reason}", step=step.id)
+                self._save()
+                await asyncio.sleep(disk.WAIT_POLL_S)
+                reason = disk.low(self.env.project.root, need)
+        finally:
+            step.summary = previous
 
     async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
         """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6). True when a test check
@@ -3569,6 +3589,12 @@ class RunExecutor:
         if failure is not None and failure.reason == "stack_paused" and self._stack_pause is not None:
             await self._finish_paused(failure)
             return
+        if failure is not None and failure.reason != "cancelled" and disk.is_enospc(failure.message):
+            # #359: a full disk is the machine's fault, not the code's: the engine resumes the run once when space is back
+            failure = RunFailure("disk_full", failure.message, failure.step)
+            for s_ in r.steps:
+                if s_.error is not None and s_.status == "failed":
+                    s_.failure_category = "environment"
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":

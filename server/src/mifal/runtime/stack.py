@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
+from .. import disk
 from .states import is_failed_or_cancelled, is_live
 from ..db import IssueRow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
@@ -294,15 +295,17 @@ class Stacker:
         env = {**allowed, **check_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
                "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(rt.project).limits.check_timeout_s
-        for cmd in commands:
-            result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-            if result.timed_out:
-                return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
-            if result.exit_code == 5 and skipped:
-                continue
-            if result.exit_code != 0:
-                tail = "\n".join(result.output.strip().splitlines()[-8:])
-                return f"`{cmd.command[:160]}` exited with {result.exit_code}:\n{tail}"
+        with disk.bounded_pytest_temp(rt.paths.ticket_dir(rec.ticket), env) as temp_env:  # #359
+            env = {**env, **temp_env}
+            for cmd in commands:
+                result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                if result.timed_out:
+                    return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
+                if result.exit_code == 5 and skipped:
+                    continue
+                if result.exit_code != 0:
+                    tail = "\n".join(result.output.strip().splitlines()[-8:])
+                    return f"`{cmd.command[:160]}` exited with {result.exit_code}:\n{tail}"
         return None
 
     def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:

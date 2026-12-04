@@ -11,6 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .. import disk
 from ..config import Project
 from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
@@ -163,10 +164,11 @@ class BaselineService:
         run_env = {k: v for k, v in env.items() if k not in ("MIFAL_BASE_SHA", "MIFAL_CHANGED_FILES", "MIFAL_SELECTED_TESTS")}
         (step_dir / JUNIT_FILE).unlink(missing_ok=True)  # a report of an earlier run of this script
         run_env[JUNIT_ENV] = str(step_dir / JUNIT_FILE)
-        result = await self.ports.checks.run(CheckRequest(
-            script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
-            env={**run_env, **check_env(run_env, check_slots=slots)},
-            slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
+        with disk.bounded_pytest_temp(step_dir, run_env) as temp_env:  # #359: gone when the baseline run ends
+            result = await self.ports.checks.run(CheckRequest(
+                script=script, cwd=self.worktree, step_dir=step_dir, timeout_s=timeout_s,
+                env={**run_env, **check_env(run_env, check_slots=slots), **temp_env},
+                slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
 
         if result.error and result.error.startswith("timeout"):
             return None

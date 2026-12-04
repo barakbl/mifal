@@ -30,6 +30,8 @@ class RuntimeSettings(BaseModel):
     max_concurrent: int = Field(3, ge=1, le=10)
     #: test and build checks, baselines, merge stage and restack tests running at once across every repo on this machine (runtime/check_slots.py)
     max_concurrent_checks: int = Field(2, ge=1, le=20)
+    #: free GB the repo's volume must have before a run, check or merge stage starts (#359; below 3 GB syncs stop writing too)
+    min_free_disk_gb: int = Field(10, ge=1, le=1000)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -132,6 +134,8 @@ class GlobalSettings(BaseModel):
     max_concurrent_total: int = Field(2, ge=1, le=50)
     #: check scripts (test suites, builds) running at once across every repo: each one can load every core
     max_concurrent_checks: int = Field(2, ge=1, le=20)
+    #: free GB the repo's volume must have before a run, check or merge stage starts (#359; below 3 GB syncs stop writing too)
+    min_free_disk_gb: int = Field(10, ge=1, le=1000)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)

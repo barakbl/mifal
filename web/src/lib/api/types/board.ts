@@ -201,6 +201,14 @@ export interface Board {
   quarantine_overdue?: number
   /** The base branch's checks (null/absent until read, or with the merge manager off). */
   base_health?: BaseHealth | null
+  /** Set only while free disk space is below the limit: nothing starts (#359). */
+  disk?: DiskBanner | null
   /** how long the last merge turns took (seconds, oldest first): the merge line's ETA */
   merge_turn_seconds?: number[]
+}
+
+export interface DiskBanner {
+  free_gb: number
+  need_gb: number
+  reason: string
 }
