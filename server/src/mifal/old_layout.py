@@ -28,6 +28,7 @@ def old_layout_problem(project_root: Path | str) -> str | None:
     else:
         return None
     return (
-        f"This repo still has {what}, and this mifal can no longer migrate it: run the version at commit "
-        f"{LAST_MIGRATING_COMMIT} once (git checkout {LAST_MIGRATING_COMMIT}), then come back. Nothing was changed."
+        f"This repo still has {what}, and this mifal can no longer migrate it: in your mifal clone, run "
+        f"`git checkout {LAST_MIGRATING_COMMIT}`, start mifal once so it migrates this repo, then check out your "
+        "usual branch again. Nothing was changed."
     )

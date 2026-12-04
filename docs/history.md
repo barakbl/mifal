@@ -13,8 +13,8 @@ mifal used to convert old layouts when it opened or added a repo. All registered
 ## An old layout is refused
 
 When a repo's `.mifal/` still has a `factories/` folder, or old inbox items, mifal does not open it. The repo's
-state says so in one sentence and names that commit. Nothing is deleted or rewritten. Check out `ed9dd93` once
-(`git checkout ed9dd93`), start mifal so the repo migrates, then come back to the current version.
+state says so in one sentence and names that commit. Nothing is deleted or rewritten. In your mifal clone, check out
+`ed9dd93` once (`git checkout ed9dd93`), start mifal so the repo migrates, then check out your usual branch again.
 The phase-2 launcher (`.mifal/.core`, `.mifal/mifal`) is no longer cleaned up; it is harmless and can be deleted by hand.
 
 ## What stays

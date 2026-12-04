@@ -61,6 +61,22 @@ export function RepoNotFound({ id }: { id: string }) {
 export function RepoMissing({ repo }: { repo: RepoSummary }) {
   const navigate = useNavigate()
   const why = repo.state === 'not_git' ? 'The folder is no longer a git repository.' : 'The folder is gone or can’t be read.'
+  // the server's refusal of an old .mifal layout (server/src/mifal/old_layout.py): the folder is fine, so say that
+  if (repo.state_detail?.includes('can no longer migrate it')) {
+    return (
+      <Shell>
+        <div data-testid="repo-old-layout" className="flex w-full flex-col items-center">
+          <StateIcon tone="warn"><TriangleAlertIcon className="size-6" /></StateIcon>
+          <h1 className="text-xl font-semibold tracking-tight">This repo uses an old layout</h1>
+          <p className="mt-1.5 text-sm text-balance break-words text-muted-foreground">{repo.state_detail}</p>
+          <p className="mt-3 max-w-full rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all text-muted-foreground">{repo.path}</p>
+          <div className="mt-6 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Link to="/" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>All repos</Link>
+          </div>
+        </div>
+      </Shell>
+    )
+  }
   return (
     <Shell>
       <div data-testid="repo-missing" className="flex w-full flex-col items-center">
