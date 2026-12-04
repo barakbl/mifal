@@ -210,8 +210,7 @@ class BaselineService:
         flaked: list[str] = []
         red = False
         if result.status == "fail" and result.failed_tests:
-            result, flaked = await self._retry_failed(result, script, step_dir, run_env, timeout_s, slots, use_slot)
-            red = result.status == "fail" and bool(result.failed_tests)
+            result, flaked, red = await self._retry_failed(result, script, step_dir, run_env, timeout_s, slots, use_slot)
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
         self._store(base_sha, check_path, BaselineEntry(
             script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
@@ -231,19 +230,19 @@ class BaselineService:
     async def _retry_failed(
         self, first: CheckRunResult, script: Path, step_dir: Path, run_env: dict[str, str], timeout_s: int, slots: int,
         use_slot: bool,
-    ) -> tuple[CheckRunResult, list[str]]:
+    ) -> tuple[CheckRunResult, list[str], bool]:
         """Run only the failing ids once more on the base. Ids that pass are flaky and are not base failures; ids that fail
-        again are. Without a command that can be narrowed to the ids (not pytest, or the repo sets its own), `first` stands."""
+        again are (the third value: the retry really ran and they failed twice). Without a command that can be narrowed to the ids (not pytest, or the repo sets its own), `first` stands."""
         from .. import profile as profile_mod
 
         ids = list(first.failed_tests or [])
         prof = profile_mod.load_profile(self.project)
         command = prof.commands.get("test") if prof is not None else None
         if command is None:
-            return first, []
+            return first, [], False
         cmds = targeted_tests.build_node_commands(command.command, ids)
         if not cmds:
-            return first, []
+            return first, [], False
         retry_dir = step_dir / "rerun"
         retry_dir.mkdir(parents=True, exist_ok=True)
         (retry_dir / JUNIT_FILE).unlink(missing_ok=True)
@@ -256,26 +255,26 @@ class BaselineService:
                     slots_dir=slots_dir(self.project.home), max_parallel=slots, use_slot=use_slot))
         except Exception as exc:  # noqa: BLE001 - no second answer: the first one stands
             log.info("baseline retry failed: %s", exc)
-            return first, []
+            return first, [], False
         if second.error:
-            return first, []
+            return first, [], False
         if second.status == "pass":
             still: list[str] = []
         else:
             again = second.failed_tests if second.failed_tests is not None else failed_ids(second, retry_dir)
             if not again:
-                return first, []  # cannot tell which ids failed again: keep the first result
+                return first, [], False  # cannot tell which ids failed again: keep the first result
             still = [t for t in ids if t in set(again)]
             if not still:
-                return first, []
+                return first, [], False
         flaked = [t for t in ids if t not in still]
         if not flaked:
-            return first, []
+            return first, [], True  # all of them failed twice
         if not still:
             return first.model_copy(update={
                 "status": "pass", "error": None, "failed_tests": [], "category": None,
-                "summary": f"passed on a retry ({len(flaked)} flaky test{'s' if len(flaked) != 1 else ''})"}), flaked
-        return first.model_copy(update={"failed_tests": still}), flaked
+                "summary": f"passed on a retry ({len(flaked)} flaky test{'s' if len(flaked) != 1 else ''})"}), flaked, False
+        return first.model_copy(update={"failed_tests": still}), flaked, True
 
     def prefetch(
         self, base_sha: str, check_paths: list[str], *, env: dict[str, str], timeout_s: int, use_slot: bool = True,

@@ -376,6 +376,7 @@ class Stacker:
                 if result.exit_code == 5 and skipped:
                     continue
                 if result.exit_code not in (0, None) and not (result.exit_code == 5 and skipped):
+                    # the whole targeted command again: it is already narrowed to the tests selected for this PR
                     self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
                     result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
                     if result.timed_out:

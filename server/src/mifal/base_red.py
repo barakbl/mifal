@@ -115,7 +115,16 @@ async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str
     key = key_of(ids)
     data = _load(engine)
     if key in data["tickets"]:
-        return ticket_for(engine, ids)
+        claimed = ticket_for(engine, ids)
+        if claimed is None:
+            return None  # another call is opening it right now
+        try:
+            if any(i.number == claimed for i in await asyncio.to_thread(hub.list_open_issues)):
+                return claimed
+        except Exception as exc:  # noqa: BLE001 - cannot tell: keep the claim, open nothing
+            log.warning("could not check the main-is-red ticket: %s", exc)
+            return claimed
+        # the ticket was closed and the same tests fail again: that is a new red main, open (or reuse) a ticket
     data["tickets"][key] = 0  # a claim: a second run of the same failure finds it and opens nothing
     set_setting(engine, KEY, data)
     try:

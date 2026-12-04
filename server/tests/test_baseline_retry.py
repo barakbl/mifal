@@ -85,3 +85,12 @@ def test_no_command_that_can_be_narrowed_keeps_the_first_result(brepo):
     svc, flakes, reds = service(project, git, checks, test_command="npm test")
     result, h = get(svc, project, good)
     assert result.status == "fail" and len(checks.calls) == 1 and flakes == []
+    assert all(not ids for _, ids in reds) and svc.red_ids(good) == []  # never retried: one failure is not "failed twice"
+
+
+def test_a_retry_that_errors_does_not_make_the_base_red(brepo):
+    project, git, bad, good = brepo
+    checks = Scripted(failed("tests/t.py::a"), CheckRunResult(status="fail", summary="x", error="boom"))
+    svc, flakes, reds = service(project, git, checks)
+    result, h = get(svc, project, good)
+    assert result.status == "fail" and flakes == [] and all(not ids for _, ids in reds) and svc.red_ids(good) == []

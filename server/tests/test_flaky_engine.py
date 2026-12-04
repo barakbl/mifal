@@ -372,3 +372,33 @@ def test_a_red_base_shows_one_attention_item(tmp_path):
     (item,) = attention._base_red_items(ctx, "r")
     assert item.kind == "base_red" and "abc1234" in item.summary
     assert base_red.store(engine, "abc1234", []) and attention._base_red_items(ctx, "r") == []
+
+
+def test_a_red_base_ticket_is_opened_again_when_it_was_closed(tmp_path):
+    from types import SimpleNamespace
+
+    from mifal import base_red
+    from mifal.db import create_tables, make_engine
+
+    engine = make_engine(tmp_path / "db.sqlite")
+    create_tables(engine)
+    opened = []
+
+    class Hub:
+        open = []
+
+        def list_open_issues(self):
+            return list(self.open)
+
+        def create_issue(self, title, body, labels):
+            issue = SimpleNamespace(number=len(opened) + 10, title=title, body=body)
+            opened.append(issue)
+            self.open.append(issue)
+            return issue
+
+    hub = Hub()
+    ids = ["t.py::a"]
+    assert run(base_red.report(engine, hub, None, "abc1234", ids)) == 10
+    assert run(base_red.report(engine, hub, None, "abc1234", ids)) == 10 and len(opened) == 1  # still open: reused
+    hub.open.clear()  # a person closed it, and the same tests fail on a newer commit
+    assert run(base_red.report(engine, hub, None, "def5678", ids)) == 11 and len(opened) == 2
