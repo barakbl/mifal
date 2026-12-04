@@ -316,12 +316,31 @@ def _base_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     )]
 
 
+def _base_red_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """One item while a base commit is really red (#383): its tests failed twice on it. The ticket is on the board."""
+    from . import base_red
+
+    red = base_red.current(ctx.engine)
+    if red is None:
+        return []
+    sha, ids = red
+    n = base_red.ticket_for(ctx.engine, ids)
+    ticket = f" (#{n})" if n else ""
+    return [AttentionItem(
+        id=_id("base_red_ticket", ctx.id, sha), kind="base_red", repo=ctx.id, repo_name=name, action="open_board",
+        issue_number=n, title=base_red.title_of(ids),
+        summary=f"The base commit {sha[:7]} fails {len(ids)} test{'s' if len(ids) != 1 else ''}{ticket}; runs go on without a question",
+        link=repo_link(ctx.id),
+    )]
+
+
 def build_repo(hub: Hub, ctx: RepoContext, name: str, github: str | None) -> list[AttentionItem]:
     """One open repo's items. A broken source is logged and skipped: it must not hide the others."""
     out: list[AttentionItem] = []
     for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
-                      ("base", lambda: _base_items(ctx, name))):
+                      ("base", lambda: _base_items(ctx, name)),
+                      ("base_red", lambda: _base_red_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

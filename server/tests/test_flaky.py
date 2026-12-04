@@ -36,16 +36,17 @@ def test_same_report_twice_is_one_occurrence(engine):
     assert not again.added and again.row.count == 1
 
 
-def test_two_flakes_in_a_week_are_due_a_fix_ticket_once(engine):
+def test_three_flakes_in_a_week_are_due_a_fix_ticket_once(engine):
     rec(engine, "a1", at=T0)
-    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0)
-    rec(engine, "b2", at=T0 + timedelta(days=2))
+    rec(engine, "b2", at=T0 + timedelta(days=1))
+    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0 + timedelta(days=1))
+    rec(engine, "c3", at=T0 + timedelta(days=2))
     assert flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))
     assert not flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))  # claimed: no second ticket
     flaky.set_fix_ticket(engine, TID, 55)
-    rec(engine, "c3", at=T0 + timedelta(days=3))
+    rec(engine, "d4", at=T0 + timedelta(days=3))
     row = flaky.get(engine, TID)
-    assert row.fix_ticket == 55 and row.count == 3 and not flaky.fix_ticket_due(row, T0 + timedelta(days=3))
+    assert row.fix_ticket == 55 and row.count == 4 and not flaky.fix_ticket_due(row, T0 + timedelta(days=3))
 
 
 def test_flakes_more_than_a_week_apart_do_not_open_a_ticket(engine):
@@ -57,6 +58,7 @@ def test_flakes_more_than_a_week_apart_do_not_open_a_ticket(engine):
 def test_release_fix_ticket_claim(engine):
     rec(engine, "a1")
     rec(engine, "b2")
+    rec(engine, "c3")
     assert flaky.claim_fix_ticket(engine, TID, T0)
     flaky.release_fix_ticket(engine, TID)
     assert flaky.claim_fix_ticket(engine, TID, T0)
@@ -164,6 +166,7 @@ def test_a_check_and_a_repair_on_one_commit_are_two_occurrences_but_a_repeat_is_
 def test_local_flakes_count_towards_the_fix_ticket_but_not_the_quarantine(engine):
     local(engine, "check", head="l1", at=T0)
     local(engine, "repair", head="l2", at=T0 + timedelta(days=1))
+    local(engine, "base", head="l3", at=T0 + timedelta(days=1))
     row = flaky.get(engine, TID)
     assert flaky.fix_ticket_due(row, T0 + timedelta(days=2))
     assert not flaky.quarantine_due(row, T0 + timedelta(days=2))
@@ -186,3 +189,48 @@ def test_the_fix_ticket_body_says_where_a_local_flake_came_from(engine):
     local(engine, "check")
     body = flaky.fix_ticket_body(flaky.get(engine, TID))
     assert "seen in a local check · run 12/3 step 05-run-tests" in body
+
+
+# ---- any source, overloaded runs, the clean-up (#383) -------------------------------------------------------------
+
+
+def test_three_local_occurrences_in_seven_days_open_one_low_priority_fix_ticket(tmp_path):
+    import asyncio
+
+    from mifal import flaky_tickets
+    from mifal.db import IssueRow as Row
+    from mifal.github.fake import FakeGitHub
+
+    engine = make_engine(tmp_path / "t.sqlite")
+    create_tables(engine)
+    for i in range(3):
+        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s")
+    hub = FakeGitHub()
+    opened = asyncio.run(flaky_tickets.open_due(engine, hub, None, [TID]))
+    assert opened == [TID]
+    again = asyncio.run(flaky_tickets.open_due(engine, hub, None, [TID]))
+    assert again == []  # claimed: one ticket
+    row = flaky.get(engine, TID)
+    assert row.fix_ticket
+    with Session(engine) as s:
+        assert s.get(Row, row.fix_ticket).low_priority is True
+
+
+def test_a_run_that_retries_more_than_ten_tests_or_hits_a_full_disk_is_overloaded():
+    assert not flaky.overloaded(10)
+    assert flaky.overloaded(11)
+    assert flaky.overloaded(0, "OSError: [Errno 28] ENOSPC")
+    assert flaky.overloaded(0, "timeout after 600s")
+    assert not flaky.overloaded(2, None)
+
+
+def test_prune_keeps_rows_seen_twice_on_two_days(engine):
+    rec(engine, "a1", test="once", at=T0)
+    rec(engine, "a1", test="same-day", at=T0)
+    rec(engine, "a2", test="same-day", at=T0 + timedelta(hours=1))
+    rec(engine, "a1", test="repeat", at=T0)
+    rec(engine, "a2", test="repeat", at=T0 + timedelta(days=1))
+    rec(engine, "a1", test="ticketed", at=T0)
+    flaky.set_fix_ticket(engine, "ticketed", 9)
+    assert flaky.prune(engine, T0 + timedelta(days=30)) == 2
+    assert {r.test_id for r in flaky.list_all(engine)} == {"repeat", "ticketed"}

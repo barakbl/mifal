@@ -219,6 +219,9 @@ class NotWaiting(LookupError):
         self.number = number
 
 
+FLAKY_PRUNED = "flaky_registry_pruned"
+
+
 class Runtime:
     def __init__(
         self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
@@ -332,9 +335,53 @@ class Runtime:
         """Baseline checks on the base commit, cached per commit; one per runtime, created on first use (§7)."""
         if self._baseline is None:
             self._baseline = BaselineService(
-                self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project)), bus=self.bus
+                self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project)), bus=self.bus,
+                on_flakes=self._base_flakes, on_red=self._base_red,
             )
         return self._baseline
+
+    def _spawn(self, coro: Any) -> None:
+        """A side job of the baseline callbacks: owned by the runtime, which cancels it on stop."""
+        try:
+            task = asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    def _base_flakes(self, sha: str, ids: list[str]) -> None:
+        """Tests that failed and then passed on the base commit (#383): flakes of the registry, a fix ticket when due."""
+        from .. import flaky
+
+        clean = [flaky.clean_id(i) for i in dict.fromkeys(ids) if i.strip()]
+        for tid in clean:
+            flaky.record_flake(self.engine, tid, pr=None, head=sha, run_url="", source="base")
+        self._spawn(self.open_flake_tickets(clean))
+
+    def _base_red(self, sha: str, ids: list[str]) -> None:
+        """Tests that failed twice on the base commit (#383), or none (the commit passes): stored for the commit."""
+        from .. import base_red
+
+        if base_red.store(self.engine, sha, ids) and ids:
+            self.bus.board()
+        if ids:
+            self._spawn(base_red.report(self.engine, self.ports.github, self, sha, ids))
+
+    async def open_flake_tickets(self, ids: list[str]) -> None:
+        """Open the fix ticket of every test that is due one (3 flakes in 7 days, from any source). Never raises."""
+        from .. import flaky_tickets
+
+        try:
+            await flaky_tickets.open_due(self.engine, self.ports.github, self, ids)
+        except Exception:  # noqa: BLE001
+            log.exception("could not open the flaky-test fix tickets")
+
+    async def report_base_red(self, sha: str, ids: list[str]) -> None:
+        from .. import base_red
+
+        base_red.store(self.engine, sha, ids)
+        await base_red.report(self.engine, self.ports.github, self, sha, ids)
 
     @property
     def git_lock(self) -> asyncio.Lock:
@@ -1077,6 +1124,10 @@ class Runtime:
         from .. import flaky  # local: flaky is DB-only, but keep the runtime's imports light
 
         try:
+            if not get_setting(self.engine, FLAKY_PRUNED):  # once: rows that never repeated are noise (#383)
+                gone = await asyncio.to_thread(flaky.prune, self.engine)
+                set_setting(self.engine, FLAKY_PRUNED, True)
+                log.info("flaky-test registry cleaned: %d rows removed", gone)
             moved = await asyncio.to_thread(flaky.escalate_overdue, self.engine)
         except Exception:
             log.exception("flaky-test deadline tick failed")
@@ -2120,6 +2171,7 @@ class Runtime:
             issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
+            flake_tickets=self.open_flake_tickets, base_red=self.report_base_red,
         )
 
     def _claim_reverify(self, target: str) -> bool:

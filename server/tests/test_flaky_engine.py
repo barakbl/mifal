@@ -321,3 +321,54 @@ def test_a_quarantined_test_is_not_a_known_flaky_test(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# ---- a really red base, once (#383) -----------------------------------------------------------------------------
+
+
+def test_runs_on_a_really_red_base_pass_as_preexisting_and_open_one_ticket(tmp_path):
+    from test_phase6_runtime import EIFO, StubBaseline, failing, steps
+
+    from mifal import base_red
+
+    class RedBase(StubBaseline):
+        def red_ids(self, sha):
+            return ["t.py::a"]
+
+    async def main():
+        # the base result carries words of an environment problem in its output; the named failing test wins
+        base = failing("t.py::a")
+        base.details["output_tail"] += "\n" + EIFO
+        h = _local_harness(tmp_path, {"run-tests.sh": [failing("t.py::a")]}, baseline=RedBase(base))
+        await h.rt.start()
+        numbers = [h.issue(f"Fix {i}") for i in range(5)]
+        await h.run_to_idle()
+        for n in numbers:
+            rec = h.record(n)
+            assert rec.status == "succeeded", (n, rec.error)
+            (tests,) = steps(rec, "Run tests")
+            assert tests.outcome == "pass" and tests.failure_category == "preexisting" and tests.base_failed_tests == ["t.py::a"]
+            assert not any(x.node_type in ("repair", "review") and x.failure_category == "environment" for x in rec.steps)
+            assert not any(x.node_type == "repair" for x in rec.steps)
+        titles = [i.title for i in h.gh.list_open_issues() if i.title.startswith("main is red")]
+        assert len(titles) == 1 and "a" in titles[0]
+        assert base_red.ticket_for(h.engine, ["t.py::a"])
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_red_base_shows_one_attention_item(tmp_path):
+    from types import SimpleNamespace
+
+    from mifal import attention, base_red
+    from mifal.db import create_tables, make_engine
+
+    engine = make_engine(tmp_path / "a.sqlite")
+    create_tables(engine)
+    ctx = SimpleNamespace(id="r", engine=engine)
+    assert attention._base_red_items(ctx, "r") == []
+    assert base_red.store(engine, "abc1234", ["t.py::a"])
+    (item,) = attention._base_red_items(ctx, "r")
+    assert item.kind == "base_red" and "abc1234" in item.summary
+    assert base_red.store(engine, "abc1234", []) and attention._base_red_items(ctx, "r") == []

@@ -21,7 +21,7 @@ required check for the tests; `server (N)`, `web (N)` and `changes` are not requ
 only the failed shards and `test`; the other shards' reports stay from the earlier attempt, so the merged report stays
 complete.
 
-Server tests retry once inside CI (`--reruns 1`); local runs and mifal's Tests step do not. mifal reads the JUnit
+Server tests retry once inside CI (`--reruns 1`); the repo's `mifal-test.sh` runs `pytest -n auto --reruns 1 --reruns-delay 1`, so mifal's Tests step retries once too. mifal reads the JUnit
 report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.
 
 Python has no linter configured, and e2e (Playwright) is not part of CI.
@@ -51,12 +51,10 @@ which cost nothing.
 - **Adding a runner:** extract the runner release into `~/actions-runner/mifal-3`, run `config.sh --unattended --url
   https://github.com/barakbl/mifal --token <registration token> --name mac-mifal-3 --labels mifal-mac`, copy `.env`
   from `mifal-1`, then `./svc.sh install && ./svc.sh start`.
-- **Skipping the test jobs.** The repo variable `CI_SKIP_TESTS=1` skips `server (N)` and `web (N)`; `changes`, `lint`
-  and `test` still run, and `test` passes as for a path filter, so mifal's merge gates and branch protection keep
-  working. It is set while the full suite runs in mifal instead: the repo setting `local_tests` is `everything`, so every
-  run's Tests step runs the whole suite before review, and the merge stage runs the tests near the change after a rebase.
-  What is not covered meanwhile: a full run on the exact rebased commit, and a red `main` from CI. Turn it off with
-  `gh variable delete CI_SKIP_TESTS -R barakbl/mifal` (and `local_tests` back to `near_change`); local CI (#333) replaces both.
+
+The required `test` check never passes without the tests having run: there is no switch that skips the test jobs (the
+repo variable that did this was removed in #383). A path filter is different: when nothing in `server/` or `web/`
+changed, there is nothing to test.
 
 ## Protecting main
 

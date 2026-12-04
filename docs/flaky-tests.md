@@ -58,7 +58,7 @@ flake: it may be a real breakage.
 ### The base comparison in a run's Tests step
 
 This is separate from the layers above. When a run's Tests step fails, mifal runs the same check on the base commit.
-With the toggle `mifal-242-base-compare-tests` on and failing test ids on both sides (a JUnit file, else the log), the
+With failing test ids on both sides (a JUnit file, else the log), the
 step compares test by test: it fails only for tests that pass on the base, and passes (`preexisting`) when all of its
 failures also fail there (`docs/repo-knowledge.md` §6). A base run that was cut short (timeout, crash) gives no base ids.
 A test that already fails on the base can hide a new failure in the same test: that is accepted. A flaky test is not
@@ -201,3 +201,18 @@ to the Flaky tests panel.
 No `time.sleep` to wait for something, no assertion on elapsed seconds outside `perf`/`timing`, no hand-written run under a
 live runtime (use `run_to_idle`), a fake clock for anything timed, no task or thread left running. They are in `CLAUDE.md`, in the
 Coder's rules and in the reviewer's brief (`seeds/agents`).
+## What a flake costs (#383)
+
+- **PR head.** When the CI tests failed after their in-job retry and every failing test is known flaky or outside the PR's
+  selected tests, the merge stage reruns the failed jobs once (a pass records a `rerun` flake). The Coder gets only the
+  failing tests that map to the PR and are not known flaky.
+- **Base commit.** Before a failing base result is cached, only its failing ids run once more on the base. Ids that pass are
+  recorded as flakes (`source: base`); ids that fail twice are base failures. A base result whose JUnit report names failing
+  tests is never an environment problem.
+- **A really red base.** The ids that failed twice are stored for that commit. Every run on it passes its Tests step as
+  `preexisting` for exactly those ids: no Coder, no Repair, no question. One ticket "main is red: ..." goes to the top of
+  Ready and one `base_red` item shows in the inbox, however many runs hit it.
+- **Fix tickets.** Three flakes in 7 days, from any source (CI, a local check, a repair step, a base run), open the fix ticket.
+- **Overloaded runs.** A check that retries more than 10 tests, or fails with `ENOSPC` or a timeout, records one warning
+  and no flake per test. The registry was cleaned once: only rows with 2 or more occurrences on 2 or more days stayed.
+- **Restack.** The targeted tests after a restack run once more when they fail; a second failure shows on the card.
