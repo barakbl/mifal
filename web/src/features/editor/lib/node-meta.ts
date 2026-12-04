@@ -81,10 +81,13 @@ export const STEP_META: Record<StepNodeType, NodeMeta> = {
   },
 }
 
-export const CHECK_KIND_LABEL: Record<CheckKind, string> = { test: 'Test', lint: 'Lint', typecheck: 'Typecheck', build: 'Build' }
+export const CHECK_KIND_LABEL: Record<CheckKind, string> = { test: 'Test', lint: 'Lint', typecheck: 'Typecheck', build: 'Build', ci: 'GitHub CI' }
 
 /** Canvas subtitle of a check node that follows the repo profile: "Test · profile". */
-export const checkKindSubtitle = (kind: CheckKind): string => `${CHECK_KIND_LABEL[kind]} · profile`
+export const checkKindSubtitle = (kind: CheckKind): string => (kind === 'ci' ? 'Waits for the GitHub checks' : `${CHECK_KIND_LABEL[kind]} · profile`)
+
+/** What a palette drag carries for the GitHub CI entry: a check node of kind `ci` (#393) */
+export const PALETTE_CI = 'github-ci'
 
 export const NODE_TYPES: NodeType[] = ['start', 'agent', 'check', 'join', 'end', 'research', 'review', 'prod_verify']
 

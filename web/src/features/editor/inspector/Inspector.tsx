@@ -203,7 +203,7 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
         </Field>
       )}
       {node.type === 'agent' && <AgentFields node={node} patch={patch} idPrefix={nid} />}
-      {node.type === 'check' && <CheckFields node={node} patch={patch} />}
+      {node.type === 'check' && (node.check_kind === 'ci' ? <CiFields node={node} patch={patch} idPrefix={nid} /> : <CheckFields node={node} patch={patch} />)}
       {node.type === 'join' && <JoinSettings node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'join' && <JoinInputs node={node} />}
       {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
@@ -373,6 +373,51 @@ function PathsField({ value, onChange, id, resetKey }: { value: string[] | null;
 
 function PreviewLoading() {
   return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading…</p>
+}
+
+/** Settings of the GitHub CI check (#393): how long to wait, and whether a known flaky failure is re-run once. */
+function CiFields({ node, patch, idPrefix }: {
+  node: Extract<WorkflowNode, { type: 'check' }>
+  patch: (p: { wait_max_min?: number | null; rerun_flaky?: boolean }) => void
+  idPrefix: string
+}) {
+  const { readOnly } = useView()
+  return (
+    <>
+      <p data-testid="ci-note" className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        Pushes the branch, opens the pull request as a draft when there is none, and waits for the repo’s GitHub checks on that commit. A green run is <strong>pass</strong>; a red run is <strong>fail</strong>, with the failing tests, so connect fail to the Coder.
+      </p>
+      <Field label="Wait at most (minutes)" htmlFor={`${idPrefix}-ci-wait`} hint="Empty = the board’s “checks max wait” rule.">
+        <Input
+          id={`${idPrefix}-ci-wait`}
+          data-testid="inspector-ci-wait"
+          type="number"
+          min={1}
+          max={240}
+          inputMode="numeric"
+          value={node.wait_max_min ?? ''}
+          disabled={readOnly}
+          placeholder="Board rule"
+          onChange={(e) => patch({ wait_max_min: e.target.value === '' ? null : Math.min(240, Math.max(1, Math.round(Number(e.target.value)) || 1)) })}
+          className={inputCls}
+        />
+      </Field>
+      <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
+        <div className="min-w-0 flex-1">
+          <label id={`${idPrefix}-ci-flaky-label`} className="text-sm font-medium">Re-run flaky failures once</label>
+          <p className="mt-0.5 text-xs text-muted-foreground">When only known flaky tests failed, or no test failed (setup, timeout, runner), the failed jobs run again once per commit.</p>
+        </div>
+        <Switch
+          data-testid="inspector-ci-rerun-flaky"
+          aria-labelledby={`${idPrefix}-ci-flaky-label`}
+          checked={node.rerun_flaky ?? true}
+          disabled={readOnly}
+          onCheckedChange={(v) => patch({ rerun_flaky: v })}
+          className="mt-0.5"
+        />
+      </div>
+    </>
+  )
 }
 
 const KIND_PREFIX = 'kind:'

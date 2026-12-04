@@ -26,6 +26,9 @@ export type NodePatch = Partial<{
   model: string | null
   check_id: number | null
   check_kind: CheckKind | null
+  /** GitHub CI node */
+  wait_max_min: number | null
+  rerun_flaky: boolean
   final_label: string | null
   /** start node only: where PR-feedback runs begin (null = default) */
   feedback_target: string | null
@@ -48,7 +51,7 @@ export type NodePatch = Partial<{
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths'], check: ['check_kind'], join: ['lean_review_rounds', 'check_blocking_findings'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], join: ['lean_review_rounds', 'check_blocking_findings'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

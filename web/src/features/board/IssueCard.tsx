@@ -279,6 +279,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {run?.ci && (
+          <span data-testid={`ci-line-${card.number}`} className="flex items-center gap-1.5 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            <PendingSpinner /> {run.ci}
+          </span>
+        )}
         {card.needs_workflow && (
           <span data-testid={`needs-workflow-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
             {NEEDS_WORKFLOW_HINT}

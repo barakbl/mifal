@@ -1210,8 +1210,12 @@ class RunExecutor:
         """Record an arrival; returns the join step once one branch per incoming edge has arrived."""
         assert self.graph is not None
         state = self.record.joins.setdefault(act.node_id, JoinState())
-        state.arrived += [p for p in act.parents if p not in state.arrived]
         by_id = {s.id: s for s in self.record.steps}
+        state.arrived += [p for p in act.parents if p not in state.arrived]
+        # a branch that arrived in an earlier round and again now counts once, with its newest step (#393: the `ci`
+        # step can fail while the reviewers are done, and the next round brings both again)
+        newest = {by_id[p].node_id if p in by_id else p: p for p in state.arrived}
+        state.arrived = list(newest.values())
         incoming = self.graph.into[act.node_id]
         if self.record.kind == "review":  # only the reviewers run: other inputs of the join never arrive
             reviewers = {n.id for n in reviewer_nodes(self.graph.workflow, self.env.project)}
@@ -1993,15 +1997,7 @@ class RunExecutor:
         board's merge rules wait for checks (the merge stage waits for the required checks on the exact commit)."""
         from .. import merge_manager
 
-        wf_dir = (worktree or self.worktree) / ".github" / "workflows"
-        has_ci = False
-        for f in sorted((*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))) if wf_dir.is_dir() else []:
-            try:
-                if "pull_request" in f.read_text(encoding="utf-8", errors="replace"):
-                    has_ci = True
-                    break
-            except OSError:
-                continue
+        has_ci = repo_profile.has_pr_ci(worktree or self.worktree)
         if not has_ci:
             return False, "the repo has no CI check on pull requests"
         if not merge_manager.enabled(self.env.project):
@@ -2751,6 +2747,10 @@ class RunExecutor:
         assert self.graph is not None
         node = self.graph.nodes[step.node_id]
         kind = node.check_kind if isinstance(node, CheckNode) else None
+        if kind == "ci":  # #393: waits for GitHub's checks; no script, no CPU slot
+            from . import ci_node  # late: it imports the merge manager, which imports the runtime
+
+            return await ci_node.run(self, step)
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id
@@ -3121,6 +3121,8 @@ class RunExecutor:
         if parent is None or parent.node_type != "check" or parent.outcome != "fail" or step.node_id == parent.node_id:
             return None
         if not isinstance(self.graph.nodes.get(parent.node_id) if self.graph else None, CheckNode):
+            return None
+        if parent.check_kind == "ci":  # no Repair step for CI (#393): the next round's CI step says why it is still red
             return None
         parent.failure_category = "environment"
         self._save(parent)
@@ -3655,7 +3657,7 @@ class RunExecutor:
         if r.kind != "feedback":
             await self._refresh_where_to_look()
         async with self.env.git_lock:
-            result = await deliver(denv, r, r.issue.title)
+            result = await deliver(denv, r, r.issue.title, self._ci_pushed_head())
         if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":
             from ..risk_diff import effective
             await self._apply_labels(lambda held: on_risk(held, effective(r.risk, r.risk_diff).level))
@@ -3665,6 +3667,12 @@ class RunExecutor:
         if (open_items := open_items_count(denv, r)) and r.kind != "review":
             step.summary += f" · {open_items} should-fix item{'s' if open_items != 1 else ''} open"
         self._finished = True
+
+    def _ci_pushed_head(self) -> str | None:
+        """The commit the latest `ci` step of the run pushed and saw pass (#393); Done does not push it again."""
+        ci = [s for s in self.record.steps if s.check_kind == "ci" and s.node_type == "check"]
+        last = max(ci, key=lambda s: s.index, default=None)
+        return last.ci_heads[0] if last is not None and last.ci_heads and last.status == "succeeded" and last.outcome == "pass" else None
 
     def _finish_research(self, step: StepRecord) -> None:
         """A research end: no push, no PR. The last agent's output becomes `research.md` of the run."""

@@ -10,7 +10,7 @@ import { OutcomeEdge } from '../edges/OutcomeEdge'
 import { diffMarks, withGhosts } from '../lib/diff'
 import { useEditor, useEditorStoreApi, useView } from '../lib/context'
 import { useIsMobile } from '../lib/hooks'
-import { NODE_META, NODE_TYPES } from '../lib/node-meta'
+import { NODE_META, NODE_TYPES, PALETTE_CI } from '../lib/node-meta'
 import { useIssues, useSyncAgentRoles } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
 import { canConnect } from '../model/connection'
@@ -252,10 +252,12 @@ export function Canvas() {
   }
   const onDrop = (e: React.DragEvent) => {
     if (readOnly) return
-    const type = e.dataTransfer.getData(PALETTE_MIME) as NodeType
-    if (!NODE_TYPES.includes(type)) return
+    const type = e.dataTransfer.getData(PALETTE_MIME) as NodeType | typeof PALETTE_CI
+    if (type !== PALETTE_CI && !NODE_TYPES.includes(type)) return
     e.preventDefault()
-    actions.addNode(type, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))
+    const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+    if (type === PALETTE_CI) actions.addCiNode(at)
+    else actions.addNode(type, at)
   }
 
   // ---- context menu ----

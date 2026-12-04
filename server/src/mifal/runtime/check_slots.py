@@ -17,7 +17,7 @@ POLL_S = 0.5
 #: neither the repo's env nor mifal's environment already sets it
 _WORKER_ENVS = ("PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS")
 #: check kinds that take seconds: they never wait for a slot behind a test suite
-UNSLOTTED_KINDS = frozenset({"lint", "typecheck"})
+UNSLOTTED_KINDS = frozenset({"lint", "typecheck", "ci"})  # `ci` only waits for GitHub (#393)
 
 
 def slots_dir(home: Path | None) -> Path | None:

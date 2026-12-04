@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Cable, CopyPlus, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { Cable, CopyPlus, GitPullRequestArrow, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
@@ -46,7 +46,27 @@ export function AddNodeSheet() {
           const m = NODE_META[t]
           const disabled = (t === 'start' && hasStart) || (t === 'prod_verify' && hasProd)
           return (
-            <li key={t}>
+            <Fragment key={t}>
+            {t === 'join' && (
+              <li>
+                <button
+                  type="button"
+                  data-testid="add-node-option-ci"
+                  className={rowCls}
+                  onClick={() => {
+                    set({ addSheetOpen: false })
+                    actions.addCiNode()
+                  }}
+                >
+                  <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', NODE_META.check.tile)}><GitPullRequestArrow className="size-5" /></span>
+                  <span className="min-w-0">
+                    <span className="block font-medium">GitHub CI</span>
+                    <span className="block text-xs text-muted-foreground">Pushes the branch, waits for the GitHub checks, and sends a red run back to the Coder.</span>
+                  </span>
+                </button>
+              </li>
+            )}
+            <li>
               <button
                 type="button"
                 data-testid={`add-node-option-${t}`}
@@ -64,6 +84,7 @@ export function AddNodeSheet() {
                 </span>
               </button>
             </li>
+            </Fragment>
           )
         })}
       </ul>

@@ -296,6 +296,10 @@ class StepRecord(BaseModel):
     load_start: float | None = None
     load_end: float | None = None
     cpus: int | None = None
+    ci_heads: list[str] = Field(default_factory=list)  # #393 `ci` step: the pushed commit, then the PR head GitHub reported
+    ci_checks: list[int] = Field(default_factory=list)  # [done, total] checks while it waits
+    ci_reran: bool = False
+    ci_flaky: list[str] = Field(default_factory=list)
 
 
 class Handoff(BaseModel):
@@ -441,6 +445,7 @@ class RunRecord(BaseModel):
     repairs: dict[str, int] = Field(default_factory=dict)  # target (check node id | SETUP_TARGET) -> repairs run
     #: check node id -> the failed step that got its one automatic rerun after a flake verdict (at most one per check)
     flake_reruns: dict[str, str] = Field(default_factory=dict)
+    ci_reruns: dict[str, int] = Field(default_factory=dict)  # #393: head sha -> re-runs of the failed jobs by the `ci` step
     #: main shas already merged into the branch because its failing tests pass on main (#370): once per sha per run
     main_merges: list[str] = Field(default_factory=list)
     retro: RetroRecord | None = None

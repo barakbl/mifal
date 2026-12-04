@@ -26,6 +26,15 @@ report and records every retried test as a flake (`docs/flaky-tests.md`). Web te
 
 Python has no linter configured, and e2e (Playwright) is not part of CI.
 
+## CI is part of the run
+
+A run waits for its CI before it is Done (issue #393). The workflow's **GitHub CI** node pushes the branch, opens the PR
+as a draft, and waits for the required checks on that commit; a red run goes back to the Coder with the failing tests,
+and counts as a fix round (see `workflows.md`, "The GitHub CI node"). Done then marks the draft ready without a second push.
+Only repos with CI on pull requests get the node; the merge stage still has its own CI recovery for a red CI after its
+rebase (`merge-stage.md`).
+
+
 ## Where the jobs run
 
 The repo is private, so GitHub-hosted minutes are metered: 2,000 Linux minutes a month on the free plan, then
