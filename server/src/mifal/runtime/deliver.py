@@ -461,8 +461,11 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
         if existing.draft:  # opened by the `ci` step: ready for review now, with the body of the finished run
-            await _call(gh.mark_pr_ready, existing.number)
-            env.emit("info", f"Marked PR #{existing.number} ready for review", pr=existing.number)
+            try:
+                await _call(gh.mark_pr_ready, existing.number)
+                env.emit("info", f"Marked PR #{existing.number} ready for review", pr=existing.number)
+            except RunFailure as exc:  # CI passed: the PR stays a draft for a person to mark ready
+                env.emit("warning", f"Could not mark PR #{existing.number} ready for review (it stays a draft): {exc}")
             fresh = pr_body(env, record, record.stack_pr if record.stack_on is not None else None)
             try:
                 await _call(gh.update_pr_body, existing.number, fresh)

@@ -103,6 +103,9 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     return await _wait(ex, step, number, head, local_head, minutes, rerun_flaky, rules.required_checks)
 
 
+_UNREADABLE_POLLS = 3  # polls to wait for a readable CI report before judging a red run without it
+
+
 async def _pr_head(ex: "RunExecutor", number: int, local_head: str) -> str:
     """The commit GitHub reports for the PR once the push shows (it can lag a moment); else the pushed commit."""
     gh = ex.env.ports.github
@@ -128,6 +131,7 @@ async def _wait(
     short = head[:7]
     deadline = _clock() + minutes * 60.0
     failed_before: dict[str, int] = {}  # tests that failed before the re-run of this head
+    unread = [0]  # polls in a row where the CI report could not be read
     settle: tuple[frozenset[tuple[str, str, str]], float] | None = None  # (state before the re-run, when it was asked)
     while True:
         checks = await _call(gh.list_checks, head)
@@ -150,7 +154,7 @@ async def _wait(
             settle = None
             if all(c.state == "success" for c in sel):
                 return await _green(ex, step, number, head, local_head, failed_before)
-            outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before)
+            outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread)
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
             elif outcome != "again":
@@ -173,7 +177,7 @@ async def _read(ex: "RunExecutor", head: str, prior: dict[str, int]) -> merge_ci
         return await merge_ci.read_report(gh, head, prior)
     except GitHubError as exc:
         ex._event("warning", f"Could not read the CI report of {head[:7]}: {exc}")
-        return merge_ci.ReportRead(merge_ci.CiScan())
+        return merge_ci.ReportRead(merge_ci.CiScan(), unreadable=True)
 
 
 async def _green(
@@ -207,13 +211,17 @@ async def _green(
 
 async def _red(
     ex: "RunExecutor", step: StepRecord, number: int, head: str, sel: list[GhCheck], rerun_flaky: bool,
-    failed_before: dict[str, int],
+    failed_before: dict[str, int], unread: list[int],
 ) -> str:
     """Every check ended and one failed. Returns `fail`, `wait` (the failed jobs were re-run) or `again` (look again next poll)."""
     r, env = ex.record, ex.env
     gh = env.ports.github
     assert gh is not None
     read = await _read(ex, head, failed_before)
+    if read.unreadable and unread[0] < _UNREADABLE_POLLS:  # a GitHub hiccup is not a verdict: look again next poll
+        unread[0] += 1
+        return "again"
+    unread[0] = 0
     ids = list(read.failed_now)
     known = await asyncio.to_thread(flaky.known_flaky, env.engine, ids) if ids else {}
     only_flaky = len(known) == len(ids)  # also true with no failing test: setup, timeout or runner failure

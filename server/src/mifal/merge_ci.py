@@ -101,6 +101,7 @@ class ReportRead:
     excerpts: dict[str, str] = field(default_factory=dict)
     report: str | None = None
     retried: dict[str, str] = field(default_factory=dict)  # test id -> failure text of its retried attempt
+    unreadable: bool = False  # GitHub could not be read (set by callers that catch the error)
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
