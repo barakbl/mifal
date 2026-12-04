@@ -278,7 +278,10 @@ def _executor(project, tmp_path, structured, *, status: str = "succeeded", agent
         issue=IssueRef(number=9, title="Fix login", url="u"),
         steps=[step(1, "n1", "Tests", "check", status="failed", summary="pytest broke", failure_category="environment")],
     )
-    return RunExecutor(env, rec, None), events
+    ex = RunExecutor(env, rec, None)
+    save_record(ex.paths, rec)  # the run exists on disk: a retro never saves a run that was deleted
+    env.index.upsert(rec)
+    return ex, events
 
 
 @aio
@@ -319,6 +322,8 @@ async def test_retro_keeps_what_others_saved_on_the_run_while_it_ran(project, tm
 
     ex, _ = _executor(project, tmp_path, {"learnings": []})
     ex.record.pr = PrRef(number=12, url="u")
+    save_record(ex.paths, ex.record)
+    ex.env.index.upsert(ex.record)
     agents = ex.env.ports.agents
     real_run = agents.run
 
