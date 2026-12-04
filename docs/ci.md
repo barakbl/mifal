@@ -197,7 +197,8 @@ cannot place is left to CI.
 - A map that is not an ancestor of the run's base, more than 50 commits behind it or more than 3 days older than it, and
   a changed source file in no test's list, hand over to the import rule (`local_tests`, below); when it finds no test,
   nothing runs here.
-- Everything still runs when the selection is more than 60% of the test files.
+- A selection of more than 60% of the test files (a change to core code that nearly every test runs through) hands over to
+  the import rule as well, capped like any selection; CI runs the full suite.
 
 With no map at all the step behaves as it did before (the repo setting `local_tests` decides). The map is never used
 when the board's merge rules neither require checks nor wait for them: nothing would run the rest. The check script gets
