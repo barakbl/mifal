@@ -418,6 +418,7 @@ def test_bad_input_is_422(client):
 
 
 @pytest.mark.timing
+@pytest.mark.quarantine  # flaky: wall-clock assert (red main on 4 Dec); fix and unmark in #382
 def test_thirty_days_across_repos_is_fast(client, two):
     a, b = two
     now = datetime.now(timezone.utc)

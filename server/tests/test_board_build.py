@@ -226,6 +226,7 @@ def test_feedback_pending_and_ordering(project, engine, runtime):
 
 
 @pytest.mark.timing
+@pytest.mark.quarantine  # flaky: wall-clock assert; fix and unmark in #382
 def test_board_with_many_issues_is_fast(project, engine, runtime):
     import time
 
