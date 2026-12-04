@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
@@ -110,6 +110,7 @@ export default function DashboardPage() {
             <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
             <p className="mt-1 text-sm text-muted-foreground">Every ticket and run across your repos. Times are in your local time.</p>
           </div>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link to={filters.repos.length === 1 ? `/time?repo=${encodeURIComponent(filters.repos[0])}` : '/time'} />}>Where the time goes</Button>
           <span aria-live="polite" className={cn('text-xs text-muted-foreground transition-opacity', q.isFetching && data ? 'opacity-100' : 'opacity-0')}>Updating…</span>
         </div>
 

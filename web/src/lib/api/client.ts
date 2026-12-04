@@ -12,7 +12,7 @@ import type {
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
-  DashboardParams, DashboardResponse,
+  DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
@@ -65,6 +65,14 @@ export const api = {
     }
     const s = qs.toString()
     return req<DashboardResponse>('GET', `/api/dashboard${s ? `?${s}` : ''}`)
+  },
+  /** Where the time of the last merged tickets went (docs/dashboard.md); `repo` repeats. */
+  getTimeReport: (p: { repo?: string[]; last?: number } = {}) => {
+    const qs = new URLSearchParams()
+    for (const x of p.repo ?? []) qs.append('repo', x)
+    if (p.last) qs.set('last', String(p.last))
+    const s = qs.toString()
+    return req<TimeReport>('GET', `/api/time-report${s ? `?${s}` : ''}`)
   },
   getRepo: (repo: string) => req<RepoSummary>('GET', r(repo, '')),
   addRepo: (body: AddRepoRequest) => req<AddRepoResult>('POST', '/api/repos', body),
@@ -338,6 +346,7 @@ export const qk = {
   repos: ['repos'] as const,
   attention: ['attention'] as const,
   dashboard: (p: DashboardParams = {}) => ['dashboard', p] as const,
+  timeReport: (repo: string | null, last: number) => ['time-report', repo, last] as const,
   globalSettings: ['global-settings'] as const,
   machineDoctor: ['machine-doctor'] as const,
   chatStatus: ['chat-status'] as const,

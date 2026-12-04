@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import math
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -37,12 +38,26 @@ def _try_slot(directory: Path, limit: int) -> int | None:
     return None
 
 
+def load_snapshot() -> tuple[float | None, int | None]:
+    """(1-minute load average, CPU count) now; the load is None where the platform has none (#351)."""
+    try:
+        load: float | None = round(os.getloadavg()[0], 2)
+    except OSError:
+        load = None
+    return load, os.cpu_count()
+
+
 @contextlib.asynccontextmanager
 async def check_slot(
     directory: Path | None, limit: int, on_wait: Callable[[], None] | None = None,
+    on_acquired: Callable[[float], None] | None = None,
 ) -> AsyncIterator[None]:
-    """Hold one of `limit` machine-wide slots while the body runs. No directory or limit < 1: no limit."""
+    """Hold one of `limit` machine-wide slots while the body runs. No directory or limit < 1: no limit.
+    `on_acquired` gets the seconds spent waiting once the slot is held (0 with no limit)."""
+    waited_from = time.monotonic()
     if directory is None or limit < 1:
+        if on_acquired is not None:
+            on_acquired(0.0)
         yield
         return
     directory.mkdir(parents=True, exist_ok=True)
@@ -52,6 +67,8 @@ async def check_slot(
     while fd is None:
         await asyncio.sleep(POLL_S)
         fd = _try_slot(directory, limit)
+    if on_acquired is not None:
+        on_acquired(time.monotonic() - waited_from)
     try:
         yield
     finally:

@@ -118,6 +118,11 @@ class MergeStageStep(BaseModel):
     detail: str = ""
     started_at: str | None = None
     finished_at: str | None = None  # None while the step runs
+    #: #351: the Tests step's wait for a check slot, the load average (1 min) when it held the slot and when it ended, CPUs
+    slot_wait_ms: int | None = None
+    load_start: float | None = None
+    load_end: float | None = None
+    cpus: int | None = None
 
 
 class MergeStageCi(BaseModel):

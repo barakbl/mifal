@@ -144,3 +144,42 @@ export interface DashboardParams {
   tz?: string
   limit?: number
 }
+
+// ---- where the time goes (GET /api/time-report, docs/dashboard.md) ----
+
+export interface PhaseStat {
+  id: string
+  label: string
+  /** the colour family: run | check | review | wait | merge */
+  group: string
+  total_ms: number
+  median_ms: number
+  /** of the total time of the listed tickets, 0..1 */
+  share: number
+  high_load_tickets: number
+}
+export interface TicketTime {
+  repo: string
+  repo_name: string
+  number: number | null
+  title: string
+  url: string | null
+  pr: number | null
+  merged_at: string | null
+  total_ms: number
+  /** phase id → ms, only phases above 0 */
+  phases: Record<string, number>
+  /** phases that ran while the load average was above the core count */
+  high_load: string[]
+}
+export interface ThroughputDay { date: string; merged: number }
+export interface Throughput { days: number; merged: number; per_hour: number; per_day: number; series: ThroughputDay[] }
+export interface TimeReport {
+  last: number
+  repos: string[]
+  phases: PhaseStat[]
+  tickets: TicketTime[]
+  total_ms: number
+  throughput: Throughput
+  summary: string
+}

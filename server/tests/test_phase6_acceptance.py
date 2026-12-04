@@ -114,6 +114,10 @@ def test_eifo_174_is_repaired_and_the_run_reaches_the_pr(tmp_path):
         # the real baseline ran the same script on the base commit and failed the same way
         assert first.baseline is not None and first.baseline.status == "fail"
         assert first.baseline.category == "environment" and first.baseline.base_sha == rec.base_sha
+        # #351: what "Where the time goes" reads: the slot wait, the load at both ends, the CPU count, the baseline time
+        assert first.slot_wait_ms is not None and first.slot_wait_ms >= 0 and first.cpus and first.cpus >= 1
+        assert first.baseline.duration_ms is not None and first.baseline.duration_ms >= 0
+        assert (first.load_start is None) == (first.load_end is None)
         # the coder was NOT looped: one Coder step, no retries counted
         assert len(steps(rec, "Coder")) == 1 and rec.retries == {}
         repair = steps(rec, "Repair Run tests")[0]

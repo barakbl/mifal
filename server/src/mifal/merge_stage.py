@@ -892,7 +892,7 @@ class MergeStage:
             self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
             return
         from .runtime.executor import load_allowed_env
-        from .runtime.check_slots import check_env, check_slot, slots_dir
+        from .runtime.check_slots import check_env, check_slot, load_snapshot, slots_dir
 
         allowed = load_allowed_env(self.project)
         settings = load_settings(self.project)
@@ -906,8 +906,14 @@ class MergeStage:
         def waiting() -> None:
             self._step(f"Tests{suffix}", "running", "Waiting for another check to finish.")
 
+        def acquired(waited_s: float) -> None:  # #351: the wait and the load while the tests ran, for the time report
+            entry = next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)
+            if entry is not None:
+                load, entry["cpus"] = load_snapshot()
+                entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load)
+
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
-        async with check_slot(slots_dir(self.project.home), slots, waiting):
+        async with check_slot(slots_dir(self.project.home), slots, waiting, acquired):
             failed = await self._run_test_commands(commands, wt, env, timeout_s, running, suffix, bool(skipped))
             if failed is not None and rerun:
                 # a failure in the turn: rerun the failed tests once; a pass is a flake, not a failure
@@ -928,6 +934,8 @@ class MergeStage:
                 raise StageFailed("tests", f"`{_cap(failed.command, 160)}` exited with {failed.exit_code}:\n{tail}",
                                   output=_cap(full, _TESTS_TAIL_CAP))
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
+        if (entry := next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)) is not None:
+            entry["load_end"] = load_snapshot()[0]
         self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
 
     async def _with_test_map(self, sel: targeted_tests.Selection, base: str, own_changed: list[str],

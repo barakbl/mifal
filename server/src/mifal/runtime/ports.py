@@ -601,6 +601,8 @@ class CheckRequest:
     slots_dir: Path | None = None
     max_parallel: int = 0
     on_wait: Callable[[], None] | None = None
+    #: called with the seconds waited once the slot is held (#351)
+    on_acquired: Callable[[float], None] | None = None
     #: False for cheap checks (lint, typecheck): they run without taking a slot
     use_slot: bool = True
 

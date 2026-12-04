@@ -144,3 +144,49 @@ On a phone the table scrolls sideways and the reviewer name column stays fixed. 
 
 The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list
 and a link to the Inbox (see [attention.md](attention.md)).
+
+## Where the time goes (`/time`, `GET /api/time-report`, `mifal report time`)
+
+Where the hours of the last finished tickets went (#351). A ticket is "finished" when its PR merged. The report lists the
+last N (default 20, at most 200) by merge time, for one repo (`?repo=`, repeatable) or all of them. Nothing is stored
+for it: it is computed from the `runs` index, each run's `run.json` and the merge stages (`merge/stages/<n>.json`).
+
+**Phases.** A phase is the union of the time intervals of the steps that map to it, so parallel reviewers are not counted
+twice. A ticket's total is the sum of its phases; time between steps that no phase covers is not counted.
+
+| Phase | Where it comes from |
+|---|---|
+| Waiting for a run slot | `created_at` → `started_at` of every run of the ticket (also feedback and fix runs) |
+| Planning, Coding | Planner steps; Coder, Repair steps (first run only) |
+| Lint, Typecheck | check steps of that kind (they take no slot) |
+| Waiting for a check slot | `slot_wait_ms` of a test (or other heavy) check step, and of the merge stage's Tests step |
+| Tests | a heavy check step minus its slot wait and its baseline time |
+| Baseline runs | `baseline.duration_ms` of a check step (the same check on the base commit); steps from before #351 have none and show 0 |
+| Review | reviewer steps (and the merge stage's Review step) |
+| Waiting for an answer | `waited_ms` of every run (finished User-review waits) |
+| Feedback and fix rounds | the whole working time (`started_at` → `finished_at`) of every run after the first delivery (`kind` is not `issue`, or `feedback` is set) |
+| Waiting in the merge line | from the delivering run's `finished_at` (or the previous merge stage's `finished_at`, whichever is later) to the stage's `started_at` |
+| Rebase, Conflict fix, Merge tests, CI, Merge | merge stage steps by name: `Rebase*`; `Resolve conflict*` and `Fix after rebase*`; `Tests*` and `Fix tests*` (minus the slot wait); `Checks*`; `Push*`, `Merge`, `Verify` |
+
+The merge-line wait is an approximation: the board has no timestamp for joining the line, so the wait also includes the
+time the PR stood waiting for a person's review or mark. A ticket with several merge turns (a re-rebase, a fix round)
+sums them; each later turn's wait starts when the previous one ended.
+
+**Totals and medians.** Per phase: the total over the listed tickets, its share of all the time, and the median per
+ticket. Tickets without the phase count as 0 in the median. The top three phases by total go in one sentence
+("Tests took 46% of the time; waiting for a check slot 18%; …").
+
+**Throughput.** PRs merged in the last 7 days (counted once per issue and PR): the number, per hour (÷ 168), per day
+(÷ 7) and the merges of each UTC day.
+
+**Load.** Every check step records `slot_wait_ms`, `load_start` (the machine's 1-minute load average when the slot was
+held), `load_end` (when the check ended) and `cpus`; the merge stage's Tests step records the same. A phase is flagged
+(a warning mark, a hatched bar segment, a `*` in the CLI) when either reading is above `cpus`, because it may have run
+slower than usual. Steps from before these fields have no reading and are never flagged.
+
+**Page.** `/time` (a button on the dashboard, `?repo=` and `?last=` in the URL): the sentence, throughput tiles, a
+stacked bar per ticket (bar length compares tickets; hover a segment for the phase and its time), and a table of the
+phases with total, share and median. It has loading, empty and error states and works on a phone.
+
+**CLI.** `mifal report time [--repo X] [--last 20] [--home DIR]` prints the same table: one row per ticket, one column
+per phase, then Total, Median and Share rows, the throughput and the sentence. An unknown `--repo` exits with 2.

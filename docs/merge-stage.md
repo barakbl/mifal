@@ -256,6 +256,8 @@ steps use the same wording; the comment names the PR that moved main.
   (null while it runs), like a run step. The steps are Rebase, Resolve conflict (Coder, one step for all rounds, only
   when there is a conflict), Tests, Fix after rebase (Coder, only after a test failure on a rebased branch), Push, Checks and Merge (plus Review and Verify when they happen). A re-rebase repeats
   Rebase, Resolve conflict, Tests and Push with a ` (n)` suffix, e.g. `Rebase (2): main moved, #184 merged`.
+  The Tests step also has `slot_wait_ms` (the wait for a check slot), `load_start`, `load_end` (the 1-minute load
+  average) and `cpus`; "Where the time goes" in `docs/dashboard.md` reads them.
 - The **dashboard** draws each stage after its run and counts its cost (`docs/dashboard.md`). The **run page** of the run
   whose PR the stage merges has a Merge section with every stage of that PR, also failed and retried ones
   (`RunDetail.merge_stages`; `GET /runs/{ticket}/{seq}/merge/{n}/resolve/{k}/trace` and `.../fix/{k}/trace` serve a round's trace).

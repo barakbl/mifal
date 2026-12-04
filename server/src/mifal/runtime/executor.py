@@ -103,7 +103,7 @@ from .brief import (
     build_research_brief,
     runtime_rules_text,
 )
-from .check_slots import UNSLOTTED_KINDS, check_env, slots_dir, worker_env
+from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_failure
@@ -2669,9 +2669,11 @@ class RunExecutor:
             env=check_env, slots_dir=slots_dir(env.project.home),
             max_parallel=env.settings.max_concurrent_checks, use_slot=kind not in UNSLOTTED_KINDS,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
+            on_acquired=lambda waited_s: self._slot_acquired(step, waited_s),
         )
         started = datetime.now(timezone.utc)
         result = await env.ports.checks.run(request)
+        step.load_end, step.cpus = load_snapshot()
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
         self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))
@@ -2699,6 +2701,12 @@ class RunExecutor:
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
         return result.status
+
+    @staticmethod
+    def _slot_acquired(step: StepRecord, waited_s: float) -> None:
+        """#351: the wait for a check slot and the machine's load when the check starts."""
+        step.slot_wait_ms = int(waited_s * 1000)
+        step.load_start, step.cpus = load_snapshot()
 
     async def _analyse_failure(self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path) -> bool:
         """Environment, already failing on the base commit, or code (docs/repo-knowledge.md §6). True when a test check
@@ -2776,6 +2784,7 @@ class RunExecutor:
         if svc is None or not r.base_sha:
             return None, None
         base: CheckRunResult | None = None
+        t0 = time.monotonic()
         try:
             digest = await asyncio.to_thread(repo_profile.script_hash, script)
             plan = self._local_plans.get(step.id)
@@ -2797,11 +2806,12 @@ class RunExecutor:
         except Exception as exc:  # noqa: BLE001 - unavailable: the heuristics decide alone
             log.info("baseline of %s unavailable: %s", step.node_name, exc)
         if base is None:
-            step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
+            step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable", duration_ms=int((time.monotonic() - t0) * 1000))
             return step.baseline, None
         step.baseline = BaselineRef(
             base_sha=r.base_sha, status=base.status, summary=base.summary,
             category=classify_failure(base) if base.status == "fail" else None,
+            duration_ms=int((time.monotonic() - t0) * 1000),
         )
         self.redactor.write_text(self.paths.step_dir(r.ticket, r.seq, step.id) / BASELINE_JSON, base.model_dump_json(indent=1))
         return step.baseline, base
