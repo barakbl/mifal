@@ -195,7 +195,9 @@ def select_tests(root: Path, changed: list[str]) -> list[str]:
     return sorted(selected)
 
 
-MAX_AFTER_REBASE = 40
+#: the most test files a narrowed local run takes (near the change, or after a rebase); CI runs the full suite, so a
+#: small cap keeps a local test step to a few minutes on a busy Mac (#386; was 40)
+MAX_AFTER_REBASE = 20
 
 
 @dataclass(frozen=True)

@@ -158,9 +158,9 @@ def test_the_limit_keeps_rules_one_and_two_and_fills_rule_three_in_name_order(tm
         files[f"tests/test_r{i:02}.py"] = "pass\n"
     write(tmp_path, files)
     changed = [f"tests/test_r{i:02}.py" for i in range(30)]
-    sel = select_after_rebase(tmp_path, changed[:15], changed[15:], ["src/s.py"])
-    assert len(sel.own) == 15 and len(sel.base) == 15 and len(sel.mapped) == 33
-    assert sel.total_mapped == 63 and sel.limited and len(sel.tests) == 40
+    sel = select_after_rebase(tmp_path, changed[:5], changed[5:10], ["src/s.py"])
+    assert len(sel.own) == 5 and len(sel.base) == 5 and len(sel.mapped) == 33
+    assert sel.total_mapped == 43 and sel.limited and len(sel.tests) == 20
     assert "tests/test_m09.py" in sel.tests and "tests/test_m10.py" not in sel.tests
 
 

@@ -71,7 +71,7 @@ def test_the_tests_that_failed_last_time_are_selected_again(tmp_path):
     assert p.tests == ["server/tests/test_mod.py", "server/tests/test_x.py", "web/src/a.test.ts"]
 
 
-def test_the_selection_is_capped_at_40_and_keeps_own_and_failed_tests(tmp_path):
+def test_the_selection_is_capped_at_20_and_keeps_own_and_failed_tests(tmp_path):
     files = {"server/src/app/big.py": "Z = 1\n", "server/tests/test_own.py": "def test_o(): pass\n",
              "server/tests/test_failed.py": "def test_f(): pass\n"}
     for i in range(60):
@@ -79,10 +79,10 @@ def test_the_selection_is_capped_at_40_and_keeps_own_and_failed_tests(tmp_path):
     write(tmp_path, files)
     sel = targeted_tests.select_near_change(
         tmp_path, ["server/src/app/big.py", "server/tests/test_own.py"], ["tests/test_failed.py"])
-    assert len(sel.tests) == 40 and sel.limited
+    assert len(sel.tests) == 20 and sel.limited
     assert "server/tests/test_own.py" in sel.tests and "server/tests/test_failed.py" in sel.tests
     p = local_tests.plan_local_tests(tmp_path, ["server/src/app/big.py"], [], PYTEST, [], True)
-    assert len(p.tests) == 40 and "(40 of 60 mapped)" in p.note
+    assert len(p.tests) == 20 and "(20 of 60 mapped)" in p.note
 
 
 SHARED_CONFIG = ["server/tests/conftest.py", "web/package-lock.json", "server/uv.lock", "server/pyproject.toml",
