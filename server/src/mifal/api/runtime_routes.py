@@ -27,6 +27,7 @@ from ..config import Project
 from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
+from ..runtime import progress
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -610,6 +611,7 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
         step_estimates=estimates,
+        step_progress=progress.for_run(_project(request).root, record),
         merge_stages=stages,
         story=_story_of(paths, record, ticket, seq, stages),
         stack=board_mod.stack_of(_engine(request), _runtime(request).index, ticket, record.stack_on),

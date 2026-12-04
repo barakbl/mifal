@@ -47,13 +47,29 @@ def load_snapshot() -> tuple[float | None, int | None]:
     return load, os.cpu_count()
 
 
+#: the checks of this process waiting for a slot, oldest first (a check in another process is not in the list)
+_waiters: list[object] = []
+
+
+def _safe(fn: Callable[[int | None], None] | None, value: int | None) -> None:
+    if fn is None:
+        return
+    try:
+        fn(value)
+    except Exception:  # noqa: BLE001 - a progress callback never breaks a check
+        pass
+
+
 @contextlib.asynccontextmanager
 async def check_slot(
     directory: Path | None, limit: int, on_wait: Callable[[], None] | None = None,
     on_acquired: Callable[[float], None] | None = None,
+    on_queue: Callable[[int | None], None] | None = None,
 ) -> AsyncIterator[None]:
     """Hold one of `limit` machine-wide slots while the body runs. No directory or limit < 1: no limit.
-    `on_acquired` gets the seconds spent waiting once the slot is held (0 with no limit)."""
+    `on_acquired` gets the seconds spent waiting once the slot is held (0 with no limit).
+    `on_queue(ahead)` is called while the check waits (the number of checks of this process waiting before it, which
+    changes as they get their slot) and `on_queue(None)` once it holds one; never when a slot is free at once."""
     waited_from = time.monotonic()
     if directory is None or limit < 1:
         if on_acquired is not None:
@@ -64,9 +80,22 @@ async def check_slot(
     fd = _try_slot(directory, limit)
     if fd is None and on_wait is not None:
         on_wait()
-    while fd is None:
-        await asyncio.sleep(POLL_S)
-        fd = _try_slot(directory, limit)
+    if fd is None:
+        token = object()
+        _waiters.append(token)
+        shown: int | None = -1
+        try:
+            while fd is None:
+                ahead = _waiters.index(token)
+                if ahead != shown:
+                    shown = ahead
+                    _safe(on_queue, ahead)
+                await asyncio.sleep(POLL_S)
+                if _waiters.index(token) == 0:  # first in line only: the queue the user sees is the real order
+                    fd = _try_slot(directory, limit)
+        finally:
+            _waiters.remove(token)
+        _safe(on_queue, None)
     if on_acquired is not None:
         on_acquired(time.monotonic() - waited_from)
     try:

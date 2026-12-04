@@ -1,7 +1,7 @@
 import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './board'
 import type { MergeStageRecord } from './merge'
 import type { FindingsCheckReport, PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
-import type { RunRecord, RunStack, StepRecord, SubTicket, TraceEntry } from './runs'
+import type { RunRecord, RunStack, StepProgressData, StepRecord, SubTicket, TraceEntry } from './runs'
 import type { WorkflowGraph } from './workflow'
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -47,6 +47,8 @@ export interface RunDetail {
   run_dir: string
   /** node id -> typical duration (ms) of a running test check; drives its progress bar */
   step_estimates?: Record<string, number>
+  /** #303: step id (and `merge-tests`) -> live state of a running test step */
+  step_progress?: Record<string, StepProgressData>
   /** the merge stages of this run's PR, oldest first (failed and retried ones too) */
   merge_stages: MergeStageRecord[]
   /** the run story: three or four sentences, each linking to a step; absent or empty for an old record */

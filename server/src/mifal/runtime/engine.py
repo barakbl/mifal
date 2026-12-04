@@ -326,7 +326,7 @@ class Runtime:
         """Baseline checks on the base commit, cached per commit; one per runtime, created on first use (§7)."""
         if self._baseline is None:
             self._baseline = BaselineService(
-                self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project))
+                self.project, self.ports, self.paths, redactor_for(load_allowed_env(self.project)), bus=self.bus
             )
         return self._baseline
 

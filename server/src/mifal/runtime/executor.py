@@ -84,6 +84,7 @@ from . import (
     junit,
     librarian,
     local_tests,
+    progress,
     retro,
     targeted_tests,
     testmap,
@@ -2687,10 +2688,21 @@ class RunExecutor:
             on_acquired=lambda waited_s: self._slot_acquired(step, waited_s),
         )
         await self._wait_for_disk(step)
+        tracker: progress.Tracker | None = None
+        if kind == "test":  # #303: live counts and the slot queue of a test step (in memory, sent as `progress` events)
+            progress_file = step_dir / progress.PROGRESS_FILE
+            tracker = progress.begin(env.project.root, r.ticket, r.seq, step.id, env.bus, self.redactor)
+            check_env.update(progress.plugin_env(check_env, progress_file, self.worktree))
+            request.progress_file, request.on_progress, request.on_queue = (
+                progress_file, tracker.on_progress, tracker.on_queue)
         started = datetime.now(timezone.utc)
-        with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
-            request.env = {**request.env, **temp_env}
-            result = await env.ports.checks.run(request)
+        try:
+            with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
+                request.env = {**request.env, **temp_env}
+                result = await env.ports.checks.run(request)
+        finally:
+            if tracker is not None:
+                progress.finish(env.project.root, r.ticket, r.seq, step.id)
         step.load_end, step.cpus = load_snapshot()
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)

@@ -1,4 +1,4 @@
-import type { RuntimeState } from './runs'
+import type { RuntimeState, StepProgressData } from './runs'
 import type { Effort } from './workflow'
 
 export interface RuntimeLimits {
@@ -76,6 +76,8 @@ export type ServerEvent =
   | { type: 'run'; repo: string; ticket: string; seq: number }
   | { type: 'step'; repo: string; ticket: string; seq: number; step: string }
   | { type: 'trace'; repo: string; ticket: string; seq: number; step: string; offset: number; agent?: number | null }
+  /** #303: live counts of a running test step; the web keeps it in memory, no refetch */
+  | { type: 'progress'; repo: string; ticket: string; seq: number; step: string; progress: StepProgressData }
   | { type: 'repos' }
   | { type: 'workflows'; repo: string }
   | { type: 'types' }

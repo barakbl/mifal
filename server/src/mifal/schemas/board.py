@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from .agents import Risk
 from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, ProdVerifyMode, ReviewKind, RunKind, RunStatus, StepStatus, ValidationIssue, Verdict, WorkflowId
 from .merge import BaseHealth, MergeOutcomeKind
+from .progress import StepProgressData
 from .risk import EffectiveRisk
 from .runs import ExpectedCard, PrRef, RunError, RunSummary, RuntimeStatus
 from .stack import StackHold, SubTicket
@@ -55,6 +56,7 @@ class CardRun(BaseModel):
     #: stacked umbrellas: the sub-ticket this run is stacked on; `stack_hold` = paused ("Blocker #N failed")
     stack_on: int | None = None
     stack_hold: StackHold | None = None
+    progress: StepProgressData | None = None  # #303: a running test step's live state
 
 
 class CardVerify(BaseModel):

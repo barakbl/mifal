@@ -55,6 +55,10 @@ class _Helpers:
     def step(self, ticket: str, seq: int, step: str) -> None:
         self.publish({"type": "step", "ticket": ticket, "seq": seq, "step": step})
 
+    def progress(self, ticket: str, seq: int, step: str, data: dict[str, Any]) -> None:
+        """#303: the live state of a running test step (counts, slot queue). In memory only, never stored."""
+        self.publish({"type": "progress", "ticket": ticket, "seq": seq, "step": step, "progress": data})
+
     def trace(self, ticket: str, seq: int, step: str, offset: int, agent: int | None = None) -> None:
         event: dict[str, Any] = {"type": "trace", "ticket": ticket, "seq": seq, "step": step, "offset": offset}
         if agent is not None:  # phase 5: a research sub-agent's trace
@@ -73,6 +77,11 @@ class EventBus(_Helpers):
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
+
+    def has_subscribers(self) -> bool:
+        """True while at least one event stream (`GET /api/events`) is open: nobody watching, nothing to send."""
+        with self._lock:
+            return bool(self._subs)
 
     def subscribe(self, maxsize: int = 500) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
@@ -149,6 +158,9 @@ class ScopedBus(_Helpers):
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.parent.bind_loop(loop)
+
+    def has_subscribers(self) -> bool:
+        return self.parent.has_subscribers()
 
 
 #: what runtime code accepts

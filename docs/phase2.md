@@ -527,6 +527,33 @@ wins, per variable), and the two variables below:
   selection. A script that ignores it runs everything, as before; the shipped `run-tests.sh` passes the files to the
   `pytest` command it detects itself. An explicit `MIFAL_TEST_CMD` or `MIFAL_SELECTED_TESTS` in the repo's env wins.
 
+- `MIFAL_PROGRESS_FILE` (issue #303): for a `test` check, the path of `<step dir>/progress.json`, where a test runner can
+  report live progress. mifal reads it every 2 seconds while the script runs (and once more when it ends). One JSON
+  object, replaced atomically (write a temp file, then rename):
+  `{"phase": "server tests", "total": 2314, "done": 812, "failed": 1, "current": "tests/test_x.py::test_y", "failures": ["tests/test_x.py::test_y"], "updated_at": "..."}`.
+  `total` may be null (then the page shows "812 done"). mifal caps what it reads (`current` 200 characters, 20
+  failures of 200 characters), redacts it like check output, and ignores a missing or broken file: progress never
+  changes the check's result. `MIFAL_PROGRESS_ROOT` is the worktree root (the phase is the runner directory below it).
+  - **pytest** reports by itself: mifal puts a small plugin (`runtime/progress_plugin/mifal_progress.py`, standard library
+    only) on `PYTHONPATH` and appends `-p mifal_progress` to the repo's own `PYTEST_ADDOPTS` (kept). No check script and
+    no repo file changes. The controller writes (with `-n auto` the workers do nothing), a test is counted once (a
+    `--reruns` retry is not counted again; a test that fails and then passes is not "failed"), and every error in
+    the plugin is swallowed.
+  - **vitest and jest**: a command built by `targeted_tests.build_commands` (`MIFAL_TEST_CMD`, the merge stage's Tests
+    step) that names `vitest` or `jest` gets mifal's reporter next to the default one
+    (`--reporter=default --reporter=<mifal-vitest-reporter.mjs>`, jest: `--reporters`); not when the command already
+    picks a reporter. A repo's own script (`npm test`) writes no file.
+  - **Any other command**: no counts; the page keeps the time bar.
+  The state is kept in memory (`runtime/progress.py`), never written to `run.json` or `events.jsonl`. It goes out as
+  `progress` events on `GET /api/events` (at most one per step every 2 seconds, only when something changed and
+  only while an event stream is open; the web keeps it in a store and refetches nothing). `GET /api/runs/{ticket}/{seq}`
+  (`step_progress`, also `merge-tests` for the merge stage's Tests step) and the board card (`CardRun.progress`) carry
+  the current value for a page that loads while the step runs. A step waiting for a check slot reports
+  `state: "waiting"` with the number of checks of this mifal ahead of it; its time bar starts when the slot is taken.
+  The page shows "812 / 2,314 · 1 failed", the phase, "4m of about 9m" (the usual time from `step_estimates`), the first
+  three failed tests, and an amber "No progress for N minutes" when no test finished for 5 minutes (a hint; nothing is
+  killed). Baseline runs report as `ticket: "baseline"`, step = the first 12 characters of the commit.
+
 A baseline run (the check on the base commit itself) sets neither changed-files variable nor `MIFAL_SELECTED_TESTS`, so a script that reads them runs everything there.
 A test script can skip the web suite when no `web/` file changed:
 

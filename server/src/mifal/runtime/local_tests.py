@@ -112,7 +112,7 @@ def plan_local_tests(
         if sources:
             return LocalPlan("none", note="No tests were found for the changed files: none run here; CI runs the full suite")
         return LocalPlan("none", note="No test files changed or mapped: no tests run; CI runs the full suite")
-    cmds = tt.build_commands(base_command, sel.tests, quarantined)
+    cmds = tt.build_commands(base_command, sel.tests, quarantined, progress=True)
     if not cmds:
         return _everything("the test command cannot be narrowed")
     env_cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)

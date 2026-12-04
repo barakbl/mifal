@@ -306,6 +306,14 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
    `<base>` (`<sha7>`) before your change: …tail…".
 5. Else set `failure_category = "code"` (or keep None when there is no baseline) and traverse `fail`.
 
+**Live progress for script authors (issue #303).** A test check gets `MIFAL_PROGRESS_FILE`, a path in the step folder.
+pytest needs nothing from you: mifal loads its own progress plugin through `PYTHONPATH` and `PYTEST_ADDOPTS` (your own
+`PYTEST_ADDOPTS` stays; a script that sets it should append to the old value, as `run-tests.sh` does). Any other runner
+can join by writing one JSON object to that file, atomically (temp file, then `mv`/rename):
+`{"phase": "web tests", "total": 359, "done": 120, "failed": 0, "current": "name", "failures": [], "updated_at": "..."}`
+(`total` may be null). It is optional and only a display: a missing or broken file changes nothing about the result.
+See docs/phase2.md §7 for the caps, the vitest/jest reporters and the events.
+
 **Test by test (issue #242, toggle `mifal-242-base-compare-tests`, off by default).** For a check of kind `test`, the
 step records the ids of the failing tests (`CheckRunResult.failed_tests`): from a JUnit file the check wrote to
 `$MIFAL_JUNIT_FILE` (in the step folder; `run-tests.sh` and the generated test scripts ask pytest for one through
