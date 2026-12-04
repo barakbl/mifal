@@ -7,6 +7,7 @@ on GitHub directly, and forward cancel / retry / explore to the owner through re
 from __future__ import annotations
 
 import asyncio
+import re
 import contextlib
 import hashlib
 import json
@@ -1668,10 +1669,14 @@ class Runtime:
 
     # ---- public control API ------------------------------------------------------------------
 
-    async def run_until_idle(self, timeout: float = 60) -> None:
+    async def run_until_idle(self, timeout: float = 60, background: bool = False) -> None:
+        """Wait for the runs; with `background`, also for the background work of finished runs (retros)."""
         deadline = time.monotonic() + timeout
         # a taken request (a retry, an explore) has no run yet: wait for it, or the queue it adds is missed
-        while self.index.active() or self._run_tasks or self._requests_in_flight:
+        while (
+            self.index.active() or self._run_tasks or self._requests_in_flight
+            or (background and any(not t.done() for t in self._background))
+        ):
             if time.monotonic() > deadline:
                 raise TimeoutError("runs are still queued or running")
             self._run_finished.clear()
@@ -2368,6 +2373,19 @@ class Runtime:
         self._wake.set()
         return summarize(record)
 
+    async def _cancel_background_of(self, ticket: str) -> None:
+        """Cancel and await the background tasks (retro, verify) of one ticket's runs. Tasks are named `…-{ticket}-{seq}`."""
+        pattern = re.compile(rf".*-{re.escape(ticket)}-\d+")
+        current = asyncio.current_task()
+        tasks = [
+            t for t in self._background
+            if t is not current and not t.done() and pattern.fullmatch(t.get_name())
+        ]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None:
         """Close a failed (or cancelled) task: log the optional reason, close the GitHub issue and delete every local
         trace of the task. `LookupError` (no run), `ValueError` (not failed)."""
@@ -2409,6 +2427,7 @@ class Runtime:
                     await asyncio.to_thread(git.remove_worktree, worktree)
                 except Exception as exc:  # noqa: BLE001 - the folder is removed below either way
                     log.warning("could not remove worktree of #%s: %s", number, exc)
+            await self._cancel_background_of(ticket)  # a late retro would save the run again
             self.index.remove_ticket(ticket)
             with Session(self.engine) as s:
                 row = s.get(IssueRow, number)

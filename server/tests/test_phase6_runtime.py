@@ -748,7 +748,8 @@ def test_repair_learnings_become_raw_brain_entries_and_wake_the_librarian(tmp_pa
         body = entries[0].body_md
         assert "Use `uv run pytest`." in body and "destination: claude_md" in body
         assert f"ticket #{n}" in body and "run 1" in body and "repair-run-tests" in body and "check " in body
-        assert entries[0].repo and woken == [entries[0].repo]
+        # the retro (now awaited by run_to_idle) wakes the librarian too, for its digest
+        assert entries[0].repo and woken and set(woken) == {entries[0].repo}
         assert not (h.project.mifal_dir / "knowledge").exists()  # the old inbox is gone
         await h.rt.stop()
 

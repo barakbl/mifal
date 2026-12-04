@@ -126,3 +126,48 @@ def test_close_failed_collapses_multiline_reason(tmp_path, caplog):
         await h.rt.stop()
 
     run(main())
+
+
+def test_close_failed_during_slow_retro(tmp_path, caplog, monkeypatch):
+    """A retro still running when the task is closed must not save the deleted run again (#381)."""
+    from mifal.runtime import retro
+
+    async def slow_retro(executor):
+        await asyncio.sleep(0.5)
+        retro._persist(executor)
+
+    monkeypatch.setattr(retro, "run_retro", slow_retro)
+
+    async def main():
+        h = Harness(tmp_path, responses=FAIL)
+        await h.rt.start()
+        n = h.issue()
+        await h.rt.sync_now()
+        await h.rt.run_until_idle(30)  # runs only, not the retro: that is the race
+        assert h.record(n).status == "failed"
+        with caplog.at_level(logging.INFO):
+            await h.rt.close_failed(n, CloseFailedRequest(reason="x"))
+            await h.rt.run_until_idle(30, background=True)
+            await asyncio.sleep(0.7)
+        assert gone(h, n)
+        assert not any(r.ticket == str(n) for r in h.rt.index.active())
+        assert not any("saving its own copy" in r.getMessage() for r in caplog.records)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_run_until_idle_waits_for_background_only_when_asked(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        task = asyncio.create_task(asyncio.sleep(0.4))
+        h.rt._background.add(task)
+        task.add_done_callback(h.rt._background.discard)
+        await h.rt.run_until_idle(5)  # returns at once
+        assert not task.done()
+        await h.rt.run_until_idle(5, background=True)
+        assert task.done()
+        await h.rt.stop()
+
+    run(main())

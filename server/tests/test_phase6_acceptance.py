@@ -377,7 +377,8 @@ def test_runtime_stop_cancels_a_running_retro(tmp_path):
         h = Harness(tmp_path, responses=[{"match": {"role": "retro"}, "delay_s": 30}])
         await h.rt.start()
         n = h.issue("Speed up imports [fake:learn]")
-        await h.run_to_idle(60)
+        await h.rt.sync_now()
+        await h.rt.run_until_idle(60)  # runs only: the retro (30 s) must still be in the background set
         assert h.rt._background, "the retro runs in the runtime's background set"
         await asyncio.wait_for(h.rt.stop(), 10)
         assert not h.rt._background
