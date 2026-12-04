@@ -214,6 +214,18 @@ steps use the same wording; the comment names the PR that moved main.
   title, the current step of #1 and the ETA; tapping a PR scrolls to its card. On mobile it collapses to one line
   ("Merge queue: 4 · #330 in CI 4m") that expands on tap.
 - **The merge dialog** lists the same line, and the PRs that can't merge yet with their reasons.
+- **The Merge column.** The column before Failed is always titled **Merge** (on every board, not only with Prod verify).
+  Its cards are in three groups, server side (`BoardCard.merge_group`, `board.py`) and in the web `sortCards`:
+  **In line** (`line`), ordered by `merge_pos` with the PR in turn first; **Can't merge yet** (`blocked`), the PRs that fail
+  a gate, each with its reason in `merge_gate` ("Needs your review", "Draft", "Checks failing on the PR", "Waiting for CI",
+  "Conflict with main", ...; from the merge decision, `_decide`); and **Merged**, by date. The group titles show once the column
+  has more than one group.
+  **Reordering the line.** On desktop, drag a card inside the line; on a phone (no drag) use the card's overflow menu:
+  **Move up**, **Move down**, **Move to top of line**. Both send `POST /issues/{n}/move {to: "merge", workflow, before}`
+  (`before` = the card it goes ahead of, none = the end), and the server renumbers `merge_pos` 1, 2, 3, ... of that line
+  (`merge_manager.line_move`). Rules: the card in turn can't move and nothing goes above it; a sub-ticket can't go above its
+  base PR (nor a base PR below its sub-ticket); a card that left the line meanwhile is `409 stale`. The web applies the same
+  rules for instant feedback (`lineMovePlan`) and the server stays authoritative.
 - The card's merge badge: `Merging` (spinner), then `Merged`, `In line`, an amber `Waiting for CI` (the stage hit its ceiling with checks still running; the tooltip says which check; no comment, no Retry merge needed) or `Merge failed` (a failed card also shows a **Retry merge** action). The badge's tooltip is the stage's
   latest line (`BoardCard.merge_detail`), for example the failed test output.
 - A failed stage also comments on the issue ("mifal could not merge PR #N ... Resolve it by hand, then press Retry merge on the card (or Start merging) on the

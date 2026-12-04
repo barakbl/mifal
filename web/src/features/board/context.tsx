@@ -32,6 +32,8 @@ export interface BoardCtxValue {
   /** the board verifies merged PRs in production: the steps row ends with Deploy and Verify */
   prodVerify?: boolean
   runAction: (action: CardAction, number: number) => void
+  /** merge line: which of Move up / down / to top the card can do right now (undefined = all) */
+  lineMoves?: (number: number) => { up: boolean; down: boolean; top: boolean }
   /** stacked umbrellas: open an issue's preview (a sub-ticket row of an umbrella card) */
   openIssue?: (number: number) => void
   /** stacked umbrellas: umbrella number -> sub-ticket runs that wait only for a free slot (from the runtime status) */

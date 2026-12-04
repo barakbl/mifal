@@ -102,7 +102,11 @@ line in the summary.
   | Backlog → Ready (start) | no active run (queued, running, waiting, interrupted) | `409 run_active` |
   | Ready → Ready (reorder, `before`) | the issue is queued in Ready on that board | `409 not_in_ready` |
   | Failed → Ready (retry) | the latest run is failed or cancelled | `409 run_active` / `409 not_failed` |
+  | Merge → Merge (reorder the line, `{to: "merge", workflow, before?}`) | the card is in the line (`merge_group: "line"`), is not in turn, and `before` (null = the end) is a card of the same line below the one in turn | `409 stale` (the card or `before` left the line), `409 in_turn`, `409 above_turn`, `409 above_base` (a sub-ticket above its base PR), `409 below_stacked` (a base PR below its sub-ticket), `409 merge_off` |
   | → Backlog | only the "Return to backlog" action (`{to: "backlog"}`); the web has no drag to Backlog | |
+
+  A reorder of the merge line renumbers `merge_pos` of that line (docs/merge-stage.md, "Where it shows"). With `expect`, a card
+  that left the line since the board was drawn is `409 stale`, as for Ready.
 
   A hand start that would reset a branch with an open PR (Backlog/Failed → Ready on a card whose latest run is
   failed, cancelled or succeeded, and Retry from scratch) answers `409 replaces_pr` with `pr: N` and the message "This

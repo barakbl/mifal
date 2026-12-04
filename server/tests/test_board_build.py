@@ -69,11 +69,11 @@ def test_default_template_columns(project, engine, runtime):
     assert board.workflow == "default" and board.workflow_version == 1 and board.repo == "acme/widgets"
 
 
-def test_non_dev_board_keeps_done_title(project, engine):
+def test_non_dev_board_titles_the_column_merge(project, engine):
     save_workflow(project, engine, "intake", type_id="input", activate=True)
     board = build_board(project, engine, StubRuntime(project, engine, EventBus()), "intake")
     done = [c for c in board.columns if c.kind == "done"]
-    assert [(c.id, c.title) for c in done] == [("done", "Done")]
+    assert [(c.id, c.title) for c in done] == [("done", "Merge")]
 
 
 def test_flow_columns_exclude_start_join_end(project, engine):

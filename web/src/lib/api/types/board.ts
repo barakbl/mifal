@@ -138,6 +138,9 @@ export interface BoardCard {
   /** merge line: 1 = in turn; `merge_line_after` is the issue just ahead of it */
   merge_line_pos?: number | null
   merge_line_after?: number | null
+  /** the Merge column's group: the line, Can't merge yet (`merge_gate` = why) or Merged; null outside the column */
+  merge_group?: 'line' | 'blocked' | 'merged' | null
+  merge_gate?: string | null
   /** "Adds 34 s of tests": the PR adds more test time than the repo's budget (a warning; the merge is not blocked) */
   test_time_note?: string | null
   /** a failed stage's one-line summary (at most about 140 characters): what the card shows instead of the raw detail */

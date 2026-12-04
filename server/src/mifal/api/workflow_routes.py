@@ -561,12 +561,12 @@ def _inactive(exc: Exception) -> ApiError:
 async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Request) -> Board:
     ctx = ctx_of(request)
     runtime = _runtime(request)
-    if body.to == "ready" and not body.workflow:
-        raise HTTPException(422, "moving to ready needs a workflow")
+    if body.to in ("ready", "merge") and not body.workflow:
+        raise HTTPException(422, f"moving to {body.to} needs a workflow")
     if body.workflow is not None and not ctx.workflows.exists(body.workflow):
         raise HTTPException(404, f"workflow {body.workflow!r} not found")
-    if body.expect is not None and body.workflow is not None and body.to == "ready":
-        await refuse_stale(ctx, runtime, number, body.workflow, body.expect)
+    if body.expect is not None and body.workflow is not None and body.to in ("ready", "merge"):
+        await refuse_stale(ctx, runtime, number, body.workflow, body.expect, in_line=body.to == "merge")
     try:
         board_wf = await runtime.move_issue(number, body)
     except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown

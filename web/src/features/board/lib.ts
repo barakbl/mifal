@@ -48,11 +48,61 @@ export function isMifalLabel(label: string): boolean {
 
 const ts = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0)
 
-/** Sort order inside a column: Ready by queue position; everything else most recently active first. */
+// ---- the Merge column: the line, Can't merge yet, Merged ----------------------------------------------
+
+export type MergeGroup = NonNullable<BoardCard['merge_group']>
+export const MERGE_GROUP_TITLE: Record<MergeGroup, string> = { line: 'In line', blocked: 'Can’t merge yet', merged: 'Merged' }
+const GROUP_RANK: Record<MergeGroup, number> = { line: 0, blocked: 1, merged: 2 }
+const groupRank = (c: BoardCard) => GROUP_RANK[c.merge_group ?? 'merged']
+
+/** The card waits in the merge line (or holds its turn). */
+export function inMergeLine(card: BoardCard): boolean {
+  return card.column === DONE && card.merge_group === 'line'
+}
+
+/** The card in turn (place 1): it can't move and nothing goes above it. */
+export function inTurn(card: BoardCard): boolean {
+  return inMergeLine(card) && card.merge_line_pos === 1
+}
+
+/** The cards of the line in order, as the Merge column shows them. */
+export function mergeLine(board: Board): BoardCard[] {
+  return sortCards(board.cards.filter(inMergeLine), 'done')
+}
+
+/** Which moves of the menu the card can do now: false = disabled (a place it already has, or above the card in turn). */
+export function lineMoveStates(board: Board | undefined, number: number): { up: boolean; down: boolean; top: boolean } {
+  const card = board?.cards.find((c) => c.number === number)
+  const none = { up: false, down: false, top: false }
+  if (!board || !card) return none
+  const ok = (move: LineMove) => 'before' in lineMovePlan(board, card, { move })
+  return { up: ok('up'), down: ok('down'), top: ok('top') }
+}
+
+/** Why `order` (the line, top first) breaks a stack: a sub-ticket above its base PR. Names the card that moved. */
+function stackRefusal(order: BoardCard[], moved: BoardCard): string | null {
+  const at = new Map(order.map((c, i) => [c.number, i]))
+  for (const c of order) {
+    const base = c.run?.stack_on
+    if (base == null || !at.has(base) || at.get(c.number)! > at.get(base)!) continue
+    return c.number === moved.number ? `Can’t go above #${base}, its base PR` : `Can’t go below #${c.number}, stacked on it`
+  }
+  return null
+}
+
+/** Sort order inside a column: Ready by queue position; Merge as line, Can't merge yet, Merged; everything else most
+ * recently active first. */
 export function sortCards(cards: BoardCard[], column: BoardColumn['kind']): BoardCard[] {
   const out = [...cards]
   if (column === 'ready') {
     out.sort((a, b) => (a.queue_pos ?? Infinity) - (b.queue_pos ?? Infinity) || a.number - b.number)
+  } else if (column === 'done') {
+    out.sort(
+      (a, b) =>
+        groupRank(a) - groupRank(b) ||
+        (a.merge_line_pos ?? Infinity) - (b.merge_line_pos ?? Infinity) ||
+        ts(b.updated_at) - ts(a.updated_at) || b.number - a.number,
+    )
   } else {
     out.sort((a, b) => ts(b.updated_at) - ts(a.updated_at) || b.number - a.number)
   }
@@ -108,6 +158,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge' | 'send_back'
+  | 'move_up' | 'move_down' | 'move_top'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -176,6 +227,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   }
   // a failed merge stage: start it again for this task (the card's Retry merge)
   if (opts.merge && card.run?.pr && (card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch')) out.push('retry_merge')
+  // reorder the merge line (the mobile way: drag is desktop only); the card in turn can't move
+  if (opts.merge && inMergeLine(card) && !inTurn(card)) out.push('move_up', 'move_down', 'move_top')
   // another workflow can take it over (done issues stay where they finished)
   if (kind !== 'done') out.push('move_workflow')
   if (card.run) out.push('open_run')
@@ -189,6 +242,53 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
 export type DropPlan =
   | { type: 'ready'; before: number | null; reorder: boolean }
   | { type: 'retry' }
+  | { type: 'merge'; before: number | null }
+
+export type LineMove = 'up' | 'down' | 'top'
+
+/** Where a card goes when it moves inside the merge line: the card it goes before (null = the end), or the reason it
+ * can't (`refusal`), or `noop` when it is already there. The server applies the same rules. */
+export function lineMovePlan(
+  board: Board,
+  card: BoardCard,
+  to: { move: LineMove } | { over: BoardCard | null },
+): { before: number | null } | { refusal: string } | { noop: true } {
+  if (!inMergeLine(card)) return { refusal: 'It is not in the line' }
+  if (inTurn(card)) return { refusal: 'In turn: it can’t move' }
+  const full = mergeLine(board)
+  const at = full.findIndex((c) => c.number === card.number)
+  const first = full.findIndex((c) => !inTurn(c)) // the highest place a card may take
+  let before: number | null
+  if ('move' in to) {
+    if (to.move === 'top') {
+      if (at === first) return { noop: true }
+      before = full[first].number
+    }
+    else if (to.move === 'up') {
+      if (at - 1 < first) return { refusal: 'Can’t go above the PR in turn' }
+      before = full[at - 1].number
+    } else before = full[at + 2]?.number ?? null
+  } else if (to.over === null) {
+    before = null // dropped on the column: the end of the line
+  } else if (!inMergeLine(to.over)) {
+    return { refusal: 'Only inside the line' }
+  } else if (inTurn(to.over)) {
+    return { refusal: 'Can’t go above the PR in turn' }
+  } else if (to.over.number === card.number) {
+    return { noop: true }
+  } else {
+    const overAt = full.findIndex((c) => c.number === to.over!.number)
+    // dropping on a card below the dragged one lands after it
+    before = overAt > at ? (full[overAt + 1]?.number ?? null) : to.over.number
+  }
+  const next = full[at + 1]?.number ?? null
+  if (before === next) return { noop: true }
+  const order = full.filter((c) => c.number !== card.number)
+  const index = before === null ? order.length : order.findIndex((c) => c.number === before)
+  order.splice(index, 0, card)
+  const refusal = stackRefusal(order, card)
+  return refusal ? { refusal } : { before }
+}
 
 /**
  * What dropping `card` onto `target` does. `overCard` is the card hovered inside the target (insert position
@@ -225,20 +325,27 @@ export function planDrop(
     }
     return { type: 'ready', before, reorder: from.kind === 'ready' }
   }
+  if (target.kind === 'done' && from.kind === 'done') {
+    const move = lineMovePlan(board, card, { over: overCard })
+    return 'before' in move ? { type: 'merge', before: move.before } : null
+  }
   return null // Backlog is never a drop target: "Return to backlog" is a card action
 }
 
 /** Cards of the Review column are runtime-driven: they can't be dragged out (answer them or use the menu). */
-export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined): boolean {
+export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined, card?: BoardCard): boolean {
+  // Merge: only the cards of the line that are not in turn can be reordered
+  if (column?.kind === 'done' && card) return inMergeLine(card) && !inTurn(card)
   return column?.kind !== 'review' && column?.kind !== 'deploying' && column?.kind !== 'verifying'
 }
 
-/** Can the card be dropped onto the `target` column at all? (drives the drop affordance). Only Ready is a target:
- * start (from Backlog), reorder (inside Ready) and retry (from Failed). Backlog never is. */
+/** Can the card be dropped onto the `target` column at all? (drives the drop affordance). Ready is a target: start
+ * (from Backlog), reorder (inside Ready) and retry (from Failed). Merge is one for a reorder of the line. Backlog never is. */
 export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {
   const from = board.columns.find((c) => c.id === card.column)
   if (!from) return false
   if (target.kind === 'ready') return from.kind === 'backlog' || from.kind === 'ready' || from.kind === 'failed'
+  if (target.kind === 'done') return from.kind === 'done' && inMergeLine(card) && !inTurn(card)
   return false
 }
 
@@ -256,6 +363,9 @@ const STATUS_WORD: Record<string, string> = { queued: 'Queued', running: 'Runnin
 export function dropRefusal(board: Board, card: BoardCard, target: BoardColumn): string | null {
   if (target.kind === 'backlog' || canDropOn(board, card, target)) return null
   const from = board.columns.find((c) => c.id === card.column)
+  if (target.kind === 'done' && target.id === card.column) {
+    return inTurn(card) ? 'In turn: it can’t move' : 'Only the cards in line can be reordered'
+  }
   if (target.id === card.column) return `Already in ${target.title}`
   if (card.run && ACTIVE_RUN.includes(card.run.status) && from?.kind !== 'ready') {
     return `${STATUS_WORD[card.run.status]}: wait for it or cancel it`
@@ -300,6 +410,24 @@ export function optimisticReady(board: Board, number: number, before: number | n
     return c
   })
   return { ...board, cards, columns: recount(board.columns, cards) }
+}
+
+/** Move a card of the merge line before `before` (null = the end) in the cached board: the places are handed out again. */
+export function optimisticMerge(board: Board, number: number, before: number | null): Board {
+  const line = mergeLine(board)
+  const moving = line.find((c) => c.number === number)
+  if (!moving) return board
+  const places = line.map((c) => c.merge_line_pos ?? 0)
+  const order = line.filter((c) => c.number !== number)
+  const at = before == null ? -1 : order.findIndex((c) => c.number === before)
+  if (at < 0) order.push(moving)
+  else order.splice(at, 0, moving)
+  const next = new Map(order.map((c, i) => [c.number, { pos: places[i], after: i ? order[i - 1].number : null }]))
+  const cards = board.cards.map((c) => {
+    const n = next.get(c.number)
+    return n ? { ...c, merge_line_pos: n.pos, merge_line_after: n.after ?? c.merge_line_after } : c
+  })
+  return { ...board, cards }
 }
 
 export function optimisticBacklog(board: Board, number: number): Board {

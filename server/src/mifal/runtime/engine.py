@@ -1951,6 +1951,8 @@ class Runtime:
         async with self.issue_guard(number):  # a sync pass in flight must not re-derive a claim from stale labels
             if req.to == "backlog":
                 return await self._return_to_backlog(gh, number)
+            if req.to == "merge":
+                return await self._move_in_merge_line(number, req)
             if not req.workflow:
                 raise ValueError("Moving an issue to Ready needs a workflow")
             workflow_id = req.workflow
@@ -1988,6 +1990,20 @@ class Runtime:
                 )
         self.bus.board()
         return workflow_id
+
+    async def _move_in_merge_line(self, number: int, req: MoveIssueRequest) -> str | None:
+        """`to: merge`: a reorder inside the merge line (docs/merge-stage.md). Raises `MoveRefused` (`in_turn`,
+        `above_turn`, `above_base`, `below_stacked`, `stale`)."""
+        from .. import merge_manager
+
+        if not merge_manager.enabled(self.project):
+            raise MoveRefused("merge_off", merge_manager.OFF_MESSAGE)
+        try:
+            await asyncio.to_thread(merge_manager.line_move, self.engine, self, number, req.before)
+        except merge_manager.LineMoveRefused as exc:
+            raise MoveRefused(exc.code, str(exc)) from exc
+        self.bus.board()
+        return req.workflow or self._owner_of(number)
 
     async def _replace_guard(self, number: int, confirm: bool) -> None:
         """A start that resets the branch while a PR is open on it needs the person's confirm (`replaces_pr`, 409).
