@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Engine, UniqueConstraint
+from sqlalchemy import Engine, UniqueConstraint, event
 from sqlmodel import Field, SQLModel, create_engine
 
 
@@ -567,11 +567,29 @@ HOME_TABLES = [
 ]
 
 
+#: how long a connection waits for another writer's lock before "database is locked" (seconds). The default of 5 s
+#: was too short with several runs, the sync and the merge loop writing at once (4 Dec 2026).
+BUSY_TIMEOUT_S = 30
+
+
+def _on_connect(dbapi_connection, _record) -> None:
+    """Every connection: write-ahead logging, so readers never block the writer and the writer never blocks readers
+    (the mode is stored in the file; setting it again is cheap), and the same lock wait as `timeout`."""
+    cur = dbapi_connection.cursor()
+    try:
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_S * 1000}")
+    finally:
+        cur.close()
+
+
 def make_engine(db_path) -> Engine:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    return create_engine(
-        f"sqlite:///{db_path}", connect_args={"check_same_thread": False}
+    engine = create_engine(
+        f"sqlite:///{db_path}", connect_args={"check_same_thread": False, "timeout": BUSY_TIMEOUT_S}
     )
+    event.listen(engine, "connect", _on_connect)
+    return engine
 
 
 def ensure_columns(engine: Engine, tables: list) -> list[str]:
