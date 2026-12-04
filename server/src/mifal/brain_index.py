@@ -11,7 +11,10 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from .brain import HUB_MAX_WORDS, Vault, _title_of, make_note, split_frontmatter, word_count
+from .brain import (
+    HUB_MAX_WORDS, Vault, _repo_of_path, _title_of, is_repo_log, is_special, make_note, split_frontmatter,
+    split_generated, word_count,
+)
 from .schemas import BrainNote, BrainSearchHit
 
 DB_NAME = ".index.db"
@@ -45,7 +48,7 @@ def note_files(vault: Vault) -> list[Path]:
     out = []
     for p in sorted(vault.path.rglob("*.md")):
         rel = p.relative_to(vault.path)
-        if rel.parts[0] in _SKIP_DIRS:
+        if rel.parts[0] in _SKIP_DIRS or is_repo_log(rel.as_posix()):  # a repo's log.md is history, not a note
             continue
         out.append(p)
     return out
@@ -173,11 +176,10 @@ def list_notes(vault: Vault, repo: str | None = None) -> list[BrainNote]:
             if repo is not None and repo not in repos and not r["path"].startswith(f"repos/{repo}/"):
                 continue
             n = back.get(r["id"], 0)
-            special = r["path"] in _SPECIAL or r["path"].endswith("/_hub.md")
             out.append(BrainNote(
                 id=r["id"], path=r["path"], title=r["title"], type=r["type"], kind=r["kind"] or "", repos=repos,
                 sources=json.loads(r["sources"]), verified=r["verified"], updated=r["updated"], team=bool(r["team"]),
-                summary=r["summary"], backlinks=n, orphan=(n == 0 and not special), stale=_is_stale(r["verified"]),
+                summary=r["summary"], backlinks=n, orphan=False, stale=_is_stale(r["verified"]),
                 obsidian_url=vault.obsidian_url(r["path"]),
             ))
         return out
@@ -197,14 +199,14 @@ def _fts_query(q: str, any_terms: bool = False) -> str:
 def search(
     vault: Vault, q: str, repo: str | None = None, limit: int = 10, any_terms: bool = False,
 ) -> list[BrainSearchHit]:
-    """Full-text search of merged notes. With `repo`: only that repo's folder, `topics/` and `index.md`.
+    """Full-text search of merged notes. With `repo`: only that repo's folder and `topics/`; never the generated `index.md`.
     `any_terms` matches notes with any of the words (ranked by bm25) instead of all of them."""
     query = _fts_query(q, any_terms)
     if not query:
         return []
     sql = (
         "SELECT n.id, n.path, n.title, n.type, snippet(fts, 2, '[', ']', '…', 12) AS snip, bm25(fts) AS score "
-        "FROM fts JOIN notes n ON n.id = fts.id WHERE fts MATCH ?"
+        "FROM fts JOIN notes n ON n.id = fts.id WHERE fts MATCH ? AND n.path != 'index.md'"  # the index is generated
     )
     params: list[object] = [query]
     if repo is not None:
@@ -323,7 +325,7 @@ def verify_evidence(vault: Vault, repo_root: Path, repo: str, bump: bool = False
     bumped = False
     for p in note_files(vault):
         rel = p.relative_to(vault.path).as_posix()
-        if not rel.startswith(f"repos/{repo}/") or rel in _SPECIAL:
+        if not rel.startswith(f"repos/{repo}/") or is_special(rel):
             continue
         meta, body = split_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
         code = _code_items(evidence_of(meta, body))
@@ -349,7 +351,8 @@ def notes_without_kind(vault: Vault, repo: str) -> list[BrainNote]:
 
 
 def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, bump: bool = False) -> list[str]:
-    """Problems found in the merged vault: index.md mismatches, broken links, orphans, an over-long hub.
+    """Problems found in the merged vault: index.md links to a missing note, broken links, links into another repo's
+    folder, an over-long hub (its hand-written part).
 
     With `repo_root` and `repo` (toggle `mifal-153-brain-evidence`) also notes of `repo` that cite code gone from the
     repo's main branch ("cites missing code"); `bump` sets `verified` on the notes whose evidence still holds."""
@@ -363,11 +366,6 @@ def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, b
         index_links = {t.strip().removesuffix(".md") for t in links_in(index_text)}
         stems = {nid.rsplit("/", 1)[-1] for nid in notes}
         special = {"index", "log", "BRAIN"}
-        for nid, r in notes.items():
-            if r["path"] in _SPECIAL:
-                continue
-            if nid not in index_links and nid.rsplit("/", 1)[-1] not in index_links:
-                problems.append(f"{r['path']} is not listed in index.md")
         for t in sorted(index_links):
             if t not in notes and t.rsplit("/", 1)[-1] not in stems and t not in special:
                 problems.append(f"index.md links to a missing note: [[{t}]]")
@@ -383,16 +381,20 @@ def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, b
                 )
             else:
                 problems.append(f"{notes[row['src']]['path']} has a broken link: [[{target}]]")
-        back = {r[0] for r in con.execute("SELECT dst FROM links WHERE src NOT IN ('index','log','BRAIN')")}
+        for row in con.execute("SELECT src, dst FROM links WHERE dst NOT LIKE '?%' AND src NOT IN ('index','log','BRAIN')"):
+            mine, theirs = _repo_of_path(notes[row["src"]]["path"]), _repo_of_path(notes[row["dst"]]["path"])
+            if mine and theirs and mine != theirs:
+                problems.append(
+                    f"{notes[row['src']]['path']} links into another repo's folder: [[{row['dst']}]] "
+                    "(link only notes of the same repo or topics/)"
+                )
         for nid, r in notes.items():
             if r["path"] not in _SPECIAL and not _in_layout(r["path"]):
                 problems.append(
                     f"{r['path']} is outside the vault layout: agents never read it. Move it under "
                     "repos/<owner>/<name>/{gotchas,conventions,decisions}/ or topics/"
                 )
-            if nid not in back and r["path"] not in _SPECIAL and not r["path"].endswith("/_hub.md"):
-                problems.append(f"{r['path']} has no backlinks (orphan)")
-            if r["path"].endswith("/_hub.md") and word_count(r["body"]) > HUB_MAX_WORDS + 50:
+            if r["path"].endswith("/_hub.md") and word_count(split_generated(r["body"])[0]) > HUB_MAX_WORDS + 50:
                 problems.append(f"{r['path']} is over the {HUB_MAX_WORDS}-word briefing cap")
             if gated and not (r["kind"] or "").strip() and _KIND_PATH_RE.match(r["path"]):
                 problems.append(f"{r['path']} has no kind (decision, convention, architecture, environment, flaky-test or test-howto)")

@@ -2,7 +2,7 @@
 
 One local markdown vault, an Obsidian-style folder, that every run (and the user's own Claude Code sessions) learns
 into. It follows Andrej Karpathy's "LLM knowledge base" pattern: **raw sources** arrive and are never edited; a
-**librarian agent** compiles them into linked notes plus `index.md` and `log.md`; **agents query** the brain by reading
+**librarian agent** compiles them into linked notes and a per-repo `log.md` (`index.md` and the note lists in hubs are written by code); **agents query** the brain by reading
 the briefing and index and following links; a periodic **lint** keeps it consistent.
 
 It extends phase 6 (`docs/repo-knowledge.md`): `claude_md.py`, `claude_memory.py`, `runtime/retro.py` and the Knowledge
@@ -16,7 +16,7 @@ folder; under pytest `brain.py` refuses any other location (like `claude_memory`
 
 ```
 <brain_dir>/
-  BRAIN.md   index.md   log.md
+  BRAIN.md   index.md (generated)   repos/<o>/<n>/log.md
   topics/<topic>.md
   repos/<owner>/<name>/{_hub.md, how-to-run.md, gotchas/, conventions/, decisions/}
   raw/{runs,sessions,feedback,inbox,memory}/   untracked; raw/.ingested.json marks compiled entries
@@ -52,7 +52,7 @@ logged and dropped.
 
 Only the **librarian** (`runtime/librarian.py`, role `librarian`) writes notes. It works in the vault worktree on the
 single **pending branch** and commits there. `GET /brain/pending` returns the per-note diff (`BrainPending`, one
-`BrainPendingNote` per changed `.md` file except the shared `index.md`, `log.md` and `BRAIN.md`, which every librarian run touches: they are never listed or ticked, they merge together with the approved notes. `_hub.md` is listed). Each carries `trigger`, `evidence` and `runs` (see above) and `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
+`BrainPendingNote` per changed `.md` file except `index.md`, `BRAIN.md`, the root `log.md` and each repo's `log.md`, which are never listed or ticked (a repo's `log.md` merges with that repo's approval; see "Generated files and per-repo pending"). `_hub.md` is listed). Each carries `trigger`, `evidence` and `runs` (see above) and `why` and `solves`, read from the note's frontmatter keys of the same name (plain sentences written by the librarian, capped at 400 characters; empty when missing, and the UI then shows a fallback). `POST /brain/approve` takes
 `accepted` note ids and `reasons`: unticked notes are reverted on the branch, the rest is merged (`--no-ff`), the
 branch and worktree are removed, reasons are saved to `raw/feedback/` (the next librarian run reads them) and the index
 is rebuilt. `POST /brain/reject` discards the branch. Agents read merged notes only.
@@ -86,7 +86,7 @@ the digest as before (the schema still asks for the fields).
   `raw/.candidates.json` (id, repo, title, body, evidence, the runs that saw it, first and last seen). The retro's
   brief lists the open candidates, and it sets `same_as: <candidate id>` when a learning restates one. A candidate
   qualifies when a **second run** reports it (the same run twice does not count). A candidate not confirmed within 30
-  days expires; the digest and the librarian's brief list it and the librarian writes it to `log.md` as expired.
+  days expires; the digest and the librarian's brief list it and the librarian writes it to its repo's `log.md` as expired.
 - **Only qualifying learnings reach the librarian**, in the digest's "Proposed learnings", each with its trigger,
   evidence and number of runs. The digest also lists "Dropped learnings", "Candidates waiting" and "Candidates
   expired", which are not sources for notes. The librarian writes a note only for a listed learning and puts its
@@ -133,10 +133,10 @@ set, cancelled on stop). One run per vault at a time: the pending worktree is sh
 process using the vault, so a run holds an asyncio lock and a flock on `.pending/run.lock` throughout
 (`librarian.vault_run_lock`). Raw entries are marked in `raw/.ingested.json` only once their notes are committed to
 the pending branch; a run that writes nothing leaves them waiting. Nothing waiting (no new raw entries, and in lint mode no
-problems) means **no agent runs**. Its brief holds BRAIN.md, `index.md`, the current hub, the raw entries (capped) and,
+problems) means **no agent runs**. Its brief holds BRAIN.md, the full list of the repo's notes (title, kind, path: built by code, never cut), the hand-written part of the current hub, the raw entries (capped) and,
 for lint, the problems. Tools: Read, Edit, Write, Glob, Grep; cwd is the vault worktree (the only place it can write,
 by the path guard); `raw/` is readable via `read_dirs`. `_hub.md` is capped at 1,500 words: one retry, then truncation.
-Everything it changed is redacted again before the commit. It may write only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`, `topics/`, the repo `_hub.md`, `index.md` and `log.md`; other files are sent back once, then removed before the commit (`brain.stray_notes` / `remove_strays`).
+Everything it changed is redacted again before the commit. It may write only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`, `topics/`, the repo `_hub.md` (above the generated marker) and the repo's own `log.md`; other files are sent back once, then removed before the commit (`brain.stray_notes` / `remove_strays`).
 
 When a digest has no learning that passed the gate, no agent starts (§11).
 
@@ -179,7 +179,7 @@ merged notes):
   and draft chat do not.
 
 **The librarian's layout.** The librarian writes only to `repos/<owner>/<name>/{gotchas,conventions,decisions}/`,
-`topics/`, the repo's `_hub.md`, `index.md` and `log.md`; its brief says so. After a run, any other markdown file it
+`topics/`, the repo's `_hub.md` and `log.md`; its brief says so. Edits to `index.md`, the root `log.md` or the generated part of a hub are dropped (`brain_gen.drop_generated_edits`) and its other changes kept. After a run, any other markdown file it
 added or changed (`brain.stray_notes`) is sent back to it once to move, and what is left is removed before the commit
 (`brain.remove_strays`). `lint` flags strays that are already in the vault ("outside the vault layout"), and after every
 approval a lint run is scheduled (it costs no agent run when there is nothing to fix).
@@ -228,8 +228,8 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
 On every merge `brain_index.rebuild` rebuilds `<brain>/.index.db` from the files (it can be deleted at any time):
 `notes` (frontmatter), `links` (backlinks, orphans, broken links), `note_sources` (which raw entries a note came
 from) and an FTS5 table. `mifal brain search "<q>" --repo <owner/name>` (and `GET /brain/search`) searches only that
-repo's folder, `topics/` and `index.md`. `brain_index.lint` reports notes missing from `index.md`, index links to
-missing notes, broken and ambiguous links, orphans, notes outside the layout (not under `repos/<owner>/<name>/` or
+repo's folder and `topics/` (never the generated `index.md`). `brain_index.lint` reports index links to
+missing notes, broken and ambiguous links, links into another repo's folder (`topics/` is allowed), notes outside the layout (not under `repos/<owner>/<name>/` or
 `topics/`: agents never read them), an over-long hub and stale (`verified` > 90 days) notes. No embeddings.
 
 **Links** (`brain_index._resolve`): `[[repos/acme/app/how-to-run]]` (an exact path) always resolves to that note. A bare
@@ -284,7 +284,7 @@ phone the three numbers sit under the title.
 
 **The librarian skips quiet digests.** With learning evidence on (toggle `mifal-153-brain-evidence`), when every waiting
 raw entry is a run digest without a "Proposed learnings" section, nothing passed the gate: no agent starts. The code
-appends `ingest <repo>: N raw entries, nothing qualified` to `log.md` on the pending branch and marks the entries
+appends `ingest <repo>: N raw entries, nothing qualified` to `repos/<owner>/<name>/log.md` on the pending branch and marks the entries
 ingested. Feedback and other entries, lint runs and runs with expired candidates still start the agent.
 
 ## 12. Scoped pack (toggle `mifal-260-brain-pack`)
@@ -330,3 +330,32 @@ become `folder/**`). The edits go to the pending branch and through the normal a
 `paths` or cites no existing file is skipped, so the command can run again safely.
 
 `brain.json` lists the notes put in the prompt in `injected` (§11).
+
+## Generated files and per-repo pending
+
+Code writes these, never the librarian (`server/src/mifal/brain_gen.py`):
+
+- **`index.md`**: every merged note, grouped by repo (`topics/` first): link, type, kind, one-line summary and paths.
+  Rebuilt after every merge into `main` (approval, how-to-run sync). Deterministic: no dates. Nobody edits it.
+- **A hub's note list**: a hub keeps its hand-written part (frontmatter included) above the line
+  `<!-- mifal:generated -->`; code rewrites everything below it. The hand-written part is returned byte for byte. A hub
+  without the line gets it appended. The 1,500-word cap and the briefing agents' hub use the hand-written part only.
+- **The librarian's note list**: `build_brief` gets every note of the repo and `topics/` (id, type, kind, title), from the
+  pending worktree, uncut.
+- **Per-repo log**: `repos/<owner>/<name>/log.md`. Only that repo's approval merges it. The root `log.md` is frozen
+  history and has no writer.
+
+An approval for repo A merges A's notes and A's `log.md`, even when no note is ticked. B's notes, hub and log, any change
+to the root `index.md` or root `log.md` are not merged: B's files are put back on a fresh pending branch unchanged. If main cannot be merged into pending, `ensure_pending` aborts the merge and raises.
+Lint has no orphan or "not listed in index.md" rule (the index lists every note). A note under `repos/A/` that links
+into `repos/B/` is a problem.
+
+### Migration (data: the vault's files)
+
+`Hub.start` runs `brain_gen.migrate` once (best effort; a failure is logged and retried at the next start). It skips a
+vault without git, one with the marker `raw/.generated-v1`, and one whose run lock a librarian holds. It (1) sets pending
+hub, `index.md` and `log.md` edits aside, (2) splits the root `log.md` by the `owner/name` each line names into the
+per-repo logs (lines naming no repo stay), rewrites `BRAIN.md`, rebuilds the index and every hub list in one commit,
+(3) merges main into pending and puts each pending hub's hand-written part back. No note file is changed. Rollback: the
+old files are in git history of the vault (`git -C <brain> revert <commit>` for the "Migrate to a generated index..."
+commit), then delete `raw/.generated-v1`; the per-repo logs and hub lists would be lost with it.

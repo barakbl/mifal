@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from mifal import yamlio
+from mifal.brain import split_generated
 
 from ..schemas import (
     DetectedCommand,
@@ -442,7 +443,7 @@ _LIB_REPO_RE = re.compile(r"^Repo: (\S+/\S+)$", re.MULTILINE)
 
 
 def _librarian_default(req: AgentRequest) -> _Base:
-    """Compile each raw entry of the brief into one note, then rewrite the hub, index.md and log.md in `req.cwd`."""
+    """Compile each raw entry of the brief into one note, then rewrite the hub (above the generated marker) and the repo's log.md in `req.cwd`."""
     m = _LIB_REPO_RE.search(req.prompt)
     repo = m.group(1) if m else "fake/repo"
     if "## Notes without a kind" in req.prompt:  # the one-time pass: add `kind` to each listed note, nothing else
@@ -469,20 +470,18 @@ def _librarian_default(req: AgentRequest) -> _Base:
     hub.parent.mkdir(parents=True, exist_ok=True)
     body = "\n".join(f"- [[{s}]]" for s in links)
     prev = hub.read_text(encoding="utf-8") if hub.exists() else ""
-    old = "\n".join(ln for ln in prev.splitlines() if ln.startswith("- [["))
+    hand_prev, generated = split_generated(prev)  # the generated list below the marker is code's: keep it as it is
+    old = "\n".join(ln for ln in hand_prev.splitlines() if ln.startswith("- [["))
     hub.write_text(
         f"---\ntype: hub\nrepos: [{repo}]\nsources: []\nupdated: 2026-11-22\nteam: false\n---\n\n# {repo} briefing\n\n"
-        f"Fake briefing for {repo}.\n\n{(old + chr(10) if old else '')}{body}\n",
+        f"Fake briefing for {repo}.\n\n{(old + chr(10) if old else '')}{body}\n" + (("\n" + generated) if generated else ""),
         encoding="utf-8",
     )
-    index = req.cwd / "index.md"
-    text = index.read_text(encoding="utf-8") if index.exists() else "# Index\n"
-    text += "".join(f"- [[{s}]] gotcha: fake note\n" for s in links)
-    if "[[_hub]]" not in text:
-        text += "- [[_hub]] hub: briefing\n"
-    index.write_text(text, encoding="utf-8")
-    log = req.cwd / "log.md"
-    log.write_text((log.read_text(encoding="utf-8") if log.exists() else "# Log\n") + f"- fake librarian: {len(entries)} entries\n", encoding="utf-8")
+    log = req.cwd / "repos" / repo / "log.md"
+    log.write_text(
+        (log.read_text(encoding="utf-8") if log.exists() else f"# Log of {repo}\n") + f"- {repo}: fake librarian: {len(entries)} entries\n",
+        encoding="utf-8",
+    )
     return _Base(text=f"Compiled {len(entries)} raw entries.", tool_calls=[{"tool": "Write", "input": {"file_path": str(hub)}, "output": ""}])
 
 

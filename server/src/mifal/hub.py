@@ -486,9 +486,25 @@ class Hub:
             self._pool = ThreadPoolExecutor(max_workers=HUB_WORKERS, thread_name_prefix="mifal-hub")
         return await asyncio.get_running_loop().run_in_executor(self._pool, functools.partial(fn, *args))
 
+    async def _migrate_brain(self) -> None:
+        """Once per vault (docs/brain.md "Generated files"): rebuild the index and the hub lists, split the log per
+        repo. Best effort: a failure is logged and retried at the next start."""
+        from . import brain, brain_gen
+
+        def run() -> None:
+            vault = brain.Vault(brain.brain_dir(load_global_settings(self.home).brain_dir, self.home.root))
+            if brain_gen.migrate(vault):
+                log.info("brain: rebuilt the generated index and hub lists and split the log per repo")
+
+        try:
+            await asyncio.to_thread(run)
+        except Exception:  # noqa: BLE001 - never block the start
+            log.exception("brain migration failed")
+
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
         self._loop = asyncio.get_running_loop()
+        await self._migrate_brain()
         if self._loop not in _sized_loops:
             self._loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
             _sized_loops.add(self._loop)
