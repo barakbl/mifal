@@ -160,6 +160,39 @@ def test_park_undo_puts_the_card_back_in_ready_at_its_place(tmp_path):
     go(main())
 
 
+def test_park_undo_of_a_card_with_a_failed_run_starts_no_run(tmp_path):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        key = waiting(c, key="kpf", ticket=n, options=option("park"))
+        await apply.apply_option(c, key, 0)
+        before = h.rt.index.latest_for_issue(n).seq
+        with pytest.raises(apply.ApplyError) as exc:
+            await apply.undo_event(c, events(h.engine, "owner_choice", key)[-1].id)
+        assert exc.value.status == 409 and h.rt.index.latest_for_issue(n).seq == before
+
+    go(main())
+
+
+def test_reorder_ready_undo_of_a_failed_card_only_changes_the_place(tmp_path):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        other = h.issue(labels=())
+        await h.rt.move_issue(other, MoveIssueRequest(to="ready", workflow="default"))
+        with Session(h.engine) as s:  # the failed card sits in Ready, as a card sent back does
+            row = s.get(IssueRow, n)
+            row.ready_since, row.queue_pos = datetime.now(timezone.utc), 0.0
+            s.add(row)
+            s.commit()
+        data = {"kind": "position", "ticket": n, "before": other}
+        seq = h.rt.index.latest_for_issue(n).seq
+        await actions._undo_reorder_ready(c, data)  # noqa: SLF001
+        assert actions._next_in_ready(c, n) == other and h.rt.index.latest_for_issue(n).seq == seq  # noqa: SLF001
+
+    go(main())
+
+
 def test_reorder_ready_undo_restores_the_position(tmp_path):
     async def main():
         h, c, spy, _ = failing_harness(tmp_path)

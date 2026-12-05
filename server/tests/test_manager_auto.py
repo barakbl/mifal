@@ -183,6 +183,30 @@ def test_nothing_is_automatic_in_flight_or_during_the_usage_limit(ctx, what):
     assert go(auto.maybe_auto(rt, key)) is True  # the same decision goes through once nothing is in flight
 
 
+def test_an_answer_action_may_run_while_the_run_waits_for_the_owner(ctx):
+    rt = stub(ctx)
+    rt.active[3] = SimpleNamespace(status="waiting")
+    assert auto.mid_flight(rt, 3, "answer_environment_retry") is None
+    assert auto.mid_flight(rt, 3, "resume") is not None
+    rt.active[3] = SimpleNamespace(status="running")
+    assert auto.mid_flight(rt, 3, "answer_environment_retry") is not None
+
+
+def test_a_real_waiting_run_does_not_block_the_auto_environment_retry(tmp_path):
+    from mifal.runtime.runindex import save_record
+
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        record = h.rt.index.latest_for_issue(n)
+        record.status = "waiting"
+        save_record(h.paths, record)
+        assert auto.mid_flight(h.rt, n, "answer_environment_retry") is None
+        assert auto.mid_flight(h.rt, n, "resume") is not None
+
+    go(main())
+
+
 def test_a_risky_action_is_applied_by_itself_only_when_the_owner_set_it(ctx):
     rt = stub(ctx)
 
