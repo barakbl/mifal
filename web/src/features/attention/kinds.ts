@@ -2,7 +2,7 @@ import { KINDS } from '@/features/inbox/lib'
 import type { AttentionItem, AttentionKind } from '@/lib/api/types'
 
 /** The kinds that raise a browser notification (brain, production and setup items are slow and stay in the inbox). */
-export const NOTIFY_KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review']
+export const NOTIFY_KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review', 'manager']
 
 /** [singular, plural] as used in a sentence: "1 merge failed · 2 need review". */
 const PHRASE: Record<AttentionKind, [string, string]> = {
@@ -16,6 +16,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   setup: ['setup', 'setup'],
   base_red: ['red main', 'red main'],
   usage_limit: ['usage limit', 'usage limits'],
+  manager: ['suggestion', 'suggestions'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

@@ -257,6 +257,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     ...(base.reuse_agent_tests != null ? { reuse_agent_tests: base.reuse_agent_tests } : {}), // same
-    ...(base.manager?.enabled ? { manager: base.manager } : {}), // the board manager switch (docs/manager.md); same
+    ...(base.manager && (base.manager.enabled || base.manager.daily_cap_usd !== 5) ? { manager: base.manager } : {}), // the board manager (docs/manager.md); same
   }
 }

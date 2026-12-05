@@ -1,0 +1,429 @@
+"""The board manager's agent: one analysis with options for every open problem (docs/manager.md).
+
+Sonnet decides first. Opus decides on the same brief when Sonnet is unsure (`confidence < 0.6` or `escalate`), or when
+the owner already applied a choice for this cause and it did not resolve it. A per-repo daily budget stops new calls.
+Suggest-only: nothing here changes a run, a PR or a ticket; the owner applies an option (`apply.py`)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from importlib import resources
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
+from sqlmodel import Session, select
+
+from ... import merge_manager as mm
+from ...agents import load_agent_meta, strip_frontmatter
+from ...db import IssueRow, ManagerEventRow, ManagerProblemRow
+from ...schemas import ManagerDecision, TraceEntry
+from ...settings import load_repo_settings, manager_enabled
+from .. import roles
+from ..ports import AgentRequest, AgentResult
+from ..redact import Redactor, default_redactor
+from . import detect, store
+
+if TYPE_CHECKING:
+    from ..engine import Runtime
+
+log = logging.getLogger("mifal.manager")
+
+AGENT_FILE = "agent-manager.md"
+SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
+CONFIDENCE_MIN = 0.6
+#: how long an applied choice has to work before the manager looks at a problem that is still there
+SETTLE = timedelta(minutes=10)
+#: how long a problem whose decision failed (invalid output, agent error) is left alone
+FAIL_BACKOFF = timedelta(hours=1)
+MAX_TURNS = 12
+TIMEOUT_S = 300
+CALL_BUDGET_USD = 1.0
+#: size limits of the parts of the brief (characters)
+CUT_BODY, CUT_OUTPUT, CUT_LINE, MAX_STEPS, MAX_CARDS, MAX_HISTORY = 2000, 3500, 300, 15, 15, 8
+
+_OUTPUT_FILES = ("stderr", "stdout", "output")
+
+
+def output_schema() -> dict[str, Any]:
+    return roles._schema_of(ManagerDecision)  # noqa: SLF001
+
+
+def parse_decision(structured: dict[str, Any] | None) -> ManagerDecision:
+    """The validated decision. Raises ValueError (with the reason) for anything else."""
+    if not isinstance(structured, dict):
+        raise ValueError("The manager returned no structured result")
+    try:
+        return ManagerDecision.model_validate(structured)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        raise ValueError(f"Invalid decision ({where}): {first.get('msg', 'does not match the schema')}") from exc
+
+
+# ---- time ----------------------------------------------------------------------------------------
+
+
+def _utc(now: datetime) -> datetime:
+    return now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+
+
+def day_of(now: datetime) -> str:
+    return _utc(now).astimezone(timezone.utc).date().isoformat()
+
+
+def _at(row: ManagerEventRow) -> datetime | None:
+    try:
+        return _utc(datetime.fromisoformat(row.at))
+    except ValueError:
+        return None
+
+
+# ---- the budget ----------------------------------------------------------------------------------
+
+
+def spent_today(rt: Runtime, now: datetime) -> float:
+    """What today's agent calls cost (UTC day), valid or not."""
+    day = day_of(now)
+    return sum(
+        float(store.data_of(e).get("cost_usd") or 0.0)
+        for e in store.events_of(rt.engine, kinds=["decision"]) if e.at.startswith(day)
+    )
+
+
+def cap_usd(rt: Runtime) -> float:
+    return load_repo_settings(rt.project).manager.daily_cap_usd
+
+
+def over_budget(rt: Runtime, now: datetime) -> bool:
+    return spent_today(rt, now) >= cap_usd(rt)
+
+
+def _note_cap(rt: Runtime, row: ManagerProblemRow, now: datetime) -> None:
+    """Say once per day and problem that the budget is used up."""
+    day = day_of(now)
+    for e in store.events_of(rt.engine, problem_key=row.key, kinds=["error"]):
+        if store.data_of(e).get("capped_on") == day:
+            return
+    store.add_event(
+        rt.engine, "error", "Manager budget reached today", at=now, problem_key=row.key, ticket=row.ticket,
+        link=row.link, data={"capped_on": day, "cap_usd": cap_usd(rt)},
+    )
+
+
+# ---- the brief -----------------------------------------------------------------------------------
+
+
+def _cut(text: str, limit: int) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _tail(text: str, limit: int) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= limit else "…" + text[-(limit - 1):].lstrip()
+
+
+def _untrusted(text: str) -> str:
+    return f"<untrusted>\n{text}\n</untrusted>" if text.strip() else "(none)"
+
+
+def _step_tail(rt: Runtime, ticket: str, seq: int, step: Any) -> str:
+    """The end of what the failing step wrote (its stderr, stdout or output)."""
+    step_dir = rt.paths.step_dir(ticket, seq, step.id)
+    parts: list[str] = []
+    for field in _OUTPUT_FILES:
+        name = getattr(step.files, field, None)
+        if not name:
+            continue
+        try:
+            text = (step_dir / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text.strip():
+            parts.append(f"[{name}]\n{_tail(text, CUT_OUTPUT)}")
+    return "\n\n".join(parts)
+
+
+def _run_section(rt: Runtime, ticket: int) -> list[str]:
+    try:
+        record = rt.index.latest_for_issue(ticket)
+    except Exception:  # noqa: BLE001 - the brief is a best effort
+        log.exception("manager: could not read the latest run of #%s", ticket)
+        record = None
+    if record is None:
+        return ["## The latest run", "", "The ticket has no run."]
+    lines = [
+        "## The latest run", "",
+        f"Run {record.seq} ({record.kind}): {record.status}"
+        + (f"; error {record.error.reason}: {_cut(record.error.message, CUT_LINE)}" if record.error else ""),
+        "", "Steps (last first):",
+    ]
+    for st in list(reversed(record.steps))[:MAX_STEPS]:
+        lines.append(f"- {st.id} {st.node_name} [{st.status}] {_cut(st.summary, 160)}".rstrip())
+    failed = next((s for s in reversed(record.steps) if s.status == "failed"), None) or (
+        record.steps[-1] if record.steps else None)
+    if failed is not None:
+        tail = _step_tail(rt, record.ticket, record.seq, failed)
+        lines += ["", f"Output of {failed.node_name} ({failed.id}), its end:", _untrusted(tail)]
+    return lines
+
+
+def _ci_section(rt: Runtime, row: ManagerProblemRow, detail: dict[str, Any]) -> list[str]:
+    stage = None
+    if row.ticket is not None:
+        try:
+            stage = mm.stage_records(rt.engine).get(row.ticket)
+        except Exception:  # noqa: BLE001
+            log.exception("manager: could not read the merge stage of #%s", row.ticket)
+    ci = (stage or {}).get("ci") if isinstance(stage, dict) else None
+    if not ci and row.kind not in ("red_ci", "merge_failed"):
+        return []
+    lines = ["## CI", ""]
+    if detail.get("failing"):
+        lines.append("Failing checks: " + ", ".join(str(n) for n in detail["failing"]))
+    if isinstance(ci, dict):
+        run_url = ci.get("run_url") or ""
+        lines += [
+            f"Failed job: {ci.get('job') or 'unknown'}" + (f" ({run_url})" if run_url else ""),
+            "Failed tests: " + (", ".join(map(str, ci.get("test_ids") or [])) or "none reported"),
+            f"Triage so far: {ci.get('triage') or 'none'}",
+            _untrusted(_cut(str(ci.get("excerpt") or ""), CUT_OUTPUT)),
+        ]
+    return lines
+
+
+def _board_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    with Session(rt.engine) as s:
+        issues = {i.number: i for i in s.exec(select(IssueRow).where(IssueRow.state == "open")).all()}
+    mine = issues.get(row.ticket) if row.ticket is not None else None
+    runs = detect._latest_runs(rt.engine)  # noqa: SLF001
+    lines = ["## The board around the ticket", ""]
+    shown = 0
+    for number, issue in sorted(issues.items()):
+        if number == row.ticket or (mine is not None and issue.workflow_id != mine.workflow_id):
+            continue
+        run = runs.get(number)
+        lines.append(f"- #{number} {_cut(issue.title, 80)}: " + (f"run {run.seq} {run.status}" if run else "no run"))
+        shown += 1
+        if shown >= MAX_CARDS:
+            lines.append("- ...")
+            break
+    return lines if shown else lines + ["No other open cards."]
+
+
+def _history_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    lines = ["## Earlier decisions on this ticket", ""]
+    events = store.events_of(rt.engine, ticket=row.ticket, kinds=["decision", "owner_choice"]) if row.ticket else []
+    events = [e for e in events if store.data_of(e).get("valid", True)][-MAX_HISTORY:]
+    for e in events:
+        data = store.data_of(e)
+        who = f"{data.get('model', 'manager')} suggested" if e.kind == "decision" else "the owner chose"
+        lines.append(f"- {e.at[:16]} {who}: {_cut(e.text, CUT_LINE)}")
+    return lines if events else lines + ["None."]
+
+
+def _owner_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    lines = [f"## What the owner chose for other problems of kind {row.kind}", ""]
+    choices = [e for e in store.events_of(rt.engine, kinds=["owner_choice"]) if store.data_of(e).get("kind") == row.kind]
+    choices = [e for e in choices if e.problem_key != row.key][-MAX_HISTORY:]
+    for e in choices:
+        data = store.data_of(e)
+        lines.append(f"- {e.at[:10]} #{e.ticket}: {_cut(e.text, CUT_LINE)} -> {data.get('result', '')[:120]}".rstrip())
+    return lines if choices else lines + ["Nothing yet."]
+
+
+def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None = None) -> str:
+    """Everything the agent needs to analyse one problem, cut to size and redacted."""
+    detail = store.data_of(row)
+    lines = [
+        f"# Problem: {row.kind}" + (f" on #{row.ticket}" if row.ticket is not None else ""), "",
+        f"Summary: {row.summary}", f"First seen: {row.first_seen}", f"Key: {row.key}",
+        "Detected data: " + json.dumps(detail, default=str)[:CUT_LINE * 2],
+    ]
+    if row.ticket is not None:
+        with Session(rt.engine) as s:
+            issue = s.get(IssueRow, row.ticket)
+        if issue is not None:
+            lines += ["", f"## Ticket #{issue.number}: {_cut(issue.title, 200)}", "", _untrusted(_cut(issue.body, CUT_BODY))]
+        lines += [""] + _run_section(rt, row.ticket)
+    ci = _ci_section(rt, row, detail)
+    if ci:
+        lines += [""] + ci
+    lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
+    lines += ["", "Answer with your analysis and two to four options, as the structured decision."]
+    return (redactor or default_redactor()).text("\n".join(lines))
+
+
+def system_prompt(rt: Runtime) -> tuple[str, Any]:
+    """The agent's prompt: the repo's `agents/agent-manager.md` when it has one, else the seed that ships with mifal."""
+    meta = load_agent_meta(rt.project, AGENT_FILE)
+    if meta is not None:
+        return meta.body, meta
+    seed = (resources.files("mifal") / "seeds" / "agents" / AGENT_FILE).read_text(encoding="utf-8")
+    return strip_frontmatter(seed).strip(), None
+
+
+# ---- the calls -----------------------------------------------------------------------------------
+
+
+@dataclass
+class Call:
+    """One agent call, valid or not."""
+
+    model: str
+    decision: ManagerDecision | None
+    error: str | None
+    cost_usd: float
+    tokens: dict[str, int]
+    event_id: int
+
+
+class UsageLimited(Exception):
+    """Claude's usage limit refused the call: nothing is recorded and nothing is retried."""
+
+
+def _tokens(result: AgentResult) -> dict[str, int]:
+    t = result.tokens
+    return {"input": t.input, "output": t.output, "cache_read": t.cache_read, "cache_write": t.cache_write}
+
+
+async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
+    """One call and its `decision` event (the event also carries a failed call's cost, which counts toward the cap)."""
+    prompt, meta = system_prompt(rt)
+    with tempfile.TemporaryDirectory(prefix="mifal-manager-") as tmp:
+        req = AgentRequest(
+            step_dir=Path(tmp), cwd=rt.project.root, role="manager", agent_file=AGENT_FILE, node_name="Board manager",
+            system_prompt=prompt, prompt=brief, model=model, tools=roles.tools_for("manager", meta),
+            max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, max_budget_usd=CALL_BUDGET_USD,
+            output_schema=output_schema(), ticket=str(row.ticket or ""), effort="low",
+        )
+
+        def sink(_entry: TraceEntry) -> None:  # the trace of a manager call is not kept; the event has the numbers
+            return None
+
+        result: AgentResult = await rt.ports.agents.run(req, sink)
+    if result.status == "usage_limited":
+        raise UsageLimited(result.error or "usage limit")
+    decision: ManagerDecision | None = None
+    error: str | None = None
+    if result.status != "ok":
+        error = result.error or f"The agent ended with status {result.status}"
+    else:
+        try:
+            decision = parse_decision(result.structured)
+        except ValueError as exc:
+            error = str(exc)
+    data: dict[str, Any] = {
+        "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
+    }
+    if decision is not None:
+        data.update(decision.model_dump(mode="json"))
+        text = decision.analysis
+    else:
+        data["error"] = error
+        text = f"{model}: no valid decision ({error})"
+    event_id = store.add_event(
+        rt.engine, "decision", text, at=now, problem_key=row.key, ticket=row.ticket, link=row.link, data=data,
+    )
+    return Call(model, decision, error, result.cost_usd, _tokens(result), event_id)
+
+
+async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
+    """A call; an invalid or failed answer is asked for once more."""
+    first = await _call(rt, row, brief, model, now)
+    if first.decision is not None:
+        return first
+    log.warning("manager: %s gave no valid decision for %s: %s", model, row.key, first.error)
+    return await _call(rt, row, brief, model, now)
+
+
+def had_owner_choice(rt: Runtime, key: str) -> bool:
+    return any(store.events_of(rt.engine, problem_key=key, kinds=["owner_choice"]))
+
+
+def needs_stronger_model(decision: ManagerDecision) -> bool:
+    return decision.confidence < CONFIDENCE_MIN or decision.escalate
+
+
+async def decide(rt: Runtime, key: str) -> str:
+    """Analyse one problem. Returns `decided`, `capped`, `failed` or `skipped` (nothing was called).
+
+    `decided`: the problem is `waiting_owner` and points at the decision that is shown. `capped`: the daily budget is
+    used up, so the plain item stays. `failed`: two invalid answers; an `error` event says why and the plain item stays."""
+    row = store.get_problem(rt.engine, key)
+    if row is None or row.state not in ("open", "handling"):
+        return "skipped"
+    now = rt.manager_clock()
+    if over_budget(rt, now):
+        _note_cap(rt, row, now)
+        return "capped"
+    brief = build_brief(rt, row)
+    try:
+        if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
+            used = await _ask(rt, row, brief, OPUS, now)
+            final = used
+        else:
+            used = await _ask(rt, row, brief, SONNET, now)
+            final = used
+            if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
+                stronger = await _ask(rt, row, brief, OPUS, now)
+                if stronger.decision is not None:  # Opus's answer is the one that is shown
+                    final = stronger
+                else:
+                    log.warning("manager: Opus failed on %s; Sonnet's answer stays", key)
+    except UsageLimited:
+        return "skipped"
+    if final.decision is None:
+        store.add_event(
+            rt.engine, "error", f"The manager could not decide: {final.error}", at=now, problem_key=key,
+            ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
+        )
+        return "failed"
+    store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
+    rt.bus.attention()
+    return "decided"
+
+
+def _recent_failure(rt: Runtime, key: str, now: datetime) -> bool:
+    for e in reversed(store.events_of(rt.engine, problem_key=key, kinds=["error"])):
+        if store.data_of(e).get("decide_failed"):
+            at = _at(e)
+            return at is not None and now - at < FAIL_BACKOFF
+    return False
+
+
+def _settled(rt: Runtime, key: str, now: datetime) -> bool:
+    """The owner's last choice for this problem is older than `SETTLE`."""
+    choices = store.events_of(rt.engine, problem_key=key, kinds=["owner_choice"])
+    at = _at(choices[-1]) if choices else None
+    return at is None or now - at >= SETTLE
+
+
+async def decide_pending(rt: Runtime) -> int:
+    """After a sweep: decide every open problem, and every problem the owner handled that is still there after `SETTLE`.
+    One at a time. Returns how many got a decision. Nothing happens while the manager is off."""
+    if not manager_enabled(rt.project):
+        return 0
+    now = rt.manager_clock()
+    decided = 0
+    for row in store.list_problems(rt.engine):
+        if row.state not in ("open", "handling") or _recent_failure(rt, row.key, now):
+            continue
+        if row.state == "handling" and not _settled(rt, row.key, now):
+            continue
+        try:
+            if await decide(rt, row.key) == "decided":
+                decided += 1
+        except Exception as exc:  # noqa: BLE001 - one problem never stops the others
+            log.exception("manager: deciding %s failed", row.key)
+            store.add_event(
+                rt.engine, "error", f"The manager could not decide: {exc}", at=now, problem_key=row.key,
+                ticket=row.ticket, link=row.link, data={"decide_failed": True},
+            )
+    return decided

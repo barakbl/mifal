@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 ProblemKind = Literal[
     "question", "environment", "run_failed", "merge_failed", "needs_review",
@@ -35,3 +35,41 @@ class ManagerEvent(BaseModel):
     ticket: int | None = None
     text: str = ""
     link: str = ""
+
+
+#: what the manager may suggest in this ticket; the action catalog (#412) adds the rest
+ManagerAction = Literal["resume", "send_back", "retry_env", "rerun_ci", "retry_merge"]
+
+
+class ManagerOption(BaseModel):
+    action: ManagerAction
+    #: `send_back` takes `{"note": "..."}`; the others take none
+    params: dict[str, Any] = Field(default_factory=dict)
+    label: str = Field(min_length=1, max_length=120)
+    why: str = Field(default="", max_length=600)
+
+
+class ManagerDecision(BaseModel):
+    """What the manager agent answers (validated; see `runtime/manager/agent.py`)."""
+
+    analysis: str = Field(min_length=1, max_length=1500)
+    options: list[ManagerOption] = Field(min_length=2, max_length=4)
+    #: an index into `options`
+    recommended: int = Field(ge=0)
+    confidence: float = Field(ge=0, le=1)
+    escalate: bool = False
+
+    @model_validator(mode="after")
+    def _recommended_exists(self) -> "ManagerDecision":
+        if self.recommended >= len(self.options):
+            raise ValueError("recommended must be an index into options")
+        return self
+
+
+class ManagerApplyRequest(BaseModel):
+    option: int = Field(ge=0)
+
+
+class ManagerActionResult(BaseModel):
+    ok: bool = True
+    message: str = ""

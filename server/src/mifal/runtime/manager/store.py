@@ -95,3 +95,52 @@ def list_events(engine: Engine, limit: int = DEFAULT_EVENTS) -> list[ManagerEven
     q = select(ManagerEventRow).order_by(col(ManagerEventRow.id).desc()).limit(limit)
     with Session(engine) as s:
         return list(s.exec(q).all())
+
+
+def get_problem(engine: Engine, key: str) -> ManagerProblemRow | None:
+    with Session(engine) as s:
+        return s.get(ManagerProblemRow, key)
+
+
+def get_event(engine: Engine, event_id: int | None) -> ManagerEventRow | None:
+    if event_id is None:
+        return None
+    with Session(engine) as s:
+        return s.get(ManagerEventRow, event_id)
+
+
+def set_state(engine: Engine, key: str, state: str, *, last_decision_id: int | None = None) -> None:
+    """Move a problem to `state` (and point it at its latest decision when given)."""
+    with Session(engine) as s:
+        row = s.get(ManagerProblemRow, key)
+        if row is None:
+            return
+        row.state = state
+        if last_decision_id is not None:
+            row.last_decision_id = last_decision_id
+        s.add(row)
+        s.commit()
+
+
+def events_of(engine: Engine, *, problem_key: str | None = None, ticket: int | None = None,
+              kinds: Iterable[str] = ()) -> list[ManagerEventRow]:
+    """Events of one problem and/or ticket, oldest first."""
+    q = select(ManagerEventRow).order_by(col(ManagerEventRow.id))
+    if problem_key is not None:
+        q = q.where(ManagerEventRow.problem_key == problem_key)
+    if ticket is not None:
+        q = q.where(ManagerEventRow.ticket == ticket)
+    wanted = list(kinds)
+    if wanted:
+        q = q.where(col(ManagerEventRow.kind).in_(wanted))
+    with Session(engine) as s:
+        return list(s.exec(q).all())
+
+
+def data_of(row: ManagerEventRow | ManagerProblemRow) -> dict[str, Any]:
+    raw = row.data_json if isinstance(row, ManagerEventRow) else row.detail_json
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}

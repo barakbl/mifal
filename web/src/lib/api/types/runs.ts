@@ -17,7 +17,7 @@ export type StepStatus =
 export type RunKind = 'issue' | 'feedback' | 'explore' | 'review' | 'verify'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
-export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'checker' | 'librarian' | 'orchestrator'
+export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'checker' | 'librarian' | 'orchestrator' | 'manager'
 export type RuntimeState = 'running' | 'paused' | 'external' | 'stopped'
 
 export const TICKET_RE = /^(explore|[0-9]{1,9})$/

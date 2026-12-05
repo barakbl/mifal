@@ -23,7 +23,7 @@ from . import risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
 from .runtime.runindex import RunIndex, is_review_run, is_withdrawn_feedback
-from .schemas import AttentionCounts, AttentionItem, AttentionList, MergeRules
+from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, MergeRules
 from .settings import get_setting
 
 if TYPE_CHECKING:
@@ -334,8 +334,54 @@ def _base_red_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     )]
 
 
-def build_repo(hub: Hub, ctx: RepoContext, name: str, github: str | None) -> list[AttentionItem]:
-    """One open repo's items. A broken source is logged and skipped: it must not hide the others."""
+def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
+    """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
+    and the cause keys of those problems (their plain items are not listed next to them)."""
+    from .runtime.manager import store
+    from .settings import manager_enabled
+
+    if not manager_enabled(ctx.project):
+        return [], set()
+    rows = store.list_problems(ctx.engine, "waiting_owner")
+    if not rows:
+        return [], set()
+    with Session(ctx.engine) as s:
+        issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
+    out: list[AttentionItem] = []
+    keys: set[str] = set()
+    for row in rows:
+        event = store.get_event(ctx.engine, row.last_decision_id)
+        data = store.data_of(event) if event is not None else {}
+        options = data.get("options")
+        if not isinstance(options, list) or not options:
+            continue
+        issue = issues.get(row.ticket) if row.ticket is not None else None
+        recommended = data.get("recommended")
+        keys.add(row.key)
+        out.append(AttentionItem(
+            id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
+            workflow=issue.workflow_id if issue is not None else None, issue_number=row.ticket,
+            title=issue.title if issue is not None else "", since=event.at if event is not None else row.first_seen,
+            summary=str(data.get("analysis") or row.summary), action="manager_apply",
+            link=row.link or repo_link(ctx.id), problem_key=row.key,
+            options=[
+                AttentionOption(
+                    index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),
+                    action=str(o.get("action")), recommended=i == recommended,
+                )
+                for i, o in enumerate(options) if isinstance(o, dict)
+            ],
+        ))
+    return out, keys
+
+
+def build_repo(
+    hub: Hub, ctx: RepoContext, name: str, github: str | None, raw: bool = False,
+) -> list[AttentionItem]:
+    """One open repo's items. A broken source is logged and skipped: it must not hide the others.
+
+    `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
+    displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
     for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
@@ -356,6 +402,17 @@ def build_repo(hub: Hub, ctx: RepoContext, name: str, github: str | None) -> lis
             summary=f"{pending} brain change{'s' if pending != 1 else ''} waiting for approval",
             link=repo_link(ctx.id, "/knowledge"),
         ))
+    if raw:
+        return out
+    try:
+        from .runtime.manager.detect import attention_cause_key
+
+        suggestions, waiting = _manager_items(ctx, name)
+        if waiting:
+            out = [i for i in out if attention_cause_key(i) not in waiting]
+        out.extend(suggestions)
+    except Exception:
+        log.exception("attention: could not read the manager's suggestions of repo %s", ctx.id, extra={"repo": ctx.id})
     return out
 
 

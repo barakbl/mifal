@@ -1,4 +1,4 @@
-"""The board manager's problems and activity log (docs/manager.md). Read-only."""
+"""The board manager's problems and activity log, and the owner's choice on a suggestion (docs/manager.md)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..runtime.manager import store
-from ..schemas import ManagerEvent, ManagerProblem
-from .deps import ctx_of, resolve_ctx
+from ..runtime.manager import apply, store
+from ..schemas import ManagerActionResult, ManagerApplyRequest, ManagerEvent, ManagerProblem
+from .deps import ApiError, ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
@@ -27,3 +27,24 @@ def events(
     """The activity log, newest first."""
     rows = store.list_events(ctx_of(request).engine, limit)
     return [ManagerEvent.model_validate(r, from_attributes=True) for r in rows]
+
+
+@router.post("/manager/problems/{key}/apply", response_model=ManagerActionResult)
+async def apply_option(key: str, body: ManagerApplyRequest, request: Request) -> ManagerActionResult:
+    """Run the manager's option `body.option` of a problem that waits for the owner. 404 unknown problem; 409 when it
+    no longer waits, the option does not exist or the run state does not allow the action."""
+    try:
+        message = await apply.apply_option(ctx_of(request), key, body.option)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_apply") from exc
+    return ManagerActionResult(message=message)
+
+
+@router.post("/manager/problems/{key}/dismiss", response_model=ManagerActionResult)
+def dismiss(key: str, request: Request) -> ManagerActionResult:
+    """Ignore the problem for this cause: the manager stops suggesting. A new cause has a new key."""
+    try:
+        message = apply.dismiss(ctx_of(request), key)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_dismiss") from exc
+    return ManagerActionResult(message=message)

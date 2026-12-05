@@ -148,7 +148,7 @@ export interface RepoSettings {
   merge_tests?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
   /** the board manager (docs/manager.md): off by default, set in config.yaml */
-  manager?: { enabled: boolean }
+  manager?: { enabled: boolean; /** the agent's budget per UTC day, in USD (default 5) */ daily_cap_usd?: number }
   /** "Ask me to approve" for brain notes: null = inherit (everything) */
   brain_approval?: 'everything' | 'decisions' | null
   /** null = inherit (3 days) */

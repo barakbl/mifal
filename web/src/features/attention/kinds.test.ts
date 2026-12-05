@@ -7,6 +7,9 @@ describe('describeKinds', () => {
     expect(describeKinds(kinds.map((kind) => ({ kind })))).toBe('1 merge failed · 2 need review')
     expect(describeKinds([{ kind: 'question' }, { kind: 'brain' }])).toBe('1 question · 1 brain change')
   })
+  it('counts the manager\'s suggestions', () => {
+    expect(describeKinds([{ kind: 'manager' }, { kind: 'manager' }])).toBe('2 suggestions')
+  })
   it('is empty for nothing', () => {
     expect(describeKinds([])).toBe('')
   })
