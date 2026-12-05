@@ -101,7 +101,10 @@ def test_the_summary_leaves_out_old_days_and_always_has_today(client, ctx):
 
 
 def test_the_digest_setting_is_off_by_default_and_survives_a_save(client, ctx):
-    assert load_repo_settings(ctx.project).manager.digest is False
+    from mifal.settings import load_manager
+
+    assert load_repo_settings(ctx.project).manager.digest is None  # a repo override: empty inherits
+    assert load_manager(ctx.project).digest is False
     switch_on(ctx.project)
     from mifal.schemas import RepoSettings
     from mifal.schemas.settings import ManagerSettings
