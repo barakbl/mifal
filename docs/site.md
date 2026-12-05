@@ -2,7 +2,8 @@
 
 A static product page for mifal: what it is, how it works, the features, screenshots and how to install it. Plain
 HTML and CSS, a few lines of JS, no build step and no external fonts or scripts, so it works offline, from
-`file://`, and from any static host at a sub-path (every asset path is relative). Hosting is out of scope here.
+`file://`, and from any static host at a sub-path (every asset path is relative). Published on GitHub Pages at
+https://barakbl.github.io/mifal/ (see Hosting).
 
 ## What is in `public/`
 
@@ -56,7 +57,12 @@ npx lighthouse http://127.0.0.1:8931/index.html --view
 Last measured (Lighthouse, headless Chrome): 100 / 100 / 100 / 100 for performance, accessibility, best practices
 and SEO, on both desktop and mobile.
 
-`og:image` is a relative URL, which most crawlers ignore: make it absolute once a host is chosen.
+## Hosting
+
+GitHub Pages, source **GitHub Actions** (Settings, Pages). `.github/workflows/pages.yml` uploads `public/` as it is (no
+build) and deploys it on every push to `main` that changes `public/` or the workflow, and by hand (Run workflow).
+The site is https://barakbl.github.io/mifal/. `og:image` and `og:url` are absolute URLs on that host, because
+crawlers ignore a relative `og:image`; change them with the host.
 
 The page has no version number: nothing fills it in at build time. If the `release` workflow should show one, it
 has to rewrite a static value in `index.html`.
