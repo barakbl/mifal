@@ -1,0 +1,97 @@
+"""The manager's two tables: problem records and the activity log (docs/manager.md). Later tickets write here too."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Iterable
+
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from ...db import ManagerEventRow, ManagerProblemRow
+
+#: states of a problem that still wait for something; `resolved` and `ignored` do not
+UNRESOLVED = ("open", "handling", "waiting_owner")
+DEFAULT_EVENTS = 100
+MAX_EVENTS = 500
+
+
+def stamp(at: datetime) -> str:
+    return at.isoformat()
+
+
+def add_event(
+    engine: Engine, kind: str, text: str, *, at: datetime, problem_key: str | None = None, ticket: int | None = None,
+    link: str = "", data: dict[str, Any] | None = None,
+) -> int:
+    """Append to the activity log; returns the event id."""
+    with Session(engine) as s:
+        row = ManagerEventRow(
+            at=stamp(at), kind=kind, problem_key=problem_key, ticket=ticket, text=text, link=link,
+            data_json=json.dumps(data or {}, default=str),
+        )
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return int(row.id or 0)
+
+
+def upsert_problem(engine: Engine, p: Any, at: datetime) -> bool:
+    """Record one detected problem (a `detect.Problem`). True when it is new (or came back after it was resolved).
+    A problem the owner ignored, or that is being handled, keeps its state; only `last_seen` and the text move."""
+    now = stamp(at)
+    with Session(engine) as s:
+        row = s.get(ManagerProblemRow, p.key)
+        fresh = row is None
+        came_back = row is not None and row.state == "resolved"
+        if row is None:
+            row = ManagerProblemRow(key=p.key, kind=p.kind, ticket=p.ticket, first_seen=now)
+        row.last_seen, row.summary, row.link = now, p.summary, p.link
+        row.detail_json = json.dumps(p.detail, default=str)
+        if came_back:
+            row.state = "open"
+        s.add(row)
+        s.commit()
+    if fresh or came_back:
+        add_event(
+            engine, "detected", p.summary if fresh else f"Back again: {p.summary}", at=at, problem_key=p.key,
+            ticket=p.ticket, link=p.link, data={"kind": p.kind},
+        )
+        return True
+    return False
+
+
+def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Iterable[str] = ()) -> list[str]:
+    """Mark every unresolved problem whose cause is no longer detected as resolved (kinds in `skip_kinds` were not
+    checked this pass, so their problems stay). Returns the resolved keys."""
+    skip = set(skip_kinds)
+    gone: list[tuple[str, int | None, str, str]] = []
+    with Session(engine) as s:
+        rows = s.exec(select(ManagerProblemRow).where(col(ManagerProblemRow.state).in_(UNRESOLVED))).all()
+        for row in rows:
+            if row.key in seen or row.kind in skip:
+                continue
+            row.state = "resolved"
+            s.add(row)
+            gone.append((row.key, row.ticket, row.summary, row.link))
+        s.commit()
+    for key, ticket, summary, link in gone:
+        add_event(engine, "resolved", f"Cause gone: {summary}", at=at, problem_key=key, ticket=ticket, link=link)
+    return [g[0] for g in gone]
+
+
+def list_problems(engine: Engine, state: str | None = None) -> list[ManagerProblemRow]:
+    q = select(ManagerProblemRow).order_by(col(ManagerProblemRow.first_seen).desc(), col(ManagerProblemRow.key))
+    if state is not None:
+        q = q.where(ManagerProblemRow.state == state)
+    with Session(engine) as s:
+        return list(s.exec(q).all())
+
+
+def list_events(engine: Engine, limit: int = DEFAULT_EVENTS) -> list[ManagerEventRow]:
+    """Newest first."""
+    limit = max(1, min(MAX_EVENTS, limit))
+    q = select(ManagerEventRow).order_by(col(ManagerEventRow.id).desc()).limit(limit)
+    with Session(engine) as s:
+        return list(s.exec(q).all())

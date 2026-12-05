@@ -216,6 +216,12 @@ class RuntimeLimitsOverride(BaseModel):
     run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
 
 
+class ManagerSettings(BaseModel):
+    """`runtime.manager` of a repo (docs/manager.md): the board manager. Off by default."""
+
+    enabled: bool = False
+
+
 class RepoSettings(BaseModel):
     """`runtime:` section of <repo>/.mifal/config.yaml. Every None inherits (global, or the built-in default)."""
 
@@ -254,6 +260,8 @@ class RepoSettings(BaseModel):
     follow_up_cleanup: bool | None = None
     #: the weekday of the cleanup ticket; None = the default, Monday
     follow_up_cleanup_day: Weekday | None = None
+    #: the board manager (docs/manager.md)
+    manager: ManagerSettings = Field(default_factory=ManagerSettings)
 
 
 class RepoSettingsView(BaseModel):

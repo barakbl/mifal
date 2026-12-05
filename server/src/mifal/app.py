@@ -28,6 +28,7 @@ from .api.test_time_routes import router as test_time_router
 from .api.follow_up_routes import router as follow_up_router
 from .api.log_routes import router as log_router
 from .api.feature_routes import router as feature_router
+from .api.manager_routes import router as manager_router
 from .api.toggle_routes import router as toggle_router
 from .api.repo_routes import router as repo_router
 from .api.runtime_routes import router as runtime_router
@@ -231,6 +232,7 @@ def create_app(
     app.include_router(test_time_router)
     app.include_router(toggle_router)
     app.include_router(feature_router)
+    app.include_router(manager_router)
 
     catch_all = APIRouter(prefix="/api")
 

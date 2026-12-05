@@ -9,6 +9,7 @@ from .agents import (
     Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
+from .manager import ManagerEvent, ManagerEventKind, ManagerProblem, ProblemKind, ProblemState
 from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList,
 )
@@ -94,7 +95,7 @@ from .runs import (
 from .runtime import RuntimeStatus
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
-    DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, GlobalSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
+    DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, GlobalSettings, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -126,6 +127,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "ManagerEvent", "ManagerEventKind", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
@@ -176,7 +178,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "RepoProfileView", "RepoSettings", "RepoSettingsView", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "RepoProfileView", "ManagerSettings", "RepoSettings", "RepoSettingsView", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "ReviewDepth", "ReviewKind", "ReviewNode", "ReviewedRequest", "Risk", "RiskLevel",

@@ -266,11 +266,18 @@ class RunIndex:
     def step_estimate_ms(self, node_id: str, current: RunRecord, limit: int = 5) -> int | None:
         """Median duration of the last `limit` finished, passing test-check steps of `node_id`: this run's earlier
         attempts first, then the repo's most recent runs. None without history."""
+        return self._median_step_ms(node_id, current, limit, test_checks_only=True)
+
+    def usual_step_ms(self, node_id: str, current: RunRecord, limit: int = 5) -> int | None:
+        """Like `step_estimate_ms` for any kind of step (the board manager's "stuck step" rule)."""
+        return self._median_step_ms(node_id, current, limit, test_checks_only=False)
+
+    def _median_step_ms(self, node_id: str, current: RunRecord, limit: int, *, test_checks_only: bool) -> int | None:
         def durations(rec: RunRecord) -> list[int]:
             return [
                 st.duration_ms for st in rec.steps
-                if st.node_id == node_id and st.node_type == "check" and st.check_kind == "test"
-                and st.status == "succeeded" and st.duration_ms is not None
+                if st.node_id == node_id and st.status == "succeeded" and st.duration_ms is not None
+                and (not test_checks_only or (st.node_type == "check" and st.check_kind == "test"))
             ]
 
         found = durations(current)[::-1]  # newest first
