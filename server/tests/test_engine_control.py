@@ -302,6 +302,33 @@ def test_cancel_queued_run_while_paused(tmp_path):
     run(main())
 
 
+def test_cancel_queued_run_is_not_requeued_by_a_sync_during_the_relabel(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        await h.rt.pause()
+        n = h.issue()
+        await h.rt.sync_now()
+        assert h.record(n).status == "queued"
+        loop = asyncio.get_running_loop()
+        real = h.gh.remove_labels
+
+        def remove_labels(number, labels):
+            # a sync pass runs on the loop while the trigger label is still on the issue
+            asyncio.run_coroutine_threadsafe(h.rt.sync_now(), loop).result(timeout=30)
+            real(number, labels)
+
+        h.gh.remove_labels = remove_labels
+        await h.rt.cancel_issue(n)
+        h.gh.remove_labels = real
+        await h.rt.sync_now()
+        assert h.paths.list_seqs(str(n)) == [1]
+        assert set(h.labels(n)) == {"mifal:failed"}
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_scratch_retry_marks_reset_and_check_timeout_is_limit(tmp_path):
     from mifal.schemas import CheckRunResult
 
