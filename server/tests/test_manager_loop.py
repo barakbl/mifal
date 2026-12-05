@@ -8,6 +8,7 @@ import logging
 import pytest
 from api_helpers import ctx_of, save_workflow
 from engine_stubs import wait_for
+from manager_helpers import Spy, stub_ports
 from test_manager_detect import Clock, ago, issue, problems, run, turn_on
 
 from mifal import attention as attention_mod
@@ -28,6 +29,7 @@ def rt(ctx):
     r.manager_clock = Clock()
     r.manager_attention = lambda: attention_mod._ticket_items(ctx, "test")  # noqa: SLF001
     r.manager_tick_s = 3600  # only a kick wakes the loop inside a test
+    r.ports = stub_ports(Spy())  # the loop asks the agent about what it finds: never a real one
     return r
 
 

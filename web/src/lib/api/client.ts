@@ -207,6 +207,11 @@ export const api = {
     req<Board>('POST', r(repo, `/workflows/${workflow}/base-health/override`), { sha }),
   rerunBaseHealth: (repo: string, workflow: string) =>
     req<Board>('POST', r(repo, `/workflows/${workflow}/base-health/rerun`)),
+  /** the board manager (docs/manager.md): run the suggestion `option` of a problem, or dismiss it */
+  applyManagerOption: (repo: string, key: string, option: number) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/apply`), { option }),
+  dismissManagerProblem: (repo: string, key: string) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/dismiss`)),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   stackRetryBlocker: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/retry-blocker`)),

@@ -99,6 +99,11 @@ def _latest_runs(engine: Engine) -> dict[int, RunRow]:
 # ---- the attention list --------------------------------------------------------------------------
 
 
+def attention_cause_key(item: AttentionItem) -> str:
+    """The cause key of a plain attention item; the manager item that replaces it in the list has the same one."""
+    return cause_key(item.kind, item.issue_number, item.run_seq, "", [item.id])
+
+
 def from_attention(ctx: DetectCtx) -> list[Problem]:
     if ctx.attention is None:
         return []
@@ -107,7 +112,7 @@ def from_attention(ctx: DetectCtx) -> list[Problem]:
         if item.kind not in ATTENTION_KINDS:
             continue
         out.append(Problem(
-            key=cause_key(item.kind, item.issue_number, item.run_seq, "", [item.id]), kind=item.kind,
+            key=attention_cause_key(item), kind=item.kind,
             ticket=item.issue_number, summary=item.summary, link=item.link, run_seq=item.run_seq,
             detail={"attention_id": item.id, "title": item.title},
         ))

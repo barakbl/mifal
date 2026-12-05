@@ -372,7 +372,7 @@ class Hub:
             github = load_repo_settings(ctx.project).repo or row.github
         except Exception:  # noqa: BLE001 - same fallback as `attention.build`
             github = row.github
-        return attention_mod.build_repo(self, ctx, row.name, github)
+        return attention_mod.build_repo(self, ctx, row.name, github, raw=True)
 
     async def _activate(self, row: RepoRow) -> RepoContext | None:
         """Open the repo, register the context and start its runtime. Neither a repo that cannot be opened (a broken

@@ -216,10 +216,15 @@ class RuntimeLimitsOverride(BaseModel):
     run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
 
 
+DEFAULT_MANAGER_CAP_USD = 5.0
+
+
 class ManagerSettings(BaseModel):
     """`runtime.manager` of a repo (docs/manager.md): the board manager. Off by default."""
 
     enabled: bool = False
+    #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more (docs/manager.md)
+    daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0)
 
 
 class RepoSettings(BaseModel):

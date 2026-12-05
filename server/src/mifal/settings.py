@@ -26,7 +26,7 @@ from .schemas import (
     RepoSettingsView,
     RuntimeSettings,
 )
-from .schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
+from .schemas.settings import DEFAULT_MANAGER_CAP_USD, DEFAULT_TEST_MAP_GLOBAL_FILES
 from .util import atomic_write
 
 # keys of the `settings` table
@@ -122,8 +122,9 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("shared_files", None)
     if not overrides.get("test_map_global_files"):
         overrides.pop("test_map_global_files", None)
-    if not overrides.get("manager", {}).get("enabled"):  # off is the default, not an override
-        overrides.pop("manager", None)
+    manager = overrides.get("manager", {})
+    if not manager.get("enabled") and manager.get("daily_cap_usd", DEFAULT_MANAGER_CAP_USD) == DEFAULT_MANAGER_CAP_USD:
+        overrides.pop("manager", None)  # off and the default cap are not overrides
     if overrides:
         data["runtime"] = overrides
     else:

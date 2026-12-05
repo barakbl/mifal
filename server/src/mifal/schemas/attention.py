@@ -6,14 +6,26 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 AttentionKind = Literal[
-    "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit"
+    "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
+    "manager",
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
     "rerun_base",  # base_red: Telegram also offers "Merge anyway"
     "open_board",  # base_red (#383): the ticket "main is red" is on the board
     "wait",
+    "manager_apply",  # manager (#411): the item's own options are the buttons
 ]
+
+
+class AttentionOption(BaseModel):
+    """One button of a `manager` item: the manager's suggestion (index into its decision's options)."""
+
+    index: int
+    label: str
+    why: str = ""
+    action: str
+    recommended: bool = False
 
 
 class AttentionItem(BaseModel):
@@ -34,6 +46,9 @@ class AttentionItem(BaseModel):
     action: AttentionAction
     #: the route in the app
     link: str
+    #: `manager` items: the buttons, and the problem they belong to
+    options: list[AttentionOption] = Field(default_factory=list)
+    problem_key: str | None = None
 
 
 class AttentionCounts(BaseModel):

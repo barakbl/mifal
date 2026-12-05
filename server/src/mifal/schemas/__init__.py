@@ -9,9 +9,12 @@ from .agents import (
     Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
-from .manager import ManagerEvent, ManagerEventKind, ManagerProblem, ProblemKind, ProblemState
+from .manager import (
+    ManagerAction, ManagerActionResult, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption,
+    ManagerProblem, ProblemKind, ProblemState,
+)
 from .attention import (
-    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList,
+    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption,
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
@@ -95,7 +98,7 @@ from .runs import (
 from .runtime import RuntimeStatus
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
-    DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, GlobalSettings, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
+    DEFAULT_MANAGER_CAP_USD, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, GlobalSettings, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -127,12 +130,13 @@ from .workflow import (
 )
 
 __all__ = [
-    "ManagerEvent", "ManagerEventKind", "ManagerProblem", "ProblemKind", "ProblemState",
+    "ManagerAction", "ManagerActionResult", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
+    "ManagerOption", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
-    "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList",
+    "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
@@ -147,7 +151,7 @@ __all__ = [
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
     "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
-    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
+    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
     "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
     "DetectedCommand", "DiffFileStat", "DoctorCheck", "DoctorReport", "DraftChatMessage",

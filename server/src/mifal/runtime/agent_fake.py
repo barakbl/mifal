@@ -33,6 +33,9 @@ until the retry note asks for more) and reads files outside the diff on `[fake:d
 
 Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
 
+Issue #411: the `manager` role answers a valid decision (resume or send back, recommended 0, confidence 0.9); rules
+can match the `model` (Sonnet or Opus) to script an escalation.
+
 `node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
@@ -221,6 +224,9 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
         elif key == "attempt":
             if req.attempt != int(want):
                 return False
+        elif key == "model":  # the manager's Sonnet and Opus calls tell the two apart
+            if req.model != want:
+                return False
         else:
             raise FakeScriptError(f"unknown match key {key!r}")
     return True
@@ -398,6 +404,16 @@ def _role_default(req: AgentRequest) -> _Base:
         return _librarian_default(req)
     if req.role == "orchestrator":
         return _Base(text="", structured=_orchestrator_default(req))
+    if req.role == "manager":
+        return _Base(text="", structured={
+            "analysis": "Fake analysis: the run stopped on an error that looks transient.",
+            "options": [
+                {"action": "resume", "params": {}, "label": "Resume the run", "why": "Continues from the failed step."},
+                {"action": "send_back", "params": {"note": "Please look at the failure again."},
+                 "label": "Send back to the Coder", "why": "Asks the Coder to fix it."},
+            ],
+            "recommended": 0, "confidence": 0.9, "escalate": False,
+        })
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
 

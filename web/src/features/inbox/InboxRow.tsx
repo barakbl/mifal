@@ -1,10 +1,10 @@
-import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { KIND_LABEL, waitingLabel } from './lib'
-import { isOneClick, type RowState } from './useAttentionAction'
+import { isOneClick, type ManagerOp, type RowState } from './useAttentionAction'
 
 /** Icon and status text colour per kind (the `-text` tokens keep 4.5:1 in light and dark). */
 const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
@@ -18,6 +18,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   setup: { icon: SettingsIcon, cls: 'text-status-warn-text' },
   base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
+  manager: { icon: CompassIcon, cls: 'text-brand' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -32,6 +33,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   rerun_base: 'Open board',
   wait: 'Open board',
   open_board: 'Open board',
+  manager_apply: 'Apply',
 }
 
 export function actionLabel(item: AttentionItem): string {
@@ -39,11 +41,35 @@ export function actionLabel(item: AttentionItem): string {
   return ACTION_LABEL[item.action]
 }
 
+/** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
+ * ignores the problem for this cause. */
+function ManagerOptions({ item, pending, btn, onRun }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun'] }) {
+  return (
+    <div data-testid="manager-options" className="flex flex-col gap-2">
+      {(item.options ?? []).map((o) => (
+        <div key={o.index} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+          <Button
+            type="button" variant={o.recommended ? 'default' : 'outline'} data-testid="manager-option" data-recommended={o.recommended ? 'true' : undefined}
+            className={cn(btn, 'sm:shrink-0')} disabled={pending} title={o.why || undefined} onClick={() => onRun(item, { option: o.index })}
+          >
+            {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+            {o.label}
+          </Button>
+          {o.why && <span data-testid="manager-why" className="text-xs text-muted-foreground">{o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}</span>}
+        </div>
+      ))}
+      <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} onClick={() => onRun(item, { dismiss: true })}>
+        Dismiss
+      </Button>
+    </div>
+  )
+}
+
 interface Props {
   item: AttentionItem
   now: number
   state?: RowState
-  onRun: (item: AttentionItem) => void
+  onRun: (item: AttentionItem, op?: ManagerOp) => void
 }
 
 export function InboxRow({ item, now, state, onRun }: Props) {
@@ -53,8 +79,9 @@ export function InboxRow({ item, now, state, onRun }: Props) {
   const label = actionLabel(item)
   const pending = state?.status === 'pending'
   const btn = 'w-full sm:w-auto max-md:min-h-10'
+  const suggests = item.kind === 'manager'
   return (
-    <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className="flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:flex-row sm:items-center sm:p-4">
+    <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', look.cls)} />
         <div className="min-w-0 flex-1">
@@ -74,11 +101,13 @@ export function InboxRow({ item, now, state, onRun }: Props) {
           </p>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col gap-1.5 sm:items-end">
+      <div className={cn('flex flex-col gap-1.5', suggests ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
         {state?.status === 'done' ? (
           <p data-testid="inbox-result" role="status" className="inline-flex items-center gap-1.5 text-sm font-medium text-status-ok-text">
             <CheckIcon aria-hidden className="size-4" />{state.message}
           </p>
+        ) : suggests ? (
+          <ManagerOptions item={item} pending={pending} btn={btn} onRun={onRun} />
         ) : isOneClick(item) ? (
           <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} onClick={() => onRun(item)}>
             {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
