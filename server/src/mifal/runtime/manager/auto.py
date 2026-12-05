@@ -12,7 +12,7 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from ...settings import load_repo_settings
+from ...settings import load_manager
 from . import apply, levels, store
 from .actions import ACTIONS, AUTOMATIC, ApplyError, execute
 
@@ -69,7 +69,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
     option = options[recommended]
     name = str(option.get("action"))
     action = ACTIONS.get(name)
-    settings = load_repo_settings(rt.project).manager
+    settings = load_manager(rt.project)
     if action is None or levels.level_of(settings, name) != "auto" or settings.paused:
         return False
     if name in PRODUCT_NEVER_AUTO and row.kind != "environment":  # a product question is never answered by itself
@@ -81,7 +81,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
 
         if base_red.current(rt.engine) is not None:
             return False
-    if row.auto_actions >= levels.MAX_AUTO_PER_CAUSE or mid_flight(rt, row.ticket, name) is not None:
+    if row.auto_actions >= settings.max_auto_per_cause or mid_flight(rt, row.ticket, name) is not None:
         return False
     label = str(option.get("label") or name)
     now = rt.manager_clock()

@@ -1,6 +1,6 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
-  AddRepoRequest, AddRepoResult, ManagerEvent, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
+  AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerEvent, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
@@ -213,6 +213,7 @@ export const api = {
   dismissManagerProblem: (repo: string, key: string) =>
     req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/dismiss`)),
   /** Pause and Undo (#412): is the manager on and paused, its log, take back one of its actions */
+  getManagerCatalog: () => req<ManagerCatalogEntry[]>('GET', '/api/manager/catalog'),
   getManagerStatus: (repo: string) => req<ManagerStatus>('GET', r(repo, '/manager/status')),
   setManagerPaused: (repo: string, paused: boolean) => req<ManagerStatus>('PUT', r(repo, '/manager/pause'), { paused }),
   listManagerEvents: (repo: string, limit = 50) => req<ManagerEvent[]>('GET', r(repo, `/manager/events?limit=${limit}`)),
@@ -389,6 +390,7 @@ export const qk = {
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
+  managerCatalog: ['manager', 'catalog'] as const,
   managerStatus: (repo: string) => ['repo', repo, 'manager', 'status'] as const,
   managerEvents: (repo: string) => ['repo', repo, 'manager', 'events'] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,

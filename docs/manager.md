@@ -6,10 +6,27 @@ on its own unless the owner lets it (levels, below).
 
 ## Setting
 
-`runtime.manager.enabled` in `<repo>/.mifal/config.yaml` (default off). `runtime.manager.daily_cap_usd` (default 5) is the agent's budget per UTC day and
-repo. While it is off the loop reads and writes
-nothing. It is re-read on every sweep, so turning it on takes effect within five minutes (or at the next attention
-event).
+Global defaults and per-repo overrides, like the other settings. Global: `manager` in the Settings page (Board manager
+section), `{enabled, levels, model, escalation_model, daily_cap_usd, sweep_interval_s, stuck_factor, max_auto_per_cause,
+paused}`. Repo: the same fields under `runtime.manager` in the repo's config.yaml; a field that is missing (or null)
+inherits the global value, and `levels` lists only the actions the repo changes. The effective value is
+`settings.effective_manager(global, repo)` (`load_manager(project)` reads both fresh); every reader of the manager uses it.
+
+| Field | Default |
+|---|---|
+| `enabled` | off |
+| `model` / `escalation_model` | `claude-sonnet-5-5` / `claude-opus-5-5` |
+| `daily_cap_usd` | 5 (the agent's budget per UTC day and repo; 0 = no agent calls) |
+| `sweep_interval_s` | 300 |
+| `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
+| `max_auto_per_cause` | 2 |
+| `paused` | off |
+
+It is off for every repo except mifal's own (`barakbl/mifal`): `profile.migrate_manager` writes `runtime.manager.enabled:
+true` there once at the runtime's start (a marker in the repo's `.migrations` folder, written either way, so a person who
+turns it off keeps it off). While it is off the loop reads and writes nothing. It is re-read on every sweep, so turning
+it on takes effect within one sweep interval (or at the next attention event). An unknown level, an action that is not in
+the catalog, a negative cap or a bad model name is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
 
 ## The loop
 
@@ -126,4 +143,6 @@ for the newest automatic action of the last 24 hours.
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`
 * `POST /api/repos/<repo>/manager/events/<id>/undo` (404 unknown event, 409 not undoable, undone already, or the state no longer fits)
-* `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused}` for the toolbar
+* `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
+  (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)
+* `GET /api/manager/catalog`: every action with `group`, `description`, `undo_note`, `default_level` and `risky` (the Settings page)

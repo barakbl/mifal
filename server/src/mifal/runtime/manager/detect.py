@@ -49,6 +49,8 @@ class DetectCtx:
     now: datetime
     free_slots: int
     attention: Callable[[], list[AttentionItem]] | None = None
+    #: a step is stuck at this many times its usual duration (`manager.stuck_factor`)
+    stuck_factor: int = STUCK_FACTOR
 
 
 def cause_key(kind: str, ticket: int | str | None, run: int | str | None, head: str | None, ids: list[str] | tuple[str, ...]) -> str:
@@ -163,7 +165,7 @@ def detect_red_ci(ctx: DetectCtx) -> list[Problem]:
 
 
 def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
-    """A step running 3x longer than its usual duration, and for at least 20 minutes."""
+    """A step running `stuck_factor` (3) times longer than its usual duration, and for at least 20 minutes."""
     out: list[Problem] = []
     for record in ctx.index.active():
         if record.status != "running":
@@ -176,7 +178,7 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
             if usual is None:
                 continue  # no history: there is nothing to compare with
             elapsed = ctx.now - started
-            if elapsed < max(timedelta(milliseconds=STUCK_FACTOR * usual), STUCK_MIN):
+            if elapsed < max(timedelta(milliseconds=ctx.stuck_factor * usual), STUCK_MIN):
                 continue
             minutes = int(elapsed.total_seconds() // 60)
             out.append(Problem(
