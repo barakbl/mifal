@@ -53,7 +53,11 @@ def events(
 def summary(request: Request, days: Annotated[int, Query(ge=1, le=digest.MAX_DAYS)] = digest.DEFAULT_DAYS) -> list[ManagerDaySummary]:
     """Per UTC day, newest first: what the manager handled alone, what waits for the owner, what its agent cost."""
     ctx = ctx_of(request)
-    return digest.summarize(ctx.engine, apply._runtime(ctx).manager_clock(), days)  # noqa: SLF001
+    try:
+        now = apply._runtime(ctx).manager_clock()  # noqa: SLF001
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_summary") from exc
+    return digest.summarize(ctx.engine, now, days)
 
 
 def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:
@@ -107,7 +111,7 @@ async def undo(event_id: int, request: Request) -> ManagerActionResult:
 def _status(ctx: RepoContext) -> ManagerStatus:
     manager = load_manager(ctx.project)
     return ManagerStatus(
-        enabled=manager.enabled, paused=manager.paused, waiting=len(store.list_problems(ctx.engine, "waiting_owner")),
+        enabled=manager.enabled, paused=manager.paused, waiting=len([p for p in store.list_problems(ctx.engine, "waiting_owner") if p.kind != store.DIGEST_KIND]),
     )
 
 

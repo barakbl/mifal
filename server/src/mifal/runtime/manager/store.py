@@ -107,7 +107,8 @@ def list_events(
         q = q.where(col(ManagerEventRow.id) < before_id)
     with Session(engine) as s:
         if needs_me:
-            keys = s.exec(select(ManagerProblemRow.key).where(ManagerProblemRow.state == "waiting_owner")).all()
+            keys = s.exec(select(ManagerProblemRow.key).where(
+                ManagerProblemRow.state == "waiting_owner", ManagerProblemRow.kind != DIGEST_KIND)).all()
             q = q.where(col(ManagerEventRow.problem_key).in_(list(keys)))
         if auto is None:
             return list(s.exec(q.limit(limit)).all())
