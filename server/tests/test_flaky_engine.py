@@ -374,6 +374,36 @@ def test_a_red_base_shows_one_attention_item(tmp_path):
     assert base_red.store(engine, "abc1234", []) and attention._base_red_items(ctx, "r") == []
 
 
+def test_a_red_base_whose_ticket_was_closed_is_no_longer_current(tmp_path):
+    """#425: the fix merged and the ticket closed; the stored commit must not keep the inbox item (or tell the board
+    manager that main is red) until five newer red commits push it out."""
+    from types import SimpleNamespace
+
+    from sqlmodel import Session
+
+    from mifal import attention, base_red
+    from mifal.db import IssueRow, create_tables, make_engine
+
+    engine = make_engine(tmp_path / "c.sqlite")
+    create_tables(engine)
+    ids = ["t.py::a"]
+    base_red.store(engine, "abc1234", ids)
+    data = base_red._load(engine)
+    data["tickets"][base_red.key_of(ids)] = 425
+    base_red._save(engine, data)
+    with Session(engine) as s:
+        s.add(IssueRow(number=425, state="open"))
+        s.commit()
+    assert base_red.current(engine) == ("abc1234", ids)
+    with Session(engine) as s:
+        row = s.get(IssueRow, 425)
+        row.state = "closed"
+        s.add(row)
+        s.commit()
+    assert base_red.current(engine) is None
+    assert attention._base_red_items(SimpleNamespace(id="r", engine=engine), "r") == []
+
+
 def test_a_red_base_ticket_is_opened_again_when_it_was_closed(tmp_path):
     from types import SimpleNamespace
 
