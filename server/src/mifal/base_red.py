@@ -69,12 +69,26 @@ def store(engine: Engine, sha: str, ids: list[str]) -> bool:
 
 
 def current(engine: Engine) -> tuple[str, list[str]] | None:
-    """The newest red base commit and its tests, for the attention list."""
-    shas = _load(engine)["shas"]
+    """The newest red base commit and its tests, for the attention list and the board manager. None once the ticket for
+    those tests is closed: the fix merged (main moved on), so the stored commit is history. The same tests failing again
+    on a newer commit store that commit and `report` opens a new ticket."""
+    data = _load(engine)
+    shas = data["shas"]
     for sha in reversed(list(shas)):
         if shas[sha]:
-            return sha, [str(i) for i in shas[sha]]
+            ids = [str(i) for i in shas[sha]]
+            n = data["tickets"].get(key_of(ids))
+            if isinstance(n, int) and n > 0 and _closed(engine, n):
+                return None
+            return sha, ids
     return None
+
+
+def _closed(engine: Engine, number: int) -> bool:
+    """The board's copy of the ticket says closed (a ticket mifal opened always has a row: `report` puts it on top)."""
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+    return row is not None and row.state == "closed"
 
 
 def ticket_for(engine: Engine, ids: list[str]) -> int | None:
