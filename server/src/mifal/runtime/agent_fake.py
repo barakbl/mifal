@@ -8,7 +8,7 @@ Script format (YAML)::
         structured: {verdict: request_changes, summary: "...", findings: [...]}
       - match: {role: coder}
         text: "Implemented the change."
-        edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]   # or {path, content}
+        edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]   # or {path, content}, or {git: [args]}
         tool_calls: [{tool: Edit, input: {file_path: "MIFAL_FAKE.md"}, output: "ok"}]
       - match: {issue: 9, node: Coder}
         error: "simulated failure"
@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -115,6 +116,10 @@ class FakeAgentRunner:
         edit_error: str | None = None
         try:
             for n, edit in enumerate(plan.edits, 1):
+                if "git" in edit:  # the agent runs git itself (commit, merge, reset)
+                    out = _run_git(req.cwd, [str(a) for a in edit["git"]])
+                    entries += _tool_entries(f"fake-edit-{n}", "Bash", {"command": "git " + " ".join(map(str, edit["git"]))}, out)
+                    continue
                 _apply_edit(req.cwd, edit)
                 entries += _tool_entries(f"fake-edit-{n}", "Edit" if "append" in edit else "Write",
                                          {"file_path": edit["path"]}, f"Updated {edit['path']}")
@@ -242,6 +247,13 @@ def _fill(text: str, subst: dict[str, str]) -> str:
     for k, v in subst.items():
         text = text.replace(k, v)
     return text
+
+
+def _run_git(cwd: Path, args: list[str]) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise FakeScriptError(f"git {' '.join(args)} failed: {proc.stderr.strip()[-300:]}")
+    return proc.stdout.strip()
 
 
 def _apply_edit(cwd: Path, edit: dict[str, Any]) -> None:

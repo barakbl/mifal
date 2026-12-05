@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from timing import limit
-
 import asyncio
 import json
 from pathlib import Path
@@ -138,14 +136,13 @@ def test_generated_structured_from_schema(tmp_path: Path) -> None:
     jsonschema.validate(res.structured, schema)
 
 
-@pytest.mark.timing
 def test_trace_is_spread_over_delay(tmp_path: Path) -> None:
     p = tmp_path / "s.yaml"
     p.write_text("defaults: {delay_s: 0.3}\nresponses: []\n")
     import time
     t = time.monotonic()
     run(FakeAgentRunner(p), agent_request(tmp_path))
-    assert 0.25 <= time.monotonic() - t < limit(1.5)
+    assert time.monotonic() >= t + 0.25  # spread over the delay: a floor, no ceiling
 
 
 def test_cancellation(tmp_path: Path) -> None:

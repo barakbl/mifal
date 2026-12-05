@@ -138,4 +138,4 @@ def test_vitest_and_jest_commands_get_the_reporter_only_when_asked() -> None:
     own = targeted_tests.build_commands("npx vitest run --reporter=dot", ["a.test.js"], progress=True)
     assert own[0].command.count("--reporter") == 1
     py = targeted_tests.build_commands("pytest", ["tests/test_a.py"], progress=True)
-    assert py[0].command == "pytest tests/test_a.py"
+    assert py[0].command == 'pytest tests/test_a.py -m "not perf"'

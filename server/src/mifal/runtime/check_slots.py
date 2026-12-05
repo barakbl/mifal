@@ -8,6 +8,8 @@ import contextlib
 import fcntl
 import math
 import os
+import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -106,10 +108,25 @@ async def check_slot(
         os.close(fd)
 
 
+def performance_cores() -> int:
+    """CPUs a test run may count on: the performance cores on an Apple-silicon Mac (efficiency cores slow a run down
+    more than they help), else the CPU count."""
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(
+                ["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, timeout=5, check=True,
+            ).stdout.strip()
+            if int(out) > 0:
+                return int(out)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass  # not Apple silicon, or no sysctl: fall back to the CPU count
+    return os.cpu_count() or 2
+
+
 def xdist_workers(cpu_count: int | None = None, check_slots: int | None = None) -> int:
     """Workers for one `pytest -n auto`. A check gets its share of the machine-wide check slots (`cpus // slots`);
     an agent (`check_slots` None) gets `cpus // 3`, because several agents can run tests at once outside the slots."""
-    cpus = cpu_count if cpu_count is not None else (os.cpu_count() or 2)
+    cpus = cpu_count if cpu_count is not None else performance_cores()
     return max(2, cpus // (max(1, check_slots) if check_slots is not None else 3))
 
 

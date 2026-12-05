@@ -933,7 +933,8 @@ class MergeStage:
             entry = next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)
             if entry is not None:
                 load, entry["cpus"] = load_snapshot()
-                entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load)
+                workers = env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
+                entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load, workers=int(workers) if workers.isdigit() else None)
 
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
         async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue):

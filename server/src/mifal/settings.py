@@ -51,6 +51,11 @@ def load_repo_settings(project: Project) -> RepoSettings:
         return RepoSettings()
 
 
+def manager_enabled(project: Project) -> bool:
+    """The board manager's switch (`runtime.manager.enabled` of the repo's config.yaml), re-read on every call."""
+    return load_repo_settings(project).manager.enabled
+
+
 def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False) -> RuntimeSettings:
     """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses."""
     limits = global_.limits.model_copy(
@@ -117,6 +122,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("shared_files", None)
     if not overrides.get("test_map_global_files"):
         overrides.pop("test_map_global_files", None)
+    if not overrides.get("manager", {}).get("enabled"):  # off is the default, not an override
+        overrides.pop("manager", None)
     if overrides:
         data["runtime"] = overrides
     else:

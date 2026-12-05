@@ -11,7 +11,8 @@ import yaml
 from api_helpers import R, ctx_of
 from prod_helpers import calls
 from smoke_fake_service import TOKEN
-from test_api_integration import live, wait_for  # noqa: F401  (fixture)
+from test_api_integration import live  # noqa: F401  (fixture)
+from engine_stubs import wait_for_sync
 from test_merge_manager import board_card, fake, merge, merge_on  # noqa: F401  (fixture)
 from test_prod_verify_run import events, finished, prod, seed, set_mode, svc, verify_runs  # noqa: F401  (fixtures)
 
@@ -93,7 +94,7 @@ def test_feature_only_failure_turns_the_toggle_off_and_starts_one_fix_run(live, 
     assert len(toggles) == 1 and toggles[0].ticket == "602" and toggles[0].run == run.seq and toggles[0].result == "ok"
     assert "newflow" in toggles[0].summary
 
-    fix = wait_for(lambda: fix_runs(live, 602))
+    fix = wait_for_sync(lambda: fix_runs(live, 602))
     assert len(fix) == 1 and fix[0].feedback.verify_seq == run.seq and run.verify.fix_seq == fix[0].seq
     # only this task's events: the first verify (verified_first) may still report its "passed" after `seen` started
     ours = [e for e, ticket in seen if ticket == "602" and e not in ("deploy_started", "deploy_finished")]
@@ -140,7 +141,7 @@ def test_no_toggle_rolls_back_confirms_merges_the_revert_pr_and_starts_a_fix_run
     assert [c for c in policy if c.startswith("revert")] == [f"revert {run.verify.sha[:7]}"]
     assert any(e.action == "rollback" and e.release == good and e.ticket == "602" for e in release_log(live))
 
-    fix = wait_for(lambda: fix_runs(live, 602))
+    fix = wait_for_sync(lambda: fix_runs(live, 602))
     assert len(fix) == 1 and run.verify.fix_seq == fix[0].seq
     assert [e for e, _ in seen if e not in ("deploy_started", "deploy_finished")] == [
         "failed", "rollback_started", "rollback_finished", "revert_pr", "fix_started"]
@@ -161,14 +162,14 @@ def test_a_second_failure_ends_failed_with_no_more_automation(live, policy, prod
     assert merge(live, 602) == {602: "merged"}
     first = finished(live, 602)
     assert first.verify.recovery == "toggled_off"
-    fix = wait_for(lambda: fix_runs(live, 602))
+    fix = wait_for_sync(lambda: fix_runs(live, 602))
     assert len(fix) == 1
 
     # the fix run's change merges and fails Prod verify again
     rt = ctx_of(live).runtime
     again = rt.queue_verify(602, "default", "b" * 40, 99)
     assert again is not None and again.seq != first.seq
-    second = wait_for(lambda: (r := rt.index.load("602", again.seq)).status in ("failed", "succeeded") and r)
+    second = wait_for_sync(lambda: (r := rt.index.load("602", again.seq)).status in ("failed", "succeeded") and r)
     assert second.status == "failed" and second.verify.recovery == "toggled_off"
     assert second.verify.fix_seq is None and len(fix_runs(live, 602)) == 1  # no second fix run
     assert [e for e, _ in seen][-1] == "second_failure"
@@ -205,7 +206,7 @@ def test_nothing_verified_before_means_no_rollback_target(live, policy, prod, sv
     assert merge(live, 602) == {602: "merged"}
     run = finished(live, 602)
     assert run.verify.recovery == "no_target" and [c for c in calls(prod) if c.startswith("rollback")] == []
-    assert run.verify.revert_pr is None and len(wait_for(lambda: fix_runs(live, 602))) == 1
+    assert run.verify.revert_pr is None and len(wait_for_sync(lambda: fix_runs(live, 602))) == 1
 
 
 def test_the_decision_rule():
@@ -261,10 +262,10 @@ def test_manual_actions_ask_first_and_refuse_what_does_not_apply(live, policy, p
         c.startswith("rollback") for c in calls(prod))
     r = live.post(f"{R}/runs/602/{second.seq}/rollback", json={"confirm": True})
     assert r.status_code == 200, r.text
-    done = wait_for(lambda: (x := rt.index.load("602", second.seq)).verify.recovery == "rolled_back" and x)
+    done = wait_for_sync(lambda: (x := rt.index.load("602", second.seq)).verify.recovery == "rolled_back" and x)
     assert done.verify.rolled_back_to == good and done.verify.manual and done.verify.fix_seq is None
     assert [c for c in calls(prod) if c.startswith("rollback")] == [f"rollback {good}"]
-    wait_for(lambda: done.verify.revert_pr or rt.index.load("602", second.seq).verify.revert_pr)
+    wait_for_sync(lambda: done.verify.revert_pr or rt.index.load("602", second.seq).verify.revert_pr)
     assert fix_runs(live, 602) == []  # a manual action starts no fix run
     assert live.post(f"{R}/runs/602/{second.seq}/rollback", json={"confirm": True}).status_code == 409  # already done
 
@@ -274,7 +275,7 @@ def test_manual_actions_ask_first_and_refuse_what_does_not_apply(live, policy, p
     third = finished(live, 603)
     assert live.post(f"{R}/runs/603/{third.seq}/toggle-off", json={}).status_code == 422
     assert live.post(f"{R}/runs/603/{third.seq}/toggle-off", json={"confirm": True}).status_code == 200
-    wait_for(lambda: rt.index.load("603", third.seq).verify.recovery == "toggled_off")
+    wait_for_sync(lambda: rt.index.load("603", third.seq).verify.recovery == "toggled_off")
     assert svc.toggle_log[-1] == ("newflow", "off")
     assert any(e.action == "toggle" and e.ticket == "603" for e in release_log(live))
 
@@ -328,7 +329,7 @@ def test_a_failed_manual_toggle_off_stays_visible_and_can_be_retried(live, polic
 
     monkeypatch.setattr(toggles.Service, "put_toggle", boom)
     assert live.post(f"{R}/runs/602/{run.seq}/toggle-off", json={"confirm": True}).status_code == 200
-    wait_for(lambda: rt.index.load("602", run.seq).verify.recovery == "toggle_failed")
+    wait_for_sync(lambda: rt.index.load("602", run.seq).verify.recovery == "toggle_failed")
     monkeypatch.undo()  # the service is back: the same button works again
     rec = rt.recovery
     rec.check_toggle_off(rt.index.load("602", run.seq))
@@ -353,7 +354,7 @@ def test_retry_verify_deploys_the_same_merge_again(live, policy, prod, svc, monk
     r = live.post(f"{R}/runs/602/{failed.seq}/retry-verify", json={"confirm": True})
     assert r.status_code == 200, r.text
     rt = ctx_of(live).runtime
-    again = wait_for(lambda: next((x for x in verify_runs(live, 602) if x.seq > failed.seq and x.status == "succeeded"), None))
+    again = wait_for_sync(lambda: next((x for x in verify_runs(live, 602) if x.seq > failed.seq and x.status == "succeeded"), None))
     assert rt.index.load("602", again.seq).verify.sha == failed.verify.sha
     # the newest verify run succeeded: nothing to retry any more
     assert live.post(f"{R}/runs/602/{again.seq}/retry-verify", json={"confirm": True}).status_code == 409

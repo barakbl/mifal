@@ -132,6 +132,7 @@ class MergeStageStep(BaseModel):
     load_start: float | None = None
     load_end: float | None = None
     cpus: int | None = None
+    workers: int | None = None  # pytest-xdist workers the Tests step was capped to
 
 
 class MergeStageCi(BaseModel):

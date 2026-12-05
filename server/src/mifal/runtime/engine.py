@@ -143,6 +143,7 @@ LIGHT_RUNTIME_EVERY_S = 60.0
 IDLE_AFTER_S = 600.0  # a repo with nothing going on for this long syncs at `idle_poll_interval_s`
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
+MANAGER_TICK_S = 300.0  # the board manager's sweep (docs/manager.md); the attention event wakes it sooner
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
 REVERIFY_RETRY_S = 6 * 3600.0
@@ -263,6 +264,11 @@ class Runtime:
         self._last_change_at = self.idle_clock()
         self._sync_kick = asyncio.Event()
         self._merge_kick = asyncio.Event()
+        #: the board manager (docs/manager.md): the attention list (set by the hub), seconds between sweeps, its clock
+        self.manager_attention: Callable[[], list[Any]] | None = None
+        self.manager_tick_s = MANAGER_TICK_S
+        self.manager_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+        self._manager_kick = asyncio.Event()
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
@@ -449,6 +455,7 @@ class Runtime:
                     asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
                     asyncio.create_task(self._findings_backfill()),  # one-time, no agent calls
                     asyncio.create_task(self._disk_loop()),
+                    asyncio.create_task(self._manager_loop(), name="mifal-manager"),
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -1035,6 +1042,42 @@ class Runtime:
                 await self._follow_up_triage_tick()
                 await self._merge_tick()
             await self._nap(started, self.merge_delay, self._merge_kick)
+
+    async def _manager_loop(self) -> None:
+        """Owner only: detect and record the board's problems (docs/manager.md). Wakes on the `attention` event and
+        sweeps every `manager_tick_s`. Off unless `runtime.manager.enabled`. The sweep runs in a thread, so it never
+        blocks the other loops, and an exception is logged without stopping the loop."""
+        from .manager.sweep import sweep_once
+
+        loop = asyncio.get_running_loop()
+
+        def on_event(event: dict[str, Any]) -> None:  # on the publishing thread: only set a flag
+            if event.get("type") == "attention":
+                try:
+                    loop.call_soon_threadsafe(self._manager_kick.set)
+                except RuntimeError:  # the loop is closed: the runtime is going away
+                    pass
+
+        self.bus.listen(on_event)
+        try:
+            while True:
+                started = self.idle_clock()
+                self._manager_kick.clear()
+                try:
+                    with repo_context(self.repo_key):
+                        await asyncio.to_thread(sweep_once, self)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a failing sweep never stops the loop
+                    log.exception("manager sweep failed")
+                wait = started + self.manager_tick_s - self.idle_clock()
+                if wait > 0 and not self._manager_kick.is_set():
+                    try:
+                        await asyncio.wait_for(self._manager_kick.wait(), wait)
+                    except asyncio.TimeoutError:
+                        pass
+        finally:
+            self.bus.unlisten(on_event)
 
     async def _disk_loop(self) -> None:
         """Owner only (#359): sweep old pytest temp at start and hourly; every minute check free space."""
@@ -1803,7 +1846,11 @@ class Runtime:
             or (background and any(not t.done() for t in self._background))
         ):
             if time.monotonic() > deadline:
-                raise TimeoutError("runs are still queued or running")
+                active = ", ".join(f"#{r.ticket} run {r.seq} {r.status}" for r in self.index.active()) or "none"
+                raise TimeoutError(
+                    f"runs are still queued or running after {timeout}s: {active} "
+                    f"({len(self._run_tasks)} run task(s), {len(self._requests_in_flight)} request(s) in flight)"
+                )
             self._run_finished.clear()
             try:  # a finished run wakes us; the other conditions have no signal, so poll at the old rate too
                 await asyncio.wait_for(self._run_finished.wait(), 0.05)

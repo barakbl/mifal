@@ -6,7 +6,8 @@ import json
 
 import pytest
 from api_helpers import R
-from test_api_integration import live, wait_for  # noqa: F401  (fixture)
+from test_api_integration import live  # noqa: F401  (fixture)
+from engine_stubs import wait_for_sync
 
 from mifal.draft_chat import build_prompt
 from mifal.github.fake import FakeGitHub
@@ -43,7 +44,7 @@ def test_start_claims_the_issue_and_queues_a_run(live):
     assert out["started"] is True and out["workflow"] == "default"
     assert "mifal:wf:default" in _fake(live).labels_of(out["number"])
     assert _board(live)[out["number"]] != "backlog"
-    wait_for(lambda: live.get(f"{R}/runs?ticket={out['number']}").json())
+    wait_for_sync(lambda: live.get(f"{R}/runs?ticket={out['number']}").json())
 
 
 def test_start_without_a_workflow_uses_the_first_active_one(live):

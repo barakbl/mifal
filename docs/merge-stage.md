@@ -91,7 +91,7 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    The Tests step holds a **check slot** (`max_concurrent_checks`, docs/phase2.md), like a test check: while every slot
    is busy it shows "Waiting for another check to finish." and the timeout starts once it holds the slot. It holds no
    git lock while it waits, and a cancelled or stopped stage gives the slot back. The tests get the check's worker share
-   (`PYTEST_XDIST_AUTO_NUM_WORKERS` and `VITEST_MAX_WORKERS` = `cpus // max_concurrent_checks`). The tests after a stacked
+   (`PYTEST_XDIST_AUTO_NUM_WORKERS` and `VITEST_MAX_WORKERS` = `performance cores // max_concurrent_checks`, see docs/ci.md; the Tests step records `workers`). The tests after a stacked
    restack or retarget take a slot the same way, before they take the git lock.
 
    A failing test **fails the stage** (category `tests`) and blocks the merge; the output tail is on the board. Tests
