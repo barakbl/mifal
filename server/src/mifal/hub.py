@@ -359,6 +359,8 @@ class Hub:
                 ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "manager_attention"):  # the board manager reads the list
                 ctx.runtime.manager_attention = lambda: self._manager_attention(ctx, row)  # type: ignore[union-attr]
+            if ctx.runtime is not None and hasattr(ctx.runtime, "manager_ctx"):  # the manager's actions run in it
+                ctx.runtime.manager_ctx = lambda: ctx  # type: ignore[union-attr]
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
                 ctx.runtime.on_verify_event = lambda event, record: self.chat.notify_verify(ctx.id, event, record)  # type: ignore[attr-defined]

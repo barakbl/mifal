@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from api_helpers import ctx_of
 from engine_stubs import Harness
-from manager_helpers import Spy, decision, stub_ports
+from manager_helpers import Spy, decision, patch_action, stub_ports
 from test_manager_detect import Clock, ago, issue, problems, run, turn_on  # noqa: F401
 from test_manager_loop import ctx, failed_run, rt  # noqa: F401  (fixtures)
 
@@ -19,7 +19,7 @@ from mifal.github.fake import FakeGitHub
 from mifal.runtime.manager import agent, apply, detect, store
 from mifal.runtime.manager.sweep import sweep_once
 from mifal.runtime.ports import AgentResult, GitHubError
-from mifal.schemas import ManagerDecision, RepoSettings
+from mifal.schemas import ACTION_NAMES, ManagerDecision, RepoSettings
 from mifal.schemas.settings import ManagerSettings
 from mifal.settings import save_repo_settings
 
@@ -30,8 +30,12 @@ def go(coro):
     return asyncio.run(coro)
 
 
-def switch_on(project, cap: float = 5.0) -> None:
-    save_repo_settings(project, RepoSettings(manager=ManagerSettings(enabled=True, daily_cap_usd=cap)))
+def switch_on(project, cap: float = 5.0, levels: dict | None = None) -> None:
+    """The manager on. The tests of the suggest-only manager (#411) set every action to `suggest`; `levels` overrides."""
+    suggest = {name: "suggest" for name in ACTION_NAMES}
+    save_repo_settings(
+        project, RepoSettings(manager=ManagerSettings(enabled=True, daily_cap_usd=cap, levels=suggest if levels is None else levels)),
+    )
 
 
 def events(engine, kind: str, key: str | None = None):
@@ -153,7 +157,7 @@ def test_a_second_decision_on_a_cause_that_is_still_there_goes_straight_to_opus(
     async def nothing(*a, **kw):
         return "Resumed."
 
-    monkeypatch.setitem(apply.ACTIONS, "resume", nothing)
+    patch_action(monkeypatch, "resume", nothing)
 
     async def main():
         h, c, spy, clock = failing_harness(tmp_path)
@@ -417,7 +421,7 @@ def test_the_api_applies_an_option_and_refuses_what_cannot_be_done(client, ctx, 
         calls.append((row.ticket, label))
         return "Resumed #1."
 
-    monkeypatch.setitem(apply.ACTIONS, "resume", resume)
+    patch_action(monkeypatch, "resume", resume)
     key = waiting(ctx)
     url = f"/api/repos/test/manager/problems/{key}"
     assert client.post("/api/repos/test/manager/problems/nope/apply", json={"option": 0}).status_code == 404
@@ -487,30 +491,30 @@ def test_send_back_passes_the_managers_note(ctx):
 def test_retry_environment_sends_an_empty_answer(ctx):
     c, r = stubbed(ctx)
     key = waiting(ctx, kind="environment", ticket=3, options=[
-        {"action": "retry_env", "params": {}, "label": "Retry", "why": "The tool is installed now."},
+        {"action": "answer_environment_retry", "params": {}, "label": "Retry", "why": "The tool is installed now."},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
     assert "Retrying #3" in go(apply.apply_option(c, key, 0))
     assert r.calls == [("answer", 3, "", [])]
 
 
-def test_rerun_ci_reruns_the_failed_jobs_of_the_heads_run(ctx):
+def test_rerun_failed_jobs_reruns_the_failed_jobs_of_the_heads_run(ctx):
     from mifal.runtime.ports import GhCheck
 
     gh = FakeGitHub()
     gh.set_checks("abc", [GhCheck(name="tests", state="failure", url="https://github.com/o/r/actions/runs/777/job/1")])
     c, _ = stubbed(ctx, gh)
     key = waiting(ctx, kind="red_ci", ticket=3, detail={"head": "abc"}, options=[
-        {"action": "rerun_ci", "params": {}, "label": "Re-run CI", "why": "A flake."},
+        {"action": "rerun_failed_jobs", "params": {}, "label": "Re-run CI", "why": "A flake."},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
     assert "run 777" in go(apply.apply_option(c, key, 0))
     assert gh.state.reruns == [777]
 
 
-def test_rerun_ci_without_a_ci_run_is_refused(ctx):
+def test_rerun_failed_jobs_without_a_ci_run_is_refused(ctx):
     gh = FakeGitHub()
     c, _ = stubbed(ctx, gh)
     key = waiting(ctx, kind="red_ci", ticket=3, detail={"head": "abc"}, options=[
-        {"action": "rerun_ci", "params": {}, "label": "Re-run CI", "why": "A flake."},
+        {"action": "rerun_failed_jobs", "params": {}, "label": "Re-run CI", "why": "A flake."},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
     with pytest.raises(apply.ApplyError) as exc:
         go(apply.apply_option(c, key, 0))
@@ -518,7 +522,7 @@ def test_rerun_ci_without_a_ci_run_is_refused(ctx):
     assert state_of(ctx.engine, key) == "waiting_owner"
 
 
-def test_rerun_ci_github_error_is_a_502(ctx):
+def test_rerun_failed_jobs_github_error_is_a_502(ctx):
     from mifal.runtime.ports import GhCheck
 
     gh = FakeGitHub()
@@ -526,7 +530,7 @@ def test_rerun_ci_github_error_is_a_502(ctx):
     gh.state.rerun_error = "already running"
     c, _ = stubbed(ctx, gh)
     key = waiting(ctx, kind="red_ci", ticket=3, detail={"head": "abc"}, options=[
-        {"action": "rerun_ci", "params": {}, "label": "Re-run CI", "why": "A flake."},
+        {"action": "rerun_failed_jobs", "params": {}, "label": "Re-run CI", "why": "A flake."},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
     with pytest.raises(apply.ApplyError) as exc:
         go(apply.apply_option(c, key, 0))

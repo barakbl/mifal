@@ -55,3 +55,16 @@ class Spy:
 
 def stub_ports(spy: Spy, github: Any = None) -> Ports:
     return Ports(github=github, git=None, agents=spy, checks=None, fake=True)  # type: ignore[arg-type]
+
+
+def patch_action(monkeypatch: Any, name: str, fn: Callable[..., Any]) -> None:
+    """Replace what an action of the catalog does: `fn(ctx, row, params_dict, label)` returns the owner's message (or
+    raises `ApplyError`)."""
+    import dataclasses
+
+    from mifal.runtime.manager import actions
+
+    async def run(ctx: Any, row: Any, params: Any, label: str) -> Any:
+        return actions.Outcome(await fn(ctx, row, params.model_dump(), label))
+
+    monkeypatch.setitem(actions.ACTIONS, name, dataclasses.replace(actions.ACTIONS[name], run=run, undo=None))

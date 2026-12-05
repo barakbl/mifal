@@ -1,0 +1,86 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { api } from '@/lib/api/client'
+import type { ManagerEvent } from '@/lib/api/types'
+import { ManagerControl, latestUndoable } from './ManagerControl'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: { getManagerStatus: vi.fn(), setManagerPaused: vi.fn(), listManagerEvents: vi.fn(), undoManagerEvent: vi.fn() },
+  }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const NOW = Date.parse('2026-12-05T12:00:00Z')
+const event = (over: Partial<Omit<ManagerEvent, 'data'>> & { data?: Partial<ManagerEvent['data']> } = {}): ManagerEvent => ({
+  id: 5, at: '2026-12-05T11:00:00Z', kind: 'action', problem_key: 'k', ticket: 7, text: 'Manager did: Resume the run. Resumed #7.', link: '',
+  ...over,
+  data: { auto: true, undo: { undoable: true }, ...over.data },
+})
+
+function renderControl() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/r/widgets']}>
+          <Routes><Route path="/r/:repo" element={<ManagerControl />} /></Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.listManagerEvents.mockResolvedValue([])
+})
+
+describe('latestUndoable', () => {
+  it('takes the newest automatic undoable action that is not undone and not older than a day', () => {
+    const old = event({ id: 1, at: '2026-12-03T11:00:00Z' })
+    const done = event({ id: 2, data: { undone: 9 } })
+    const manual = event({ id: 3, data: { auto: false } })
+    const final = event({ id: 4, data: { undo: { undoable: false, why: 'x' } } })
+    expect(latestUndoable([final, manual, done, old], NOW)).toBeNull()
+    expect(latestUndoable([final, event({ id: 6 }), old], NOW)?.id).toBe(6)
+  })
+})
+
+describe('ManagerControl', () => {
+  it('shows nothing while the manager is off', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: false, paused: false })
+    const { container } = renderControl()
+    await waitFor(() => expect(m.getManagerStatus).toHaveBeenCalled())
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('pauses the manager and shows it paused', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
+    m.setManagerPaused.mockResolvedValue({ enabled: true, paused: true })
+    renderControl()
+    const button = await screen.findByTestId('manager-pause')
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(button)
+    expect(m.setManagerPaused).toHaveBeenCalledWith('widgets', true)
+    await waitFor(() => expect(screen.getByTestId('manager-pause')).toHaveAttribute('aria-pressed', 'true'))
+    expect(screen.getByTestId('manager-pause')).toHaveAccessibleName('Resume the manager')
+  })
+
+  it('offers Undo for the managers last automatic action', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
+    m.listManagerEvents.mockResolvedValue([event({ at: new Date().toISOString() })])
+    m.undoManagerEvent.mockResolvedValue({ ok: true, message: 'Cancelled run 2 of #7.' })
+    renderControl()
+    const undo = await screen.findByTestId('manager-undo')
+    expect(undo).toHaveAccessibleName(/Undo: Manager did: Resume the run/)
+    await userEvent.click(undo)
+    expect(m.undoManagerEvent).toHaveBeenCalledWith('widgets', 5)
+  })
+})
