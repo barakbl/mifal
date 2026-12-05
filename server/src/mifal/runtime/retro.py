@@ -147,7 +147,7 @@ def _answer_lines(record: RunRecord) -> list[str]:
         rv = s.review
         if rv is None or rv.answered_at is None:
             continue
-        who = rv.answered_by or "a person"
+        who = rv.answered_by or ("the manager" if rv.answer_source == "manager" else "a person")
         for q, a in zip(rv.questions, rv.answers, strict=False):
             if a.strip():
                 out.append(f"- [{s.id}] {who} answered \"{' '.join(q.split())[:300]}\": {' '.join(a.split())[:500]}")

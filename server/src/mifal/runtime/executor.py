@@ -856,7 +856,10 @@ class RunExecutor:
             if step.status != "waiting" or review is None or not review.answered_at:
                 continue
             step.outcome = "answered"
-            step.summary = f"Answered by @{review.answered_by}" if review.answered_by else "Answered in mifal"
+            step.summary = (
+                f"Answered by @{review.answered_by}" if review.answered_by
+                else "Answered by the manager" if review.answer_source == "manager" else "Answered in mifal"
+            )
             started = _parse_iso(step.started_at)
             if started is not None:  # the wait counts: the step ran from its start until the answer
                 self._t0[step.id] = time.monotonic() - (datetime.now(timezone.utc) - started).total_seconds()

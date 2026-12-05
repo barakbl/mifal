@@ -75,4 +75,26 @@ describe('InboxPage manager suggestions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume the run' })).toBeEnabled())
     expect(screen.getAllByTestId('manager-option')).toHaveLength(2)
   })
+
+  it('an answer option offers "Write my own": the review page with the draft', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({
+      id: 'mq', kind: 'manager', action: 'manager_apply', issue_number: 7, title: 'Add search', problem_key: 'k2', link: '/r/widgets/runs/7/1',
+      summary: 'The plan asks which database.',
+      options: [
+        { index: 0, label: 'Answer: Use Postgres', why: 'In the stack.', action: 'answer', recommended: true, draft: 'Use Postgres' },
+        { index: 1, label: 'Answer: Use SQLite', why: 'Simpler.', action: 'answer', recommended: false, draft: 'Use SQLite' },
+      ],
+    })]))
+    open()
+    const own = await screen.findByTestId('manager-write-own')
+    expect(own).toHaveTextContent('Write my own')
+    expect(own).toHaveAttribute('href', '/r/widgets/runs/7/1?draft=Use%20Postgres')
+  })
+
+  it('no "Write my own" when no option answers a question', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    open()
+    await screen.findByTestId('manager-options')
+    expect(screen.queryByTestId('manager-write-own')).toBeNull()
+  })
 })
