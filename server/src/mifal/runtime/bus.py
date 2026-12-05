@@ -159,6 +159,13 @@ class ScopedBus(_Helpers):
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self.parent.bind_loop(loop)
 
+    def listen(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        """Like `EventBus.listen`: called with every event of every repo (check `repo` yourself)."""
+        self.parent.listen(fn)
+
+    def unlisten(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self.parent.unlisten(fn)
+
     def has_subscribers(self) -> bool:
         return self.parent.has_subscribers()
 

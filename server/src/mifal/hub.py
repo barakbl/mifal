@@ -357,10 +357,22 @@ class Hub:
                 )
             if ctx.runtime is not None and hasattr(ctx.runtime, "usage_limit"):
                 ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]
+            if ctx.runtime is not None and hasattr(ctx.runtime, "manager_attention"):  # the board manager reads the list
+                ctx.runtime.manager_attention = lambda: self._manager_attention(ctx, row)  # type: ignore[union-attr]
             if ctx.runtime is not None:  # a closed issue usually means a merged PR: look for a self-update
                 ctx.runtime.on_issue_closed = lambda: self.updater.issue_closed(ctx.project.root)  # type: ignore[attr-defined]
                 ctx.runtime.on_verify_event = lambda event, record: self.chat.notify_verify(ctx.id, event, record)  # type: ignore[attr-defined]
         return ctx
+
+    def _manager_attention(self, ctx: RepoContext, row: RepoRow) -> list[Any]:
+        """The repo's attention items, for the board manager (docs/manager.md)."""
+        from .settings import load_repo_settings
+
+        try:
+            github = load_repo_settings(ctx.project).repo or row.github
+        except Exception:  # noqa: BLE001 - same fallback as `attention.build`
+            github = row.github
+        return attention_mod.build_repo(self, ctx, row.name, github)
 
     async def _activate(self, row: RepoRow) -> RepoContext | None:
         """Open the repo, register the context and start its runtime. Neither a repo that cannot be opened (a broken
