@@ -24,6 +24,7 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EnvSection } from './EnvSection'
+import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
 import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
@@ -259,6 +260,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
   return (
     <form onSubmit={submit} noValidate className="contents">
+      <ManagerAutoWarning levels={view.overrides.manager?.levels} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
         <SectionNav sections={SECTIONS} active={active} onPick={pick} />
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">

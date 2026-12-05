@@ -281,6 +281,9 @@ class GhCliGitHub:
             self.create_comment(number, comment)
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "closed", "state_reason": reason})
 
+    def reopen_issue(self, number: int) -> None:
+        self._run("PATCH", self._repo_path(f"issues/{number}"), {"state": "open"})
+
     def update_issue(self, number: int, title: str, body: str) -> None:
         self._run("PATCH", self._repo_path(f"issues/{number}"), {"title": title, "body": body})
 

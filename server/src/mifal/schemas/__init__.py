@@ -10,7 +10,7 @@ from .agents import (
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
 from .manager import (
-    ManagerAction, ManagerActionResult, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption,
+    ManagerAction, ManagerActionResult, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerProblem, ProblemKind, ProblemState,
 )
 from .attention import (
@@ -131,7 +131,7 @@ from .workflow import (
 
 __all__ = [
     "ManagerAction", "ManagerActionResult", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
-    "ManagerOption", "ManagerProblem", "ProblemKind", "ProblemState",
+    "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",

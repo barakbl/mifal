@@ -2,7 +2,8 @@
 
 Sonnet decides first. Opus decides on the same brief when Sonnet is unsure (`confidence < 0.6` or `escalate`), or when
 the owner already applied a choice for this cause and it did not resolve it. A per-repo daily budget stops new calls.
-Suggest-only: nothing here changes a run, a PR or a ticket; the owner applies an option (`apply.py`)."""
+The agent itself changes nothing: the owner applies an option (`apply.py`), or the manager applies its recommendation
+when that action is `auto` and the safety rules allow it (`auto.py`)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from ...settings import load_repo_settings, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
-from . import detect, store
+from . import actions, auto, detect, levels, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -219,11 +220,11 @@ def _board_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
 
 def _history_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     lines = ["## Earlier decisions on this ticket", ""]
-    events = store.events_of(rt.engine, ticket=row.ticket, kinds=["decision", "owner_choice"]) if row.ticket else []
+    events = store.events_of(rt.engine, ticket=row.ticket, kinds=["decision", "owner_choice", "action"]) if row.ticket else []
     events = [e for e in events if store.data_of(e).get("valid", True)][-MAX_HISTORY:]
     for e in events:
         data = store.data_of(e)
-        who = f"{data.get('model', 'manager')} suggested" if e.kind == "decision" else "the owner chose"
+        who = {"decision": f"{data.get('model', 'manager')} suggested", "action": "the manager did"}.get(e.kind, "the owner chose")
         lines.append(f"- {e.at[:16]} {who}: {_cut(e.text, CUT_LINE)}")
     return lines if events else lines + ["None."]
 
@@ -256,6 +257,8 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     if ci:
         lines += [""] + ci
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
+    offered = [n for n in actions.ACTIONS if levels.level_of(load_repo_settings(rt.project).manager, n) != "off"]
+    lines += ["", "## Actions you may offer", "", "Use exactly these names:", *actions.prompt_lines(offered)]
     lines += ["", "Answer with your analysis and two to four options, as the structured decision."]
     return (redactor or default_redactor()).text("\n".join(lines))
 
@@ -267,6 +270,26 @@ def system_prompt(rt: Runtime) -> tuple[str, Any]:
         return meta.body, meta
     seed = (resources.files("mifal") / "seeds" / "agents" / AGENT_FILE).read_text(encoding="utf-8")
     return strip_frontmatter(seed).strip(), None
+
+
+def without_off_actions(rt: Runtime, decision: dict[str, Any]) -> dict[str, Any]:
+    """The decision as it is stored: the options whose action the owner turned `off` are gone, even when the agent
+    returned them. `recommended` follows its option; when that one is gone it points at the first one left and
+    `recommended_dropped` is set (the manager does not apply an option it did not recommend)."""
+    settings = load_repo_settings(rt.project).manager
+    options = list(decision.get("options") or [])
+    keep = [i for i, o in enumerate(options) if levels.level_of(settings, str(o.get("action"))) != "off"]
+    if len(keep) == len(options):
+        return decision
+    recommended = decision.get("recommended")
+    out = dict(decision)
+    out["options"] = [options[i] for i in keep]
+    if recommended in keep:
+        out["recommended"] = keep.index(recommended)
+    else:
+        out["recommended"] = 0
+        out["recommended_dropped"] = True
+    return out
 
 
 # ---- the calls -----------------------------------------------------------------------------------
@@ -282,6 +305,8 @@ class Call:
     cost_usd: float
     tokens: dict[str, int]
     event_id: int
+    #: options left after the owner's `off` actions were taken out
+    options: int = 0
 
 
 class UsageLimited(Exception):
@@ -323,7 +348,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
     }
     if decision is not None:
-        data.update(decision.model_dump(mode="json"))
+        data.update(without_off_actions(rt, decision.model_dump(mode="json")))
         text = decision.analysis
     else:
         data["error"] = error
@@ -331,7 +356,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
     event_id = store.add_event(
         rt.engine, "decision", text, at=now, problem_key=row.key, ticket=row.ticket, link=row.link, data=data,
     )
-    return Call(model, decision, error, result.cost_usd, _tokens(result), event_id)
+    return Call(model, decision, error, result.cost_usd, _tokens(result), event_id, len(data.get("options") or []))
 
 
 async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
@@ -344,7 +369,8 @@ async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now:
 
 
 def had_owner_choice(rt: Runtime, key: str) -> bool:
-    return any(store.events_of(rt.engine, problem_key=key, kinds=["owner_choice"]))
+    """An earlier decision was applied (by the owner or by the manager) and the cause is still there."""
+    return any(store.events_of(rt.engine, problem_key=key, kinds=["owner_choice", "action"]))
 
 
 def needs_stronger_model(decision: ManagerDecision) -> bool:
@@ -385,6 +411,12 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"
+    if final.options < 1:  # every option is an action the owner turned off: the plain item stays
+        store.add_event(
+            rt.engine, "error", "The manager had no option left that is turned on", at=now, problem_key=key,
+            ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
+        )
+        return "failed"
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
     rt.bus.attention()
     return "decided"
@@ -400,7 +432,7 @@ def _recent_failure(rt: Runtime, key: str, now: datetime) -> bool:
 
 def _settled(rt: Runtime, key: str, now: datetime) -> bool:
     """The owner's last choice for this problem is older than `SETTLE`."""
-    choices = store.events_of(rt.engine, problem_key=key, kinds=["owner_choice"])
+    choices = store.events_of(rt.engine, problem_key=key, kinds=["owner_choice", "action"])
     at = _at(choices[-1]) if choices else None
     return at is None or now - at >= SETTLE
 
@@ -420,6 +452,7 @@ async def decide_pending(rt: Runtime) -> int:
         try:
             if await decide(rt, row.key) == "decided":
                 decided += 1
+                await auto.maybe_auto(rt, row.key)  # the owner's `auto` actions; otherwise the owner sees a button
         except Exception as exc:  # noqa: BLE001 - one problem never stops the others
             log.exception("manager: deciding %s failed", row.key)
             store.add_event(

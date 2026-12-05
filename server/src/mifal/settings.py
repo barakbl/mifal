@@ -123,7 +123,10 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     if not overrides.get("test_map_global_files"):
         overrides.pop("test_map_global_files", None)
     manager = overrides.get("manager", {})
-    if not manager.get("enabled") and manager.get("daily_cap_usd", DEFAULT_MANAGER_CAP_USD) == DEFAULT_MANAGER_CAP_USD:
+    if (
+        not manager.get("enabled") and manager.get("daily_cap_usd", DEFAULT_MANAGER_CAP_USD) == DEFAULT_MANAGER_CAP_USD
+        and not manager.get("paused") and not manager.get("levels")
+    ):
         overrides.pop("manager", None)  # off and the default cap are not overrides
     if overrides:
         data["runtime"] = overrides

@@ -122,6 +122,31 @@ def set_state(engine: Engine, key: str, state: str, *, last_decision_id: int | N
         s.commit()
 
 
+def bump_auto(engine: Engine, key: str, *, to: int | None = None) -> int:
+    """Count one automatic action on the cause (or set the count to `to`); returns the count."""
+    with Session(engine) as s:
+        row = s.get(ManagerProblemRow, key)
+        if row is None:
+            return 0
+        row.auto_actions = to if to is not None else row.auto_actions + 1
+        s.add(row)
+        s.commit()
+        return row.auto_actions
+
+
+def mark_undone(engine: Engine, event_id: int, undo_id: int) -> None:
+    """Note on an `action` event that Undo reverted it (`data.undone` = the `undo` event's id)."""
+    with Session(engine) as s:
+        row = s.get(ManagerEventRow, event_id)
+        if row is None:
+            return
+        data = data_of(row)
+        data["undone"] = undo_id
+        row.data_json = json.dumps(data, default=str)
+        s.add(row)
+        s.commit()
+
+
 def events_of(engine: Engine, *, problem_key: str | None = None, ticket: int | None = None,
               kinds: Iterable[str] = ()) -> list[ManagerEventRow]:
     """Events of one problem and/or ticket, oldest first."""

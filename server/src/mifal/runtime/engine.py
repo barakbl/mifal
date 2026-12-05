@@ -266,6 +266,8 @@ class Runtime:
         self._merge_kick = asyncio.Event()
         #: the board manager (docs/manager.md): the attention list (set by the hub), seconds between sweeps, its clock
         self.manager_attention: Callable[[], list[Any]] | None = None
+        #: the repo context the manager's actions run in (set by the hub; None = built from this runtime)
+        self.manager_ctx: Callable[[], Any] | None = None
         self.manager_tick_s = MANAGER_TICK_S
         self.manager_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
         self._manager_kick = asyncio.Event()

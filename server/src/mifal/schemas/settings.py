@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from .manager import ACTION_NAMES
 from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -225,6 +226,19 @@ class ManagerSettings(BaseModel):
     enabled: bool = False
     #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more (docs/manager.md)
     daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0)
+    #: Pause (a board toolbar button): while true the manager only suggests, it applies nothing by itself
+    paused: bool = False
+    #: per action: `off` (never offered), `suggest` (a button) or `auto` (applied by the manager); an action that is
+    #: not listed has its default (`runtime/manager/levels.py`)
+    levels: dict[str, Literal["off", "suggest", "auto"]] = Field(default_factory=dict)
+
+    @field_validator("levels")
+    @classmethod
+    def _known_actions(cls, v: dict[str, str]) -> dict[str, str]:
+        unknown = sorted(set(v) - set(ACTION_NAMES))
+        if unknown:
+            raise ValueError(f"unknown manager action: {', '.join(unknown)}")
+        return v
 
 
 class RepoSettings(BaseModel):

@@ -148,7 +148,15 @@ export interface RepoSettings {
   merge_tests?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
   /** the board manager (docs/manager.md): off by default, set in config.yaml */
-  manager?: { enabled: boolean; /** the agent's budget per UTC day, in USD (default 5) */ daily_cap_usd?: number }
+  manager?: {
+    enabled: boolean
+    /** the agent's budget per UTC day, in USD (default 5) */
+    daily_cap_usd?: number
+    /** Pause: the manager only suggests */
+    paused?: boolean
+    /** per action: off, suggest or auto; an action not listed has its default */
+    levels?: Record<string, 'off' | 'suggest' | 'auto'>
+  }
   /** "Ask me to approve" for brain notes: null = inherit (everything) */
   brain_approval?: 'everything' | 'decisions' | null
   /** null = inherit (3 days) */
