@@ -2464,6 +2464,7 @@ class RunExecutor:
                 )
         else:
             parse = _parse_planner
+        head_before = await self._head_before(role)
         result, parsed = await self._call_agent(
             step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
             tools=tools, disallowed=denied_tools_for(role, allow_curl=curl),
@@ -2492,7 +2493,7 @@ class RunExecutor:
         if is_write_role(role):
             if role == "coder":
                 await self._require_conflicts_resolved(step)
-            await self._commit_step(step, step_dir)
+            await self._commit_step(step, step_dir, head_before)
             if role == "coder":
                 await self._refresh_where_to_look()
             git, base = env.ports.git, r.base_sha
@@ -2746,20 +2747,50 @@ class RunExecutor:
                 "invalid_output", "Merge conflicts are not resolved in: " + ", ".join(left[:10]), step.id
             )
 
-    async def _commit_step(self, step: StepRecord, step_dir: Path) -> None:
+    async def _head_before(self, role: str) -> str | None:
+        """HEAD before an agent step that may change code; None when unreadable (no git, unborn HEAD)."""
+        git = self.env.ports.git
+        if git is None or not is_write_role(role):
+            return None
+        try:
+            return await asyncio.to_thread(git.rev_parse, "HEAD", self.worktree)
+        except GitError:
+            return None
+
+    async def _commit_step(self, step: StepRecord, step_dir: Path, before: str | None = None) -> None:
         git = self.env.ports.git
         assert git is not None and self.record.issue is not None
         msg = f"mifal(#{self.record.issue.number}): {step.node_name} (step {step.index:02d})"
         sha = await self._git(git.commit_all, self.worktree, msg)
         self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
-        if sha is None:
+        after, own = sha, False
+        if before is not None:
+            head = sha or await self._git(git.rev_parse, "HEAD", self.worktree)  # a leftover commit is HEAD
+            if head != before:
+                if not await self._git(git.is_ancestor, before, head, self.worktree):
+                    self._event(
+                        "error",
+                        f"{step.node_name} moved HEAD from {before[:7]} to {head[:7]}, which does not build on it "
+                        "(reset or rewritten history); not counted as progress",
+                        step=step.id,
+                    )
+                    return
+                after = head
+                # the leftover commit sits directly on `before` only when the agent did not commit itself
+                own = sha is None or await self._git(git.rev_parse, f"{sha}^", self.worktree) != before
+        if after is None:
             return
         if self.record.base_sha:
-            self._diff_snap = _DiffSnap(self.record.base_sha, head=sha)  # `commit_all` told us where HEAD is
-        step.commit = sha
-        self.redactor.write_text(step_dir / DIFF_PATCH, await self._git(git.show_patch, self.worktree, sha))
+            self._diff_snap = _DiffSnap(self.record.base_sha, head=after)  # we know where HEAD is
+        step.commit = after
+        if own and before is not None:
+            patch = await self._git(git.diff_patch, self.worktree, before, after)
+        else:
+            patch = await self._git(git.show_patch, self.worktree, after)
+        self.redactor.write_text(step_dir / DIFF_PATCH, patch)
         step.files.diff = DIFF_PATCH
-        self._event("git.commit", f"Committed {sha[:7]} for {step.node_name}", sha=sha, step=step.id)
+        note = " (the agent's own commit)" if own else ""
+        self._event("git.commit", f"Committed {after[:7]} for {step.node_name}{note}", sha=after, step=step.id)
 
     # ---- step: checks ----------------------------------------------------------------------
 
