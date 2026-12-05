@@ -76,6 +76,11 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
         return False
     if name == "answer_environment_retry" and row.kind != "environment":
         return False
+    if name == "answer_environment_retry":  # Retry only when the cause is gone: the base branch is not red now
+        from ... import base_red
+
+        if base_red.current(rt.engine) is not None:
+            return False
     if row.auto_actions >= levels.MAX_AUTO_PER_CAUSE or mid_flight(rt, row.ticket, name) is not None:
         return False
     label = str(option.get("label") or name)

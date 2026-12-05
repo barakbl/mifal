@@ -181,3 +181,27 @@ def test_an_owner_click_on_an_environment_option_records_ui(ctx, rt):
 def test_the_manager_source_round_trips_and_reads_as_the_manager():
     review = StepReview(kind="environment", answer_source="manager")
     assert StepReview.model_validate_json(review.model_dump_json()).answer_source == "manager"
+
+
+def test_environment_retry_is_not_applied_while_the_base_is_red(ctx, rt):
+    from mifal import base_red
+
+    save_repo_settings(ctx.project, RepoSettings(manager=levels(answer_environment_retry="auto")))
+    waiting_run(ctx, "environment", diagnosis_md="Tests fail on main", target="n2")
+    base_red.store(ctx.engine, "abc1234def", ["tests/test_x.py::test_a"])
+    key = decided(ctx, rt, environment_options())
+    assert state_of(ctx.engine, key) == "waiting_owner" and review_of(rt).answered_at is None
+
+
+def test_a_manager_answer_goes_through_the_request_file_in_external_mode(ctx, rt):
+    from mifal.runtime.requests import take_requests
+    from mifal.schemas import AnswerReviewRequest
+
+    waiting_run(ctx, "environment", diagnosis_md="x", target="n2")
+    rt._external = object()  # type: ignore[assignment]  # behave as an observer without taking a lock
+    try:
+        go(rt.answer_review(5, AnswerReviewRequest(answers=[], note=""), source="manager"))
+    finally:
+        rt._external = None
+    (req,) = take_requests(rt.paths)
+    assert req.action == "answer" and req.source == "manager"
