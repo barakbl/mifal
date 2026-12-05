@@ -120,7 +120,7 @@ def test_an_action_that_cannot_be_undone_says_so_in_its_event(ctx):
         {"action": "answer_environment_retry", "params": {}, "label": "Retry", "why": "x"},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
 
-    async def answer(n, req):
+    async def answer(n, req, **kw):
         rt.calls.append(("answer", n))
 
     rt.answer_review = answer

@@ -2454,7 +2454,7 @@ class Runtime:
         )
 
     async def answer_review(
-        self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github"] = "ui",
+        self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github", "manager"] = "ui",
         author: str | None = None,
     ) -> RunSummary:
         """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
@@ -2484,7 +2484,9 @@ class Runtime:
             save_record(self.paths, record)
             append_event(
                 self.paths, record.ticket, record.seq, "review.answered",
-                f"Answered {step.node_name}" + (f" by @{author}" if review.answered_by else " in mifal"),
+                f"Answered {step.node_name}" + (
+                    f" by @{author}" if review.answered_by else " by the manager" if source == "manager" else " in mifal"
+                ),
                 step=step.id, source=source,
             )
             self.index.upsert(record)

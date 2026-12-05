@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,16 @@ log = logging.getLogger("mifal.manager")
 MAX_NOTE = 4000
 #: the settings `change_setting` may touch; anything else is refused
 SETTING_ALLOWLIST = ("max_concurrent", "max_concurrent_checks", "local_tests", "merge_tests")
+
+
+#: True while the manager applies its own recommendation (`auto.maybe_auto`); an owner's click leaves it False. An answer
+#: given while it is True is recorded with the source `manager`.
+AUTOMATIC: ContextVar[bool] = ContextVar("manager_automatic", default=False)
+
+
+def _source() -> dict[str, Any]:
+    """The `source` an answer carries: only the manager's own answers say so; a click is the engine's default (`ui`)."""
+    return {"source": "manager"} if AUTOMATIC.get() else {}
 
 
 class ApplyError(Exception):
@@ -171,7 +182,7 @@ async def _send_back(ctx: RepoContext, row: ManagerProblemRow, p: NoteParams, la
 
 async def _answer_environment_retry(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
     n = _ticket(row)
-    await _runtime(ctx).answer_review(n, AnswerReviewRequest())
+    await _runtime(ctx).answer_review(n, AnswerReviewRequest(), **_source())
     return Outcome(f"Retrying #{n}: the run continues.")
 
 
@@ -421,8 +432,16 @@ async def _draft_answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams,
 
 async def _answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label: str) -> Outcome:
     n = _ticket(row)
-    await _runtime(ctx).answer_review(n, AnswerReviewRequest(answers=[p.text]))
-    return Outcome(f"Answered the question of #{n}.")
+    if row.kind == "environment":  # an environment review reads a note: it goes to the Coder, who fixes the cause
+        req = AnswerReviewRequest(note=p.text)
+        done = f"Sent #{n} back to the Coder with a note: the run continues."
+    else:
+        if AUTOMATIC.get():  # a product question is the owner's: the manager never answers it, whatever the level
+            raise ApplyError(409, "The manager does not answer product questions by itself")
+        req = AnswerReviewRequest(answers=[p.text])
+        done = f"Answered the question of #{n}."
+    await _runtime(ctx).answer_review(n, req, **_source())
+    return Outcome(done)
 
 
 def _a(

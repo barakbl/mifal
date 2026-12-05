@@ -103,14 +103,14 @@ class ControlRequest(BaseModel):
     created_at: str
     #: phase 5: `answer` carries an AnswerReviewRequest, `close_review` a CloseReviewRequest (as JSON objects)
     payload: dict[str, Any] | None = None
-    source: Literal["ui", "github"] | None = None
+    source: Literal["ui", "github", "manager"] | None = None
     author: str | None = None
 
 
 def write_request(
     paths: RuntimePaths, action: RequestAction, number: int | None = None,
     mode: Literal["scratch", "resume"] | None = None, payload: dict[str, Any] | None = None,
-    source: Literal["ui", "github"] | None = None, author: str | None = None,
+    source: Literal["ui", "github", "manager"] | None = None, author: str | None = None,
 ) -> ControlRequest:
     req = ControlRequest(
         id=uuid.uuid4().hex, action=action, number=number, mode=mode, created_at=iso(datetime.now(timezone.utc)),

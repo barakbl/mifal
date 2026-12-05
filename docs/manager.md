@@ -85,7 +85,14 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 * Board: `cancel_run`, `park` (to the Backlog), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
 * Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
   (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
-* Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`; ticket 6 uses them.
+* Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`. For a **product or design question**
+  (`question`: planner questions, ticket changed, overlap) the manager drafts the answer: the inbox item shows
+  "Answer: <draft>" (recommended), the alternatives, and "Write my own" (opens the review form with the draft). The
+  manager never answers one by itself, whatever the level (`auto.PRODUCT_NEVER_AUTO`, and a second check in the
+  action). For an **environment problem** `answer_environment_retry` (Retry, when the cause is gone) and `answer` (the
+  text is a note: the run goes back to the Coder) apply by themselves when their level is `auto`. Such an answer goes
+  through `Runtime.answer_review` and is recorded with `answer_source: manager` ("Answered by the manager"); the
+  `action` event has the option's reason (`why`).
 
 **Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
 `answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else is `suggest`. An `off`

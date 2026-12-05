@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ArrowRightIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -223,7 +223,14 @@ function ReviewFormBody({
   const repo = useRepoId()
   const key = draftKey(repo, ticket, seq, stepId)
   const questions = review.kind === 'questions' ? review.questions : []
-  const [draft, setDraft] = useState<ReviewDraft>(() => loadDraft(key, review.kind === 'ticket_changed' || review.kind === 'overlap' ? 1 : questions.length)) // ticket_changed: answers[0] is the choice
+  const [params] = useSearchParams()
+  const suggested = params.get('draft') // "Write my own" in the inbox: the manager's draft is the starting text
+  const [draft, setDraft] = useState<ReviewDraft>(() => {
+    const d = loadDraft(key, review.kind === 'ticket_changed' || review.kind === 'overlap' ? 1 : questions.length) // ticket_changed: answers[0] is the choice
+    if (!suggested || d.note.trim() !== '' || d.answers.some((x) => x.trim() !== '')) return d // a saved draft wins
+    if (review.kind === 'questions' && d.answers.length > 0) return { ...d, answers: d.answers.map((x, i) => (i === 0 ? suggested : x)) }
+    return { ...d, note: suggested }
+  })
   const [confirm, setConfirm] = useState<null | 'close' | 'backlog'>(null)
   const [closeNote, setCloseNote] = useState('')
   const [stale, setStale] = useState(false)

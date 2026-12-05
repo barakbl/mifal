@@ -135,8 +135,8 @@ class StepReview(BaseModel):
     answers: list[str] = Field(default_factory=list)  # one per question ("" = skipped)
     note: str = ""
     answered_at: str | None = None
-    answered_by: str | None = None  # GitHub login, or None for an answer in mifal
-    answer_source: Literal["ui", "github"] | None = None
+    answered_by: str | None = None  # GitHub login; None for an answer in mifal or by the manager (see answer_source)
+    answer_source: Literal["ui", "github", "manager"] | None = None
     closed: bool = False  # "Close: nothing to do"
     #: phase 6 (kind environment): the check node id / SETUP_TARGET to re-run on answer, the diagnosis, env names
     target: str | None = None
