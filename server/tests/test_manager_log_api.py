@@ -113,3 +113,27 @@ def test_the_digest_setting_is_off_by_default_and_survives_a_save(client, ctx):
     save_repo_settings(ctx.project, RepoSettings(manager=ManagerSettings(digest=True)))
     assert load_repo_settings(ctx.project).manager.digest is True  # a lone `digest: true` is an override, not dropped
 
+<<<<<<< HEAD
+=======
+
+
+def test_a_digest_row_is_not_counted_as_waiting_nor_listed_under_needs_me(client, ctx):
+    from sqlmodel import Session
+
+    from mifal.db import ManagerProblemRow
+
+    eid = add(ctx, "digest", key="digest:2026-12-05")
+    with Session(ctx.engine) as s:
+        s.merge(ManagerProblemRow(
+            key="digest:2026-12-05", kind=store.DIGEST_KIND, first_seen=store.stamp(NOW), last_seen=store.stamp(NOW),
+            state="waiting_owner", last_decision_id=eid, summary="d",
+        ))
+        s.commit()
+    assert eid not in ids(client, "?needs_me=true")
+    assert client.get(f"{URL}/status").json()["waiting"] == 0
+
+
+def test_the_summary_is_a_503_when_the_runtime_is_disabled(client, ctx):
+    ctx.runtime = None
+    assert client.get(f"{URL}/summary").status_code == 503
+>>>>>>> origin/main
