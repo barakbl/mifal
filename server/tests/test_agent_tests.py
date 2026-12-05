@@ -122,7 +122,7 @@ def test_only_the_files_that_are_not_covered_run_and_the_summary_names_the_reuse
         h = make(tmp_path, EDITS)
         rec = await run(h)
         (call, *_) = check_calls(h)
-        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_uses_other.py)"
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_uses_other.py -m \"not perf\")"
         step = steps(rec, "Run tests")[0]
         assert step.summary.endswith(
             f"Ran 1 of 2 selected: 1 already passed in the Coder's run on this code (`{TREE[:7]}`); CI runs the full suite")

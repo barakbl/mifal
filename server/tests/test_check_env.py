@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def listed(req: CheckRequest) -> list[str]:
 
 def test_a_normal_run_gets_the_base_commit_and_every_changed_file(tmp_path, monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    monkeypatch.setattr("mifal.runtime.check_slots.performance_cores", lambda: 12)
 
     async def main() -> None:
         h = Harness(
@@ -37,6 +38,9 @@ def test_a_normal_run_gets_the_base_commit_and_every_changed_file(tmp_path, monk
         assert "new.txt" in listed(reqs[0])
         slots = reqs[0].max_parallel
         assert reqs[0].env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == str(max(2, 12 // slots))
+        # #382: the step's result.json records the worker count the check ran with
+        recorded = [json.loads(f.read_text()).get("workers") for f in h.root.rglob("result.json")]
+        assert max(2, 12 // slots) in recorded
         await h.rt.stop()
 
     asyncio.run(main())
@@ -69,7 +73,7 @@ class EnvChecks:
 
 def test_a_baseline_run_gets_the_check_workers_and_no_changed_files(brepo, monkeypatch):  # noqa: F811
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    monkeypatch.setattr("mifal.runtime.check_slots.performance_cores", lambda: 12)
     project, git, bad, good = brepo
     checks = EnvChecks()
     svc, _ = service(project, git, checks)

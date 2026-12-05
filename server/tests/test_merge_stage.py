@@ -24,6 +24,7 @@ from mifal.runtime.ports import AgentResult
 from mifal.schemas import MergeOutcome, RepoProfile, RunRecord, VerifiedCommand
 
 PYTEST = "python -m pytest -q"
+NOT_PERF = ' -m "not perf"'  # targeted commands deselect the perf tests (docs/ci.md)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -130,7 +131,7 @@ def test_a_conflict_is_rebased_tested_force_pushed_and_merged(live, stage_env):
     assert "README.md" in resolver.requests[0].prompt
     # only the tests of the PR's files (test_feature.py imports feature.py; test_other.py is itself changed), not the
     # whole suite: test_unrelated.py stays out
-    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py"]
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
     # pushed with a lease; the branch on origin is main plus the branch's commit
     assert pushes == [("mifal/issue-301", True)]
     git(root, "fetch", "-q", "origin")
@@ -435,7 +436,7 @@ def test_quarantined_tests_are_skipped_by_the_targeted_tests_and_reported(live, 
     assert merge(live, 340) == {340: "merged"}
 
     assert [c for c, _ in ran] == [
-        f"{PYTEST} tests/test_feature.py tests/test_other.py --deselect tests/test_feature.py::test_it"]
+        f"{PYTEST} tests/test_feature.py tests/test_other.py --deselect tests/test_feature.py::test_it{NOT_PERF}"]
     tests_step = next(s for s in stage(live, 340)["steps"] if s["name"] == "Tests")
     assert "Quarantined, not blocking: tests/test_feature.py::test_it" in tests_step["detail"]
 
@@ -714,7 +715,7 @@ def test_a_clean_but_behind_pr_is_rebased_tested_pushed_and_merged(live, stage_e
     assert names[:4] == ["Rebase: 2 commits behind main (#498, #499)", "Tests", "Push", "Checks"] and names[-1] == "Merge"
     assert "Rebase" not in names  # never "up to date" for a branch that is behind
     assert not any("up to date" in s["detail"] for s in stage(live, 501)["steps"])
-    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feat501.py"] and pushes == [("mifal/issue-501", True)]
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feat501.py{NOT_PERF}"] and pushes == [("mifal/issue-501", True)]
     root = ctx_of(live).project.root
     git(root, "fetch", "-q", "origin")
     assert git(root, "merge-base", "--is-ancestor", "origin/main", "origin/mifal/issue-501") == ""
@@ -1383,7 +1384,7 @@ def run_conflicting(live, stage_env, number: int, resolver_text="# demo\nfrom ma
 def test_the_tests_step_runs_the_files_the_map_lists_in_place_of_the_import_rule(live, stage_env):
     sha = map_setup(live)
     ran, detail = run_conflicting(live, stage_env, 350)
-    assert ran == [f"{PYTEST} tests/test_e3.py tests/test_feature.py tests/test_other.py"]
+    assert ran == [f"{PYTEST} tests/test_e3.py tests/test_feature.py tests/test_other.py{NOT_PERF}"]
     assert f"3 test file(s), selected by the map of {sha[:7]}" in detail
 
 
@@ -1393,7 +1394,7 @@ def test_without_a_usable_map_the_tests_step_keeps_the_import_rule(live, stage_e
     if how == "does_not_wait":
         set_rule(live, required_checks=[], wait_for_checks=False)
     ran, detail = run_conflicting(live, stage_env, 351)
-    assert ran == [f"{PYTEST} tests/test_feature.py tests/test_other.py"]
+    assert ran == [f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
     assert "selected by the map" not in detail and "from this PR's own tests" in detail
 
 

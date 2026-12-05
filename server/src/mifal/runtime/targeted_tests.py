@@ -366,7 +366,7 @@ def build_commands(
 ) -> list[ShellCommand]:
     """The repo's test command narrowed to `tests`: one command per part of it whose runner is known (pytest, vitest,
     jest, `npm test`) and that has tests under its directory. [] when nothing can be narrowed. A quarantined pytest test
-    (docs/flaky-tests.md) is deselected."""
+    (docs/flaky-tests.md) is deselected, and so are the `perf` tests (a command without its own `-m`)."""
     out: list[ShellCommand] = []
     for cwd, cmd in _segments(base_command):
         kind = _runner(cmd)
@@ -382,6 +382,16 @@ def build_commands(
         quoted = " ".join(shlex.quote(t) for t in local)
         if kind == "pytest":
             quoted += "".join(f" --deselect {shlex.quote(q)}" for q in quarantined_in(quarantined or [], local))
+            # speed is measured in the non-blocking `perf` step (docs/ci.md): an own `-m EXPR` gets `and not perf`
+            # only after the `pytest` token: `python -m pytest` has an `-m` that is python's own
+            pos = re.search(r"\bpytest\b", cmd).end()  # type: ignore[union-attr]  # _runner matched it
+            m = re.search(r"""(\s-m\s+)("[^"]*"|'[^']*'|\S+)""", cmd[pos:])
+            if m is None:
+                quoted += ' -m "not perf"'
+            elif "perf" not in m.group(2):
+                expr = shlex.split(m.group(2))[0]
+                cmd = (cmd[:pos + m.start()] + m.group(1) + shlex.quote(f"({expr}) and not perf")
+                       + cmd[pos + m.end():])
         if kind == "js" and re.search(r"\b(npm|pnpm|yarn|bun)\b", cmd) and "vitest" not in cmd and "jest" not in cmd:
             cmd = f"{cmd} -- {quoted}"
         else:

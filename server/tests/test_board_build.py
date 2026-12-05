@@ -147,7 +147,6 @@ def test_latest_run_wins(project, engine, runtime):
     assert card.column == "done" and card.run.seq == 2
 
 
-@pytest.mark.timing
 def test_running_card_details(project, engine, runtime):
     factory = save_workflow(project, engine, activate=True)
     add_issue(engine, 30)
@@ -161,8 +160,18 @@ def test_running_card_details(project, engine, runtime):
     run = cards_by_number(build_board(project, engine, runtime, "default"))[30].run
     assert run.current == ["Coder"]
     assert run.attempt_label == "try 2/4"
-    assert 41_000 <= run.duration_ms <= limit(60_000)  # live elapsed
+    assert run.duration_ms >= 41_000  # live elapsed: started 42 s ago, so at least this much
     assert run.cost_usd == 0.3 and run.branches == []
+
+
+@pytest.mark.perf
+def test_running_card_duration_is_live_elapsed(project, engine, runtime):
+    factory = save_workflow(project, engine, activate=True)
+    add_issue(engine, 30)
+    write_run(project, engine, "30", 1, status="running", workflow=factory, workflow_id="default", workflow_version=1,
+              active=["n_code"], started_at=iso_ago(42), steps=[step(1, "n_code", "Coder", status="running")])
+    run = cards_by_number(build_board(project, engine, runtime, "default"))[30].run
+    assert 41_000 <= run.duration_ms <= limit(60_000)
 
 
 def test_group_column_branches_use_latest_wave(project, engine, runtime):
@@ -225,8 +234,31 @@ def test_feedback_pending_and_ordering(project, engine, runtime):
     assert backlog == [82, 81]
 
 
-@pytest.mark.timing
-@pytest.mark.quarantine  # flaky: wall-clock assert; fix and unmark in #382
+#: 4 measured, with slack; far below 300 issues, so a query per issue fails it
+STATEMENT_BOUND = 6
+
+
+def test_board_with_many_issues_runs_a_bounded_number_of_statements(project, engine, runtime):
+    """Not seconds: the number of SQL statements must not grow with the issues (no N+1)."""
+    from sqlalchemy import event
+
+    for n in range(1, 301):
+        add_issue(engine, n, labels=["bug"])
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        board = build_board(project, engine, runtime, "default")
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert len(board.cards) == 300
+    assert len(statements) <= STATEMENT_BOUND, f"{len(statements)} statements for 300 issues"
+
+
+@pytest.mark.perf
 def test_board_with_many_issues_is_fast(project, engine, runtime):
     import time
 

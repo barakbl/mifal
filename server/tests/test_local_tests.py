@@ -50,7 +50,7 @@ def plan(tmp_path: Path, changed: list[str] | None, command: str | None = BOTH, 
 def test_one_server_file_selects_its_tests_and_no_web_command(tmp_path):
     p = plan(tmp_path, ["server/src/app/mod.py"])
     assert p.mode == "narrowed" and p.tests == ["server/tests/test_mod.py"]
-    assert p.env_cmd == f"(cd server && {PYTEST} tests/test_mod.py)"
+    assert p.env_cmd == f"(cd server && {PYTEST} tests/test_mod.py -m \"not perf\")"
     assert "npm" not in p.env_cmd
     assert p.note == "Ran 1 test file near the change; CI runs the full suite"
 
@@ -149,7 +149,7 @@ def test_a_docs_only_change_runs_no_tests(tmp_path):
 
 def test_two_repos_with_different_commands(tmp_path):
     only_py = plan(tmp_path, ["server/src/app/mod.py"], command="python3 -m pytest -q")
-    assert only_py.env_cmd == "python3 -m pytest -q server/tests/test_mod.py"
+    assert only_py.env_cmd == "python3 -m pytest -q server/tests/test_mod.py -m \"not perf\""
     only_js = plan(tmp_path, ["web/src/a.ts"], command="npm test")
     assert only_js.env_cmd == "(cd web && npm test -- src/a.test.ts)" or only_js.env_cmd == "npm test -- web/src/a.test.ts"
     assert plan(tmp_path, ["web/src/a.ts"], command="make test").mode == "everything"
@@ -227,7 +227,7 @@ def test_a_server_change_runs_its_tests_and_no_web_tests(tmp_path):
         h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))])
         rec = await run(h)
         (call, *_) = check_calls(h)
-        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py)"
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py -m \"not perf\")"
         step = steps(rec, "Run tests")[0]
         assert step.summary.endswith("Ran 1 test file near the change; CI runs the full suite"), step.summary
 
@@ -360,7 +360,7 @@ def test_the_baseline_leaves_out_tests_that_do_not_exist_on_the_base_commit(tmp_
         await run(h)
         cmd = check_calls(h)[0].env["MIFAL_TEST_CMD"]
         assert "test_new.py" in cmd and "test_mod.py" in cmd
-        assert base.envs[0]["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py)"
+        assert base.envs[0]["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py -m \"not perf\")"
 
     asyncio.run(main())
 
@@ -455,7 +455,7 @@ def test_a_mapped_selection_keeps_the_js_tests_near_a_web_change_in_the_narrowed
         await run(h)
         (call, *_) = check_calls(h)
         assert selected(call) == ["server/tests/test_mod.py"]
-        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py) && (cd web && npm test -- src/a.test.ts)"
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py -m \"not perf\") && (cd web && npm test -- src/a.test.ts)"
 
     asyncio.run(main())
 
@@ -508,7 +508,7 @@ def test_the_map_selection_keeps_the_near_change_text_for_a_repo_without_a_map(t
         features.set_feature(h.project.home, MAP_TOGGLE, "on", by="test")  # on, but no map was ever fetched
         rec = await run(h)
         (call, *_) = check_calls(h)
-        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py)"
+        assert call.env["MIFAL_TEST_CMD"] == f"(cd server && {PYTEST} tests/test_mod.py -m \"not perf\")"
         assert "MIFAL_SELECTED_TESTS" not in call.env
         assert steps(rec, "Run tests")[0].summary.endswith("Ran 1 test file near the change; CI runs the full suite")
 

@@ -399,6 +399,12 @@ def _parse_iso(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
+def _worker_count(env: dict[str, str]) -> int | None:
+    """The pytest-xdist worker cap a check ran with, for its result.json (#382)."""
+    value = env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
+    return int(value) if value.isdigit() else None
+
+
 def load_allowed_env(project: Project) -> dict[str, str]:
     """The repo's allow-listed env vars (docs/repo-knowledge.md §8); a broken `.env` never fails a run."""
     try:
@@ -2860,6 +2866,7 @@ class RunExecutor:
             if tracker is not None:
                 progress.finish(env.project.root, r.ticket, r.seq, step.id)
         step.load_end, step.cpus = load_snapshot()
+        result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
         self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))

@@ -1802,7 +1802,11 @@ class Runtime:
             or (background and any(not t.done() for t in self._background))
         ):
             if time.monotonic() > deadline:
-                raise TimeoutError("runs are still queued or running")
+                active = ", ".join(f"#{r.ticket} run {r.seq} {r.status}" for r in self.index.active()) or "none"
+                raise TimeoutError(
+                    f"runs are still queued or running after {timeout}s: {active} "
+                    f"({len(self._run_tasks)} run task(s), {len(self._requests_in_flight)} request(s) in flight)"
+                )
             self._run_finished.clear()
             try:  # a finished run wakes us; the other conditions have no signal, so poll at the old rate too
                 await asyncio.wait_for(self._run_finished.wait(), 0.05)

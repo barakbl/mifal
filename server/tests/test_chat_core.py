@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 from api_helpers import R, ctx_of
-from test_api_integration import live, wait_for  # noqa: F401  (fixture)
+from test_api_integration import live  # noqa: F401  (fixture)
+from engine_stubs import wait_for_sync
 
 from mifal.chat.base import IncomingMessage, Reply
 from mifal.chat.core import HELP
@@ -63,8 +64,9 @@ def test_repos_and_repo_selection_persist(live, chat):
 def test_status_lists_counts_and_one_issue(live, chat):
     chat("/repo test")
     live.post(f"{R}/sync")
-    out = chat("/status")
-    assert out.startswith("test") and "Backlog 2" in out
+    # the issues load in the background: wait for them
+    out = wait_for_sync(lambda: "Backlog 2" in (o := chat("/status")) and o)
+    assert out.startswith("test")
     assert "no runs" in chat("/status 3")
     assert "not an issue number" in chat("/status abc")
 
@@ -74,7 +76,7 @@ def test_new_creates_and_starts_the_issue(live, chat):
     reply = chat("/new Add dark mode\nplease and thanks")
     assert reply.startswith("Created #")
     number = int(reply.split("#")[1].split()[0])
-    wait_for(lambda: live.get(f"{R}/runs?ticket={number}").json())
+    wait_for_sync(lambda: live.get(f"{R}/runs?ticket={number}").json())
     assert chat("/new") .startswith("Usage")
 
 
@@ -92,7 +94,7 @@ def test_retry_failed_run_and_errors(live, chat):
     # a succeeded run cannot be retried
     live.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     live.post(f"{R}/sync")
-    wait_for(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
+    wait_for_sync(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
     assert "only failed or cancelled" in chat("/retry 3")
     assert "succeeded" in chat("/status 3")
 

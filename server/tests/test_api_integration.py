@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
+from engine_stubs import wait_for_sync
 from fastapi.testclient import TestClient
 
 from mifal.config import load_project
@@ -33,27 +32,18 @@ def live(tmp_path, web_dist, monkeypatch):
         yield c
 
 
-def wait_for(fn, timeout: float = 30.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        value = fn()
-        if value:
-            return value
-        time.sleep(0.02)
-    raise AssertionError("timed out")
-
-
 def test_board_move_run_and_views(live: TestClient):
     status = live.post(f"{R}/sync").json()
     assert status["state"] == "running" and status["active_workflows"] == ["default"]
-    board = live.get(f"{R}/workflows/default/board").json()
+    # the sync loads the issues in the background: wait for them, a busy machine answers the board first
+    board = wait_for_sync(lambda: (b := live.get(f"{R}/workflows/default/board").json())["cards"] and b)
     assert [c["id"] for c in board["columns"]][:3] == ["backlog", "ready", "node:n_plan"]
     assert {c["number"]: c["column"] for c in board["cards"]} == {3: "backlog", 4: "backlog"}
 
     moved = live.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     assert moved.status_code == 200
     live.post(f"{R}/sync")
-    wait_for(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
+    wait_for_sync(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
 
     board = live.get(f"{R}/workflows/default/board").json()
     card = next(c for c in board["cards"] if c["number"] == 3)

@@ -510,7 +510,7 @@ so they never wait behind a test suite. A step that waits says "waiting for anot
 once it holds the slot, and a cancelled or stopped step frees the slot.
 
 Every check, merge stage test and restack test also gets `PYTEST_XDIST_AUTO_NUM_WORKERS` and `VITEST_MAX_WORKERS`, both
-`max(2, cpus // max_concurrent_checks)` (agents keep `cpus // 3`; a value in the repo's env or mifal's own environment
+`max(2, performance cores // max_concurrent_checks)` (performance cores: `hw.perflevel0.physicalcpu` on Apple silicon, else the CPU count; `result.json` records `workers`) (agents keep `cpus // 3`; a value in the repo's env or mifal's own environment
 wins, per variable), and the two variables below:
 
 - `MIFAL_BASE_SHA`: the run's base commit (for a stacked run, the commit it is stacked on).

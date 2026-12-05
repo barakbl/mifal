@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import repo_template
 import yaml
+from timing import limit
 
 from mifal.config import Project, load_project
 from mifal.db import create_tables, make_engine
@@ -193,25 +196,45 @@ class Harness:
 
     async def run_to_idle(self, timeout: float = 30) -> None:
         await self.rt.sync_now()
-        await self.rt.run_until_idle(timeout, background=True)
+        await self.rt.run_until_idle(limit(timeout), background=True)
 
     def step_names(self, rec: RunRecord) -> list[str]:
         return [f"{s.index:02d}-{s.node_name}" for s in rec.steps]
 
 
-async def wait_for(pred, timeout: float = 30.0, interval: float = 0.005):
+def _timeout_message(timeout: float, value: Any, pred: Any, describe: Callable[[], str] | None) -> str:
+    """One message for both wait helpers: the scaled timeout, the last value and, when given, the runs still active."""
+    extra = f"; {describe()}" if describe is not None else ""
+    return f"condition not met after {timeout}s (last value: {value!r}, predicate: {pred!r}{extra})"
+
+
+async def wait_for(pred, timeout: float = 30.0, interval: float = 0.005, describe: Callable[[], str] | None = None):
     """Poll `pred()` until truthy; returns its value or raises TimeoutError.
 
-    The default is generous on purpose: under `pytest -n N` a loaded machine can starve the event loop for seconds,
-    and a passing test never waits the full time."""
+    The deadline is `limit(timeout)`, so `MIFAL_TEST_TIME_FACTOR` scales it. The default is generous on purpose: under
+    `pytest -n N` a loaded machine can starve the event loop for seconds, and a passing test never waits the full time.
+    `describe` names what is still going on (the active runs) in the timeout error."""
     loop = asyncio.get_running_loop()
-    end = loop.time() + timeout
+    scaled = limit(timeout)
+    end = loop.time() + scaled
     value = pred()
     while not value and loop.time() < end:
         await asyncio.sleep(interval)
         value = pred()
     if not value:
-        raise TimeoutError(f"condition not met after {timeout}s (last value: {value!r}, predicate: {pred!r})")
+        raise TimeoutError(_timeout_message(scaled, value, pred, describe))
+    return value
+
+
+def wait_for_sync(pred, timeout: float = 30.0, interval: float = 0.05, describe: Callable[[], str] | None = None):
+    """`wait_for` for tests without an event loop (the API tests): the same scaled deadline and message."""
+    end = time.monotonic() + limit(timeout)
+    value = pred()
+    while not value and time.monotonic() < end:
+        time.sleep(interval)
+        value = pred()
+    if not value:
+        raise TimeoutError(_timeout_message(limit(timeout), value, pred, describe))
     return value
 
 

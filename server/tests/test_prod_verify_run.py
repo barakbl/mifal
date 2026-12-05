@@ -12,7 +12,8 @@ import yaml
 from api_helpers import R, ctx_of, write_run
 from prod_helpers import calls, setup_prod
 from smoke_fake_service import TOKEN, FakeService
-from test_api_integration import live, wait_for  # noqa: F401  (fixture)
+from test_api_integration import live  # noqa: F401  (fixture)
+from engine_stubs import wait_for_sync
 from test_merge_manager import ME, board_card, fake, merge, merge_all, merge_on, state_of, wait_for_stages  # noqa: F401
 from test_merge_manager import seed as seed_row
 
@@ -74,7 +75,7 @@ def verify_runs(live, number: int):
 
 
 def verify_run(live, number: int):
-    runs = wait_for(lambda: verify_runs(live, number))
+    runs = wait_for_sync(lambda: verify_runs(live, number))
     return ctx_of(live).runtime.index.load(str(number), runs[0].seq)
 
 
@@ -83,7 +84,7 @@ def finished(live, number: int, timeout: float = 40.0):
         runs = verify_runs(live, number)
         return runs and runs[0].status in ("succeeded", "failed", "cancelled")
 
-    wait_for(done, timeout)
+    wait_for_sync(done, timeout)
     return verify_run(live, number)
 
 
@@ -114,7 +115,7 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
     assert run.verify.release == f"r{merge_sha[:7]}" and run.verify.url == "https://prod.example"
     assert (ctx_of(live).runtime.paths.step_dir("501", run.seq, run.steps[1].id) / "smoke.json").is_file()
     # the run is saved as succeeded before the "passed" notification goes out: wait for the event
-    wait_for(lambda: "passed" in [e for e, _ in seen])
+    wait_for_sync(lambda: "passed" in [e for e, _ in seen])
     assert [e for e, _ in seen] == ["deploy_started", "deploy_finished", "passed"]
 
     board = live.get(f"{R}/workflows/default/board").json()
@@ -129,7 +130,7 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
         s = mm_stage(live, 501)
         return s["status"] == "succeeded" and s["finished_at"] and {st["name"]: st["status"] for st in s["steps"]}.get("Verify") == "succeeded"
 
-    wait_for(stage_done)
+    wait_for_sync(stage_done)
     stage = mm_stage(live, 501)
     assert stage["status"] == "succeeded" and stage["finished_at"]
     assert {st["name"]: st["status"] for st in stage["steps"]}["Verify"] == "succeeded"
@@ -157,7 +158,7 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
     card = board_card(live, 502)
     assert card["run"]["seq"] == run.verify.fix_seq
     assert card["column"] not in ("done", "verified", "deploying", "verifying")
-    wait_for(lambda: [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"])
+    wait_for_sync(lambda: [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"])
     assert [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"]
 
 
@@ -188,7 +189,7 @@ def test_ask_mode_parks_the_run_until_the_deploy_is_approved(live, prod):
     assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 409  # only once
     run = finished(live, 504)
     assert run.status == "succeeded" and run.verify.approved_at and len(calls(prod)) == 1
-    wait_for(lambda: "passed" in [e for e, _ in seen])
+    wait_for_sync(lambda: "passed" in [e for e, _ in seen])
     assert [e for e, _ in seen] == ["approval", "deploy_started", "deploy_finished", "passed"]
 
 
@@ -380,13 +381,13 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         set_mode(live, "ask")
         seed(live, 522, "low")
         merge(live, 522)
-        wait_for(lambda: len(sent) == 2)
+        wait_for_sync(lambda: len(sent) == 2)
         assert sorted(c for c, _ in sent) == ["111", "222"]
         assert all(r.text.startswith("🛑 Approve deploy?") and r.buttons for _, r in sent)
         run = verify_run(live, 522)
         live.post(f"{R}/runs/522/{run.seq}/approve-deploy")
         finished(live, 522)
-        wait_for(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
+        wait_for_sync(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
         assert [r.text.splitlines()[0] for _, r in sent[2::2]] == ["🚀 Deploy started", "📦 Deploy finished", "✅ Verify passed"]
     finally:
         hub.chat._running.clear()
