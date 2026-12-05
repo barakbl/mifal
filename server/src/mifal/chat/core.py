@@ -336,6 +336,8 @@ class ChatController:
             return self._exit(HELP)
         if kind in ("i", "iy", "in"):
             return await notify.handle_callback(self, msg, kind, args)
+        if kind == "mu":
+            return await notify.handle_manager_undo(self, args)
         if kind in ("z", "zq", "ze", "zt", "zy", "zn"):
             return await self._skill_screen(msg, kind, args)
         return await self._menu(msg)  # "m", or a stale/unknown button

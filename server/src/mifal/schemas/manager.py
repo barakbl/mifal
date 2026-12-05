@@ -11,7 +11,7 @@ ProblemKind = Literal[
     "red_ci", "stuck_step", "idle_card", "loop",
 ]
 ProblemState = Literal["open", "handling", "waiting_owner", "resolved", "ignored"]
-ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft"]
+ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft", "digest"]
 
 
 class ManagerProblem(BaseModel):
@@ -104,3 +104,14 @@ class ManagerCatalogEntry(BaseModel):
     default_level: Literal["off", "suggest", "auto"]
     #: `auto` only when the owner sets it (the page warns)
     risky: bool
+
+
+class ManagerDaySummary(BaseModel):
+    """One UTC day of the activity log: what the manager handled alone, what waits, and what its agent cost."""
+
+    day: str
+    handled_alone: int = 0
+    waiting: int = 0
+    cost_usd: float = 0.0
+
+

@@ -170,6 +170,8 @@ class ManagerDefaults(BaseModel):
     max_auto_per_cause: int = Field(DEFAULT_MANAGER_MAX_AUTO, ge=0, le=10)
     #: Pause: while true the manager only suggests, it applies nothing by itself
     paused: bool = False
+    #: one inbox and Telegram message a day with what the manager handled, what waits and the cost
+    digest: bool = False
 
     @field_validator("levels")
     @classmethod
@@ -190,6 +192,7 @@ class ManagerSettings(BaseModel):
     stuck_factor: int | None = Field(None, ge=1, le=20)
     max_auto_per_cause: int | None = Field(None, ge=0, le=10)
     paused: bool | None = None
+    digest: bool | None = None
 
     @field_validator("levels")
     @classmethod

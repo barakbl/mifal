@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.chat")
 
 STORE_KEY = "chat_attention"
+#: what was sent about the manager's automatic actions: per repo the newest event seen and the causes already told
+ACTIONS_KEY = "chat_manager_actions"
+KEEP_CAUSES = 200
 #: attention kind -> the ChatSettings switch
 SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
@@ -207,6 +210,47 @@ class Notifier:
                 await self._send_new(data, new, services, targets)
             _save(self.hub, data)
 
+    async def on_manager_actions(
+        self, services: dict[str, ChatService], allowed: Callable[[str], frozenset[str]], switches: dict[str, bool],
+    ) -> None:
+        """One message for every action the board manager did by itself (docs/manager.md, "Visibility"), with an Undo
+        button when it can be taken back. An event is told once (the newest one seen is kept per repo, so a restart
+        sends nothing twice); a second automatic action of the same kind on the same cause is not told again. What
+        already happened when a repo was first seen is not news. Never raises for a chat that fails."""
+        if not services:
+            return
+        async with self._lock:
+            engine = home_engine(self.hub.home)
+            raw = get_setting(engine, ACTIONS_KEY)
+            data: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            repos: dict[str, Any] = data.get("repos") if isinstance(data.get("repos"), dict) else {}
+            targets = [(n, c) for n in services for c in sorted(allowed(n))]
+            changed = False
+            for ctx in self.hub.contexts():
+                try:
+                    events = await self.hub._io(_auto_actions, ctx.engine)  # noqa: SLF001
+                except Exception:  # noqa: BLE001 - a repo without the manager's tables is skipped
+                    log.exception("chat: could not read the manager's actions of repo %s", ctx.id)
+                    continue
+                state = repos.get(ctx.id)
+                if not isinstance(state, dict):
+                    repos[ctx.id] = {"mark": max((e.id or 0 for e in events), default=0), "causes": []}
+                    changed = True
+                    continue
+                mark = int(state.get("mark") or 0)
+                causes: list[str] = list(state.get("causes") or [])
+                for e in (e for e in events if (e.id or 0) > mark):
+                    cause = f"{e.problem_key}|{_event_data(e).get('action')}"
+                    state["mark"], changed = e.id or 0, True
+                    if cause in causes or not switches.get("manager") or not targets:
+                        continue
+                    causes.append(cause)
+                    await self._deliver({"msgs": [], "failed": []}, _action_reply(ctx.id, e), services, targets)
+                state["causes"] = causes[-KEEP_CAUSES:]
+            if changed:
+                data["repos"] = repos
+                set_setting(engine, ACTIONS_KEY, data)
+
     async def _resolve(self, data: dict[str, Any], current: dict[str, AttentionItem],
                        services: dict[str, ChatService]) -> None:
         for item_id, e in data["items"].items():
@@ -291,6 +335,44 @@ class Notifier:
                 continue
             reply = await self.hub._io(build_message, self.hub, item)  # noqa: SLF001
             await self._deliver(e, reply, services, chats)
+
+
+# ---- the manager's automatic actions ---------------------------------------------------------------
+
+
+def _event_data(event: Any) -> dict[str, Any]:
+    from ..runtime.manager import store
+
+    return store.data_of(event)
+
+
+def _auto_actions(engine: Any) -> list[Any]:
+    """Every `action` event the manager did by itself, oldest first. Blocking: call it off the event loop."""
+    from ..runtime.manager import store
+
+    return [e for e in store.events_of(engine, kinds=["action"]) if store.data_of(e).get("auto") is True]
+
+
+def _action_reply(repo: str, event: Any) -> Reply:
+    undo = _event_data(event).get("undo")
+    buttons: tuple[tuple[Button, ...], ...] = ()
+    if isinstance(undo, dict) and undo.get("undoable"):
+        buttons = ((Button("↩️ Undo", f"mu:{repo}:{event.id}"),),)
+    return Reply(f"🧭 {_cut(event.text, 300)}", buttons)
+
+
+async def handle_manager_undo(ctl: ChatController, args: list[str]) -> Reply:
+    """`mu:<repo>:<event id>`: Undo of an automatic action. The same call as the app's Undo."""
+    from ..runtime.manager import apply
+
+    try:
+        ctx = ctl.hub.get(args[0])
+        message = await apply.undo_event(ctx, int(args[1]))
+    except (IndexError, ValueError):
+        return Reply(HANDLED)
+    except apply.ApplyError as exc:
+        return Reply(f"Not done: {exc.message}")
+    return Reply(f"↩️ {message}")
 
 
 # ---- the buttons ---------------------------------------------------------------------------------

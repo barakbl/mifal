@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { BoardColumn } from '@/lib/api/types'
 import type { BoardActions } from './hooks'
+import type { ManagerNoteData } from './noteFor'
 import type { CardAction } from './lib'
 
 export interface PendingConfirm {
@@ -38,6 +39,9 @@ export interface BoardCtxValue {
   openIssue?: (number: number) => void
   /** stacked umbrellas: umbrella number -> sub-ticket runs that wait only for a free slot (from the runtime status) */
   waitingForSlot?: Record<string, number>
+  /** the board manager's note for each card that has one (#414), and Undo of its automatic action */
+  managerNotes?: Map<number, ManagerNoteData>
+  managerUndo?: (eventId: number) => void
 }
 
 export const BoardCtx = createContext<BoardCtxValue | null>(null)

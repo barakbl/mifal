@@ -171,6 +171,7 @@ class ChatManager:
             chat = load_global_settings(self.hub.home).chat
             switches = {kind: bool(getattr(chat, name, True)) for kind, name in SWITCHES.items()}
             await self.notifier.on_attention(lst, dict(self._running), self._allowed, switches)
+            await self.notifier.on_manager_actions(dict(self._running), self._allowed, switches)
         except Exception:  # noqa: BLE001 - a failed push must not stop the attention loop
             log.exception("chat: could not push the attention list")
 
