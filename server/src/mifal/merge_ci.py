@@ -159,6 +159,47 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
     return out
 
 
+async def open_quarantine_pr(rt: Any, git: Any, hub: Any, test_id: str) -> int | None:
+    """Open the small mifal PR that adds the quarantine marker of `test_id`; its number, or None (nothing was opened).
+    Also the board manager's `quarantine_test` action."""
+    if git is None:
+        return None
+    try:
+        file_part, _, _ = quarantine_edit.split_id(test_id)
+    except ValueError:
+        return None  # a vitest test: web tests are not quarantined
+    if not file_part.endswith(".py") or PurePosixPath(file_part).is_absolute() or ".." in PurePosixPath(file_part).parts:
+        return None  # the id comes from a CI report: only a relative test file inside the repo
+    slug = re.sub(r"[^a-z0-9]+", "-", test_id.lower()).strip("-")[:60]
+    branch = f"mifal/quarantine-{slug}"
+    wt = rt.paths.worktree(f"quarantine-{slug}")
+    try:
+        base = await asyncio.to_thread(hub.default_branch)
+        async with rt.git("quarantine of a flaky test"):
+            await asyncio.to_thread(git.fetch, base)
+            await asyncio.to_thread(git.create_branch_worktree, wt, branch, f"origin/{base}")
+            try:
+                target = next((c for c in (wt / "server" / file_part, wt / file_part, wt / "server" / "tests" / file_part)
+                               if c.is_file() and c.resolve().is_relative_to(wt.resolve())), None)
+                edited = quarantine_edit.add_marker(target.read_text(encoding="utf-8"), test_id) if target else None
+                if target is None or edited is None:
+                    return None
+                target.write_text(edited, encoding="utf-8")
+                await asyncio.to_thread(git.commit_all, wt, f"Quarantine flaky test {test_id}")
+                await asyncio.to_thread(git.push, wt, branch, False)
+            finally:
+                await asyncio.to_thread(git.remove_worktree, wt, branch)
+        pr = await asyncio.to_thread(
+            hub.create_pr, branch, base, f"Quarantine flaky test {test_id}",
+            f"mifal quarantines `{test_id}`: it failed both attempts of the CI job twice in a week and passed on a "
+            "rerun of the same commit. The required `test` job skips tests marked `quarantine`; the non-blocking "
+            "quarantine step of the `server (1)` CI job runs them. See `docs/flaky-tests.md`.")
+        return pr.number
+    except (GitError, GitHubError, OSError, ValueError) as exc:
+        log.warning("merge: could not open the quarantine PR of %s: %s", test_id, exc)
+        return None
+
+
 class CiRecovery:
     def __init__(self, stage: "MergeStage") -> None:
         self.s = stage
@@ -318,43 +359,7 @@ class CiRecovery:
                         f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
 
     async def _quarantine_pr(self, test_id: str) -> int | None:
-        git, hub, rt = self.s.git, self.hub, self.s.rt
-        if git is None:
-            return None
-        try:
-            file_part, _, _ = quarantine_edit.split_id(test_id)
-        except ValueError:
-            return None  # a vitest test: web tests are not quarantined
-        if not file_part.endswith(".py") or PurePosixPath(file_part).is_absolute() or ".." in PurePosixPath(file_part).parts:
-            return None  # the id comes from a CI report: only a relative test file inside the repo
-        slug = re.sub(r"[^a-z0-9]+", "-", test_id.lower()).strip("-")[:60]
-        branch = f"mifal/quarantine-{slug}"
-        wt = rt.paths.worktree(f"quarantine-{slug}")
-        try:
-            base = await asyncio.to_thread(hub.default_branch)
-            async with rt.git("quarantine of a flaky test"):
-                await asyncio.to_thread(git.fetch, base)
-                await asyncio.to_thread(git.create_branch_worktree, wt, branch, f"origin/{base}")
-                try:
-                    target = next((c for c in (wt / "server" / file_part, wt / file_part, wt / "server" / "tests" / file_part)
-                                   if c.is_file() and c.resolve().is_relative_to(wt.resolve())), None)
-                    edited = quarantine_edit.add_marker(target.read_text(encoding="utf-8"), test_id) if target else None
-                    if target is None or edited is None:
-                        return None
-                    target.write_text(edited, encoding="utf-8")
-                    await asyncio.to_thread(git.commit_all, wt, f"Quarantine flaky test {test_id}")
-                    await asyncio.to_thread(git.push, wt, branch, False)
-                finally:
-                    await asyncio.to_thread(git.remove_worktree, wt, branch)
-            pr = await asyncio.to_thread(
-                hub.create_pr, branch, base, f"Quarantine flaky test {test_id}",
-                f"mifal quarantines `{test_id}`: it failed both attempts of the CI job twice in a week and passed on a "
-                "rerun of the same commit. The required `test` job skips tests marked `quarantine`; the non-blocking "
-                "quarantine step of the `server (1)` CI job runs them. See `docs/flaky-tests.md`.")
-            return pr.number
-        except (GitError, GitHubError, OSError, ValueError) as exc:
-            log.warning("merge: could not open the quarantine PR of %s: %s", test_id, exc)
-            return None
+        return await open_quarantine_pr(self.s.rt, self.s.git, self.hub, test_id)
 
     # ---- the failed checks ----------------------------------------------------------------
 

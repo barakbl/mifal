@@ -232,6 +232,10 @@ class GitHub(Protocol):
         """Phase 5: close the issue (`reason`: completed | not_planned), optionally commenting first ("Close: nothing to do")."""
         ...
 
+    def reopen_issue(self, number: int) -> None:
+        """Reopen a closed issue (the board manager's Undo of a close)."""
+        ...
+
     def update_issue(self, number: int, title: str, body: str) -> None:
         """Replace the issue's title and body (the planner chat's "Edit ticket")."""
         ...

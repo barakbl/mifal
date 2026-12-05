@@ -1,8 +1,8 @@
-# Board manager (2/7: the agent, suggest-only)
+# Board manager (3/7: actions, levels and Undo)
 
 The board manager watches a repo's board for problems. It **detects, records and logs** them (1/7), and for every open
 problem an **agent** writes an analysis and options that the owner applies with one click (2/7). The manager never acts
-on its own yet.
+on its own unless the owner lets it (levels, below).
 
 ## Setting
 
@@ -42,8 +42,8 @@ key on every sweep. A problem whose cause is gone becomes `resolved`.
 
 Role `manager` (seed `agents/agent-manager.md`; a repo's own copy wins). It is read-only and answers a validated JSON:
 `analysis` (2 to 4 sentences), `options` (2 to 4, each `{action, params, label, why}`), `recommended` (an index into
-`options`), `confidence` (0 to 1) and `escalate`. The actions are `resume`, `send_back` (`params.note`), `retry_env`,
-`rerun_ci` and `retry_merge`; the action catalog (#412) adds the rest.
+`options`), `confidence` (0 to 1) and `escalate`. The actions are the catalog below; the brief lists the ones that are
+not `off`, with their parameters.
 
 Its brief holds the ticket, the latest run (steps and the end of the failing step's output), the CI failures, the other
 cards on the board, the earlier decisions on this ticket and what the owner chose for this kind of problem before. Every
@@ -73,6 +73,44 @@ listed (the manager's own detectors still read the raw list, so the problem is n
 plain item shows again. Telegram pushes the item with one button per option (the recommended one starred) and
 `Dismiss`; the switch is `notify_run_failed`.
 
+## Actions, levels and safety
+
+`runtime/manager/actions.py` is the catalog. Each action has a name, a parameter schema (validated before it runs), a
+description for the prompt, an `undo` when one is possible, and a call to code that already exists. None has logic of its own.
+
+* Run: `resume`, `retry_scratch`, `send_back(note)`, `answer_environment_retry`.
+* CI and merge: `rerun_failed_jobs`, `retry_merge`, `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
+  `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
+  PR that is behind its base.
+* Board: `cancel_run`, `park` (to the Backlog), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
+* Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
+  (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
+* Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`; ticket 6 uses them.
+
+**Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
+`answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else is `suggest`. An `off`
+action is never offered: it is left out of the brief, taken out of the stored decision even when the agent returns it,
+and refused when applied (if the recommended option goes, nothing else is applied for the owner). A `suggest` action is a
+button. When the recommendation is `auto` the manager applies it, logs an `action` event ("Manager did X", with the data
+of its Undo) and the problem is `handling`. A decision with no option left leaves the plain item.
+
+**Safety:** at most 2 automatic actions per problem cause (`auto_actions`; the third decision is a suggestion); **Pause**
+(`runtime.manager.paused`, a toggle in the board toolbar) makes the manager suggest-only; an automatic action never runs
+while the ticket has an active run (or review rerun) or merge stage, or while Claude's usage limit is in effect;
+`close_issue`, `cancel_run` and `change_setting` are `auto` only when the owner sets them in `levels`, and the settings
+page warns when one is. A failed automatic action writes an `error` event and leaves the suggestion.
+
+## Undo
+
+`POST /manager/events/<id>/undo` takes back an `action` (or the owner's `owner_choice`) event and writes an `undo` event;
+the original gets `data.undone`. `resume`, `retry_scratch` and `send_back` cancel the new run if it has not started
+(409 once it has); `park` and `reorder_ready` move the card back to its workflow and place; `reorder_merge_line` puts it
+back before the card that followed it; `change_setting` restores the old value; `close_issue` reopens the issue (its
+local run records were deleted when it closed); `open_ticket` closes the new issue. The rest cannot be undone, and their
+event says so ("It cannot be undone: ..."). An Undo is the owner saying no: the problem goes back to `open` and from then
+on the manager only suggests for that cause, so Undo never buys more automatic tries. The board toolbar shows **Undo**
+for the newest automatic action of the last 24 hours.
+
 ## API
 
 * `GET /api/repos/<repo>/manager/problems[?state=]`
@@ -80,3 +118,5 @@ plain item shows again. Telegram pushes the item with one button per option (the
 * `POST /api/repos/<repo>/manager/problems/<key>/apply {option}`: runs the option (404 unknown problem, 409 when it does
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`
+* `POST /api/repos/<repo>/manager/events/<id>/undo` (404 unknown event, 409 not undoable, undone already, or the state no longer fits)
+* `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused}` for the toolbar

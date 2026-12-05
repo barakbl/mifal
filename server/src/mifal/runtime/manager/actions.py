@@ -1,0 +1,513 @@
+"""The manager's action catalog (docs/manager.md, "Actions, levels and safety").
+
+Each action has a name, a parameter schema, a description for the prompt, an `undo` when one is possible, and a `run`
+that only calls code the app already has (the engine, the merge manager, the GitHub port): no action has logic of its
+own. `run` returns an `Outcome`; its `undo` data is what the matching `undo` needs, stored in the `action` event."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlmodel import Session, col, select
+
+from ... import merge_manager as mm
+from ...db import IssueRow, ManagerProblemRow
+from ...home import load_global_settings, save_global_settings
+from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, MoveIssueRequest, RepoSettings
+from ...settings import load_repo_settings, save_repo_settings
+from ..engine import MoveRefused, NotWaiting, WorkflowInactive
+from ..states import ACTIVE as ACTIVE_STATUSES
+from ..ports import GitHubError
+from . import store
+
+if TYPE_CHECKING:
+    from ...hub import RepoContext
+
+log = logging.getLogger("mifal.manager")
+
+MAX_NOTE = 4000
+#: the settings `change_setting` may touch; anything else is refused
+SETTING_ALLOWLIST = ("max_concurrent", "max_concurrent_checks", "local_tests", "merge_tests")
+
+
+class ApplyError(Exception):
+    """The click cannot be done as things are now. `status` is the HTTP status the API answers with."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+@dataclass
+class Outcome:
+    """What an action did: a message for the owner, and the data its undo needs (None = it cannot be undone)."""
+
+    message: str
+    undo: dict[str, Any] | None = None
+
+
+class _Params(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class NoParams(_Params):
+    pass
+
+
+class NoteParams(_Params):
+    note: str = ""
+
+
+class QuarantineParams(_Params):
+    test_id: str = Field(min_length=1, max_length=300)
+
+
+class BeforeParams(_Params):
+    before: int | None = None
+
+
+class ReasonParams(_Params):
+    reason: str = Field("", max_length=500)
+
+
+class TicketParams(_Params):
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field("", max_length=20000)
+
+
+class SettingParams(_Params):
+    key: str
+    value: Any = None
+
+
+class TextParams(_Params):
+    text: str = Field(min_length=1, max_length=8000)
+
+
+Run = Callable[["RepoContext", ManagerProblemRow, Any, str], Awaitable[Outcome]]
+Undo = Callable[["RepoContext", dict[str, Any]], Awaitable[str]]
+
+
+@dataclass(frozen=True)
+class ManagerAction:
+    name: str
+    params: type[BaseModel]
+    description: str
+    run: Run
+    undo: Undo | None = None
+    #: the event's reason when the action has no undo
+    no_undo: str = "it does not change anything that can be put back"
+
+
+def _runtime(ctx: RepoContext) -> Any:
+    if ctx.runtime is None:
+        raise ApplyError(503, "The runtime is disabled")
+    return ctx.runtime
+
+
+def _ticket(row: ManagerProblemRow) -> int:
+    if row.ticket is None:
+        raise ApplyError(409, "This problem has no ticket")
+    return row.ticket
+
+
+def _github(ctx: RepoContext) -> Any:
+    github = _runtime(ctx).ports.github
+    if github is None:
+        raise ApplyError(409, "Not connected to GitHub")
+    return github
+
+
+def _issue(ctx: RepoContext, n: int) -> IssueRow | None:
+    with Session(ctx.engine) as s:
+        return s.get(IssueRow, n)
+
+
+# ---- run ------------------------------------------------------------------------------------------
+
+
+def _new_run(n: int, run: Any) -> dict[str, Any]:
+    return {"kind": "cancel_run", "ticket": n, "seq": run.seq}
+
+
+async def _undo_new_run(ctx: RepoContext, data: dict[str, Any]) -> str:
+    """Cancel the run the action started, while it has not started."""
+    rt = _runtime(ctx)
+    n, seq = int(data["ticket"]), int(data["seq"])
+    try:
+        record = rt.index.load(str(n), seq)
+    except (OSError, ValueError) as exc:
+        raise ApplyError(409, f"Run {seq} of #{n} is gone") from exc
+    if record.status != "queued" or record.started_at:
+        raise ApplyError(409, f"Run {seq} of #{n} is {record.status}: it has started and cannot be undone")
+    await rt._cancel_record(record, n)  # noqa: SLF001 - the engine's own cancel of a queued run
+    return f"Cancelled run {seq} of #{n}."
+
+
+async def _resume(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    run = await _runtime(ctx).retry_issue(n, "resume")
+    return Outcome(f"Resumed #{n}: run {run.seq} is {run.status}.", _new_run(n, run))
+
+
+async def _retry_scratch(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    run = await _runtime(ctx).retry_issue(n, "scratch", ask_replace=False)
+    return Outcome(f"Started #{n} again from scratch: run {run.seq} is {run.status}.", _new_run(n, run))
+
+
+async def _send_back(ctx: RepoContext, row: ManagerProblemRow, p: NoteParams, label: str) -> Outcome:
+    n = _ticket(row)
+    note = p.note.strip()[:MAX_NOTE] or label
+    run = await _runtime(ctx).send_back(n, note)
+    return Outcome(f"Sent #{n} back to the Coder: run {run.seq} is {run.status}.", _new_run(n, run))
+
+
+async def _answer_environment_retry(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    await _runtime(ctx).answer_review(n, AnswerReviewRequest())
+    return Outcome(f"Retrying #{n}: the run continues.")
+
+
+# ---- CI and merge ---------------------------------------------------------------------------------
+
+
+async def _rerun_failed_jobs(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    from ... import merge_ci
+
+    n = _ticket(row)
+    rt = _runtime(ctx)
+    github = _github(ctx)
+    head = str(store.data_of(row).get("head") or "")
+    if not head:
+        record = rt.index.latest_for_issue(n)
+        if record is None or record.pr is None:
+            raise ApplyError(409, f"#{n} has no PR")
+        head = (await asyncio.to_thread(github.get_pr, record.pr.number)).head_sha
+    checks = await asyncio.to_thread(github.list_checks, head)
+    run_id, _ = merge_ci.run_id_of(checks)
+    if run_id is None:
+        raise ApplyError(409, f"No CI run was found for #{n}")
+    await asyncio.to_thread(github.rerun_failed_jobs, run_id)
+    return Outcome(f"Re-running the failed CI jobs of #{n} (run {run_id}).")
+
+
+async def _merge_manager(ctx: RepoContext, row: ManagerProblemRow) -> str:
+    """The merge manager for one PR: it merges a PR that is ready and rebases one that is behind its base."""
+    from ...api.deps import ApiError
+    from ...api.workflow_routes import run_merge_manager
+
+    n = _ticket(row)
+    rt = _runtime(ctx)
+    issue = _issue(ctx, n)
+    record = rt.index.latest_for_issue(n)
+    workflow = (issue.workflow_id if issue is not None else None) or (record.workflow_id if record else None)
+    if workflow is None:
+        raise ApplyError(409, f"#{n} is not on a board")
+    try:
+        result = await run_merge_manager(ctx, workflow, n)
+    except ApiError as exc:
+        raise ApplyError(exc.status, exc.detail) from exc
+    lines = [f"PR #{o.pr}: {o.outcome}" + (f" - {o.detail}" if o.detail else "") for o in result.outcomes]
+    return "; ".join(lines) or f"#{n} has no finished PR to merge."
+
+
+async def _retry_merge(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    return Outcome(await _merge_manager(ctx, row))
+
+
+async def _rebase(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    # there is no standalone "rebase this PR": the merge stage rebases a PR that is behind, so the merge manager is it
+    return Outcome(await _merge_manager(ctx, row))
+
+
+async def _quarantine_test(ctx: RepoContext, row: ManagerProblemRow, p: QuarantineParams, label: str) -> Outcome:
+    from ... import flaky, merge_ci
+
+    rt = _runtime(ctx)
+    pr = await merge_ci.open_quarantine_pr(rt, rt.ports.git, _github(ctx), p.test_id)
+    if pr is None:
+        raise ApplyError(409, f"Could not open the quarantine PR of {p.test_id}")
+    await asyncio.to_thread(flaky.quarantine, ctx.engine, p.test_id)
+    return Outcome(f"Opened PR #{pr} that quarantines {p.test_id}.")
+
+
+# ---- board ----------------------------------------------------------------------------------------
+
+
+async def _cancel_run(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    run = await _runtime(ctx).cancel_issue(n)
+    return Outcome(f"Cancelled run {run.seq} of #{n}.")
+
+
+def _next_in_ready(ctx: RepoContext, n: int) -> int | None:
+    """The card that follows `n` in the Ready column (the order `Runtime._place_in_ready` keeps)."""
+    far = float("inf")
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(select(IssueRow).where(col(IssueRow.ready_since).is_not(None))).all())
+    rows.sort(key=lambda r: (
+        r.low_priority, r.queue_pos if r.queue_pos is not None else far,
+        r.ready_since.timestamp() if r.ready_since else far, r.number,
+    ))
+    order = [r.number for r in rows]
+    return order[order.index(n) + 1] if n in order and order.index(n) + 1 < len(order) else None
+
+
+async def _move_ready(ctx: RepoContext, n: int, workflow: str, before: int | None) -> None:
+    await _runtime(ctx).move_issue(n, MoveIssueRequest(to="ready", workflow=workflow, before=before))
+
+
+def _reposition(ctx: RepoContext, n: int, before: int | None) -> None:
+    """Put a card that is already in Ready before `before` (None = the end). Only the order changes: no run starts."""
+    far = float("inf")
+    with Session(ctx.engine) as s:
+        row = s.get(IssueRow, n)
+        if row is None or row.ready_since is None:
+            raise ApplyError(409, f"#{n} is no longer in Ready")
+        others = [r for r in s.exec(select(IssueRow).where(col(IssueRow.ready_since).is_not(None))).all() if r.number != n]
+        others.sort(key=lambda r: (
+            r.low_priority, r.queue_pos if r.queue_pos is not None else far,
+            r.ready_since.timestamp() if r.ready_since else far, r.number,
+        ))
+        for i, r in enumerate(others, start=1):
+            r.queue_pos = float(i)
+            s.add(r)
+        target = next((r.queue_pos for r in others if r.number == before), None)
+        row.queue_pos = target - 0.5 if target is not None else float(len(others) + 1)
+        s.add(row)
+        s.commit()
+    ctx.bus.board()
+
+
+async def _park(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    issue = _issue(ctx, n)
+    workflow = issue.workflow_id if issue is not None else None
+    follower = _next_in_ready(ctx, n)
+    latest = _runtime(ctx).index.latest_for_issue(n)
+    had_run = latest is not None and latest.status in ACTIVE_STATUSES
+    await _runtime(ctx).move_issue(n, MoveIssueRequest(to="backlog"))
+    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if workflow else None
+    return Outcome(f"Moved #{n} to the Backlog.", undo)
+
+
+async def _undo_park(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    if not data.get("had_run"):  # moving it to Ready would start a run it did not have: that is not a restore
+        raise ApplyError(409, f"#{n} had no run in progress when it was parked, so moving it back would start a new one. Move it by hand.")
+    await _move_ready(ctx, n, str(data["workflow"]), data.get("before"))
+    return f"Moved #{n} back to Ready. Its run is queued again."
+
+
+async def _reorder_ready(ctx: RepoContext, row: ManagerProblemRow, p: BeforeParams, label: str) -> Outcome:
+    n = _ticket(row)
+    issue = _issue(ctx, n)
+    if issue is None or not issue.workflow_id:
+        raise ApplyError(409, f"#{n} is not on a board")
+    follower = _next_in_ready(ctx, n)
+    await _move_ready(ctx, n, issue.workflow_id, p.before)
+    where = f"before #{p.before}" if p.before is not None else "to the end"
+    undo = {"kind": "position", "ticket": n, "before": follower}
+    return Outcome(f"Moved #{n} {where} in Ready.", undo)
+
+
+async def _undo_reorder_ready(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    _reposition(ctx, n, data.get("before"))
+    return f"Put #{n} back in its place in Ready."
+
+
+async def _line_move(ctx: RepoContext, n: int, before: int | None) -> None:
+    try:
+        await asyncio.to_thread(mm.line_move, ctx.engine, _runtime(ctx), n, before)
+    except mm.LineMoveRefused as exc:
+        raise ApplyError(409, str(exc)) from exc
+    ctx.bus.board()
+
+
+async def _reorder_merge_line(ctx: RepoContext, row: ManagerProblemRow, p: BeforeParams, label: str) -> Outcome:
+    n = _ticket(row)
+    view = mm.line_view(ctx.engine, _runtime(ctx))
+    base = (view.get(n) or {}).get("base")
+    follower = next((k for k, v in view.items() if v["after"] == n and v["base"] == base), None)
+    await _line_move(ctx, n, p.before)
+    where = f"before #{p.before}" if p.before is not None else "to the end"
+    return Outcome(f"Moved #{n} {where} in the merge line.", {"kind": "line", "ticket": n, "before": follower})
+
+
+async def _undo_line(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    await _line_move(ctx, n, data.get("before"))
+    return f"Put #{n} back in its place in the merge line."
+
+
+async def _close_issue(ctx: RepoContext, row: ManagerProblemRow, p: ReasonParams, label: str) -> Outcome:
+    n = _ticket(row)
+    await _runtime(ctx).close_failed(n, CloseFailedRequest(reason=p.reason or label))
+    return Outcome(f"Closed #{n}.", {"kind": "reopen", "ticket": n})
+
+
+async def _undo_close(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    await asyncio.to_thread(_github(ctx).reopen_issue, n)
+    return f"Reopened #{n}. Its local run records were deleted when it closed, so it starts without them."
+
+
+# ---- follow-up ------------------------------------------------------------------------------------
+
+
+async def _open_ticket(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
+    issue = await asyncio.to_thread(_github(ctx).create_issue, p.title, p.body, [])
+    return Outcome(f"Opened #{issue.number}: {p.title}", {"kind": "close_new", "ticket": issue.number})
+
+
+async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    await asyncio.to_thread(_github(ctx).close_issue, n, "Opened by the board manager by mistake.", "not_planned")
+    return f"Closed #{n}."
+
+
+def _setting_now(ctx: RepoContext, key: str) -> Any:
+    if key == "max_concurrent_checks":
+        return load_global_settings(ctx.project.home).max_concurrent_checks
+    return getattr(load_repo_settings(ctx.project), key)
+
+
+def _write_setting(ctx: RepoContext, key: str, value: Any) -> None:
+    try:
+        if key == "max_concurrent_checks":  # a machine-wide limit: it lives in the global settings
+            current = load_global_settings(ctx.project.home)
+            save_global_settings(ctx.project.home, type(current).model_validate({**current.model_dump(), key: value}))
+        else:
+            repo = load_repo_settings(ctx.project)
+            save_repo_settings(ctx.project, RepoSettings.model_validate({**repo.model_dump(), key: value}))
+    except ValidationError as exc:
+        raise ApplyError(409, f"{value!r} is not a valid value for {key}") from exc
+
+
+async def _change_setting(ctx: RepoContext, row: ManagerProblemRow, p: SettingParams, label: str) -> Outcome:
+    if p.key not in SETTING_ALLOWLIST:
+        raise ApplyError(409, f"The manager may not change {p.key!r}; it may change {', '.join(SETTING_ALLOWLIST)}")
+    old = _setting_now(ctx, p.key)
+    await asyncio.to_thread(_write_setting, ctx, p.key, p.value)
+    return Outcome(f"Changed {p.key}: {old} -> {p.value}.", {"kind": "setting", "key": p.key, "old": old})
+
+
+async def _undo_setting(ctx: RepoContext, data: dict[str, Any]) -> str:
+    key = str(data["key"])
+    if key not in SETTING_ALLOWLIST:
+        raise ApplyError(409, f"The manager may not change {key!r}")
+    await asyncio.to_thread(_write_setting, ctx, key, data.get("old"))
+    return f"Put {key} back to {data.get('old')}."
+
+
+# ---- questions (used by #415) ---------------------------------------------------------------------
+
+
+async def _draft_answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label: str) -> Outcome:
+    store.add_event(
+        ctx.engine, "draft", p.text, at=_runtime(ctx).manager_clock(), problem_key=row.key, ticket=row.ticket,
+        link=row.link, data={"text": p.text},
+    )
+    return Outcome("Saved a draft answer.")
+
+
+async def _answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label: str) -> Outcome:
+    n = _ticket(row)
+    await _runtime(ctx).answer_review(n, AnswerReviewRequest(answers=[p.text]))
+    return Outcome(f"Answered the question of #{n}.")
+
+
+def _a(
+    name: str, params: type[BaseModel], description: str, run: Run, undo: Undo | None = None, no_undo: str = "",
+) -> ManagerAction:
+    if undo is None and not no_undo:
+        raise ValueError(f"{name} needs an undo or a reason for none")
+    return ManagerAction(name, params, description, run, undo, no_undo)
+
+
+_CATALOG = [
+    _a("resume", NoParams, "continue the failed or interrupted run from where it stopped. Good for a flake, a timeout "
+       "or a crashed step.", _resume, _undo_new_run),
+    _a("retry_scratch", NoParams, "start the ticket again from scratch. Good when the run is a mess a resume would "
+       "repeat.", _retry_scratch, _undo_new_run),
+    _a("send_back", NoteParams, 'send the finished run back to the Coder with a note (params: {"note": "..."}). Write a '
+       "note that says what to change and why. Good when the PR is wrong or CI shows a real failure.",
+       _send_back, _undo_new_run),
+    _a("answer_environment_retry", NoParams, 'answer an environment problem with "Retry" after the cause is gone. Only '
+       "for an environment problem that waits at the Environment step.", _answer_environment_retry,
+       no_undo="the run it continued cannot be taken back"),
+    _a("rerun_failed_jobs", NoParams, "run the failed CI jobs again. Good when the failure looks like a flake or an "
+       "infrastructure error. Only for red CI on an open PR.", _rerun_failed_jobs,
+       no_undo="a CI run that started cannot be stopped from here"),
+    _a("retry_merge", NoParams, "run the merge again. Good when the merge failed for a reason that has passed (the base "
+       "moved, a check turned green).", _retry_merge, no_undo="a merge cannot be taken back"),
+    _a("rebase", NoParams, "rebase the PR on its base branch (the merge manager does it for a PR that is behind).",
+       _rebase, no_undo="a rebase has been pushed"),
+    _a("quarantine_test", QuarantineParams, 'open the PR that quarantines a flaky test (params: {"test_id": "..."}). Only for '
+       "a test that failed and passed on a rerun of the same commit.", _quarantine_test,
+       no_undo="it opens a pull request; close that PR by hand"),
+    _a("cancel_run", NoParams, "cancel the ticket's active or queued run.", _cancel_run,
+       no_undo="a cancelled run cannot be revived (retry it instead)"),
+    _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_park),
+    _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
+       "for the end>}).", _reorder_ready, _undo_reorder_ready),
+    _a("reorder_merge_line", BeforeParams, 'move the PR in the merge line (params: {"before": <ticket number, or null '
+       "for the end>}).", _reorder_merge_line, _undo_line),
+    _a("close_issue", ReasonParams, 'close the GitHub issue and delete its local run records (params: {"reason": '
+       '"..."}).', _close_issue, _undo_close),
+    _a("open_ticket", TicketParams, 'open a follow-up GitHub issue (params: {"title": "...", "body": "..."}).',
+       _open_ticket, _undo_open_ticket),
+    _a("change_setting", SettingParams, 'change a setting (params: {"key": "...", "value": ...}); only '
+       + ", ".join(SETTING_ALLOWLIST) + ".", _change_setting, _undo_setting),
+    _a("draft_answer", TextParams, 'save a draft answer to a question for the owner to read (params: {"text": "..."}).',
+       _draft_answer, no_undo="it only saves a draft"),
+    _a("answer", TextParams, 'answer the ticket\'s question (params: {"text": "..."}).', _answer,
+       no_undo="the run it continued cannot be taken back"),
+]
+
+#: name -> action; it holds exactly `ACTION_NAMES`
+ACTIONS: dict[str, ManagerAction] = {a.name: a for a in _CATALOG}
+if tuple(ACTIONS) != tuple(ACTION_NAMES):
+    raise RuntimeError("the action catalog and the ManagerAction schema differ")
+
+
+def prompt_lines(names: list[str] | None = None) -> list[str]:
+    """One line per action for the agent's brief (`names` = the ones that are offered; default every action)."""
+    return [f"- `{a.name}`: {a.description}" for a in ACTIONS.values() if names is None or a.name in names]
+
+
+def parse_params(action: ManagerAction, raw: Any) -> BaseModel:
+    """The action's validated parameters, or a 409."""
+    try:
+        return action.params.model_validate(raw if isinstance(raw, dict) else {})
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(x) for x in first.get("loc", ()))
+        raise ApplyError(409, f"Invalid parameters for {action.name} ({where}): {first.get('msg', 'invalid')}") from exc
+
+
+async def execute(
+    ctx: RepoContext, action: ManagerAction, row: ManagerProblemRow, raw_params: Any, label: str,
+) -> Outcome:
+    """Run an action, turning the engine's refusals into `ApplyError`."""
+    params = parse_params(action, raw_params)
+    try:
+        return await action.run(ctx, row, params, label)
+    except ApplyError:
+        raise
+    except NotWaiting as exc:  # before LookupError: it is one
+        raise ApplyError(409, "The run no longer waits for an answer") from exc
+    except LookupError as exc:
+        raise ApplyError(404, str(exc) or "Not found") from exc
+    except (MoveRefused, WorkflowInactive, ValueError) as exc:
+        raise ApplyError(409, str(exc)) from exc
+    except GitHubError as exc:
+        raise ApplyError(502, f"GitHub: {exc}") from exc

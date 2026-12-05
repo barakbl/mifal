@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -11,7 +11,7 @@ ProblemKind = Literal[
     "red_ci", "stuck_step", "idle_card", "loop",
 ]
 ProblemState = Literal["open", "handling", "waiting_owner", "resolved", "ignored"]
-ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error"]
+ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft"]
 
 
 class ManagerProblem(BaseModel):
@@ -35,10 +35,18 @@ class ManagerEvent(BaseModel):
     ticket: int | None = None
     text: str = ""
     link: str = ""
+    #: what the event carries (an `action` event: `action`, `params`, `result`, `undo`, `undone`)
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
-#: what the manager may suggest in this ticket; the action catalog (#412) adds the rest
-ManagerAction = Literal["resume", "send_back", "retry_env", "rerun_ci", "retry_merge"]
+#: the action catalog (`runtime/manager/actions.py` holds one entry for each; a test keeps the two in step)
+ManagerAction = Literal[
+    "resume", "retry_scratch", "send_back", "answer_environment_retry",
+    "rerun_failed_jobs", "retry_merge", "rebase", "quarantine_test",
+    "cancel_run", "park", "reorder_ready", "reorder_merge_line", "close_issue",
+    "open_ticket", "change_setting", "draft_answer", "answer",
+]
+ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))
 
 
 class ManagerOption(BaseModel):
@@ -73,3 +81,12 @@ class ManagerApplyRequest(BaseModel):
 class ManagerActionResult(BaseModel):
     ok: bool = True
     message: str = ""
+
+
+class ManagerPauseRequest(BaseModel):
+    paused: bool
+
+
+class ManagerStatus(BaseModel):
+    enabled: bool
+    paused: bool

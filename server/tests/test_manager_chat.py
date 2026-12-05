@@ -3,7 +3,7 @@ Dismiss button; the buttons call the same code as the app's."""
 
 from __future__ import annotations
 
-from manager_helpers import decision
+from manager_helpers import decision, patch_action
 from test_attention import ctx  # noqa: F401  (fixture)
 from test_chat_notify import ALLOWED, env  # noqa: F401  (fixture)
 from test_manager_agent import SONNET, state_of, switch_on, waiting
@@ -21,7 +21,7 @@ def push_one(env, ctx, monkeypatch, result="Resumed #1."):
         calls.append(row.ticket)
         return result
 
-    monkeypatch.setitem(apply.ACTIONS, "resume", resume)
+    patch_action(monkeypatch, "resume", resume)
     key = waiting(ctx)
     env.push()
     return key, calls
@@ -58,7 +58,7 @@ def test_a_refused_option_says_why(env, ctx, monkeypatch):
     async def refuse(c, row, params, label):
         raise apply.ApplyError(409, "The run is active")
 
-    monkeypatch.setitem(apply.ACTIONS, "resume", refuse)
+    patch_action(monkeypatch, "resume", refuse)
     reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Resume"))
     assert "Not done: The run is active" in reply.text
     assert state_of(ctx.engine, key) == "waiting_owner"

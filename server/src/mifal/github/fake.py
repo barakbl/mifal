@@ -402,6 +402,13 @@ class FakeGitHub:
             issue.state_reason = reason
             self._touch(issue)
 
+    def reopen_issue(self, number: int) -> None:
+        with self._mutate(f"reopen_issue {number}") as s:
+            issue = self._issue(s, number)
+            issue.state = "open"
+            issue.state_reason = None
+            self._touch(issue)
+
     def add_review(self, pr_number: int, state: str, author: str = "reviewer", body: str = "",
                    comments: Sequence[dict[str, Any]] = ()) -> GhReview:
         with self._mutate() as s:
