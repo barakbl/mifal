@@ -1261,10 +1261,11 @@ class Runtime:
             self._stages[request.number] = task
 
         def done(_: asyncio.Future[None]) -> None:
+            # release the turn first: whoever sees no running stage (merge_stages_running, a test) must also see a free line
+            self.release_turn(request.base, request.number)  # a cancelled or crashed stage never holds the line
             with self._stages_guard:
                 if self._stages.get(request.number) is task:
                     del self._stages[request.number]
-            self.release_turn(request.base, request.number)  # a cancelled or crashed stage never holds the line
             self.stack.kick()  # a merged PR retargets the runs stacked on it; a stage that pushed restacks them
 
         task.add_done_callback(done)
