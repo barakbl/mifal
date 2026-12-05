@@ -9,14 +9,9 @@ from sqlalchemy import Engine
 
 from .. import manager_chat
 from ..db import ManagerEventRow
-<<<<<<< HEAD
 from ..run_chat import RunChatError
 from ..runtime.manager import apply, catalog as manager_catalog, digest, store
 from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
-=======
-from ..runtime.manager import apply, catalog as manager_catalog, digest, store
-from ..schemas import ManagerActionResult, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus
->>>>>>> origin/main
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -60,15 +55,11 @@ def events(
 def summary(request: Request, days: Annotated[int, Query(ge=1, le=digest.MAX_DAYS)] = digest.DEFAULT_DAYS) -> list[ManagerDaySummary]:
     """Per UTC day, newest first: what the manager handled alone, what waits for the owner, what its agent cost."""
     ctx = ctx_of(request)
-<<<<<<< HEAD
-    return digest.summarize(ctx.engine, apply._runtime(ctx).manager_clock(), days)  # noqa: SLF001
-=======
     try:
         now = apply._runtime(ctx).manager_clock()  # noqa: SLF001
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_summary") from exc
     return digest.summarize(ctx.engine, now, days)
->>>>>>> origin/main
 
 
 def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:

@@ -113,8 +113,6 @@ def test_the_digest_setting_is_off_by_default_and_survives_a_save(client, ctx):
     save_repo_settings(ctx.project, RepoSettings(manager=ManagerSettings(digest=True)))
     assert load_repo_settings(ctx.project).manager.digest is True  # a lone `digest: true` is an override, not dropped
 
-<<<<<<< HEAD
-=======
 
 
 def test_a_digest_row_is_not_counted_as_waiting_nor_listed_under_needs_me(client, ctx):
@@ -136,4 +134,3 @@ def test_a_digest_row_is_not_counted_as_waiting_nor_listed_under_needs_me(client
 def test_the_summary_is_a_503_when_the_runtime_is_disabled(client, ctx):
     ctx.runtime = None
     assert client.get(f"{URL}/summary").status_code == 503
->>>>>>> origin/main

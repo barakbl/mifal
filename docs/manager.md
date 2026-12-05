@@ -157,7 +157,6 @@ The owner always sees what the manager saw, decided and did (5/7).
   `manager` item without options; **Dismiss** removes it) and its Telegram message say what the manager handled alone
   yesterday, how many problems wait now, and the cost. A day with nothing to say sends nothing.
 
-<<<<<<< HEAD
 ## Learning
 
 Every choice the owner makes on a manager item is written to the brain as a raw `feedback` entry (redacted):
@@ -189,8 +188,6 @@ Confirming a card calls `POST .../manager/problems/<key>/act {action, params, la
 option: same checks, same Undo data, same `owner_choice` event (with `source: "chat"`), the problem goes to `handling`,
 and the brain entry is written.
 
-=======
->>>>>>> origin/main
 ## API
 
 * `GET /api/repos/<repo>/manager/problems[?state=]`
