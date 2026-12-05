@@ -156,6 +156,11 @@ Everything it changed is redacted again before the commit. It may write only to 
 
 When a digest has no learning that passed the gate, no agent starts (§11).
 
+**Owner choices (board manager, `docs/manager.md`).** Every choice the owner makes on a manager item is a raw `feedback`
+entry (kind of problem, cause, options offered, the choice, the reason if given) that asks the librarian to fold it into
+`repos/<owner>/<name>/conventions/how-the-owner-handles-<kind>.md`, titled "How the owner handles <kind>". The manager's
+brief reads the merged note.
+
 ## 5. Sharing with Claude Code: the `mifal-brain` plugin
 
 `plugins/mifal-brain/`: a `brain` skill (navigate; `mifal brain search` before grep), a SessionStart hook (repo from the

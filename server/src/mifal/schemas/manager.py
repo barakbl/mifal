@@ -76,6 +76,16 @@ class ManagerDecision(BaseModel):
 
 class ManagerApplyRequest(BaseModel):
     option: int = Field(ge=0)
+    #: the owner's edit of the option's parameters (an answer they rewrote); replaces them
+    params: dict[str, Any] | None = None
+
+
+class ManagerActRequest(BaseModel):
+    """Apply an action the Discuss chat proposed (the same catalog and levels as the options)."""
+
+    action: ManagerAction
+    params: dict[str, Any] = Field(default_factory=dict)
+    label: str = Field(default="", max_length=120)
 
 
 class ManagerActionResult(BaseModel):

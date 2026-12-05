@@ -14,6 +14,15 @@ export interface AttentionOption {
   recommended: boolean
 }
 
+/** `manager` items: the owner picked this action for this kind of problem often enough to offer to make it automatic */
+export interface AttentionPromotion {
+  action: string
+  label: string
+  kind: string
+  count: number
+  text: string
+}
+
 export interface AttentionItem {
   /** stable while the cause lasts; a new cause is a new id */
   id: string
@@ -33,6 +42,7 @@ export interface AttentionItem {
   /** `manager` items: the buttons, and the problem they belong to */
   options?: AttentionOption[]
   problem_key?: string | null
+  promotion?: AttentionPromotion | null
 }
 
 export interface AttentionCounts {

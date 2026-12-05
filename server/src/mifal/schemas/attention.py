@@ -28,6 +28,16 @@ class AttentionOption(BaseModel):
     recommended: bool = False
 
 
+class AttentionPromotion(BaseModel):
+    """`manager` items: the owner picked this action for this kind of problem often enough to offer to make it automatic."""
+
+    action: str
+    label: str
+    kind: str
+    count: int
+    text: str
+
+
 class AttentionItem(BaseModel):
     """One thing that waits for the owner. The shape is shared by the inbox, the tab title and Telegram: keep it stable."""
 
@@ -49,6 +59,7 @@ class AttentionItem(BaseModel):
     #: `manager` items: the buttons, and the problem they belong to
     options: list[AttentionOption] = Field(default_factory=list)
     problem_key: str | None = None
+    promotion: AttentionPromotion | None = None
 
 
 class AttentionCounts(BaseModel):

@@ -10,11 +10,11 @@ from .agents import (
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
 from .manager import (
-    ManagerAction, ManagerActionResult, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
+    ManagerAction, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
 )
 from .attention import (
-    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption,
+    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
@@ -33,7 +33,7 @@ from .chat import (
     FollowUpFixed, FollowUpPick, FollowUpsChatRequest, FollowUpsChatResponse, GRILL_QUESTIONS,
     GrillAnswer, GrillContext, GrillFinishRequest, GrillFinishResponse, GrillLevel, GrillOption,
     GrillQuestion, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest,
-    GrillResearchResponse, OpenTicketAction, RetryAction, RunChatAction, RunChatMessage,
+    GrillResearchResponse, ManagerChatAction, OpenTicketAction, RetryAction, RunChatAction, RunChatMessage,
     RunChatRequest, RunChatResponse, SplitTask, WorkflowChatRequest, WorkflowChatResponse,
 )
 from .checks import (
@@ -130,7 +130,7 @@ from .workflow import (
 )
 
 __all__ = [
-    "ManagerAction", "ManagerActionResult", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
+    "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
     "ManagerDaySummary", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",

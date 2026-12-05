@@ -9,8 +9,8 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
-from ...settings import load_repo_settings
-from . import levels, store
+from ...settings import load_repo_settings, save_repo_settings
+from . import learn, levels, store
 from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute
 
 if TYPE_CHECKING:
@@ -55,30 +55,78 @@ def option_of(ctx: RepoContext, key: str, index: int) -> tuple[ManagerProblemRow
     return row, options[index]
 
 
-async def apply_option(ctx: RepoContext, key: str, index: int) -> str:
+async def apply_option(ctx: RepoContext, key: str, index: int, params: dict[str, Any] | None = None) -> str:
     """Run the option through its action; on success log the owner's choice (with the data of its Undo) and mark the
-    problem `handling` (the next sweeps resolve it when its cause is gone). Returns a message for the owner."""
+    problem `handling` (the next sweeps resolve it when its cause is gone). Returns a message for the owner.
+    `params` is the owner's edit of the option's parameters (an answer they rewrote): it replaces them, and the edit is
+    what the brain learns from."""
     row, option = option_of(ctx, key, index)
-    name = str(option.get("action"))
+    offered = option.get("params") if isinstance(option.get("params"), dict) else {}
+    edited = params is not None and params != offered
+    return await _apply(
+        ctx, row, str(option.get("action")), params if params is not None else option.get("params"),
+        str(option.get("label") or option.get("action")), {"option": index, **({"edited_from": offered} if edited else {})},
+    )
+
+
+async def apply_action(ctx: RepoContext, key: str, name: str, params: Any, label: str) -> str:
+    """The owner confirms an action the chat proposed (Discuss): the same catalog, levels, Undo and log as a click on one
+    of the options. 404 unknown problem; 409 when the problem is settled, the action is unknown or turned off."""
+    row = store.get_problem(ctx.engine, key)
+    if row is None:
+        raise ApplyError(404, "Unknown problem")
+    if row.state not in ("open", "waiting_owner", "handling"):
+        raise ApplyError(409, "This problem is settled")
+    return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"})
+
+
+async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: Any, label: str, extra: dict[str, Any]) -> str:
     action = ACTIONS.get(name)
     if action is None:
-        raise ApplyError(409, f"Unknown action {option.get('action')!r}")
+        raise ApplyError(409, f"Unknown action {name!r}")
     if levels.level_of(load_repo_settings(ctx.project).manager, name) == "off":
         raise ApplyError(409, f"The action {name} is turned off")
-    label = str(option.get("label") or name)
-    outcome = await execute(ctx, action, row, option.get("params"), label)
+    outcome = await execute(ctx, action, row, params, label)
     undo = undo_data(action, outcome)
     now = _runtime(ctx).manager_clock()
     store.add_event(
         ctx.engine, "owner_choice", f"Owner chose: {label}", at=now, problem_key=row.key, ticket=row.ticket,
         link=row.link, data={
-            "option": index, "action": name, "label": label, "result": outcome.message, "kind": row.kind,
-            "decision": row.last_decision_id, "params": option.get("params") or {}, "undo": undo,
+            **extra, "action": name, "label": label, "result": outcome.message, "kind": row.kind,
+            "decision": row.last_decision_id, "params": params if isinstance(params, dict) else {}, "undo": undo,
         },
     )
     store.set_state(ctx.engine, row.key, "handling")
+    how = "edited" if "edited_from" in extra else "picked"
+    learn.record_choice(
+        ctx, row, how, choice=f"{name}: {label}" + (" (from the chat)" if extra.get("source") else "")
+        + (f"; the owner changed the parameters {extra['edited_from']} to {params}" if how == "edited" else ""),
+    )
     ctx.bus.attention()
     return outcome.message
+
+
+def promote(ctx: RepoContext, key: str) -> str:
+    """The owner accepts "Always do this automatically": the action's level becomes `auto` for this repo. Only the item
+    that carries the offer can do it (409 otherwise). The change is logged; nothing else ever writes a level."""
+    row = store.get_problem(ctx.engine, key)
+    if row is None:
+        raise ApplyError(404, "Unknown problem")
+    offer = learn.promotion_for(ctx, row)
+    if row.state != "waiting_owner" or offer is None:
+        raise ApplyError(409, "There is no such offer")
+    settings = load_repo_settings(ctx.project)
+    manager = settings.manager.model_copy(update={"levels": {**settings.manager.levels, offer.action: "auto"}})
+    save_repo_settings(ctx.project, settings.model_copy(update={"manager": manager}))
+    now = _runtime(ctx).manager_clock()
+    message = f"{offer.action} is automatic for {offer.kind} problems from now on"
+    store.add_event(
+        ctx.engine, "owner_choice", f"Owner made {offer.action} automatic for {offer.kind}", at=now, problem_key=row.key,
+        ticket=row.ticket, link=row.link, data={"promoted": True, "promoted_action": offer.action, "kind": offer.kind},
+    )
+    learn.record_choice(ctx, row, "promoted", choice=f"made {offer.action} automatic for {offer.kind}")
+    ctx.bus.attention()
+    return message
 
 
 async def undo_event(ctx: RepoContext, event_id: int) -> str:
@@ -112,6 +160,7 @@ async def undo_event(ctx: RepoContext, event_id: int) -> str:
         if row is not None and row.state != "resolved":
             store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, levels.MAX_AUTO_PER_CAUSE))
             store.set_state(ctx.engine, row.key, "open")
+            learn.record_choice(ctx, row, "undone", choice=f"undid {data.get('action')}: {data.get('label') or ''}")
     ctx.bus.attention()
     return message
 
@@ -147,5 +196,6 @@ def dismiss(ctx: RepoContext, key: str) -> str:
         data={"dismissed": True, "kind": row.kind, "decision": row.last_decision_id},
     )
     store.set_state(ctx.engine, row.key, "ignored")
+    learn.record_choice(ctx, row, "dismissed", choice="dismissed the suggestion")
     ctx.bus.attention()
     return "Dismissed"

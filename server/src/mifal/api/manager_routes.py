@@ -7,9 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import Engine
 
+from .. import manager_chat
 from ..db import ManagerEventRow
+from ..run_chat import RunChatError
 from ..runtime.manager import apply, digest, store
-from ..schemas import ManagerActionResult, ManagerApplyRequest, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus
+from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
 from ..settings import load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -64,10 +66,44 @@ async def apply_option(key: str, body: ManagerApplyRequest, request: Request) ->
     """Run the manager's option `body.option` of a problem that waits for the owner. 404 unknown problem; 409 when it
     no longer waits, the option does not exist or the run state does not allow the action."""
     try:
-        message = await apply.apply_option(ctx_of(request), key, body.option)
+        message = await apply.apply_option(ctx_of(request), key, body.option, body.params)
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_apply") from exc
     return ManagerActionResult(message=message)
+
+
+@router.post("/manager/problems/{key}/act", response_model=ManagerActionResult)
+async def act(key: str, body: ManagerActRequest, request: Request) -> ManagerActionResult:
+    """Apply an action the Discuss chat proposed: the same catalog, levels, Undo and log as an option. 404 unknown
+    problem; 409 when it is settled, the action is turned off or its parameters or the run state do not fit."""
+    try:
+        message = await apply.apply_action(ctx_of(request), key, body.action, body.params, body.label)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_act") from exc
+    return ManagerActionResult(message=message)
+
+
+@router.post("/manager/problems/{key}/promote", response_model=ManagerActionResult)
+def promote(key: str, request: Request) -> ManagerActionResult:
+    """The owner accepts "Always do this automatically": the action's level becomes `auto` for this repo (logged).
+    409 when the item carries no such offer."""
+    try:
+        message = apply.promote(ctx_of(request), key)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_promote") from exc
+    return ManagerActionResult(message=message)
+
+
+@router.post("/manager/problems/{key}/chat", response_model=RunChatResponse)
+async def chat(key: str, body: RunChatRequest, request: Request) -> RunChatResponse:
+    """Discuss: the run chat with the manager's analysis, options and the problem's events as context. 404 unknown
+    problem; 502 when the agent cannot answer."""
+    try:
+        return await manager_chat.run_manager_chat(ctx_of(request), key, body)
+    except LookupError as exc:
+        raise ApiError(404, str(exc), "manager_chat") from exc
+    except RunChatError as exc:
+        raise ApiError(502, f"The orchestrator could not answer: {exc}", "manager_chat") from exc
 
 
 @router.post("/manager/problems/{key}/dismiss", response_model=ManagerActionResult)

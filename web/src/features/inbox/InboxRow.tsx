@@ -1,8 +1,13 @@
-import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { ManagerChat } from './ManagerChat'
 import { KIND_LABEL, waitingLabel } from './lib'
 import { isOneClick, type ManagerOp, type RowState } from './useAttentionAction'
 
@@ -43,7 +48,7 @@ export function actionLabel(item: AttentionItem): string {
 
 /** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
  * ignores the problem for this cause. */
-function ManagerOptions({ item, pending, btn, onRun }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun'] }) {
+function ManagerOptions({ item, pending, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
@@ -60,6 +65,37 @@ function ManagerOptions({ item, pending, btn, onRun }: { item: AttentionItem; pe
       ))}
       <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} onClick={() => onRun(item, { dismiss: true })}>
         Dismiss
+      </Button>
+      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss}>
+        <MessageSquareIcon aria-hidden /> Discuss
+      </Button>
+    </div>
+  )
+}
+
+/** "Always do this automatically for <kind>?": shown once the owner picked the same action three times. One click sets
+ * the action's level to auto for this repo; the manager never does it by itself. */
+function Promotion({ item, btn }: { item: AttentionItem; btn: string }) {
+  const qc = useQueryClient()
+  const promote = useMutation({
+    mutationFn: () => api.promoteManagerAction(item.repo, item.problem_key ?? ''),
+    onSuccess: (res) => {
+      toast.success(res.message || 'Done')
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+    onError: (e) => toast.error(e instanceof Error && e.message ? e.message : 'The server refused.'),
+  })
+  const offer = item.promotion
+  if (!offer || !item.problem_key) return null
+  return (
+    <div data-testid="manager-promotion" className="flex flex-col gap-1.5 rounded-lg border border-dashed bg-muted/40 p-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
+      <p className="min-w-0 flex-1">
+        <span className="font-medium">{offer.text}</span>{' '}
+        <span className="text-xs text-muted-foreground">You picked &ldquo;{offer.label}&rdquo; {offer.count} times. You can change it in the settings.</span>
+      </p>
+      <Button type="button" size="sm" variant="outline" data-testid="manager-promote" className={cn(btn, 'sm:shrink-0')} disabled={promote.isPending} onClick={() => promote.mutate()}>
+        {promote.isPending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+        Always do this automatically
       </Button>
     </div>
   )
@@ -80,6 +116,7 @@ export function InboxRow({ item, now, state, onRun }: Props) {
   const pending = state?.status === 'pending'
   const btn = 'w-full sm:w-auto max-md:min-h-10'
   const suggests = item.kind === 'manager'
+  const [discussing, setDiscussing] = useState(false)
   return (
     <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -107,7 +144,10 @@ export function InboxRow({ item, now, state, onRun }: Props) {
             <CheckIcon aria-hidden className="size-4" />{state.message}
           </p>
         ) : suggests ? (
-          <ManagerOptions item={item} pending={pending} btn={btn} onRun={onRun} />
+          <>
+            {item.promotion && <Promotion item={item} btn={btn} />}
+            <ManagerOptions item={item} pending={pending} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(true)} />
+          </>
         ) : isOneClick(item) ? (
           <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} onClick={() => onRun(item)}>
             {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
@@ -122,6 +162,9 @@ export function InboxRow({ item, now, state, onRun }: Props) {
           <p data-testid="inbox-error" role="alert" className="text-sm text-status-fail-text sm:max-w-xs sm:text-right">{state.message}</p>
         )}
       </div>
+      {suggests && discussing && item.problem_key && state?.status !== 'done' && (
+        <div className="sm:pl-7"><ManagerChat repo={item.repo} problemKey={item.problem_key} onClose={() => setDiscussing(false)} /></div>
+      )}
     </li>
   )
 }

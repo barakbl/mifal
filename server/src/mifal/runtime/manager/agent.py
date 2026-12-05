@@ -27,7 +27,7 @@ from ...settings import load_repo_settings, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
-from . import actions, auto, detect, levels, store
+from . import actions, auto, detect, learn, levels, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -236,7 +236,11 @@ def _owner_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     for e in choices:
         data = store.data_of(e)
         lines.append(f"- {e.at[:10]} #{e.ticket}: {_cut(e.text, CUT_LINE)} -> {data.get('result', '')[:120]}".rstrip())
-    return lines if choices else lines + ["Nothing yet."]
+    lines = lines if choices else lines + ["Nothing yet."]
+    note = learn.note_text(rt, row.kind)
+    if note:
+        lines += ["", f"## What the owner usually does for {row.kind} (the brain's note)", "", _untrusted(note)]
+    return lines
 
 
 def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None = None) -> str:

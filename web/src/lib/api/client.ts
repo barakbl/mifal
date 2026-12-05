@@ -6,7 +6,7 @@ import type {
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse,
+  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
   WorkflowChatRequest, WorkflowChatResponse, FollowUpsChatRequest, FollowUpsChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
@@ -210,6 +210,14 @@ export const api = {
   /** the board manager (docs/manager.md): run the suggestion `option` of a problem, or dismiss it */
   applyManagerOption: (repo: string, key: string, option: number) =>
     req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/apply`), { option }),
+  /** Discuss (#416): the run chat with the item's analysis, options and events; `act` applies an action it proposed;
+   * `promote` makes the offered action automatic for this repo */
+  managerChat: (repo: string, key: string, body: RunChatRequest) =>
+    req<ManagerChatResponse>('POST', r(repo, `/manager/problems/${key}/chat`), body),
+  managerAct: (repo: string, key: string, a: { action: string; params: Record<string, unknown>; label: string }) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/act`), a),
+  promoteManagerAction: (repo: string, key: string) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/promote`)),
   dismissManagerProblem: (repo: string, key: string) =>
     req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/dismiss`)),
   /** Pause and Undo (#412): is the manager on and paused, its log, take back one of its actions */

@@ -9,7 +9,7 @@ import InboxPage from './InboxPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getAttention: vi.fn(), applyManagerOption: vi.fn(), dismissManagerProblem: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), applyManagerOption: vi.fn(), dismissManagerProblem: vi.fn(), promoteManagerAction: vi.fn(), managerChat: vi.fn(), managerAct: vi.fn(), listRepos: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -74,5 +74,55 @@ describe('InboxPage manager suggestions', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The run is active')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume the run' })).toBeEnabled())
     expect(screen.getAllByTestId('manager-option')).toHaveLength(2)
+  })
+})
+
+describe('InboxPage manager learning and Discuss', () => {
+  it('shows the promotion offer after three equal picks and its button makes the action automatic', async () => {
+    const item = suggestion()
+    item.promotion = { action: 'resume', label: 'Resume the run', kind: 'run_failed', count: 3, text: 'Always do this automatically for run_failed?' }
+    m.getAttention.mockResolvedValue(makeAttention([item]))
+    m.promoteManagerAction.mockResolvedValue({ ok: true, message: 'resume is automatic for run_failed problems from now on' })
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('manager-promotion')).toHaveTextContent('Always do this automatically for run_failed?')
+    await userEvent.click(row.getByTestId('manager-promote'))
+    expect(m.promoteManagerAction).toHaveBeenCalledWith('widgets', 'k1')
+    expect(row.getAllByTestId('manager-option')).toHaveLength(2) // the buttons stay
+  })
+
+  it('has no promotion without an offer', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    open()
+    await screen.findByTestId('inbox-row')
+    expect(screen.queryByTestId('manager-promotion')).toBeNull()
+  })
+
+  it('Discuss opens the chat, sends the conversation and confirming a proposed action applies it', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    m.managerChat.mockResolvedValue({ reply: 'I would resume it.', actions: [{ type: 'manager_action', action: 'resume', params: {}, label: 'Resume the run' }] })
+    m.managerAct.mockResolvedValue({ ok: true, message: 'Resumed #7.' })
+    open()
+    await userEvent.click(await screen.findByTestId('manager-discuss'))
+    expect(await screen.findByTestId('manager-chat')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Message'), 'what now?')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(m.managerChat).toHaveBeenCalledWith('widgets', 'k1', { messages: [{ role: 'user', content: 'what now?' }] })
+    expect(await screen.findByText('I would resume it.')).toBeInTheDocument()
+    await userEvent.click(await screen.findByTestId('manager-chat-confirm'))
+    expect(m.managerAct).toHaveBeenCalledWith('widgets', 'k1', { action: 'resume', params: {}, label: 'Resume the run' })
+    expect(await screen.findByText('Resumed #7.', { selector: 'p' })).toBeInTheDocument()
+  })
+
+  it('shows a refused action on its card and keeps the button', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    m.managerChat.mockResolvedValue({ reply: 'Try this.', actions: [{ type: 'manager_action', action: 'resume', params: {}, label: 'Resume the run' }] })
+    m.managerAct.mockRejectedValue(new Error('The action resume is turned off'))
+    open()
+    await userEvent.click(await screen.findByTestId('manager-discuss'))
+    await userEvent.type(await screen.findByLabelText('Message'), 'go{Enter}')
+    await userEvent.click(await screen.findByTestId('manager-chat-confirm'))
+    expect(await screen.findByText('The action resume is turned off')).toBeInTheDocument()
+    expect(screen.getByTestId('manager-chat-confirm')).toBeEnabled()
   })
 })
