@@ -15,6 +15,8 @@ PUBLIC = ROOT / "public"
 INDEX = PUBLIC / "index.html"
 
 
+SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
+
 def readme_commands() -> set[str]:
     """Every command line of the fenced `sh` blocks under the README's Install and Usage headings.
 
@@ -153,7 +155,22 @@ def test_each_gallery_shot_has_a_light_and_a_dark_image() -> None:
         assert (PUBLIC / "img" / f"{name}-dark.png").is_file()
         assert f'srcset="img/{name}-dark.png" media="(prefers-color-scheme: dark)"' in html
     assert (PUBLIC / "img" / "og.png").is_file()
-    assert 'property="og:image" content="img/og.png"' in html
+    # crawlers ignore a relative og:image: the absolute URL of the Pages site (docs/site.md, "Hosting")
+    assert f'property="og:image" content="{SITE_URL}img/og.png"' in html
+    assert f'property="og:url" content="{SITE_URL}"' in html
+
+
+def test_the_pages_workflow_publishes_public_from_main() -> None:
+    import yaml
+
+    wf = yaml.safe_load((PUBLIC.parent / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8"))
+    on = wf.get("on", wf.get(True))  # YAML 1.1 reads the key `on` as True
+    assert on["push"]["branches"] == ["main"] and "public/**" in on["push"]["paths"] and "workflow_dispatch" in on
+    steps = wf["jobs"]["deploy"]["steps"]
+    upload = next(s for s in steps if "upload-pages-artifact" in s.get("uses", ""))
+    assert upload["with"]["path"] == "public"
+    assert any("deploy-pages" in s.get("uses", "") for s in steps)
+    assert wf["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
 
 
 def test_the_page_names_no_private_path_or_address() -> None:
