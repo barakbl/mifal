@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { PauseIcon, PlayIcon, Undo2Icon } from 'lucide-react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerEvent } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
-import { useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId } from '@/lib/repo'
 
 /** How far back an automatic action still shows "Undo" in the toolbar. */
 const RECENT_MS = 24 * 3600 * 1000
@@ -19,6 +20,14 @@ export function latestUndoable(events: ManagerEvent[], now: number): ManagerEven
       (e) => e.kind === 'action' && e.data.auto === true && e.data.undo?.undoable === true && !e.data.undone && now - Date.parse(e.at) < RECENT_MS,
     ) ?? null
   )
+}
+
+/** Where the status chip leads until the activity log exists (ticket #414): the manager's settings section. Switch to the log then. */
+export const MANAGER_LOG_PATH = '/settings#manager'
+
+/** "Manager: on · paused · 2 waiting": a part shows only when it is true (or the count is above zero). */
+export function managerStatusText(paused: boolean, waiting: number): string {
+  return ['Manager: on', paused ? 'paused' : null, waiting > 0 ? `${waiting} waiting` : null].filter(Boolean).join(' · ')
 }
 
 /** Pause (suggest-only) and Undo of the board manager (#412). Nothing shows while the manager is off. */
@@ -72,8 +81,17 @@ export function ManagerControl() {
   if (!enabled) return null
   const paused = status.data?.paused === true
   const last = latestUndoable(events.data ?? [], now)
+  const waiting = status.data?.waiting ?? 0
   return (
     <>
+      <Link
+        to={repoPath(repo, MANAGER_LOG_PATH)}
+        data-testid="manager-status"
+        title={managerStatusText(paused, waiting)}
+        className="inline-flex h-8 max-w-[6.5rem] shrink items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 sm:max-w-none"
+      >
+        <span className="truncate">{managerStatusText(paused, waiting)}</span>
+      </Link>
       {last && (
         <Tooltip>
           <TooltipTrigger

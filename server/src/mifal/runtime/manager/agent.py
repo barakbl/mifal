@@ -23,7 +23,7 @@ from ... import merge_manager as mm
 from ...agents import load_agent_meta, strip_frontmatter
 from ...db import IssueRow, ManagerEventRow, ManagerProblemRow
 from ...schemas import ManagerDecision, TraceEntry
-from ...settings import load_repo_settings, manager_enabled
+from ...settings import load_manager, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
@@ -98,7 +98,7 @@ def spent_today(rt: Runtime, now: datetime) -> float:
 
 
 def cap_usd(rt: Runtime) -> float:
-    return load_repo_settings(rt.project).manager.daily_cap_usd
+    return load_manager(rt.project).daily_cap_usd
 
 
 def over_budget(rt: Runtime, now: datetime) -> bool:
@@ -309,7 +309,8 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     if row.kind in ("question", "environment"):
         lines += [""] + _question_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
-    offered = [n for n in actions.ACTIONS if levels.level_of(load_repo_settings(rt.project).manager, n) != "off"]
+    settings = load_manager(rt.project)
+    offered = [n for n in actions.ACTIONS if levels.level_of(settings, n) != "off"]
     lines += ["", "## Actions you may offer", "", "Use exactly these names:", *actions.prompt_lines(offered)]
     lines += ["", "Answer with your analysis and two to four options, as the structured decision."]
     return (redactor or default_redactor()).text("\n".join(lines))
@@ -328,7 +329,7 @@ def without_off_actions(rt: Runtime, decision: dict[str, Any]) -> dict[str, Any]
     """The decision as it is stored: the options whose action the owner turned `off` are gone, even when the agent
     returned them. `recommended` follows its option; when that one is gone it points at the first one left and
     `recommended_dropped` is set (the manager does not apply an option it did not recommend)."""
-    settings = load_repo_settings(rt.project).manager
+    settings = load_manager(rt.project)
     options = list(decision.get("options") or [])
     keep = [i for i, o in enumerate(options) if levels.level_of(settings, str(o.get("action"))) != "off"]
     if len(keep) == len(options):
@@ -458,19 +459,20 @@ async def decide(rt: Runtime, key: str) -> str:
         _note_cap(rt, row, now)
         return "capped"
     brief = build_brief(rt, row)
+    models = load_manager(rt.project)
     try:
         if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
-            used = await _ask(rt, row, brief, OPUS, now)
+            used = await _ask(rt, row, brief, models.escalation_model, now)
             final = used
         else:
-            used = await _ask(rt, row, brief, SONNET, now)
+            used = await _ask(rt, row, brief, models.model, now)
             final = used
             if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
-                stronger = await _ask(rt, row, brief, OPUS, now)
+                stronger = await _ask(rt, row, brief, models.escalation_model, now)
                 if stronger.decision is not None:  # Opus's answer is the one that is shown
                     final = stronger
                 else:
-                    log.warning("manager: Opus failed on %s; Sonnet's answer stays", key)
+                    log.warning("manager: The stronger model failed on %s; the first answer stays", key)
     except UsageLimited:
         return "skipped"
     if final.decision is None:

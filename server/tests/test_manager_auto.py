@@ -92,7 +92,7 @@ def test_levels_name_real_actions_only():
 def test_pause_and_levels_survive_a_save(ctx):
     save_repo_settings(ctx.project, RepoSettings(manager=ManagerSettings(paused=True, levels={"park": "off"})))
     got = load_repo_settings(ctx.project).manager
-    assert got.paused is True and got.levels == {"park": "off"} and got.enabled is False
+    assert got.paused is True and got.levels == {"park": "off"} and got.enabled is None
 
 
 def test_an_auto_recommendation_is_applied_logged_and_shown_with_undo(ctx):

@@ -3,6 +3,19 @@ export interface ManagerStatus {
   enabled: boolean
   /** Pause: the manager only suggests */
   paused: boolean
+  /** problems that wait for the owner's choice */
+  waiting: number
+}
+
+/** One action as the settings page lists it (`GET /api/manager/catalog`) */
+export interface ManagerCatalogEntry {
+  name: string
+  group: string
+  description: string
+  undo_note: string
+  default_level: 'off' | 'suggest' | 'auto'
+  /** `auto` only when the owner sets it: the page warns */
+  risky: boolean
 }
 
 export interface ManagerEvent {

@@ -25,6 +25,8 @@ import {
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EnvSection } from './EnvSection'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
+import { ManagerSection } from './ManagerSection'
+import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
 import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
@@ -42,6 +44,7 @@ const SECTIONS = [
   { id: 'labels', label: 'Labels' },
   { id: 'tests', label: 'Tests' },
   { id: 'brain', label: 'Brain' },
+  { id: 'manager', label: 'Board manager' },
   { id: 'merge', label: 'Merge' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
@@ -260,7 +263,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
   return (
     <form onSubmit={submit} noValidate className="contents">
-      <ManagerAutoWarning levels={view.overrides.manager?.levels} />
+      <ManagerAutoWarning levels={{ ...(global.data?.manager.levels ?? view.manager.levels), ...managerFromRepoForm(values).levels }} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
         <SectionNav sections={SECTIONS} active={active} onPick={pick} />
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
@@ -329,6 +332,8 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <SectionCard id="brain" title="Brain" description="Which notes the librarian writes wait for your approval.">
             <BrainApprovalRow values={values} set={set} />
           </SectionCard>
+
+          <ManagerSection scope="repo" values={values} set={set} errors={errors} inherited={global.data?.manager ?? view.manager} />
 
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
 

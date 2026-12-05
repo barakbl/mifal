@@ -90,3 +90,17 @@ class ManagerPauseRequest(BaseModel):
 class ManagerStatus(BaseModel):
     enabled: bool
     paused: bool
+    #: problems that wait for the owner's choice
+    waiting: int = 0
+
+
+class ManagerCatalogEntry(BaseModel):
+    """One action as the settings page lists it."""
+
+    name: str
+    group: str
+    description: str
+    undo_note: str
+    default_level: Literal["off", "suggest", "auto"]
+    #: `auto` only when the owner sets it (the page warns)
+    risky: bool

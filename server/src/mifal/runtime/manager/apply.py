@@ -9,7 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
-from ...settings import load_repo_settings
+from ...settings import load_manager
 from . import levels, store
 from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute
 
@@ -63,7 +63,7 @@ async def apply_option(ctx: RepoContext, key: str, index: int) -> str:
     action = ACTIONS.get(name)
     if action is None:
         raise ApplyError(409, f"Unknown action {option.get('action')!r}")
-    if levels.level_of(load_repo_settings(ctx.project).manager, name) == "off":
+    if levels.level_of(load_manager(ctx.project), name) == "off":
         raise ApplyError(409, f"The action {name} is turned off")
     label = str(option.get("label") or name)
     outcome = await execute(ctx, action, row, option.get("params"), label)
@@ -110,7 +110,7 @@ async def undo_event(ctx: RepoContext, event_id: int) -> str:
     if event.problem_key:
         row = store.get_problem(ctx.engine, event.problem_key)
         if row is not None and row.state != "resolved":
-            store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, levels.MAX_AUTO_PER_CAUSE))
+            store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, load_manager(ctx.project).max_auto_per_cause))
             store.set_state(ctx.engine, row.key, "open")
     ctx.bus.attention()
     return message

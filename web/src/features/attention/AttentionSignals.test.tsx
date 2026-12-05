@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeAttention, makeItem } from '@/features/inbox/fixtures'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import GlobalSettingsPage from '@/features/settings/GlobalSettingsPage'
+import { MANAGER_DEFAULTS } from '@/features/settings/managerFixtures'
 import { api } from '@/lib/api/client'
 import { applyServerEvent } from '@/lib/api/events'
 import { TYPES } from '@/features/workflows/testData'
@@ -15,7 +16,7 @@ import { useAttentionNotifications } from './useAttentionSignals'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getAttention: vi.fn(), listRepos: vi.fn(), getGlobalSettings: vi.fn(), getMachineDoctor: vi.fn(), listWorkflowTypes: vi.fn(), getChatStatus: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), listRepos: vi.fn(), getGlobalSettings: vi.fn(), getManagerCatalog: vi.fn(), getMachineDoctor: vi.fn(), listWorkflowTypes: vi.fn(), getChatStatus: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -203,7 +204,7 @@ describe('browser notifications', () => {
 describe('the notifications switch in Global Settings', () => {
   beforeEach(() => {
     m.getGlobalSettings.mockResolvedValue({
-      poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false }, merge_manager: false, node_name: '', auto_take_authors: [],
+      poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false }, merge_manager: false, manager: MANAGER_DEFAULTS, node_name: '', auto_take_authors: [],
       limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
     })
     m.getMachineDoctor.mockResolvedValue({ ok: true, checks: [] })

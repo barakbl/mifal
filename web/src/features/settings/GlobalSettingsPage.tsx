@@ -25,6 +25,9 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
+import { ManagerAutoWarning } from './ManagerAutoWarning'
+import { ManagerSection } from './ManagerSection'
+import { managerFromGlobalForm } from './managerForm'
 import { NotificationsSection } from './NotificationsSection'
 import { WorkflowTypesSection } from './WorkflowTypesSection'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -33,6 +36,7 @@ const SECTIONS = [
   { id: 'repos', label: 'Repos' },
   { id: 'types', label: 'Workflow types' },
   { id: 'defaults', label: 'Defaults' },
+  { id: 'manager', label: 'Board manager' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'chat', label: 'Chat' },
   { id: 'health', label: 'Machine health' },
@@ -173,6 +177,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
 
   return (
     <form onSubmit={submit} noValidate className="contents">
+      <ManagerAutoWarning levels={managerFromGlobalForm(values, data.manager).levels} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
         <SectionNav sections={SECTIONS} active={active} onPick={pick} />
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10">
@@ -212,6 +217,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
           </SectionCard>
+          <ManagerSection scope="global" values={values} set={set} errors={errors} />
           <NotificationsSection />
           <ChatSection values={values} set={set} />
           <DoctorPanel id="health" title="Machine health" description="What mifal needs on this machine, whatever the repo." queryKey={qk.machineDoctor} queryFn={api.getMachineDoctor} />

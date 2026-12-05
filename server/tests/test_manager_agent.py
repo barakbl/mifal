@@ -229,10 +229,11 @@ def test_a_cap_of_zero_never_calls_the_agent(tmp_path):
     go(main())
 
 
-def test_the_cap_is_a_setting_that_is_saved_only_when_it_differs(client):
+def test_the_cap_is_a_setting_that_is_saved_only_when_it_is_set(client):
     c = ctx_of(client)
-    assert save_repo_settings(c.project, RepoSettings(manager=ManagerSettings(daily_cap_usd=5))).overrides.manager.daily_cap_usd == 5
+    assert save_repo_settings(c.project, RepoSettings()).overrides.manager.daily_cap_usd is None
     assert "manager" not in c.project.config_path.read_text()
+    assert agent.cap_usd(SimpleNamespace(project=c.project)) == 5.0  # the global default
     view = save_repo_settings(c.project, RepoSettings(manager=ManagerSettings(daily_cap_usd=2.5)))
     assert view.overrides.manager.daily_cap_usd == 2.5
     assert agent.cap_usd(SimpleNamespace(project=c.project)) == 2.5

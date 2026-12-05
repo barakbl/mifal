@@ -1,6 +1,7 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
 import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride } from '@/lib/api/types'
+import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
@@ -146,6 +147,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     pause_deploys: g.pause_deploys ? 'on' : 'off',
     node_name: g.node_name ?? '',
     auto_take_authors: (g.auto_take_authors ?? []).join(', '),
+    ...toManagerForm(g.manager, 'global'),
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -161,6 +163,7 @@ export function validateGlobal(v: FormValues): FormErrors {
   const port = Number(v.port.trim())
   if (v.port.trim() === '' || !Number.isInteger(port) || port < 1 || port > 65535) e.port = 'A port between 1 and 65535.'
   if (!/^([a-z0-9][a-z0-9._-]{0,62})?$/.test(v.node_name.trim())) e.node_name = 'Lowercase letters, digits, dots, dashes and underscores, such as barakbl-laptop.'
+  Object.assign(e, validateManager(v, 'global'))
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -188,6 +191,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     pause_deploys: v.pause_deploys === 'on',
     node_name: v.node_name.trim(),
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
+    manager: managerFromGlobalForm(v, base.manager),
   }
 }
 
@@ -212,6 +216,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     merge_tests: o.merge_tests ?? INHERIT,
     brain_approval: o.brain_approval ?? INHERIT,
     env_allow: envToForm(o.env_allow),
+    ...toManagerForm(o.manager, 'repo'),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
   return v
@@ -226,6 +231,7 @@ export function validateRepo(v: FormValues): FormErrors {
   else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
   for (const k of ['max_concurrent', 'worktree_keep_days', 'idle_poll_interval_s', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
   e.custom_model = modelError(v)
+  Object.assign(e, validateManager(v, 'repo'))
   const names = envFromForm(v.env_allow)
   if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
   else if (names.some((n) => !ENV_NAME_RE.test(n))) e.env_allow = 'A variable name uses letters, digits and underscores.'
@@ -257,6 +263,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     ...(base.reuse_agent_tests != null ? { reuse_agent_tests: base.reuse_agent_tests } : {}), // same
-    ...(base.manager && (base.manager.enabled || base.manager.daily_cap_usd !== 5) ? { manager: base.manager } : {}), // the board manager (docs/manager.md); same
+    manager: managerFromRepoForm(v),
   }
 }
