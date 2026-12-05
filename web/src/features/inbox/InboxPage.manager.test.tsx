@@ -5,6 +5,7 @@ import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/
 import { api } from '@/lib/api/client'
 import { makeAttention, makeItem } from './fixtures'
 import InboxPage from './InboxPage'
+import { resetManagerChatHistory } from './ManagerChat'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -14,6 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 beforeEach(() => {
+  resetManagerChatHistory()
   vi.resetAllMocks()
   stubMatchMedia()
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
@@ -100,7 +102,7 @@ describe('InboxPage manager learning and Discuss', () => {
 
   it('Discuss opens the chat, sends the conversation and confirming a proposed action applies it', async () => {
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
-    m.managerChat.mockResolvedValue({ reply: 'I would resume it.', actions: [{ type: 'manager_action', action: 'resume', params: {}, label: 'Resume the run' }] })
+    m.managerChat.mockResolvedValue({ reply: 'I would resume it.', actions: [{ type: 'manager_action', action: 'resume', params: { note: 'go on' }, label: 'Resume the run' }] })
     m.managerAct.mockResolvedValue({ ok: true, message: 'Resumed #7.' })
     open()
     await userEvent.click(await screen.findByTestId('manager-discuss'))
@@ -109,9 +111,11 @@ describe('InboxPage manager learning and Discuss', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(m.managerChat).toHaveBeenCalledWith('widgets', 'k1', { messages: [{ role: 'user', content: 'what now?' }] })
     expect(await screen.findByText('I would resume it.')).toBeInTheDocument()
+    expect(await screen.findByTestId('manager-chat-params')).toHaveTextContent('note: go on')
     await userEvent.click(await screen.findByTestId('manager-chat-confirm'))
-    expect(m.managerAct).toHaveBeenCalledWith('widgets', 'k1', { action: 'resume', params: {}, label: 'Resume the run' })
-    expect(await screen.findByText('Resumed #7.', { selector: 'p' })).toBeInTheDocument()
+    expect(m.managerAct).toHaveBeenCalledWith('widgets', 'k1', { action: 'resume', params: { note: 'go on' }, label: 'Resume the run' })
+    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Resumed #7.')
+    expect(screen.getByTestId('manager-chat')).toBeInTheDocument()
   })
 
   it('shows a refused action on its card and keeps the button', async () => {

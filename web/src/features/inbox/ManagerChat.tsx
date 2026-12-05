@@ -12,6 +12,11 @@ type ActionStatus = 'idle' | 'busy' | 'done' | 'dismissed'
 interface ActionState { action: ManagerChatAction; status: ActionStatus; message?: string; error?: string }
 interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean }
 
+const HISTORY = new Map<string, Item[]>()
+
+/** for tests */
+export const resetManagerChatHistory = () => HISTORY.clear()
+
 const SUGGESTIONS = ['Why did this happen?', 'What would you do?', 'What happens if I resume it?']
 
 /**
@@ -19,9 +24,12 @@ const SUGGESTIONS = ['Why did this happen?', 'What would you do?', 'What happens
  * events already loaded. The chat only proposes actions of the manager's catalog; nothing runs until the owner confirms
  * a card, and then it is applied (and logged) like a click on one of the item's buttons.
  */
-export function ManagerChat({ repo, problemKey, onClose }: { repo: string; problemKey: string; onClose: () => void }) {
+export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: string; problemKey: string; onApplied?: (message: string) => void; onClose: () => void }) {
   const qc = useQueryClient()
-  const [items, setItems] = useState<Item[]>([])
+  // the history survives a remount of the row (its id changes with a new decision), keyed by problem
+  const histKey = `${repo}:${problemKey}`
+  const [items, setItemsState] = useState<Item[]>(() => HISTORY.get(histKey) ?? [])
+  const setItems = (f: (cur: Item[]) => Item[]) => setItemsState((cur) => { const next = f(cur); HISTORY.set(histKey, next); return next })
   const [draft, setDraft] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const chat = useMutation({ mutationFn: (messages: RunChatMessage[]) => api.managerChat(repo, problemKey, { messages }) })
@@ -50,7 +58,8 @@ export function ManagerChat({ repo, problemKey, onClose }: { repo: string; probl
       onSuccess: (res) => {
         patch(idx, ai, { status: 'done', message: res.message })
         toast.success(res.message || 'Done')
-        void qc.invalidateQueries({ queryKey: qk.attention })
+        if (onApplied) onApplied(res.message || 'Done')
+        else void qc.invalidateQueries({ queryKey: qk.attention })
       },
       onError: (e) => patch(idx, ai, { status: 'idle', error: e instanceof Error ? e.message : 'Could not do that' }),
     })
@@ -103,13 +112,33 @@ export function ManagerChat({ repo, problemKey, onClose }: { repo: string; probl
   )
 }
 
+/** "send_back" -> "Send back" */
+function actionName(id: string): string {
+  const t = id.replace(/_/g, ' ')
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/** The action's parameters as short readable lines: what the owner confirms. */
+function paramLines(params: Record<string, unknown> | undefined): [string, string][] {
+  return Object.entries(params ?? {}).slice(0, 5).map(([k, v]) => {
+    const t = typeof v === 'string' ? v : JSON.stringify(v)
+    return [k, t.length > 200 ? `${t.slice(0, 200)}…` : t]
+  })
+}
+
 function ActionCard({ state, onConfirm, onDismiss }: { state: ActionState; onConfirm: () => void; onDismiss: () => void }) {
   const { action, status } = state
   if (status === 'dismissed') return null
+  const params = paramLines(action.params)
   return (
     <div className="w-full max-w-[92%] rounded-lg border border-dashed bg-background p-3 text-sm" data-testid="manager-chat-action">
-      <p className="font-medium">{action.label || action.action}</p>
-      <p className="text-xs text-muted-foreground">Action: <span className="font-mono">{action.action}</span></p>
+      <p className="font-medium">{action.label || actionName(action.action)}</p>
+      <p className="text-xs text-muted-foreground">{actionName(action.action)}</p>
+      {params.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-xs" data-testid="manager-chat-params">
+          {params.map(([k, v]) => <li key={k} className="break-words"><span className="text-muted-foreground">{k.replace(/_/g, ' ')}:</span> {v}</li>)}
+        </ul>
+      )}
       {state.error && <p className="mt-1 text-xs text-destructive" role="alert">{state.error}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {status === 'done' ? (
@@ -119,7 +148,7 @@ function ActionCard({ state, onConfirm, onDismiss }: { state: ActionState; onCon
             <Button size="xs" onClick={onConfirm} disabled={status === 'busy'} data-testid="manager-chat-confirm">
               {status === 'busy' ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} Do it
             </Button>
-            <Button size="xs" variant="ghost" onClick={onDismiss} disabled={status === 'busy'}>Dismiss</Button>
+            <Button size="xs" variant="ghost" onClick={onDismiss} disabled={status === 'busy'}>Not this</Button>
           </>
         )}
       </div>

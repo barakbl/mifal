@@ -61,6 +61,18 @@ export function useAttentionAction() {
       return next
     })
 
+  /** A result that did not come from `run` (an action applied from the Discuss chat): show it like an option click. */
+  const markDone = useCallback((item: AttentionItem, message: string) => {
+    set(item.id, { status: 'done', message })
+    window.setTimeout(() => setStates((cur) => (cur[item.id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== item.id)) : cur)), 4000)
+    void qc.invalidateQueries({ queryKey: qk.attention })
+    void qc.invalidateQueries({ queryKey: qk.repos })
+  }, [qc])
+
+  /** Open Discuss chats, by problem key: a refetch that changes the row's id must not close them. */
+  const [discussing, setDiscussing] = useState<Record<string, boolean>>({})
+  const setDiscuss = useCallback((problemKey: string, open: boolean) => setDiscussing((cur) => ({ ...cur, [problemKey]: open })), [])
+
   const run = useCallback(
     async (item: AttentionItem, op?: ManagerOp) => {
       if (inFlight.current.has(item.id)) return // a double click must not send two requests
@@ -83,5 +95,5 @@ export function useAttentionAction() {
     },
     [qc],
   )
-  return { states, run }
+  return { states, run, markDone, discussing, setDiscuss }
 }

@@ -48,7 +48,7 @@ export function actionLabel(item: AttentionItem): string {
 
 /** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
  * ignores the problem for this cause. */
-function ManagerOptions({ item, pending, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
+function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
@@ -66,7 +66,7 @@ function ManagerOptions({ item, pending, btn, onRun, onDiscuss }: { item: Attent
       <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} onClick={() => onRun(item, { dismiss: true })}>
         Dismiss
       </Button>
-      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss}>
+      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} disabled={pending} aria-expanded={open}>
         <MessageSquareIcon aria-hidden /> Discuss
       </Button>
     </div>
@@ -106,9 +106,14 @@ interface Props {
   now: number
   state?: RowState
   onRun: (item: AttentionItem, op?: ManagerOp) => void
+  /** an action applied from the Discuss chat: shows the result on the row (like an option click) */
+  onApplied?: (item: AttentionItem, message: string) => void
+  /** the Discuss chat is open; kept above the row, by problem key */
+  discussing?: boolean
+  onDiscuss?: (open: boolean) => void
 }
 
-export function InboxRow({ item, now, state, onRun }: Props) {
+export function InboxRow({ item, now, state, onRun, onApplied, discussing: openProp, onDiscuss }: Props) {
   const look = KIND_LOOK[item.kind]
   const Icon = look.icon
   const waited = waitingLabel(item.since, now)
@@ -116,7 +121,9 @@ export function InboxRow({ item, now, state, onRun }: Props) {
   const pending = state?.status === 'pending'
   const btn = 'w-full sm:w-auto max-md:min-h-10'
   const suggests = item.kind === 'manager'
-  const [discussing, setDiscussing] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const discussing = onDiscuss ? !!openProp : localOpen
+  const setDiscussing = (open: boolean) => (onDiscuss ? onDiscuss(open) : setLocalOpen(open))
   return (
     <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -146,7 +153,7 @@ export function InboxRow({ item, now, state, onRun }: Props) {
         ) : suggests ? (
           <>
             {item.promotion && <Promotion item={item} btn={btn} />}
-            <ManagerOptions item={item} pending={pending} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(true)} />
+            <ManagerOptions item={item} pending={pending} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} />
           </>
         ) : isOneClick(item) ? (
           <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} onClick={() => onRun(item)}>
@@ -162,8 +169,8 @@ export function InboxRow({ item, now, state, onRun }: Props) {
           <p data-testid="inbox-error" role="alert" className="text-sm text-status-fail-text sm:max-w-xs sm:text-right">{state.message}</p>
         )}
       </div>
-      {suggests && discussing && item.problem_key && state?.status !== 'done' && (
-        <div className="sm:pl-7"><ManagerChat repo={item.repo} problemKey={item.problem_key} onClose={() => setDiscussing(false)} /></div>
+      {suggests && discussing && item.problem_key && (
+        <div className="sm:pl-7"><ManagerChat repo={item.repo} problemKey={item.problem_key} onApplied={(m) => onApplied?.(item, m)} onClose={() => setDiscussing(false)} /></div>
       )}
     </li>
   )
