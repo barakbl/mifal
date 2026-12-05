@@ -1871,7 +1871,9 @@ class Runtime:
         record = self._active_run(number)
         if record is None:
             raise LookupError(f"Issue #{number} has no active or queued run")
-        return await self._cancel_record(record, number)
+        # the guard keeps a sync pass off the issue until the trigger label is gone, or it requeues the cancelled run
+        async with self.issue_guard(number):
+            return await self._cancel_record(record, number)
 
     async def cancel_explore(self) -> RunSummary:
         """Cancel the queued or running explorer run (it has no issue to cancel through)."""
