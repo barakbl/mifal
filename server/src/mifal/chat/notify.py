@@ -34,6 +34,7 @@ SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
     "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
+    "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
 BURST_WINDOW_S = 60.0
@@ -45,9 +46,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
@@ -98,6 +99,11 @@ def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...
 
     if item.kind == "usage_limit":
         return ()
+    if item.kind == "manager":  # one button per option (the recommended one starred), then Dismiss
+        rows = tuple(
+            (b(f"{'⭐ ' if o.recommended else ''}{_cut(o.label, 40)}", f"o{o.index}"),) for o in item.options
+        )
+        return (*rows, (b("🚫 Dismiss", "d"),))
     if item.kind == "question":
         return ((b("✍️ Answer", "a"),),)
     if item.kind == "environment":
@@ -141,6 +147,12 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         failed = next((s for s in reversed(record.steps) if s.status == "failed"), None)
         reason = record.error.message if record.error is not None else ""
         body = (f"Failed at: {failed.node_name}\n" if failed is not None else "") + (reason or item.summary)
+    elif item.kind == "manager":
+        body = "\n".join([
+            item.summary, "",
+            *(f"{o.index + 1}. {'⭐ ' if o.recommended else ''}{o.label}" + (f": {o.why}" if o.why else "")
+              for o in item.options),
+        ])
     elif item.kind == "needs_review":
         risk = record.risk.level if record is not None and record.risk is not None else "unknown"
         pr = record.pr if record is not None else None
@@ -333,6 +345,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
         return _titled(item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
+    if item.kind == "manager":
+        return _titled(item, await _manager_act(ctx, item, act))
     if item.kind == "base_red":
         return Reply(await _base_red_act(ctx, act))
     number = item.issue_number
@@ -350,6 +364,20 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     except (HTTPException, WorkflowInactive) as exc:
         return _titled(item, f"Not done: {getattr(exc, 'detail', None) or exc}")
     return Reply(HANDLED)
+
+
+async def _manager_act(ctx: Any, item: AttentionItem, act: str) -> str:
+    """The buttons of a manager item: `o<n>` applies option n, `d` dismisses. The same calls as the app's buttons."""
+    from ..runtime.manager import apply
+
+    try:
+        if act.startswith("o") and act[1:].isdigit() and item.problem_key:
+            return await apply.apply_option(ctx, item.problem_key, int(act[1:]))
+        if act == "d" and item.problem_key:
+            return apply.dismiss(ctx, item.problem_key)
+    except apply.ApplyError as exc:
+        return f"Not done: {exc.message}"
+    return HANDLED
 
 
 async def _base_red_act(ctx: Any, act: str) -> str:

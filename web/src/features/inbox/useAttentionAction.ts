@@ -13,7 +13,15 @@ export function isOneClick(item: AttentionItem): boolean {
 
 export type RowState = { status: 'pending' } | { status: 'done'; message: string } | { status: 'error'; message: string }
 
-async function perform(item: AttentionItem): Promise<string> {
+/** What a `manager` row's buttons ask for: one of its options, or Dismiss. */
+export type ManagerOp = { option: number } | { dismiss: true }
+
+async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
+  if (item.kind === 'manager') {
+    if (!item.problem_key || !op) throw new Error('This suggestion has nothing to apply.')
+    const res = 'dismiss' in op ? await api.dismissManagerProblem(item.repo, item.problem_key) : await api.applyManagerOption(item.repo, item.problem_key, op.option)
+    return res.message || 'Done'
+  }
   const n = item.issue_number
   if (n == null) throw new Error('This item has no ticket.')
   switch (item.action) {
@@ -54,12 +62,12 @@ export function useAttentionAction() {
     })
 
   const run = useCallback(
-    async (item: AttentionItem) => {
+    async (item: AttentionItem, op?: ManagerOp) => {
       if (inFlight.current.has(item.id)) return // a double click must not send two requests
       inFlight.current.add(item.id)
       set(item.id, { status: 'pending' })
       try {
-        const message = await perform(item)
+        const message = await perform(item, op)
         set(item.id, { status: 'done', message })
         // the refetch normally drops the row; if the item is still listed, show its action again
         window.setTimeout(() => setStates((cur) => (cur[item.id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== item.id)) : cur)), 4000)
