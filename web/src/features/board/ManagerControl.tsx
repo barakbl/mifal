@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { PauseIcon, PlayIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerEvent } from '@/lib/api/types'
+import { useNow } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 
 /** How far back an automatic action still shows "Undo" in the toolbar. */
@@ -50,9 +52,26 @@ export function ManagerControl() {
       void qc.invalidateQueries({ queryKey: ['attention'] })
     },
   })
+  const now = useNow(enabled, 60_000)
+  const seen = useRef<Set<number> | null>(null)
+  const undoNow = undo.mutate
+  useEffect(() => {
+    if (!events.data) return
+    const fresh = events.data.filter((e) => latestUndoable([e], now) !== null)
+    if (seen.current === null) {
+      seen.current = new Set(fresh.map((e) => e.id)) // what was there at load is not news
+      return
+    }
+    for (const e of fresh) {
+      if (seen.current.has(e.id)) continue
+      seen.current.add(e.id)
+      // visible on touch screens too, where the toolbar tooltip never shows
+      toast(e.text, { duration: 20_000, action: { label: 'Undo', onClick: () => undoNow(e.id) } })
+    }
+  }, [events.data, now, undoNow])
   if (!enabled) return null
   const paused = status.data?.paused === true
-  const last = latestUndoable(events.data ?? [], Date.now())
+  const last = latestUndoable(events.data ?? [], now)
   return (
     <>
       {last && (

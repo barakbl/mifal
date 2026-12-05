@@ -29,12 +29,17 @@ def _ctx(rt: Runtime) -> Any:
     return SimpleNamespace(id=rt.repo_key, engine=rt.engine, project=rt.project, runtime=rt, bus=rt.bus)
 
 
-def mid_flight(rt: Runtime, ticket: int | None) -> str | None:
+#: actions that answer a run waiting for the owner: that run is what they are for, so it does not block them
+ANSWERS_A_WAITING_RUN = ("answer_environment_retry", "answer")
+
+
+def mid_flight(rt: Runtime, ticket: int | None, action: str | None = None) -> str | None:
     """Why nothing may be done by itself right now, or None."""
     if rt.usage_limit.active():
         return "the Claude usage limit is in effect"
     if ticket is not None:
-        if rt._active_run(ticket) is not None:  # noqa: SLF001
+        run = rt._active_run(ticket)  # noqa: SLF001
+        if run is not None and not (action in ANSWERS_A_WAITING_RUN and run.status == "waiting"):
             return f"#{ticket} has an active run"
         if rt.merge_stage_active(ticket):
             return f"#{ticket} has an active merge stage"
@@ -64,7 +69,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
     settings = load_repo_settings(rt.project).manager
     if action is None or levels.level_of(settings, name) != "auto" or settings.paused:
         return False
-    if row.auto_actions >= levels.MAX_AUTO_PER_CAUSE or mid_flight(rt, row.ticket) is not None:
+    if row.auto_actions >= levels.MAX_AUTO_PER_CAUSE or mid_flight(rt, row.ticket, name) is not None:
         return False
     label = str(option.get("label") or name)
     now = rt.manager_clock()

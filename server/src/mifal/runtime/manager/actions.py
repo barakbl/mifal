@@ -21,6 +21,7 @@ from ...home import load_global_settings, save_global_settings
 from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, MoveIssueRequest, RepoSettings
 from ...settings import load_repo_settings, save_repo_settings
 from ..engine import MoveRefused, NotWaiting, WorkflowInactive
+from ..states import ACTIVE as ACTIVE_STATUSES
 from ..ports import GitHubError
 from . import store
 
@@ -263,20 +264,46 @@ async def _move_ready(ctx: RepoContext, n: int, workflow: str, before: int | Non
     await _runtime(ctx).move_issue(n, MoveIssueRequest(to="ready", workflow=workflow, before=before))
 
 
+def _reposition(ctx: RepoContext, n: int, before: int | None) -> None:
+    """Put a card that is already in Ready before `before` (None = the end). Only the order changes: no run starts."""
+    far = float("inf")
+    with Session(ctx.engine) as s:
+        row = s.get(IssueRow, n)
+        if row is None or row.ready_since is None:
+            raise ApplyError(409, f"#{n} is no longer in Ready")
+        others = [r for r in s.exec(select(IssueRow).where(col(IssueRow.ready_since).is_not(None))).all() if r.number != n]
+        others.sort(key=lambda r: (
+            r.low_priority, r.queue_pos if r.queue_pos is not None else far,
+            r.ready_since.timestamp() if r.ready_since else far, r.number,
+        ))
+        for i, r in enumerate(others, start=1):
+            r.queue_pos = float(i)
+            s.add(r)
+        target = next((r.queue_pos for r in others if r.number == before), None)
+        row.queue_pos = target - 0.5 if target is not None else float(len(others) + 1)
+        s.add(row)
+        s.commit()
+    ctx.bus.board()
+
+
 async def _park(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
     n = _ticket(row)
     issue = _issue(ctx, n)
     workflow = issue.workflow_id if issue is not None else None
     follower = _next_in_ready(ctx, n)
+    latest = _runtime(ctx).index.latest_for_issue(n)
+    had_run = latest is not None and latest.status in ACTIVE_STATUSES
     await _runtime(ctx).move_issue(n, MoveIssueRequest(to="backlog"))
-    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower} if workflow else None
+    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if workflow else None
     return Outcome(f"Moved #{n} to the Backlog.", undo)
 
 
-async def _undo_to_ready(ctx: RepoContext, data: dict[str, Any]) -> str:
+async def _undo_park(ctx: RepoContext, data: dict[str, Any]) -> str:
     n = int(data["ticket"])
+    if not data.get("had_run"):  # moving it to Ready would start a run it did not have: that is not a restore
+        raise ApplyError(409, f"#{n} had no run in progress when it was parked, so moving it back would start a new one. Move it by hand.")
     await _move_ready(ctx, n, str(data["workflow"]), data.get("before"))
-    return f"Moved #{n} back to Ready."
+    return f"Moved #{n} back to Ready. Its run is queued again."
 
 
 async def _reorder_ready(ctx: RepoContext, row: ManagerProblemRow, p: BeforeParams, label: str) -> Outcome:
@@ -287,8 +314,14 @@ async def _reorder_ready(ctx: RepoContext, row: ManagerProblemRow, p: BeforePara
     follower = _next_in_ready(ctx, n)
     await _move_ready(ctx, n, issue.workflow_id, p.before)
     where = f"before #{p.before}" if p.before is not None else "to the end"
-    undo = {"kind": "ready", "ticket": n, "workflow": issue.workflow_id, "before": follower}
+    undo = {"kind": "position", "ticket": n, "before": follower}
     return Outcome(f"Moved #{n} {where} in Ready.", undo)
+
+
+async def _undo_reorder_ready(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    _reposition(ctx, n, data.get("before"))
+    return f"Put #{n} back in its place in Ready."
 
 
 async def _line_move(ctx: RepoContext, n: int, before: int | None) -> None:
@@ -423,9 +456,9 @@ _CATALOG = [
        no_undo="it opens a pull request; close that PR by hand"),
     _a("cancel_run", NoParams, "cancel the ticket's active or queued run.", _cancel_run,
        no_undo="a cancelled run cannot be revived (retry it instead)"),
-    _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_to_ready),
+    _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_park),
     _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
-       "for the end>}).", _reorder_ready, _undo_to_ready),
+       "for the end>}).", _reorder_ready, _undo_reorder_ready),
     _a("reorder_merge_line", BeforeParams, 'move the PR in the merge line (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_merge_line, _undo_line),
     _a("close_issue", ReasonParams, 'close the GitHub issue and delete its local run records (params: {"reason": '

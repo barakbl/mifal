@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { api } from '@/lib/api/client'
+import { toast } from 'sonner'
+import { api, qk } from '@/lib/api/client'
 import type { ManagerEvent } from '@/lib/api/types'
 import { ManagerControl, latestUndoable } from './ManagerControl'
 
@@ -15,6 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: { getManagerStatus: vi.fn(), setManagerPaused: vi.fn(), listManagerEvents: vi.fn(), undoManagerEvent: vi.fn() },
   }
 })
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -26,7 +28,7 @@ const event = (over: Partial<Omit<ManagerEvent, 'data'>> & { data?: Partial<Mana
 
 function renderControl() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  return { qc, ...render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
         <MemoryRouter initialEntries={['/r/widgets']}>
@@ -34,7 +36,7 @@ function renderControl() {
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
-  )
+  ) }
 }
 
 beforeEach(() => {
@@ -82,5 +84,16 @@ describe('ManagerControl', () => {
     expect(undo).toHaveAccessibleName(/Undo: Manager did: Resume the run/)
     await userEvent.click(undo)
     expect(m.undoManagerEvent).toHaveBeenCalledWith('widgets', 5)
+  })
+
+  it('says what the manager did in a toast with Undo when a new automatic action arrives', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
+    m.listManagerEvents.mockResolvedValue([event({ id: 4, at: new Date().toISOString() })])
+    const { qc } = renderControl()
+    await screen.findByTestId('manager-undo')
+    expect(toast).not.toHaveBeenCalled() // what was there at load is not news
+    act(() => qc.setQueryData(qk.managerEvents('widgets'), [event({ id: 8, at: new Date().toISOString() }), event({ id: 4, at: new Date().toISOString() })]))
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/Manager did/), expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) }))
   })
 })
