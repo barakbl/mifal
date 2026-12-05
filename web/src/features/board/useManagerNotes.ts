@@ -6,7 +6,7 @@ import { useNow } from '@/lib/format-run'
 import { notesFor, type ManagerNoteData } from './noteFor'
 
 /** The notes of the board's cards, from one pair of queries shared with the toolbar (nothing while the manager is off). */
-export function useManagerNotes(repo: string): { notes: Map<number, ManagerNoteData>; undo: (eventId: number) => void } {
+export function useManagerNotes(repo: string): { notes: Map<number, ManagerNoteData>; undo: (eventId: number) => void; undoing: number | null } {
   const qc = useQueryClient()
   const status = useQuery({ queryKey: qk.managerStatus(repo), queryFn: () => api.getManagerStatus(repo), retry: false, staleTime: 15_000 })
   const enabled = status.data?.enabled === true
@@ -31,5 +31,5 @@ export function useManagerNotes(repo: string): { notes: Map<number, ManagerNoteD
     () => (enabled ? notesFor(problems.data ?? [], events.data ?? [], now) : new Map<number, ManagerNoteData>()),
     [enabled, problems.data, events.data, now],
   )
-  return { notes, undo: undo.mutate }
+  return { notes, undo: undo.mutate, undoing: undo.isPending ? (undo.variables ?? null) : null }
 }

@@ -42,6 +42,8 @@ export interface BoardCtxValue {
   /** the board manager's note for each card that has one (#414), and Undo of its automatic action */
   managerNotes?: Map<number, ManagerNoteData>
   managerUndo?: (eventId: number) => void
+  /** the action event whose Undo is in flight */
+  managerUndoing?: number | null
 }
 
 export const BoardCtx = createContext<BoardCtxValue | null>(null)
