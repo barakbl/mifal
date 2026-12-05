@@ -51,3 +51,7 @@ export type RunChatAction =
   | { type: 'open_ticket'; title: string; body: string }
 export interface RunChatRequest { messages: RunChatMessage[]; skill?: ChatSkillRef }
 export interface RunChatResponse { reply: string; actions: RunChatAction[]; questions?: ChatQuestion[] }
+
+/** Discuss on a manager item: an action of the manager's catalog the chat proposes; the owner confirms it */
+export interface ManagerChatAction { type: 'manager_action'; action: string; params: Record<string, unknown>; label: string }
+export interface ManagerChatResponse { reply: string; actions: ManagerChatAction[] }

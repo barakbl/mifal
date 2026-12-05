@@ -157,6 +157,37 @@ The owner always sees what the manager saw, decided and did (5/7).
   `manager` item without options; **Dismiss** removes it) and its Telegram message say what the manager handled alone
   yesterday, how many problems wait now, and the cost. A day with nothing to say sends nothing.
 
+## Learning
+
+Every choice the owner makes on a manager item is written to the brain as a raw `feedback` entry (redacted):
+
+* an option picked, the item dismissed, an action undone, an answer edited before it was sent (`apply {option, params}`
+  with `params` the owner's rewrite), an action applied from the chat, a level made automatic;
+* each entry holds the kind of problem, a summary of the cause, the options offered, the choice and the owner's reason when
+  there is one, and asks the librarian to fold it into `repos/<owner>/<name>/conventions/how-the-owner-handles-<kind>.md`,
+  "How the owner handles <kind>".
+
+Writing the entry never fails the click: no vault or no repo name means no entry. Once the librarian's note is merged
+(`docs/brain.md`), the manager's brief for the next problem of that kind carries it (cut to 1,500 characters, marked
+untrusted) under "What the owner usually does".
+
+**Promotion offers.** When the owner picked the same action for the same kind of problem 3 times in the last 30 days, with
+no undo of it since (an undo resets the count; dismissals and other actions do not count), the next item of that kind
+shows "Always do this automatically for <kind>?" (`promotion` on the attention item). One click
+(`POST .../manager/problems/<key>/promote`) sets the action's level to `auto` for this repo and logs it. Actions that stay
+owner-set (`close_issue`, `cancel_run`, `change_setting`) are never offered, nor is an action already `auto` or `off`.
+**The manager never changes a level itself**: only this click and the settings page write one.
+
+## Discuss
+
+The **Discuss** button of a manager item opens the run chat (`docs/run-chat.md`) under the item, with the manager's
+analysis, its options (with their reasons and parameters), the events of the problem and the manager's own brief (ticket,
+run, CI, board) loaded as context. The chat only proposes: its `manager_action` cards use the same action catalog and
+levels as the options. A proposal for an action that is `off`, unknown or has parameters that do not fit is dropped.
+Confirming a card calls `POST .../manager/problems/<key>/act {action, params, label}`, which behaves like a click on an
+option: same checks, same Undo data, same `owner_choice` event (with `source: "chat"`), the problem goes to `handling`,
+and the brain entry is written.
+
 ## API
 
 * `GET /api/repos/<repo>/manager/problems[?state=]`
@@ -167,6 +198,9 @@ The owner always sees what the manager saw, decided and did (5/7).
 * `POST /api/repos/<repo>/manager/problems/<key>/apply {option}`: runs the option (404 unknown problem, 409 when it does
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`
+* `POST /api/repos/<repo>/manager/problems/<key>/chat {messages}`: Discuss (404 unknown problem, 502 when the agent fails)
+* `POST /api/repos/<repo>/manager/problems/<key>/act {action, params, label}`: applies an action the chat proposed (404, 409 as `apply`)
+* `POST /api/repos/<repo>/manager/problems/<key>/promote`: makes the offered action automatic (409 when there is no offer)
 * `POST /api/repos/<repo>/manager/events/<id>/undo` (404 unknown event, 409 not undoable, undone already, or the state no longer fits)
 * `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
   (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)

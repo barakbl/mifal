@@ -21,6 +21,8 @@ The orchestrator never changes anything. It proposes actions and the UI shows th
 | `retry` (`resume` or `scratch`) | `POST /issues/{n}/retry`. Only proposed when the run is the latest of its issue and failed or cancelled; other proposals are dropped. |
 | `open_ticket` (`title`, `body`) | `POST /issues` with `start: false`, so it lands in the Backlog. Titles are prefixed `Research:`. |
 
+| `manager_action` (`action`, `params`, `label`) | Only in the Discuss chat of a board manager item (`docs/manager.md`): `POST /manager/problems/{key}/act`. The action must be in the manager's catalog and not `off`, with valid parameters; the others are dropped. It is logged as an owner choice like a click on one of the item's options. |
+
 Explaining and calling other agents need no approval.
 
 ## Calling other agents

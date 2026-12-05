@@ -724,6 +724,13 @@ def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     if "[fake:retry]" in prompt:
         out["reply"] += " I propose to retry it."
         out["actions"].append({"type": "retry", "mode": "resume"})
+    if "[fake:act]" in prompt:  # the Discuss chat of a manager item: one valid action, one unknown, one with bad params
+        out["reply"] += " I propose to resume it."
+        out["actions"] += [
+            {"type": "manager_action", "action": "resume", "params": {}, "label": "Resume the run"},
+            {"type": "manager_action", "action": "no_such_action", "params": {}, "label": "Nonsense"},
+            {"type": "manager_action", "action": "send_back", "params": {"note": 5}, "label": "Send back"},
+        ]
     if "[fake:ticket]" in prompt:
         out["reply"] += " I propose a research ticket."
         out["actions"].append({"type": "open_ticket", "title": "Why does this keep failing", "body": "Please investigate."})

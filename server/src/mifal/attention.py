@@ -23,7 +23,7 @@ from . import risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
 from .runtime.runindex import RunIndex, is_review_run, is_withdrawn_feedback
-from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, MergeRules
+from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules
 from .settings import get_setting
 
 if TYPE_CHECKING:
@@ -334,6 +334,20 @@ def _base_red_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     )]
 
 
+def _promotion(ctx: RepoContext, row: Any, options: list[Any]) -> AttentionPromotion | None:
+    """"Always do this automatically for <kind>?" when the owner picked the same action three times (runtime/manager/learn.py)."""
+    from .runtime.manager import learn
+
+    try:
+        offer = learn.promotion_for(ctx, row, [o for o in options if isinstance(o, dict)])
+    except Exception:  # noqa: BLE001 - the offer is a nicety: the item must still be listed
+        log.exception("manager: cannot tell the promotion offer of %s", row.key)
+        return None
+    if offer is None:
+        return None
+    return AttentionPromotion(action=offer.action, label=offer.label, kind=offer.kind, count=offer.count, text=offer.text)
+
+
 def _draft_of(option: dict[str, Any]) -> str | None:
     params = option.get("params")
     text = params.get("text") if isinstance(params, dict) else None
@@ -372,12 +386,13 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         issue = issues.get(row.ticket) if row.ticket is not None else None
         recommended = data.get("recommended")
         keys.add(row.key)
+        offer = _promotion(ctx, row, options)
         out.append(AttentionItem(
             id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
             workflow=issue.workflow_id if issue is not None else None, issue_number=row.ticket,
             title=issue.title if issue is not None else "", since=event.at if event is not None else row.first_seen,
             summary=str(data.get("analysis") or row.summary), action="manager_apply",
-            link=row.link or repo_link(ctx.id), problem_key=row.key,
+            link=row.link or repo_link(ctx.id), problem_key=row.key, promotion=offer,
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),

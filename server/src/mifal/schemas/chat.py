@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .common import MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE
@@ -285,7 +285,16 @@ class OpenTicketAction(BaseModel):
     body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
 
 
-RunChatAction = Annotated[RetryAction | OpenTicketAction, Field(discriminator="type")]
+class ManagerChatAction(BaseModel):
+    """Proposed in the Discuss chat of a manager item; runs only when the owner confirms it (`POST /manager/problems/{key}/act`)."""
+
+    type: Literal["manager_action"] = "manager_action"
+    action: str = Field(min_length=1, max_length=60)
+    params: dict[str, Any] = Field(default_factory=dict)
+    label: str = Field(default="", max_length=120)
+
+
+RunChatAction = Annotated[RetryAction | OpenTicketAction | ManagerChatAction, Field(discriminator="type")]
 
 
 class RunChatResponse(BaseModel):
