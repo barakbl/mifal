@@ -193,7 +193,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [replace, setReplace] = useState<{ pr: number; proceed: () => void } | null>(null)
   const askReplace = useCallback((pr: number, proceed: () => void) => setReplace({ pr, proceed }), [])
   const actions = useBoardActions(workflow, askReplace)
-  const { notes: managerNotes, undo: managerUndo } = useManagerNotes(repo)
+  const { notes: managerNotes, undo: managerUndo, undoing: managerUndoing } = useManagerNotes(repo)
   const isMobile = useIsMobile()
   const navigate = useNavigate()
   const location = useLocation()
@@ -278,8 +278,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot, managerNotes, managerUndo }),
-    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot, managerNotes, managerUndo],
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot, managerNotes, managerUndo, managerUndoing }),
+    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot, managerNotes, managerUndo, managerUndoing],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------

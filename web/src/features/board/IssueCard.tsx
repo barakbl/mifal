@@ -446,7 +446,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       </button>
 
       {!overlay && ctx.managerNotes?.get(card.number) && (
-        <ManagerNote ticket={card.number} note={ctx.managerNotes.get(card.number)!} onUndo={ctx.managerUndo} />
+        <ManagerNote ticket={card.number} note={ctx.managerNotes.get(card.number)!} onUndo={ctx.managerUndo} undoing={ctx.managerUndoing ?? null} />
       )}
       {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
       {card.umbrella && (card.sub_tickets?.length ?? 0) > 0 && !overlay && (
