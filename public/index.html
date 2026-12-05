@@ -12,6 +12,8 @@
   <meta property="og:title" content="mifal: a factory for AI workflows on your GitHub issues">
   <meta property="og:description" content="Agents do the work, checks validate it, outcomes route the issue to a PR and the merge line.">
   <meta property="og:image" content="img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="The mifal board with tickets in progress">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -66,7 +68,7 @@
         <div class="shot-hero frame">
           <picture>
             <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="img/board-light.png" alt="The mifal board: tickets move through the columns of a workflow while agents work on them" width="1440" height="900" fetchpriority="high" decoding="async">
+            <img src="img/board-light.png" alt="The mifal board with work in progress: two tickets in the Planner step, three in the Coder step, one queued in Ready and four waiting in Backlog" width="1440" height="642" fetchpriority="high" decoding="async">
           </picture>
         </div>
       </div>
@@ -121,10 +123,10 @@
             <a class="shot" href="img/board-light.png" data-title="Board with runs in progress">
               <picture>
                 <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/board-light.png" alt="Desktop board: cards for running, finished and waiting tickets across the columns Backlog, Ready, Planner, Research and Coder" width="1440" height="900" loading="lazy" decoding="async">
+                <img src="img/board-light.png" alt="Desktop board: tickets running in the Planner and Coder columns, one queued in Ready and four waiting in Backlog" width="1440" height="642" loading="lazy" decoding="async">
               </picture>
             </a>
-            <figcaption><strong>Board with runs in progress</strong>Three tickets in the Coder step, two finished, the rest waiting. One column per workflow node.</figcaption>
+            <figcaption><strong>Board with runs in progress</strong>Two tickets in the Planner step, three in the Coder step, one queued and the rest waiting in Backlog. One column per workflow node.</figcaption>
           </figure>
         </li>
         <li>
@@ -154,7 +156,7 @@
             <a class="shot" href="img/merge-light.png" data-title="The merge line">
               <picture>
                 <source srcset="img/merge-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/merge-light.png" alt="The board with a merge queue strip listing three tickets: one waiting for CI, two queued behind it" width="1440" height="900" loading="lazy" decoding="async">
+                <img src="img/merge-light.png" alt="The board with a merge queue strip above the columns listing three tickets: one waiting for CI, two queued behind it" width="1440" height="642" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>The merge line</strong>Finished PRs wait their turn. The strip above the board shows who is merging now and who is next.</figcaption>
@@ -176,7 +178,7 @@
             <a class="shot" href="img/board-phone-light.png" data-title="The board on a phone">
               <picture>
                 <source srcset="img/board-phone-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/board-phone-light.png" alt="The board on a phone: the Coder tab with three running tickets" width="780" height="1688" loading="lazy" decoding="async">
+                <img src="img/board-phone-light.png" alt="The board on a phone: the column tabs, with the Planner tab open on one running ticket" width="780" height="1688" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>The board on a phone</strong>The same board at 390 px wide: columns become tabs, cards stay readable.</figcaption>
@@ -200,11 +202,11 @@
           <li>Claude Code</li>
         </ul>
         <ol class="install-steps">
-          <li><div class="body"><h3>Clone it</h3><div class="code"><pre><code>git clone https://github.com/barakbl/mifal.git &amp;&amp; cd mifal</code></pre><button class="copy" type="button" aria-label="Copy: git clone https://github.com/barakbl/mifal.git && cd mifal">Copy</button><span class="sr" role="status"></span></div></div></li>
-          <li><div class="body"><h3>Install</h3><p>Builds the web UI, syncs the server and writes <code>~/.local/bin/mifal</code>. Make sure that folder is on your <code>PATH</code>.</p><div class="code"><pre><code>scripts/install.sh</code></pre><button class="copy" type="button" aria-label="Copy: scripts/install.sh">Copy</button><span class="sr" role="status"></span></div></div></li>
-          <li><div class="body"><h3>Register a repo</h3><p>It seeds <code>.mifal/</code> in the repo and queues the explorer, a real agent run.</p><div class="code"><pre><code>mifal repo add ~/dev/my-project</code></pre><button class="copy" type="button" aria-label="Copy: mifal repo add ~/dev/my-project">Copy</button><span class="sr" role="status"></span></div></div></li>
-          <li><div class="body"><h3>Open the UI</h3><p>Every repo in one UI, on 127.0.0.1:8765 by default.</p><div class="code"><pre><code>mifal ui --open</code></pre><button class="copy" type="button" aria-label="Copy: mifal ui --open">Copy</button><span class="sr" role="status"></span></div></div></li>
-          <li><div class="body"><h3>Optional: keep it running</h3><p>Runs mifal in the background as a macOS launchd service.</p><div class="code"><pre><code>mifal service install</code></pre><button class="copy" type="button" aria-label="Copy: mifal service install">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Clone it</h3><div class="code"><pre tabindex="0"><code>git clone https://github.com/barakbl/mifal.git &amp;&amp; cd mifal</code></pre><button class="copy" type="button" aria-label="Copy: git clone https://github.com/barakbl/mifal.git && cd mifal">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Install</h3><p>Builds the web UI, syncs the server and writes <code>~/.local/bin/mifal</code>. Make sure that folder is on your <code>PATH</code>.</p><div class="code"><pre tabindex="0"><code>scripts/install.sh</code></pre><button class="copy" type="button" aria-label="Copy: scripts/install.sh">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Register a repo</h3><p>It seeds <code>.mifal/</code> in the repo and queues the explorer, a real agent run.</p><div class="code"><pre tabindex="0"><code>mifal repo add ~/dev/my-project</code></pre><button class="copy" type="button" aria-label="Copy: mifal repo add ~/dev/my-project">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Open the UI</h3><p>Every repo in one UI, on 127.0.0.1:8765 by default.</p><div class="code"><pre tabindex="0"><code>mifal ui --open</code></pre><button class="copy" type="button" aria-label="Copy: mifal ui --open">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Optional: keep it running</h3><p>Runs mifal in the background as a macOS launchd service.</p><div class="code"><pre tabindex="0"><code>mifal service install</code></pre><button class="copy" type="button" aria-label="Copy: mifal service install">Copy</button><span class="sr" role="status"></span></div></div></li>
         </ol>
         <p class="then">Then drag an issue from Backlog to Ready. The <a href="https://github.com/barakbl/mifal#usage">README</a> has the full command list.</p>
       </div>

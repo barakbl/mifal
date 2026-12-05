@@ -72,7 +72,7 @@ code, pre { font-family: var(--mono); }
 .brand { display: inline-flex; align-items: center; gap: 0.6rem; color: var(--foreground); text-decoration: none; font-weight: 650; letter-spacing: -0.01em; }
 .brand svg { width: 1.75rem; height: 1.75rem; }
 .top nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
-.top nav a { color: var(--muted-foreground); text-decoration: none; }
+.top nav a { color: var(--muted-foreground); text-decoration: none; display: inline-flex; align-items: center; min-height: 2.75rem; }
 .top nav a:hover { color: var(--foreground); }
 @media (max-width: 40rem) { .top nav .hide-sm { display: none; } }
 
@@ -113,8 +113,8 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 /* how it works */
 .flow-card { margin-block-start: 2.5rem; padding: clamp(1rem, 3vw, 2rem); border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.6); background: var(--card); }
 .flow { width: 100%; height: auto; margin-inline: auto; }
-.flow-narrow { display: none; max-width: 20rem; }
-@media (max-width: 46rem) { .flow-wide { display: none; } .flow-narrow { display: block; } }
+.flow-narrow { display: none; max-width: 20rem; margin-inline: auto; }
+@media (max-width: 64rem) { .flow-wide { display: none; } .flow-narrow { display: block; } }
 .flow .node { stroke-width: 1.5; }
 .flow .plain { fill: var(--muted); stroke: var(--border); }
 .flow .agent { fill: var(--brand-soft); stroke: var(--brand); }
@@ -166,7 +166,7 @@ dialog.lightbox {
   background: var(--card); color: var(--foreground); overflow: auto;
 }
 dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-.lightbox .bar { position: sticky; inset-block-start: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 0.6rem 0.6rem 1.1rem; background: var(--card); border-block-end: 1px solid var(--border); }
+.lightbox .bar { position: sticky; inset-block-start: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem; padding-inline-start: 1.1rem; background: var(--card); border-block-end: 1px solid var(--border); }
 .lightbox .bar p { margin: 0; font-weight: 600; }
 .lightbox .bar .btn { padding: 0.4rem 0.9rem; }
 .lightbox .view img { margin-inline: auto; width: 100%; max-width: 80rem; }

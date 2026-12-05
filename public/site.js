@@ -22,7 +22,8 @@
       btn.textContent = ok ? 'Copied' : 'Press Ctrl+C'
       btn.dataset.state = ok ? 'copied' : 'manual'
       if (live) live.textContent = ok ? 'Copied to the clipboard' : 'Selected, press Ctrl+C to copy'
-      setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (live) live.textContent = '' }, 2000)
+      clearTimeout(btn.timer)
+      btn.timer = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (live) live.textContent = '' }, 2000)
     })
   }
 

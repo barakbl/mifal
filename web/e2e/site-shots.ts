@@ -99,7 +99,7 @@ function seed() {
   fs.mkdirSync(path.dirname(fg), { recursive: true })
   fs.writeFileSync(fg, JSON.stringify(state, null, 2))
 
-  // #1, #2, #3 stay in the Coder step; #3 and #6 wait; #4, #5 run to the end.
+  // #1, #2, #3 stay in the Coder step, #7 and #8 in the Planner step; #6 waits; #4, #5 run to the end.
   fs.writeFileSync(
     AGENT,
     `defaults: {delay_s: 0.3, cost_usd: 0.04, turns: 6}
@@ -110,6 +110,10 @@ responses:
     delay_s: 3600
   - match: {issue: 3, role: coder}
     delay_s: 3600
+  - match: {issue: 7, role: planner}
+    delay_s: 3600
+  - match: {issue: 8, role: planner}
+    delay_s: 3600
   - match: {role: coder}
     text: "Implemented the change."
     edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]
@@ -119,7 +123,7 @@ responses:
   const env = { ...process.env, MIFAL_FAKE: '1', MIFAL_HOME: HOME }
   execFileSync('uv', ['run', 'mifal', 'repo', 'add', REPO_DIR, '--id', REPO, '--no-explore', '--home', HOME], { cwd: SERVER, stdio: 'inherit', env })
   // The origin is a local bare repo, which carries no GitHub slug: name it as an override (as the e2e setup does).
-  fs.appendFileSync(path.join(REPO_DIR, '.mifal', 'config.yaml'), `runtime:\n  repo: ${slug}\n  max_concurrent: 3\n`)
+  fs.appendFileSync(path.join(REPO_DIR, '.mifal', 'config.yaml'), `runtime:\n  repo: ${slug}\n  max_concurrent: 5\n`)
 }
 
 async function startServer(port: number): Promise<ChildProcess> {
@@ -156,14 +160,14 @@ async function main() {
       const res = await fetch(`${api}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(data) })
       if (!res.ok) throw new Error(`POST ${p}: ${res.status} ${await res.text()}`)
     }
-    // the default cap is two runs at a time: raise it so three runs show as running at once
+    // the default cap is two runs at a time: raise it so five runs show as running at once
     const settings = (await (await fetch(`${base}/api/settings`)).json()) as Record<string, unknown>
-    const put = await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ ...settings, max_concurrent_total: 3 }) })
+    const put = await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ ...settings, max_concurrent_total: 5 }) })
     if (!put.ok) throw new Error(`PUT /api/settings: ${put.status} ${await put.text()}`)
     const board = async (): Promise<Board> => (await fetch(`${api}/workflows/default/board`)).json() as Promise<Board>
     const summary = async () => {
       const b = await board()
-      return JSON.stringify(b.cards.filter((c) => c.number <= 6).map((c) => ({ n: c.number, col: c.column, st: c.run?.status, err: (c.run as { error?: string } | null)?.error })))
+      return JSON.stringify(b.cards.filter((c) => c.number <= 8).map((c) => ({ n: c.number, col: c.column, st: c.run?.status, err: (c.run as { error?: string } | null)?.error })))
     }
     const settled = async (ns: number[], running: boolean) => {
       const b = await board()
@@ -174,11 +178,12 @@ async function main() {
         return running ? c?.run?.status === 'running' : !!c?.run && c.run.status !== 'running' && c.run.status !== 'queued' && kind !== 'ready'
       })
     }
-    // #4 and #5 run to the end; only then do #1, #2 and #3 start (the concurrency cap)
+    // #4 and #5 run to the end; only then do the others start (the concurrency cap)
     for (const n of [4, 5]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
     await until('the first demo runs to finish', () => settled([4, 5], false), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
-    for (const n of [1, 2, 3, 6]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
-    await until('the demo runs to start', () => settled([1, 2, 3], true), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
+    for (const n of [1, 2, 3, 7, 8]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
+    await until('the demo runs to start', () => settled([1, 2, 3, 7, 8], true), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
+    await post('/issues/6/move', { to: 'ready', workflow: 'default' }) // all five slots are taken: #6 waits, queued
 
     const browser = await chromium.launch()
     try {
@@ -198,8 +203,22 @@ async function main() {
     } finally {
       await browser.close()
     }
-    // the social card: the light board, cropped to 1200x630
-    fs.copyFileSync(path.join(OUT, 'board-light.png'), path.join(OUT, 'og.png'))
+    // the social card: the light board in its own 1200x630 viewport
+    const card = await chromium.launch()
+    try {
+      const ctx = await card.newContext({ viewport: { width: 1200, height: 1100 }, colorScheme: 'light', deviceScaleFactor: 1 })
+      await quiet(ctx)
+      const page = await ctx.newPage()
+      await page.goto(base + BOARD)
+      await page.getByTestId('card-1').waitFor({ state: 'visible', timeout: 30_000 })
+      await settle(page)
+      await page.evaluate(() => { document.documentElement.style.zoom = '0.62' })
+      await settle(page)
+      await save(page, 'og', '', { x: 0, y: 0, width: 1200, height: 630 })
+      await ctx.close()
+    } finally {
+      await card.close()
+    }
   } finally {
     stopServer(server)
     fs.rmSync(ROOT, { recursive: true, force: true })
@@ -218,13 +237,17 @@ async function settle(page: Page) {
   await new Promise((r) => setTimeout(r, 400)) // let layout animations end
 }
 
-async function save(page: Page, name: string, scheme: string) {
+/** The board columns end at 70% of the viewport height once zoomed out: crop the empty page under them. */
+const BOARD_CROP = { x: 0, y: 0, width: 1440, height: Math.round(0.7 * 900) + 12 }
+
+async function save(page: Page, name: string, scheme: string, clip?: { x: number; y: number; width: number; height: number }) {
   const text = await page.locator('body').innerText()
   for (const bad of [os.homedir(), os.userInfo().username, '/Users/', 'barakbl', 'mifal-e2e']) {
     if (bad && bad.length > 3 && text.includes(bad)) throw new Error(`${name}-${scheme}: the page shows "${bad}"; refusing to save`)
   }
-  await page.screenshot({ path: path.join(OUT, `${name}-${scheme}.png`) })
-  console.log(`saved ${name}-${scheme}.png`)
+  const file = scheme ? `${name}-${scheme}.png` : `${name}.png`
+  await page.screenshot({ path: path.join(OUT, file), clip })
+  console.log(`saved ${file}`)
 }
 
 async function shootDesktop(page: Page, base: string, scheme: string) {
@@ -233,11 +256,11 @@ async function shootDesktop(page: Page, base: string, scheme: string) {
     await page.locator(ready).first().waitFor({ state: 'visible', timeout: 30_000 })
     await settle(page)
   }
-  // the board is wide: 80% shows two more columns
-  const fit = () => page.evaluate(() => { document.documentElement.style.zoom = '0.8' })
+  // the board is wide: 70% shows every column
+  const fit = () => page.evaluate(() => { document.documentElement.style.zoom = '0.7' })
   await go(BOARD, '[data-testid="card-1"]')
   await fit()
-  await save(page, 'board', scheme)
+  await save(page, 'board', scheme, BOARD_CROP)
 
   await page.getByTestId('card-1').click()
   await page.waitForURL(/\/runs\//, { timeout: 15_000 }).catch(() => {})
@@ -257,7 +280,7 @@ async function shootDesktop(page: Page, base: string, scheme: string) {
   await page.getByTestId('merge-queue-strip').waitFor({ state: 'visible', timeout: 30_000 })
   await fit()
   await settle(page)
-  await save(page, 'merge', scheme)
+  await save(page, 'merge', scheme, BOARD_CROP)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 
   await go('/dashboard', 'main')
@@ -267,6 +290,9 @@ async function shootDesktop(page: Page, base: string, scheme: string) {
 async function shootMobile(page: Page, base: string, scheme: string) {
   await page.goto(base + BOARD)
   await page.locator('[data-testid^="card-"]').first().waitFor({ state: 'visible', timeout: 30_000 })
+  await settle(page)
+  // the tab strip scrolls: bring the active tab (the one with the work) into view
+  await page.locator('[role="tab"][aria-selected="true"]').first().scrollIntoViewIfNeeded().catch(() => {})
   await settle(page)
   await save(page, 'board-phone', scheme)
 }

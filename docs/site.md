@@ -34,21 +34,29 @@ scripts/site-screenshots.sh           # rewrites public/img/*, about a minute
 
 The script builds the web UI, starts mifal in **fake mode** (fake GitHub and fake agents, no network, no cost) on a
 throwaway home with a demo repo (`acme/orbit`, invented tickets and authors), brings the tickets into a few states
-(three running, two finished, the rest waiting), and saves 1440 px desktop and 390 px phone shots, light and dark,
+(five running in the Planner and Coder steps, one queued, the rest waiting in Backlog), and saves 1440 px desktop and 390 px phone shots, light and dark,
 with Playwright (`web/e2e/site-shots.ts`). It never touches `~/.mifal` or `.sandbox*`, and it refuses to save a shot
-whose page text contains the home folder, the user name or `/Users/`. Everything on screen comes from the seed in
+whose page text contains the home folder, the user name or `/Users/`. The merge-line shot draws a rewritten board response over the real board, since fake mode runs no real merge
+stage. Everything on screen comes from the seed in
 `site-shots.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
 `release` workflow later.
 
 ## Quality bar
 
-Lighthouse (desktop and mobile, on the local file) scores 95 or more for performance, accessibility, best practices
-and SEO. Measure it after a change to the page:
+The target is 95 or more in Lighthouse (desktop and mobile) for performance, accessibility, best practices and SEO.
+Lighthouse does not open `file://` pages, so serve the folder first (the page is the same). Measure after a change
+to the page and report the scores in the PR:
 
 ```sh
-npx lighthouse "file://$PWD/public/index.html" --preset=desktop --view
-npx lighthouse "file://$PWD/public/index.html" --view
+python3 -m http.server 8931 -d public &
+npx lighthouse http://127.0.0.1:8931/index.html --preset=desktop --view
+npx lighthouse http://127.0.0.1:8931/index.html --view
 ```
+
+Last measured (Lighthouse, headless Chrome): 100 / 100 / 100 / 100 for performance, accessibility, best practices
+and SEO, on both desktop and mobile.
+
+`og:image` is a relative URL, which most crawlers ignore: make it absolute once a host is chosen.
 
 The page has no version number: nothing fills it in at build time. If the `release` workflow should show one, it
 has to rewrite a static value in `index.html`.
