@@ -1,0 +1,165 @@
+"""The homepage (public/, docs/site.md): its install commands are the README's, and its files hang together.
+
+Pure file parsing: no server, no browser, nothing timed.
+"""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+README = ROOT / "README.md"
+PUBLIC = ROOT / "public"
+INDEX = PUBLIC / "index.html"
+
+
+def readme_commands() -> set[str]:
+    """Every command line of the fenced `sh` blocks under the README's Install and Usage headings.
+
+    A trailing `# comment` is dropped, and so are the comment-only continuation lines of a wrapped comment.
+    """
+    commands: set[str] = set()
+    section = ""
+    in_block = False
+    for line in README.read_text(encoding="utf-8").splitlines():
+        if not in_block and line.startswith("## "):
+            section = line[3:].strip()
+        if line.startswith("```"):
+            in_block = (not in_block) and line.strip() == "```sh"
+            continue
+        if in_block and section in ("Install", "Usage"):
+            cmd = re.sub(r"\s+#.*$", "", line).strip()
+            if cmd and not cmd.startswith("#"):
+                commands.add(cmd)
+    return commands
+
+
+class Page(HTMLParser):
+    """Collects what the checks below need from index.html."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.commands: list[str] = []
+        self.imgs: list[dict[str, str | None]] = []
+        self.refs: list[tuple[str, str]] = []  # (tag, url) of every src, href and srcset entry
+        self.scripts: list[str] = []
+        self.sheets: list[str] = []
+        self._in_pre_code = False
+        self._buf: list[str] = []
+        self._pre = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag == "img":
+            self.imgs.append(a)
+        if tag == "script" and a.get("src"):
+            self.scripts.append(a["src"] or "")
+        if tag == "link" and a.get("rel") == "stylesheet":
+            self.sheets.append(a.get("href") or "")
+        for key in ("src", "href"):
+            if a.get(key):
+                self.refs.append((tag, a[key] or ""))
+        if a.get("srcset"):
+            for part in (a["srcset"] or "").split(","):
+                if part.strip():
+                    self.refs.append((tag, part.strip().split()[0]))
+        if tag == "pre":
+            self._pre = True
+        if tag == "code" and self._pre:
+            self._in_pre_code = True
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "pre":
+            self._pre = False
+        if tag == "code" and self._in_pre_code:
+            self._in_pre_code = False
+            self.commands.append("".join(self._buf).strip())
+
+    def handle_data(self, data: str) -> None:
+        if self._in_pre_code:
+            self._buf.append(data)
+
+
+def page() -> Page:
+    p = Page()
+    p.feed(INDEX.read_text(encoding="utf-8"))
+    return p
+
+
+def test_the_readme_has_the_commands_the_page_documents() -> None:
+    cmds = readme_commands()
+    for expected in (
+        "git clone https://github.com/barakbl/mifal.git && cd mifal",
+        "scripts/install.sh",
+        "mifal repo add ~/dev/my-project",
+        "mifal ui --open",
+        "mifal service install",
+    ):
+        assert expected in cmds, f"README's Install/Usage blocks lost {expected!r}: update the page too"
+
+
+def test_install_commands_on_the_page_are_the_readmes() -> None:
+    on_page = page().commands
+    assert on_page, "no copyable code blocks found in public/index.html"
+    in_readme = readme_commands()
+    differing = [c for c in on_page if c not in in_readme]
+    assert not differing, f"commands on the page that README.md does not have: {differing}"
+    # in README order: the page tells the same story
+    assert on_page == [
+        "git clone https://github.com/barakbl/mifal.git && cd mifal",
+        "scripts/install.sh",
+        "mifal repo add ~/dev/my-project",
+        "mifal ui --open",
+        "mifal service install",
+    ]
+
+
+def test_every_local_reference_exists_and_is_relative() -> None:
+    p = page()
+    missing: list[str] = []
+    for tag, url in p.refs:
+        if url.startswith(("#", "https://", "mailto:")):
+            continue
+        assert not url.startswith(("/", "http:", "file:")), f"<{tag}> uses a non-portable URL: {url}"
+        if not (PUBLIC / url).is_file():
+            missing.append(url)
+    assert not missing, f"index.html points at files that do not exist: {missing}"
+
+
+def test_no_external_scripts_or_stylesheets_so_it_works_offline() -> None:
+    p = page()
+    assert p.scripts and p.sheets
+    for url in [*p.scripts, *p.sheets]:
+        assert not re.match(r"^(https?:)?//", url), f"external asset: {url}"
+    css = (PUBLIC / "style.css").read_text(encoding="utf-8")
+    assert "@import" not in css and "url(http" not in css and "@font-face" not in css
+
+
+def test_every_image_has_alt_text_and_a_size() -> None:
+    imgs = page().imgs
+    assert len(imgs) >= 7  # the hero and the gallery
+    for img in imgs:
+        assert (img.get("alt") or "").strip(), f"image without alt text: {img.get('src')}"
+        assert img.get("width") and img.get("height"), f"image without a size (layout shift): {img.get('src')}"
+
+
+def test_each_gallery_shot_has_a_light_and_a_dark_image() -> None:
+    html = INDEX.read_text(encoding="utf-8")
+    for name in re.findall(r'<img src="img/([a-z-]+)-light\.png"', html):
+        assert (PUBLIC / "img" / f"{name}-light.png").is_file()
+        assert (PUBLIC / "img" / f"{name}-dark.png").is_file()
+        assert f'srcset="img/{name}-dark.png" media="(prefers-color-scheme: dark)"' in html
+    assert (PUBLIC / "img" / "og.png").is_file()
+    assert 'property="og:image" content="img/og.png"' in html
+
+
+def test_the_page_names_no_private_path_or_address() -> None:
+    text = INDEX.read_text(encoding="utf-8")
+    for bad in ("/Users/", "/home/", "@gmail", "token", "secret"):
+        assert bad not in text, f"index.html contains {bad!r}"
+    # the only repo it names is the project's own
+    owners = set(re.findall(r"github\.com/([\w.-]+)/([\w-]+)", text))
+    assert owners == {("barakbl", "mifal")}, owners
