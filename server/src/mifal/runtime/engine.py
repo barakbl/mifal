@@ -1051,6 +1051,7 @@ class Runtime:
         """Owner only: detect and record the board's problems (docs/manager.md). Wakes on the `attention` event and
         sweeps every `manager.sweep_interval_s`, then asks the agent about what is open. Off unless `runtime.manager.enabled`. The
         sweep runs in a thread, so it never blocks the other loops, and an exception is logged without stopping the loop."""
+        from .manager import digest
         from .manager.agent import decide_pending
         from .manager.sweep import sweep_once
 
@@ -1072,6 +1073,7 @@ class Runtime:
                     with repo_context(self.repo_key):
                         await asyncio.to_thread(sweep_once, self)
                         await decide_pending(self)  # the agent: analysis and options for what the sweep found
+                        await asyncio.to_thread(digest.maybe_send, self)  # once a day, when the owner asked for it
                 except asyncio.CancelledError:
                     raise
                 except Exception:  # noqa: BLE001 - a failing sweep never stops the loop

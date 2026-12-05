@@ -16,6 +16,7 @@ import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
 import { MERGE_TONE, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
+import { ManagerNote } from './ManagerNote'
 import { StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
 
@@ -444,6 +445,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         </span>
       </button>
 
+      {!overlay && ctx.managerNotes?.get(card.number) && (
+        <ManagerNote ticket={card.number} note={ctx.managerNotes.get(card.number)!} onUndo={ctx.managerUndo} undoing={ctx.managerUndoing ?? null} />
+      )}
       {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
       {card.umbrella && (card.sub_tickets?.length ?? 0) > 0 && !overlay && (
         <StackSection

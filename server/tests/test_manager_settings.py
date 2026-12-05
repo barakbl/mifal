@@ -25,7 +25,8 @@ def test_the_defaults_are_off_with_the_built_in_values():
     assert d.model == "claude-sonnet-5-5" and d.escalation_model == "claude-opus-5-5"
     assert ManagerSettings().model_dump(exclude={"levels"}) == dict.fromkeys(
         ["enabled", "model", "escalation_model", "daily_cap_usd", "sweep_interval_s", "stuck_factor",
-         "max_auto_per_cause", "paused"])
+         "max_auto_per_cause", "paused", "digest"])
+    assert d.digest is False
 
 
 def test_a_repo_that_overrides_nothing_has_the_global_values():

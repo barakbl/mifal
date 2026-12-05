@@ -26,6 +26,8 @@ export interface ManagerDefaults {
   max_auto_per_cause: number
   /** Pause: the manager only suggests */
   paused: boolean
+  /** one inbox and Telegram message a day with what the manager handled (off by default) */
+  digest?: boolean
 }
 
 /** A repo's overrides of `ManagerDefaults`: null (or an action not listed) inherits. */
@@ -39,6 +41,7 @@ export interface ManagerOverrides {
   stuck_factor?: number | null
   max_auto_per_cause?: number | null
   paused?: boolean | null
+  digest?: boolean | null
 }
 
 export interface GlobalSettings {
