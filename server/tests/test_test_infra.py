@@ -123,7 +123,7 @@ def test_run_to_idle_passes_the_scaled_timeout(monkeypatch: pytest.MonkeyPatch) 
 
     async def sync_now() -> None: ...
 
-    async def run_until_idle(timeout: float) -> None:
+    async def run_until_idle(timeout: float, background: bool = False) -> None:
         seen.append(timeout)
 
     try:
@@ -146,6 +146,7 @@ def test_run_until_idle_names_the_runs_still_active() -> None:
     run = SimpleNamespace(ticket="7", seq=2, status="running")
     fake = SimpleNamespace(
         index=SimpleNamespace(active=lambda: [run]), _run_tasks={"t": object()}, _requests_in_flight=set(),
+        _run_finished=asyncio.Event(), _background=set(),
     )
     with pytest.raises(TimeoutError, match=r"#7 run 2 running"):
         asyncio.run(Runtime.run_until_idle(fake, timeout=0.01))

@@ -115,7 +115,7 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
     assert run.verify.release == f"r{merge_sha[:7]}" and run.verify.url == "https://prod.example"
     assert (ctx_of(live).runtime.paths.step_dir("501", run.seq, run.steps[1].id) / "smoke.json").is_file()
     # the run is saved as succeeded before the "passed" notification goes out: wait for the event
-    wait_for(lambda: "passed" in [e for e, _ in seen])
+    wait_for_sync(lambda: "passed" in [e for e, _ in seen])
     assert [e for e, _ in seen] == ["deploy_started", "deploy_finished", "passed"]
 
     board = live.get(f"{R}/workflows/default/board").json()
@@ -130,7 +130,7 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
         s = mm_stage(live, 501)
         return s["status"] == "succeeded" and s["finished_at"] and {st["name"]: st["status"] for st in s["steps"]}.get("Verify") == "succeeded"
 
-    wait_for(stage_done)
+    wait_for_sync(stage_done)
     stage = mm_stage(live, 501)
     assert stage["status"] == "succeeded" and stage["finished_at"]
     assert {st["name"]: st["status"] for st in stage["steps"]}["Verify"] == "succeeded"
@@ -158,7 +158,7 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
     card = board_card(live, 502)
     assert card["run"]["seq"] == run.verify.fix_seq
     assert card["column"] not in ("done", "verified", "deploying", "verifying")
-    wait_for(lambda: [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"])
+    wait_for_sync(lambda: [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"])
     assert [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"]
 
 
@@ -189,7 +189,7 @@ def test_ask_mode_parks_the_run_until_the_deploy_is_approved(live, prod):
     assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 409  # only once
     run = finished(live, 504)
     assert run.status == "succeeded" and run.verify.approved_at and len(calls(prod)) == 1
-    wait_for(lambda: "passed" in [e for e, _ in seen])
+    wait_for_sync(lambda: "passed" in [e for e, _ in seen])
     assert [e for e, _ in seen] == ["approval", "deploy_started", "deploy_finished", "passed"]
 
 
