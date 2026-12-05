@@ -228,6 +228,8 @@ class ManagerSettings(BaseModel):
     daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0)
     #: Pause (a board toolbar button): while true the manager only suggests, it applies nothing by itself
     paused: bool = False
+    #: one inbox and Telegram message a day with what the manager handled, what waits and the cost (off by default)
+    digest: bool = False
     #: per action: `off` (never offered), `suggest` (a button) or `auto` (applied by the manager); an action that is
     #: not listed has its default (`runtime/manager/levels.py`)
     levels: dict[str, Literal["off", "suggest", "auto"]] = Field(default_factory=dict)

@@ -68,3 +68,106 @@ def test_the_buttons_are_the_options_then_dismiss():
     item = AttentionItem(id="x", kind="manager", repo="r", repo_name="r", summary="s", action="manager_apply", link="/",
                          problem_key="k", options=[AttentionOption(index=0, label="A", action="resume")])
     assert [b.label for row in _buttons(item, None) for b in row] == ["A", "🚫 Dismiss"]
+
+
+# ---- one message for every automatic action (#414) -----------------------------------------------
+
+
+def auto_action(ctx, key="c1", action="resume", undoable=True, text="Manager did: Resume the run. Resumed #1."):
+    from datetime import datetime, timezone
+
+    from mifal.runtime.manager import store
+
+    return store.add_event(
+        ctx.engine, "action", text, at=datetime(2026, 12, 5, 12, tzinfo=timezone.utc), problem_key=key, ticket=1,
+        data={"auto": True, "action": action, "label": "Resume the run", "undo": {"undoable": undoable}},
+    )
+
+
+def test_an_auto_action_sends_one_message_with_undo(env, ctx):
+    switch_on(ctx.project)
+    event_id = auto_action(ctx)
+    env.push()
+    env.push()  # a second pass tells nothing new
+    (msg,) = env.fake.sent(ALLOWED)
+    assert "🧭 Manager did: Resume the run. Resumed #1." in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["↩️ Undo"]
+    data = env.buttons(msg)[0]["callback_data"]
+    assert data == f"mu:test:{event_id}" and len(data.encode()) <= 64
+
+
+def test_an_action_that_cannot_be_undone_has_no_button(env, ctx):
+    switch_on(ctx.project)
+    auto_action(ctx, undoable=False)
+    env.push()
+    (msg,) = env.fake.sent(ALLOWED)
+    assert env.buttons(msg) == []
+
+
+def test_the_same_cause_and_action_is_told_once(env, ctx):
+    switch_on(ctx.project)
+    auto_action(ctx, key="c1")
+    env.push()
+    auto_action(ctx, key="c1")  # the retry of the same cause: not news
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+    auto_action(ctx, key="c1", action="send_back")  # another action on it, and another cause: told
+    auto_action(ctx, key="c2")
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 3
+
+
+def test_what_was_there_when_the_pushes_started_is_not_news_and_a_restart_repeats_nothing(env, ctx):
+    from mifal.chat.notify import ACTIONS_KEY
+    from mifal.home import home_engine
+    from mifal.settings import set_setting
+
+    switch_on(ctx.project)
+    set_setting(home_engine(env.hub.home), ACTIONS_KEY, None)  # as on the first start with this feature
+    auto_action(ctx, key="old")
+    env.push()
+    assert env.fake.sent() == []
+    auto_action(ctx, key="new")
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1
+    env.push()  # the stored mark, not memory, says what was told
+    assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_the_switch_for_failures_silences_it(env, ctx):
+    switch_on(ctx.project)
+    env.settings(notify_run_failed=False)
+    auto_action(ctx)
+    env.push()
+    assert env.fake.sent() == []
+    env.settings(notify_run_failed=True)
+    env.push()  # told nothing later either: it passed
+    assert env.fake.sent() == []
+
+
+def test_the_undo_button_takes_the_action_back(env, ctx, monkeypatch):
+    switch_on(ctx.project)
+    event_id = auto_action(ctx)
+    env.push()
+    calls = []
+
+    async def undo(c, eid):
+        calls.append(eid)
+        return "Cancelled run 2."
+
+    monkeypatch.setattr(apply, "undo_event", undo)
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Undo"))
+    assert calls == [event_id] and "Cancelled run 2." in reply.text
+
+
+def test_a_refused_undo_says_why_and_a_bad_button_is_handled(env, ctx, monkeypatch):
+    switch_on(ctx.project)
+    auto_action(ctx)
+    env.push()
+
+    async def refuse(c, eid):
+        raise apply.ApplyError(409, "This was undone already")
+
+    monkeypatch.setattr(apply, "undo_event", refuse)
+    assert "Not done: This was undone already" in env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Undo")).text
+    assert "Nothing to do" in env.tap("mu:test:notanumber").text

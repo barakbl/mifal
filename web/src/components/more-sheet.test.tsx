@@ -31,7 +31,7 @@ describe('MoreSheet', () => {
     mount('/r/widgets')
     await user.click(screen.getByTestId('tab-more'))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Knowledge', 'Follow-ups', 'Workflows', 'Logs', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Knowledge', 'Follow-ups', 'Workflows', 'Logs', 'Manager', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
     expect(within(dialog).getByText('All repos')).toBeInTheDocument()
   })
 

@@ -18,6 +18,7 @@ describe('navKeyOf', () => {
     expect(navKeyOf('/r/web/workflows/default')).toBe('workflows')
     expect(navKeyOf('/r/web/knowledge')).toBe('knowledge')
     expect(navKeyOf('/r/web/logs')).toBe('logs')
+    expect(navKeyOf('/r/web/manager')).toBe('manager')
     expect(navKeyOf('/r/web/follow-ups')).toBe('followups')
     expect(navKeyOf('/r/web/settings')).toBe('settings')
     expect(navKeyOf('/nope')).toBeNull()
@@ -29,11 +30,11 @@ describe('headerNav', () => {
     const { primary, more } = headerNav('web')
     expect(primary.map((i) => i.to)).toEqual(['/inbox', '/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
     expect(more.map((i) => [i.label, i.to])).toEqual([
-      ['Workflows', '/r/web/workflows'], ['Logs', '/r/web/logs'], ['Repo settings', '/r/web/settings'],
+      ['Workflows', '/r/web/workflows'], ['Logs', '/r/web/logs'], ['Manager', '/r/web/manager'], ['Repo settings', '/r/web/settings'],
       ['Toggles', '/toggles'], ['Skills', '/skills'], ['Global settings', '/settings'],
     ])
     expect(moreSections(more).map((s) => [s.label, ids(s.items)])).toEqual([
-      [null, ['workflows', 'logs', 'settings']],
+      [null, ['workflows', 'logs', 'manager', 'settings']],
       ['All repos', ['toggles', 'skills', 'global-settings']],
     ])
   })
@@ -67,7 +68,7 @@ describe('tabBarNav', () => {
     expect(tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/r/web', '/dashboard?repo=web'])
     expect(tabs[0].badge).toBe(7)
     expect(tabs.length + 1).toBe(5)
-    expect(ids(sheet!)).toEqual(['knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings'])
+    expect(ids(sheet!)).toEqual(['knowledge', 'followups', 'workflows', 'logs', 'manager', 'settings', 'toggles', 'skills', 'global-settings'])
     expect(sheet!.find((i) => i.id === 'knowledge')?.badge).toBe(2)
     // same order as the desktop More menu, plus Knowledge and Follow-ups
     expect(ids(sheet!).slice(2)).toEqual(ids(headerNav('web').more))
@@ -89,7 +90,7 @@ describe('paletteNav', () => {
   it('lists every destination in a repo', () => {
     const inRepo = paletteNav('web')
     expect(inRepo.map((c) => c.id).sort()).toEqual(
-      ['nav.board', 'nav.dashboard', 'nav.followups', 'nav.global-settings', 'nav.inbox', 'nav.knowledge', 'nav.logs', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.workflows'],
+      ['nav.board', 'nav.dashboard', 'nav.followups', 'nav.global-settings', 'nav.inbox', 'nav.knowledge', 'nav.logs', 'nav.manager', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.workflows'],
     )
     // every destination of the header menu and the sheet is a palette command
     const dests = [...headerNav('web').primary, ...headerNav('web').more, ...tabBarNav('web').sheet!]
@@ -105,7 +106,7 @@ describe('paletteNav', () => {
 
 describe('isNavActive', () => {
   it('tells repo settings from global settings, and highlights nothing for the way back', () => {
-    const [repoSettings, globalSettings] = [headerNav('web').more[2], headerNav('web').more[5]]
+    const [repoSettings, globalSettings] = [headerNav('web').more[3], headerNav('web').more[6]]
     expect(isNavActive(repoSettings, '/r/web/settings')).toBe(true)
     expect(isNavActive(globalSettings, '/r/web/settings')).toBe(false)
     expect(isNavActive(globalSettings, '/settings')).toBe(true)

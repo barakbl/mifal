@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import Engine
 
 from ..db import ManagerEventRow
-from ..runtime.manager import apply, store
-from ..schemas import ManagerActionResult, ManagerApplyRequest, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus
+from ..runtime.manager import apply, digest, store
+from ..schemas import ManagerActionResult, ManagerApplyRequest, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus
 from ..settings import load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -25,16 +26,36 @@ def problems(request: Request, state: str | None = None) -> list[ManagerProblem]
 @router.get("/manager/events", response_model=list[ManagerEvent])
 def events(
     request: Request, limit: Annotated[int, Query(ge=1, le=store.MAX_EVENTS)] = store.DEFAULT_EVENTS,
+    kind: str | None = None, ticket: int | None = None, auto: bool | None = None, needs_me: bool = False,
+    before_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[ManagerEvent]:
-    """The activity log, newest first."""
-    rows = store.list_events(ctx_of(request).engine, limit)
-    return [_event(r) for r in rows]
+    """The activity log, newest first. Filters: `kind`, `ticket`, `auto` (what the manager did by itself, or not),
+    `needs_me` (events of problems that wait for the owner); `before_id` gives the next page."""
+    engine = ctx_of(request).engine
+    rows = store.list_events(engine, limit, kind=kind, ticket=ticket, auto=auto, needs_me=needs_me, before_id=before_id)
+    return [_event(engine, r) for r in rows]
 
 
-def _event(row: ManagerEventRow) -> ManagerEvent:
+@router.get("/manager/summary", response_model=list[ManagerDaySummary])
+def summary(request: Request, days: Annotated[int, Query(ge=1, le=digest.MAX_DAYS)] = digest.DEFAULT_DAYS) -> list[ManagerDaySummary]:
+    """Per UTC day, newest first: what the manager handled alone, what waits for the owner, what its agent cost."""
+    ctx = ctx_of(request)
+    return digest.summarize(ctx.engine, apply._runtime(ctx).manager_clock(), days)  # noqa: SLF001
+
+
+def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:
+    """An event as the log shows it. An `action` has no model of its own: it shows the model and cost of the decision it
+    came from."""
+    data = store.data_of(row)
+    if row.kind in ("action", "owner_choice") and isinstance(data.get("decision"), int):
+        decision = store.get_event(engine, data["decision"])
+        if decision is not None:
+            source = store.data_of(decision)
+            data.setdefault("model", source.get("model"))
+            data.setdefault("cost_usd", source.get("cost_usd"))
     return ManagerEvent(
         id=row.id or 0, at=row.at, kind=row.kind, problem_key=row.problem_key, ticket=row.ticket, text=row.text,
-        link=row.link, data=store.data_of(row),
+        link=row.link, data=data,
     )
 
 

@@ -13,6 +13,8 @@ from ...db import ManagerEventRow, ManagerProblemRow
 
 #: states of a problem that still wait for something; `resolved` and `ignored` do not
 UNRESOLVED = ("open", "handling", "waiting_owner")
+#: the kind of the problem row behind a daily digest in the inbox (`digest.py`); no detector finds it, so nothing resolves it
+DIGEST_KIND = "digest"
 DEFAULT_EVENTS = 100
 MAX_EVENTS = 500
 
@@ -70,7 +72,7 @@ def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Itera
     with Session(engine) as s:
         rows = s.exec(select(ManagerProblemRow).where(col(ManagerProblemRow.state).in_(UNRESOLVED))).all()
         for row in rows:
-            if row.key in seen or row.kind in skip:
+            if row.key in seen or row.kind in skip or row.kind == DIGEST_KIND:
                 continue
             row.state = "resolved"
             s.add(row)
@@ -89,12 +91,33 @@ def list_problems(engine: Engine, state: str | None = None) -> list[ManagerProbl
         return list(s.exec(q).all())
 
 
-def list_events(engine: Engine, limit: int = DEFAULT_EVENTS) -> list[ManagerEventRow]:
-    """Newest first."""
+def list_events(
+    engine: Engine, limit: int = DEFAULT_EVENTS, *, kind: str | None = None, ticket: int | None = None,
+    auto: bool | None = None, needs_me: bool = False, before_id: int | None = None,
+) -> list[ManagerEventRow]:
+    """Newest first. `kind` and `ticket` narrow; `auto` keeps the events the manager did by itself (True) or the
+    others (False); `needs_me` keeps the events of problems that wait for the owner; `before_id` pages."""
     limit = max(1, min(MAX_EVENTS, limit))
-    q = select(ManagerEventRow).order_by(col(ManagerEventRow.id).desc()).limit(limit)
+    q = select(ManagerEventRow).order_by(col(ManagerEventRow.id).desc())
+    if kind is not None:
+        q = q.where(ManagerEventRow.kind == kind)
+    if ticket is not None:
+        q = q.where(ManagerEventRow.ticket == ticket)
+    if before_id is not None:
+        q = q.where(col(ManagerEventRow.id) < before_id)
     with Session(engine) as s:
-        return list(s.exec(q).all())
+        if needs_me:
+            keys = s.exec(select(ManagerProblemRow.key).where(ManagerProblemRow.state == "waiting_owner")).all()
+            q = q.where(col(ManagerEventRow.problem_key).in_(list(keys)))
+        if auto is None:
+            return list(s.exec(q.limit(limit)).all())
+        out: list[ManagerEventRow] = []
+        for row in s.exec(q):  # `auto` lives in the JSON data: filter as the rows stream in
+            if (data_of(row).get("auto") is True) == auto:
+                out.append(row)
+                if len(out) >= limit:
+                    break
+        return out
 
 
 def get_problem(engine: Engine, key: str) -> ManagerProblemRow | None:

@@ -125,7 +125,7 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     manager = overrides.get("manager", {})
     if (
         not manager.get("enabled") and manager.get("daily_cap_usd", DEFAULT_MANAGER_CAP_USD) == DEFAULT_MANAGER_CAP_USD
-        and not manager.get("paused") and not manager.get("levels")
+        and not manager.get("paused") and not manager.get("levels") and not manager.get("digest")
     ):
         overrides.pop("manager", None)  # off and the default cap are not overrides
     if overrides:

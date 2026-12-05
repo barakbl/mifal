@@ -11,7 +11,7 @@ from .agents import (
 )
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
-    ManagerProblem, ProblemKind, ProblemState,
+    ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
 )
 from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption,
@@ -131,7 +131,7 @@ from .workflow import (
 
 __all__ = [
     "ManagerAction", "ManagerActionResult", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
-    "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
+    "ManagerDaySummary", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",

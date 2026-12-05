@@ -1,4 +1,4 @@
-# Board manager (3/7: actions, levels and Undo)
+# Board manager (5/7: visibility)
 
 The board manager watches a repo's board for problems. It **detects, records and logs** them (1/7), and for every open
 problem an **agent** writes an analysis and options that the owner applies with one click (2/7). The manager never acts
@@ -111,10 +111,35 @@ event says so ("It cannot be undone: ..."). An Undo is the owner saying no: the 
 on the manager only suggests for that cause, so Undo never buys more automatic tries. The board toolbar shows **Undo**
 for the newest automatic action of the last 24 hours.
 
+## Visibility
+
+The owner always sees what the manager saw, decided and did (5/7).
+
+* **Board card.** A card with a manager problem carries one line, a link to that problem in the log: "Manager suggests:
+  <recommended option> (<why>)" while a problem waits for the owner; "Manager: <what it did> (2m ago)" with **Undo** for an
+  automatic action of the last hour (gone once undone or older); "Manager: looking into it" for an open problem. Nothing
+  shows while the manager is off.
+* **Log page** `/r/<repo>/manager` (More menu, "Manager"). The timeline newest first, grouped by UTC day: detected, decided
+  (analysis and options), acted (auto), owner chose, undone, resolved. Each entry shows the ticket, the cause, the model
+  and cost, and **Undo** where it is available. Filters: kind, "Needs me", "Acted automatically". Each day has a line:
+  handled alone (automatic actions not undone), waiting for the owner (problems whose decision fell that day and still
+  wait), and the agent's cost. `?problem=<key>` highlights one problem's entries.
+* **Telegram.** Every automatic action sends one message with an **Undo** button (`mu:<repo>:<event id>`). The same
+  event is never sent twice (the newest event seen per repo is kept in the home setting `chat_manager_actions`, so a
+  restart repeats nothing, and what exists when a repo is first seen is not news), and a second automatic action of the
+  same kind on the same cause is not told again. It follows the "run failed" switch. A suggestion goes out as buttons
+  like any attention item.
+* **Daily digest.** `runtime.manager.digest` (default off): at the first sweep after 08:00 UTC, one inbox item (a
+  `manager` item without options; **Dismiss** removes it) and its Telegram message say what the manager handled alone
+  yesterday, how many problems wait now, and the cost. A day with nothing to say sends nothing.
+
 ## API
 
 * `GET /api/repos/<repo>/manager/problems[?state=]`
-* `GET /api/repos/<repo>/manager/events?limit=` (newest first, 1 to 500, default 100)
+* `GET /api/repos/<repo>/manager/events?limit=&kind=&ticket=&auto=&needs_me=&before_id=` (newest first, 1 to 500, default
+  100; `auto=true` keeps what the manager did by itself, `needs_me=true` the events of problems that wait for the owner,
+  `before_id` gives the next page). An `action` or `owner_choice` event also carries the `model` and `cost_usd` of its decision.
+* `GET /api/repos/<repo>/manager/summary?days=14`: per UTC day, newest first, `{day, handled_alone, waiting, cost_usd}`
 * `POST /api/repos/<repo>/manager/problems/<key>/apply {option}`: runs the option (404 unknown problem, 409 when it does
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`

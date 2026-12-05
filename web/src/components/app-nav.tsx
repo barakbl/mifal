@@ -1,11 +1,11 @@
-import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, InboxIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, LayoutGridIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, InboxIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, CompassIcon, LayoutGridIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useAttentionCount } from '@/features/inbox/useAttention'
 import { useNewFeatureCount } from '@/features/toggles/useFeature'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export type NavKey = 'inbox' | 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'toggles' | 'skills' | 'settings'
+export type NavKey = 'inbox' | 'overview' | 'dashboard' | 'board' | 'workflows' | 'knowledge' | 'followups' | 'logs' | 'manager' | 'toggles' | 'skills' | 'settings'
 
 export interface NavItem {
   /** section this item highlights on; null = never highlighted */
@@ -34,6 +34,7 @@ export function navKeyOf(pathname: string): NavKey | null {
   if (rest.startsWith('/knowledge')) return 'knowledge'
   if (rest.startsWith('/follow-ups')) return 'followups'
   if (rest.startsWith('/logs')) return 'logs'
+  if (rest.startsWith('/manager')) return 'manager'
   if (rest.startsWith('/settings')) return 'settings'
   return 'board'
 }
@@ -67,6 +68,7 @@ const DEFS = {
   followups: { id: 'followups', key: 'followups', label: 'Follow-ups', icon: ListTodoIcon, scope: 'repo', keywords: ['nice to have', 'findings', 'reviewers'] },
   workflows: { id: 'workflows', key: 'workflows', label: 'Workflows', icon: WorkflowIcon, scope: 'repo', keywords: ['list', 'factories', 'editor'] },
   logs: { id: 'logs', key: 'logs', label: 'Logs', icon: ScrollTextIcon, scope: 'repo', keywords: ['server', 'errors'] },
+  manager: { id: 'manager', key: 'manager', label: 'Manager', icon: CompassIcon, scope: 'repo', keywords: ['activity', 'log', 'undo', 'board manager', 'suggestions'] },
   settings: { id: 'settings', key: 'settings', label: 'Repo settings', icon: SettingsIcon, scope: 'repo', keywords: ['settings', 'runtime', 'health', 'doctor', 'limits'] },
   toggles: { id: 'toggles', key: 'toggles', label: 'Toggles', icon: ToggleRightIcon, scope: 'global', group: 'all-repos', keywords: ['feature', 'flags', 'prod'] },
   skills: { id: 'skills', key: 'skills', label: 'Skills', icon: SparklesIcon, scope: 'global', group: 'all-repos', keywords: ['library', 'chat'] },
@@ -87,6 +89,7 @@ function dest(id: DefId, repo: string | null, badge = 0): NavDestination {
     case 'followups': d.to = repoPath(r!, '/follow-ups'); break
     case 'workflows': d.to = repoPath(r!, '/workflows'); break
     case 'logs': d.to = repoPath(r!, '/logs'); break
+    case 'manager': d.to = repoPath(r!, '/manager'); break
     case 'settings': d.to = repoPath(r!, '/settings'); break
     case 'toggles': d.to = '/toggles'; break
     case 'skills': d.to = '/skills'; break
@@ -102,7 +105,7 @@ function backTo(last: LastRepo): NavDestination {
 }
 
 /** Items below the primary links, in More-menu order. Inside a repo: Repo settings, then "All repos". */
-const REPO_MORE: DefId[] = ['workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
+const REPO_MORE: DefId[] = ['workflows', 'logs', 'manager', 'settings', 'toggles', 'skills', 'global-settings']
 const GLOBAL_MORE: DefId[] = ['toggles', 'skills', 'global-settings']
 
 /**
@@ -145,7 +148,7 @@ export interface PaletteNav { id: string; title: string; icon: LucideIcon; keywo
 /** Every destination as a palette command (Repos is the palette's own "All repos" command). */
 export function paletteNav(repo: string | null): PaletteNav[] {
   const ids: DefId[] = repo
-    ? ['inbox', 'board', 'dashboard', 'knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']
+    ? ['inbox', 'board', 'dashboard', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'settings', 'toggles', 'skills', 'global-settings']
     : ['inbox', 'dashboard', 'toggles', 'skills', 'global-settings']
   return ids.map((id) => {
     const d = dest(id, repo)

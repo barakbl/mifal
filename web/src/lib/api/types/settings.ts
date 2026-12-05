@@ -154,6 +154,8 @@ export interface RepoSettings {
     daily_cap_usd?: number
     /** Pause: the manager only suggests */
     paused?: boolean
+    /** one inbox and Telegram message a day with what the manager handled (off by default) */
+    digest?: boolean
     /** per action: off, suggest or auto; an action not listed has its default */
     levels?: Record<string, 'off' | 'suggest' | 'auto'>
   }

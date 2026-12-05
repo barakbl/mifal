@@ -1,6 +1,6 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
-  AddRepoRequest, AddRepoResult, ManagerEvent, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
+  AddRepoRequest, AddRepoResult, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
@@ -216,6 +216,14 @@ export const api = {
   getManagerStatus: (repo: string) => req<ManagerStatus>('GET', r(repo, '/manager/status')),
   setManagerPaused: (repo: string, paused: boolean) => req<ManagerStatus>('PUT', r(repo, '/manager/pause'), { paused }),
   listManagerEvents: (repo: string, limit = 50) => req<ManagerEvent[]>('GET', r(repo, `/manager/events?limit=${limit}`)),
+  listManagerProblems: (repo: string) => req<ManagerProblem[]>('GET', r(repo, '/manager/problems')),
+  /** the activity log page (#414): filtered and paged events, and the per-day summary */
+  queryManagerEvents: (repo: string, f: ManagerEventFilter = {}) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== false) q.set(k, String(v))
+    return req<ManagerEvent[]>('GET', r(repo, `/manager/events?${q}`))
+  },
+  getManagerSummary: (repo: string, days = 14) => req<ManagerDaySummary[]>('GET', r(repo, `/manager/summary?days=${days}`)),
   undoManagerEvent: (repo: string, id: number) => req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/events/${id}/undo`)),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
@@ -391,6 +399,9 @@ export const qk = {
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   managerStatus: (repo: string) => ['repo', repo, 'manager', 'status'] as const,
   managerEvents: (repo: string) => ['repo', repo, 'manager', 'events'] as const,
+  managerProblems: (repo: string) => ['repo', repo, 'manager', 'problems'] as const,
+  managerLog: (repo: string, f: object) => ['repo', repo, 'manager', 'log', f] as const,
+  managerSummary: (repo: string) => ['repo', repo, 'manager', 'summary'] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,
   agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,
