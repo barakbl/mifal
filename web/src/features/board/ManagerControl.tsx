@@ -22,8 +22,8 @@ export function latestUndoable(events: ManagerEvent[], now: number): ManagerEven
   )
 }
 
-/** Where the status chip leads: the manager's activity log (ticket #414 adds the page). */
-export const MANAGER_LOG_PATH = '/manager'
+/** Where the status chip leads until the activity log exists (ticket #414): the manager's settings section. Switch to the log then. */
+export const MANAGER_LOG_PATH = '/settings#manager'
 
 /** "Manager: on · paused · 2 waiting": a part shows only when it is true (or the count is above zero). */
 export function managerStatusText(paused: boolean, waiting: number): string {
@@ -87,9 +87,10 @@ export function ManagerControl() {
       <Link
         to={repoPath(repo, MANAGER_LOG_PATH)}
         data-testid="manager-status"
-        className="inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11"
+        title={managerStatusText(paused, waiting)}
+        className="inline-flex h-8 max-w-[6.5rem] shrink items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 sm:max-w-none"
       >
-        {managerStatusText(paused, waiting)}
+        <span className="truncate">{managerStatusText(paused, waiting)}</span>
       </Link>
       {last && (
         <Tooltip>

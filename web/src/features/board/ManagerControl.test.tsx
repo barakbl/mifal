@@ -70,7 +70,7 @@ describe('ManagerControl', () => {
     renderControl()
     const chip = await screen.findByTestId('manager-status')
     expect(chip).toHaveTextContent('Manager: on · paused · 2 waiting')
-    expect(chip).toHaveAttribute('href', '/r/widgets/manager')
+    expect(chip).toHaveAttribute('href', '/r/widgets/settings#manager')
   })
 
   it('has no status chip while the manager is off', async () => {
