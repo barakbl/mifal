@@ -202,9 +202,14 @@ def test_other_actions_other_kinds_and_dismissals_do_not_count(lctx):
 
 def test_risky_and_already_automatic_actions_are_not_offered(lctx):
     for n in (1, 2, 3):
-        pick(lctx, n, action="answer")
-    assert offer(lctx)[1].action == "answer"
+        pick(lctx, n, action="answer", kind="run_failed")
+    assert offer(lctx)[1] is None  # auto.py never answers a product question by itself: no offer
+    for n in (4, 5, 6):
+        pick(lctx, n, action="answer", kind="environment")
+    row = store.get_problem(lctx.engine, waiting(lctx, key="env", kind="environment", ticket=7, options=options()))
+    assert learn.promotion_for(lctx, row).action == "answer"
     switch_on(lctx.project, levels={"answer": "auto"})
+    assert learn.promotion_for(lctx, row) is None
     assert offer(lctx)[1] is None
     risky = [{"action": "close_issue", "params": {"reason": "x"}, "label": "Close", "why": "x"},
              {"action": "resume", "params": {}, "label": "Resume", "why": "x"}]

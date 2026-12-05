@@ -156,6 +156,8 @@ def promotion_for(ctx: RepoContext, row: ManagerProblemRow, options: list[dict[s
         name = str(option.get("action"))
         if counts.get(name, 0) < PROMOTE_AFTER or name in levels.NEVER_AUTO_UNLESS_EXPLICIT:
             continue
+        if row.kind != "environment" and name in ("answer", "draft_answer", "answer_environment_retry"):  # as auto.py
+            continue  # auto.maybe_auto never runs these by itself for this kind: the offer would change nothing
         if levels.level_of(settings, name) != "suggest":
             continue
         return Promotion(action=name, label=str(option.get("label") or name), kind=row.kind, count=counts[name])
