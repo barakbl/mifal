@@ -6,10 +6,27 @@ on its own unless the owner lets it (levels, below).
 
 ## Setting
 
-`runtime.manager.enabled` in `<repo>/.mifal/config.yaml` (default off). `runtime.manager.daily_cap_usd` (default 5) is the agent's budget per UTC day and
-repo. While it is off the loop reads and writes
-nothing. It is re-read on every sweep, so turning it on takes effect within five minutes (or at the next attention
-event).
+Global defaults and per-repo overrides, like the other settings. Global: `manager` in the Settings page (Board manager
+section), `{enabled, levels, model, escalation_model, daily_cap_usd, sweep_interval_s, stuck_factor, max_auto_per_cause,
+paused}`. Repo: the same fields under `runtime.manager` in the repo's config.yaml; a field that is missing (or null)
+inherits the global value, and `levels` lists only the actions the repo changes. The effective value is
+`settings.effective_manager(global, repo)` (`load_manager(project)` reads both fresh); every reader of the manager uses it.
+
+| Field | Default |
+|---|---|
+| `enabled` | off |
+| `model` / `escalation_model` | `claude-sonnet-5-5` / `claude-opus-5-5` |
+| `daily_cap_usd` | 5 (the agent's budget per UTC day and repo; 0 = no agent calls) |
+| `sweep_interval_s` | 300 |
+| `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
+| `max_auto_per_cause` | 2 |
+| `paused` | off |
+
+It is off for every repo except mifal's own (`barakbl/mifal`): `profile.migrate_manager` writes `runtime.manager.enabled:
+true` there once at the runtime's start (a marker in the repo's `.migrations` folder, written either way, so a person who
+turns it off keeps it off). While it is off the loop reads and writes nothing. It is re-read on every sweep, so turning
+it on takes effect within one sweep interval (or at the next attention event). An unknown level, an action that is not in
+the catalog, a negative cap or a bad model name is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
 
 ## The loop
 
@@ -85,7 +102,14 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 * Board: `cancel_run`, `park` (to the Backlog), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
 * Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
   (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
-* Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`; ticket 6 uses them.
+* Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`. For a **product or design question**
+  (`question`: planner questions, ticket changed, overlap) the manager drafts the answer: the inbox item shows
+  "Answer: <draft>" (recommended), the alternatives, and "Write my own" (opens the review form with the draft). The
+  manager never answers one by itself, whatever the level (`auto.PRODUCT_NEVER_AUTO`, and a second check in the
+  action). For an **environment problem** `answer_environment_retry` (Retry, when the cause is gone) and `answer` (the
+  text is a note: the run goes back to the Coder) apply by themselves when their level is `auto`. Such an answer goes
+  through `Runtime.answer_review` and is recorded with `answer_source: manager` ("Answered by the manager"); the
+  `action` event has the option's reason (`why`).
 
 **Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
 `answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else is `suggest`. An `off`
@@ -178,4 +202,6 @@ and the brain entry is written.
 * `POST /api/repos/<repo>/manager/problems/<key>/act {action, params, label}`: applies an action the chat proposed (404, 409 as `apply`)
 * `POST /api/repos/<repo>/manager/problems/<key>/promote`: makes the offered action automatic (409 when there is no offer)
 * `POST /api/repos/<repo>/manager/events/<id>/undo` (404 unknown event, 409 not undoable, undone already, or the state no longer fits)
-* `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused}` for the toolbar
+* `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
+  (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)
+* `GET /api/manager/catalog`: every action with `group`, `description`, `undo_note`, `default_level` and `risky` (the Settings page)

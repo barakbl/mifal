@@ -20,13 +20,14 @@ from .db import SettingRow
 from .home import load_global_settings
 from .schemas import (
     DEFAULT_REPO_MAX_CONCURRENT,
+    EffectiveManager,
     PHASE2_DEFAULTS,
     GlobalSettings,
     RepoSettings,
     RepoSettingsView,
     RuntimeSettings,
 )
-from .schemas.settings import DEFAULT_MANAGER_CAP_USD, DEFAULT_TEST_MAP_GLOBAL_FILES
+from .schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
 from .util import atomic_write
 
 # keys of the `settings` table
@@ -51,9 +52,22 @@ def load_repo_settings(project: Project) -> RepoSettings:
         return RepoSettings()
 
 
+def effective_manager(global_: GlobalSettings, repo: RepoSettings) -> EffectiveManager:
+    """global ⊕ repo for the board manager: a repo field that is None inherits, `levels` is the global levels updated
+    by the repo's (an action the repo does not list inherits)."""
+    base = global_.manager
+    over = {k: v for k, v in repo.manager.model_dump().items() if v is not None and k != "levels"}
+    return EffectiveManager.model_validate({**base.model_dump(), **over, "levels": {**base.levels, **repo.manager.levels}})
+
+
+def load_manager(project: Project) -> EffectiveManager:
+    """The effective manager settings (global ⊕ repo), fresh from disk on every call."""
+    return effective_manager(load_global_settings(project.home), load_repo_settings(project))
+
+
 def manager_enabled(project: Project) -> bool:
-    """The board manager's switch (`runtime.manager.enabled` of the repo's config.yaml), re-read on every call."""
-    return load_repo_settings(project).manager.enabled
+    """The board manager's switch (the repo's `runtime.manager.enabled`, else the global one), re-read on every call."""
+    return load_manager(project).enabled
 
 
 def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False) -> RuntimeSettings:
@@ -123,11 +137,10 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     if not overrides.get("test_map_global_files"):
         overrides.pop("test_map_global_files", None)
     manager = overrides.get("manager", {})
-    if (
-        not manager.get("enabled") and manager.get("daily_cap_usd", DEFAULT_MANAGER_CAP_USD) == DEFAULT_MANAGER_CAP_USD
-        and not manager.get("paused") and not manager.get("levels") and not manager.get("digest")
-    ):
-        overrides.pop("manager", None)  # off and the default cap are not overrides
+    if not manager.get("levels"):
+        manager.pop("levels", None)
+    if not manager:  # every field inherits: not an override
+        overrides.pop("manager", None)
     if overrides:
         data["runtime"] = overrides
     else:
@@ -137,7 +150,11 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
 
 
 def repo_settings_view(project: Project) -> RepoSettingsView:
-    return RepoSettingsView(overrides=load_repo_settings(project), effective=load_settings(project, apply_env=False))
+    repo = load_repo_settings(project)
+    return RepoSettingsView(
+        overrides=repo, effective=load_settings(project, apply_env=False),
+        manager=effective_manager(load_global_settings(project.home), repo),
+    )
 
 
 def strip_phase2_defaults(runtime: dict[str, Any]) -> dict[str, Any]:

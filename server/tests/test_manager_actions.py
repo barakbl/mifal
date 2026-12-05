@@ -302,11 +302,11 @@ def test_quarantine_test_opens_the_pr_and_marks_the_registry(ctx, monkeypatch):
 
 def test_the_api_pauses_the_manager_and_undoes_an_action(client, ctx):
     url = "/api/repos/test/manager"
-    assert client.get(f"{url}/status").json() == {"enabled": False, "paused": False}
-    assert client.put(f"{url}/pause", json={"paused": True}).json() == {"enabled": False, "paused": True}
+    assert client.get(f"{url}/status").json() == {"enabled": False, "paused": False, "waiting": 0}
+    assert client.put(f"{url}/pause", json={"paused": True}).json() == {"enabled": False, "paused": True, "waiting": 0}
     assert load_repo_settings(ctx.project).manager.paused is True
     assert client.put(f"{url}/pause", json={"paused": False}).json()["paused"] is False
-    assert "manager" not in ctx.project.config_path.read_text()  # the default is not an override
+    assert load_repo_settings(ctx.project).manager.paused is False  # an explicit resume overrides a paused global
 
     assert client.post(f"{url}/events/999/undo").status_code == 404
     key = waiting(ctx, ticket=1)

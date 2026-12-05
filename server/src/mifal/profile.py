@@ -48,6 +48,8 @@ OLD_SEED_HASHES: dict[str, set[str]] = {
 }
 KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 REBIND_NOTE = "Checks follow the repo profile"
+MANAGER_MARKER = "manager"  # .mifal/.migrations/manager (#413): the board manager is switched on once, for mifal itself
+MANAGER_REPO = "barakbl/mifal"
 CI_NODE_MARKER = "ci-node"  # .mifal/.migrations/ci-node (#393): the GitHub CI step was added once; a removed one stays removed
 CI_NODE_NOTE = "Added the GitHub CI step"
 
@@ -472,4 +474,27 @@ def migrate_ci_node(project: Project, store: WorkflowStore) -> list[str]:
         marker.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(marker.parent / ".gitignore", "*\n")
         atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+def migrate_manager(project: Project) -> list[str]:
+    """The board manager is off for every repo except mifal itself (`barakbl/mifal`), where this sets
+    `runtime.manager.enabled: true` (#413). Runs once per repo (the marker is written either way), so a person who turns
+    it off keeps it off; an explicit `enabled` (on or off) is never overwritten."""
+    marker = project.mifal_dir / ".migrations" / MANAGER_MARKER
+    if marker.exists():
+        return []
+    from .settings import load_repo_settings, save_repo_settings
+    from .vcs.git import GitCli
+
+    notes: list[str] = []
+    settings = load_repo_settings(project)
+    slug = settings.repo or GitCli(project.root).origin_repo()
+    if slug and slug.lower() == MANAGER_REPO and settings.manager.enabled is None:
+        manager = settings.manager.model_copy(update={"enabled": True})
+        save_repo_settings(project, settings.model_copy(update={"manager": manager}))
+        notes.append("the board manager is on (docs/manager.md)")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker.parent / ".gitignore", "*\n")
+    atomic_write(marker, utc_now_iso() + "\n")
     return notes

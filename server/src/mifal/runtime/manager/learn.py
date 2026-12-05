@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ... import brain
 from ...db import ManagerProblemRow
-from ...settings import load_repo_settings
+from ...settings import load_manager
 from .. import librarian
 from ..redact import Redactor, default_redactor
 from . import levels, store
@@ -129,7 +129,7 @@ def promotion_for(ctx: RepoContext, row: ManagerProblemRow, options: list[dict[s
     """The offer for this item: one of its options the owner picked `PROMOTE_AFTER` times for this kind of problem in the
     window, with no undo since, and that is still a plain `suggest` (not `auto`, not `off`, not a risky action)."""
     offered = options if options is not None else _decision_options(ctx, row)
-    settings = load_repo_settings(ctx.project).manager
+    settings = load_manager(ctx.project)
     events = store.events_of(ctx.engine, kinds=["owner_choice", "action", "undo"])
     by_id = {e.id: e for e in events}
     runtime = ctx.runtime

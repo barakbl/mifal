@@ -12,9 +12,9 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from ...settings import load_repo_settings
+from ...settings import load_manager
 from . import apply, levels, store
-from .actions import ACTIONS, ApplyError, execute
+from .actions import ACTIONS, AUTOMATIC, ApplyError, execute
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -31,6 +31,9 @@ def _ctx(rt: Runtime) -> Any:
 
 #: actions that answer a run waiting for the owner: that run is what they are for, so it does not block them
 ANSWERS_A_WAITING_RUN = ("answer_environment_retry", "answer")
+#: actions that, whatever their level, never run by themselves on anything but an environment problem: a product or
+#: design question (planner questions, ticket changed, overlap) is answered by the owner
+PRODUCT_NEVER_AUTO = ("answer", "draft_answer")
 
 
 def mid_flight(rt: Runtime, ticket: int | None, action: str | None = None) -> str | None:
@@ -66,13 +69,23 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
     option = options[recommended]
     name = str(option.get("action"))
     action = ACTIONS.get(name)
-    settings = load_repo_settings(rt.project).manager
+    settings = load_manager(rt.project)
     if action is None or levels.level_of(settings, name) != "auto" or settings.paused:
         return False
-    if row.auto_actions >= levels.MAX_AUTO_PER_CAUSE or mid_flight(rt, row.ticket, name) is not None:
+    if name in PRODUCT_NEVER_AUTO and row.kind != "environment":  # a product question is never answered by itself
+        return False
+    if name == "answer_environment_retry" and row.kind != "environment":
+        return False
+    if name == "answer_environment_retry":  # Retry only when the cause is gone: the base branch is not red now
+        from ... import base_red
+
+        if base_red.current(rt.engine) is not None:
+            return False
+    if row.auto_actions >= settings.max_auto_per_cause or mid_flight(rt, row.ticket, name) is not None:
         return False
     label = str(option.get("label") or name)
     now = rt.manager_clock()
+    token = AUTOMATIC.set(True)
     try:
         outcome = await execute(ctx, action, row, option.get("params"), label)
     except ApplyError as exc:  # the action does not fit now: the owner still sees the option
@@ -81,12 +94,16 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
             ticket=row.ticket, link=row.link, data={"auto_failed": True, "action": name, "status": exc.status},
         )
         return False
+    finally:
+        AUTOMATIC.reset(token)
     undo = apply.undo_data(action, outcome)
+    why = str(option.get("why") or "")
     store.add_event(
-        rt.engine, "action", apply.action_text("Manager", label, outcome, undo), at=now, problem_key=key,
+        rt.engine, "action", apply.action_text("Manager", label, outcome, undo) + (f" Why: {why}" if why else ""), at=now, problem_key=key,
         ticket=row.ticket, link=row.link, data={
             "action": name, "label": label, "params": option.get("params") or {}, "result": outcome.message,
             "kind": row.kind, "decision": row.last_decision_id, "auto": True, "undo": undo,
+            "why": why,
         },
     )
     store.bump_auto(rt.engine, key)

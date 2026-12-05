@@ -60,10 +60,12 @@ from ..schemas import (
     WorkflowMeta,
     WorkflowVersion,
 )
+from ..schemas.settings import DEFAULT_MANAGER_SWEEP_S
 from ..settings import (
     LAST_SYNC_AT,
     RUNTIME_PAUSED,
     get_setting,
+    load_manager,
     load_settings,
     poll_interval_override,
     set_setting,
@@ -143,7 +145,6 @@ LIGHT_RUNTIME_EVERY_S = 60.0
 IDLE_AFTER_S = 600.0  # a repo with nothing going on for this long syncs at `idle_poll_interval_s`
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
-MANAGER_TICK_S = 300.0  # the board manager's sweep (docs/manager.md); the attention event wakes it sooner
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
 REVERIFY_RETRY_S = 6 * 3600.0
@@ -268,7 +269,8 @@ class Runtime:
         self.manager_attention: Callable[[], list[Any]] | None = None
         #: the repo context the manager's actions run in (set by the hub; None = built from this runtime)
         self.manager_ctx: Callable[[], Any] | None = None
-        self.manager_tick_s = MANAGER_TICK_S
+        #: None = `manager.sweep_interval_s` (docs/manager.md; the attention event wakes the loop sooner); tests set it
+        self.manager_tick_s: float | None = None
         self.manager_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
         self._manager_kick = asyncio.Event()
 
@@ -1047,7 +1049,7 @@ class Runtime:
 
     async def _manager_loop(self) -> None:
         """Owner only: detect and record the board's problems (docs/manager.md). Wakes on the `attention` event and
-        sweeps every `manager_tick_s`, then asks the agent about what is open. Off unless `runtime.manager.enabled`. The
+        sweeps every `manager.sweep_interval_s`, then asks the agent about what is open. Off unless `runtime.manager.enabled`. The
         sweep runs in a thread, so it never blocks the other loops, and an exception is logged without stopping the loop."""
         from .manager import digest
         from .manager.agent import decide_pending
@@ -1076,7 +1078,14 @@ class Runtime:
                     raise
                 except Exception:  # noqa: BLE001 - a failing sweep never stops the loop
                     log.exception("manager sweep failed")
-                wait = started + self.manager_tick_s - self.idle_clock()
+                tick = self.manager_tick_s
+                if tick is None:
+                    try:
+                        tick = float(load_manager(self.project).sweep_interval_s)
+                    except Exception:  # noqa: BLE001 - unreadable settings: the default pace
+                        log.exception("manager settings unreadable")
+                        tick = float(DEFAULT_MANAGER_SWEEP_S)
+                wait = started + tick - self.idle_clock()
                 if wait > 0 and not self._manager_kick.is_set():
                     try:
                         await asyncio.wait_for(self._manager_kick.wait(), wait)
@@ -1310,10 +1319,11 @@ class Runtime:
             self._stages[request.number] = task
 
         def done(_: asyncio.Future[None]) -> None:
+            # release the turn first: whoever sees no running stage (merge_stages_running, a test) must also see a free line
+            self.release_turn(request.base, request.number)  # a cancelled or crashed stage never holds the line
             with self._stages_guard:
                 if self._stages.get(request.number) is task:
                     del self._stages[request.number]
-            self.release_turn(request.base, request.number)  # a cancelled or crashed stage never holds the line
             self.stack.kick()  # a merged PR retargets the runs stacked on it; a stage that pushed restacks them
 
         task.add_done_callback(done)
@@ -1872,7 +1882,9 @@ class Runtime:
         record = self._active_run(number)
         if record is None:
             raise LookupError(f"Issue #{number} has no active or queued run")
-        return await self._cancel_record(record, number)
+        # the guard keeps a sync pass off the issue until the trigger label is gone, or it requeues the cancelled run
+        async with self.issue_guard(number):
+            return await self._cancel_record(record, number)
 
     async def cancel_explore(self) -> RunSummary:
         """Cancel the queued or running explorer run (it has no issue to cancel through)."""
@@ -2453,7 +2465,7 @@ class Runtime:
         )
 
     async def answer_review(
-        self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github"] = "ui",
+        self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github", "manager"] = "ui",
         author: str | None = None,
     ) -> RunSummary:
         """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
@@ -2483,7 +2495,9 @@ class Runtime:
             save_record(self.paths, record)
             append_event(
                 self.paths, record.ticket, record.seq, "review.answered",
-                f"Answered {step.node_name}" + (f" by @{author}" if review.answered_by else " in mifal"),
+                f"Answered {step.node_name}" + (
+                    f" by @{author}" if review.answered_by else " by the manager" if source == "manager" else " in mifal"
+                ),
                 step=step.id, source=source,
             )
             self.index.upsert(record)

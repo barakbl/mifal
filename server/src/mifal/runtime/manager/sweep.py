@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ...settings import manager_enabled
+from ...settings import load_manager
 from . import detect, store
 
 if TYPE_CHECKING:
@@ -19,12 +19,13 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
 
     A detector that raises is logged and written to the activity log; the others still run and the problems of the
     broken one are left as they were (not resolved)."""
-    if not manager_enabled(rt.project):
+    manager = load_manager(rt.project)
+    if not manager.enabled:
         return None
     now = rt.manager_clock()
     ctx = detect.DetectCtx(
         repo_id=rt.repo_key, engine=rt.engine, index=rt.index, now=now, free_slots=rt.slots.free(),
-        attention=rt.manager_attention,
+        attention=rt.manager_attention, stuck_factor=manager.stuck_factor,
     )
     found: list[detect.Problem] = []
     skipped: set[str] = set()

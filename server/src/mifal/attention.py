@@ -348,6 +348,12 @@ def _promotion(ctx: RepoContext, row: Any, options: list[Any]) -> AttentionPromo
     return AttentionPromotion(action=offer.action, label=offer.label, kind=offer.kind, count=offer.count, text=offer.text)
 
 
+def _draft_of(option: dict[str, Any]) -> str | None:
+    params = option.get("params")
+    text = params.get("text") if isinstance(params, dict) else None
+    return text if option.get("action") == "answer" and isinstance(text, str) and text.strip() else None
+
+
 def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
     """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
     and the cause keys of those problems (their plain items are not listed next to them)."""
@@ -390,7 +396,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),
-                    action=str(o.get("action")), recommended=i == recommended,
+                    action=str(o.get("action")), recommended=i == recommended, draft=_draft_of(o),
                 )
                 for i, o in enumerate(options) if isinstance(o, dict)
             ],

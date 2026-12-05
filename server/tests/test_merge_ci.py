@@ -510,6 +510,24 @@ def test_a_test_that_fails_both_attempts_twice_but_passes_on_a_rerun_is_quaranti
     assert "@pytest.mark.quarantine" in shown and "import pytest" in shown
 
 
+def test_a_stage_gives_up_its_turn_before_it_leaves_the_running_stages(live, waits, monkeypatch):
+    """Whoever sees no running stage (`wait_for_stages`) must find the line free: else the next PR is told `train` (#424)."""
+    rt = ctx_of(live).runtime
+    original = rt.release_turn
+    seen: list[bool] = []
+
+    def release_turn(base, number):
+        seen.append(number in rt._stages)
+        original(base, number)
+
+    monkeypatch.setattr(rt, "release_turn", release_turn)
+    pr = running(live, 130, 1300)
+    start(live, 130)
+    green(live, pr)
+    wait_for_stages(live)
+    assert seen and all(seen) and rt.line_holders == {}
+
+
 def test_the_quarantine_job_report_feeds_the_release_streak(live, waits, monkeypatch):
     monkeypatch.setattr(flaky, "RELEASE_PASSES", 3)
     flaky.record_flake(engine(live), BAD, pr=1, head="x", run_url="", source="rerun", both_attempts_failed=True)

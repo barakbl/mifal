@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import Engine
@@ -10,12 +10,25 @@ from sqlalchemy import Engine
 from .. import manager_chat
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
-from ..runtime.manager import apply, digest, store
-from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
-from ..settings import load_repo_settings, save_repo_settings
+from ..runtime.manager import apply, catalog as manager_catalog, digest, store
+from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
+from ..settings import load_manager, load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
 
+if TYPE_CHECKING:
+    from ..hub import RepoContext
+
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
+
+
+global_router = APIRouter(prefix="/api/manager")
+
+
+@global_router.get("/catalog", response_model=list[ManagerCatalogEntry])
+def catalog() -> list[ManagerCatalogEntry]:
+    """Every action the manager can take: group, one-line description, undo note, default level, risky or not (the
+    settings page). The same for every repo."""
+    return manager_catalog.catalog()
 
 
 @router.get("/manager/problems", response_model=list[ManagerProblem])
@@ -127,19 +140,26 @@ async def undo(event_id: int, request: Request) -> ManagerActionResult:
     return ManagerActionResult(message=message)
 
 
+def _status(ctx: RepoContext) -> ManagerStatus:
+    manager = load_manager(ctx.project)
+    return ManagerStatus(
+        enabled=manager.enabled, paused=manager.paused, waiting=len(store.list_problems(ctx.engine, "waiting_owner")),
+    )
+
+
 @router.get("/manager/status", response_model=ManagerStatus)
 def status(request: Request) -> ManagerStatus:
-    """What the board toolbar shows: is the manager on, and is it paused."""
-    manager = load_repo_settings(ctx_of(request).project).manager
-    return ManagerStatus(enabled=manager.enabled, paused=manager.paused)
+    """What the board toolbar shows: is the manager on (the repo's setting, else the global one), is it paused, and how
+    many problems wait for the owner."""
+    return _status(ctx_of(request))
 
 
 @router.put("/manager/pause", response_model=ManagerStatus)
 def pause(body: ManagerPauseRequest, request: Request) -> ManagerStatus:
-    """Pause (or resume) the manager: while paused it only suggests. Works while it is off."""
+    """Pause (or resume) the manager: while paused it only suggests. Works while it is off. Writes the repo's override."""
     ctx = ctx_of(request)
     settings = load_repo_settings(ctx.project)
     manager = settings.manager.model_copy(update={"paused": body.paused})
     save_repo_settings(ctx.project, settings.model_copy(update={"manager": manager}))
     ctx.bus.board()
-    return ManagerStatus(enabled=manager.enabled, paused=manager.paused)
+    return _status(ctx)

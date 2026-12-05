@@ -6,6 +6,7 @@ import { makeList, makeRepo, RUNTIME, renderApp, stubMatchMedia } from '@/featur
 import { api } from '@/lib/api/client'
 import type { EnvCandidate, GlobalSettings, RepoSettings, RepoSettingsView } from '@/lib/api/types'
 import { TYPES, wf } from '@/features/workflows/testData'
+import { CATALOG, MANAGER_DEFAULTS, NO_MANAGER_OVERRIDES } from './managerFixtures'
 import RepoSettingsPage from './RepoSettingsPage'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -15,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
+      getManagerCatalog: vi.fn(), listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
       getRuntime: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
       explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(), getProd: vi.fn(),
     },
@@ -24,13 +25,14 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
-  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true }, merge_manager: false, node_name: '', auto_take_authors: ['owner@example.com'],
+  poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true }, merge_manager: false, manager: MANAGER_DEFAULTS, node_name: '', auto_take_authors: ['owner@example.com'],
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
 const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
-const overrides: RepoSettings = { repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null, env_allow: [], learn_from_runs: null }
+const overrides: RepoSettings = { manager: NO_MANAGER_OVERRIDES, repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null, env_allow: [], learn_from_runs: null }
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,
+  manager: MANAGER_DEFAULTS,
   effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, default_effort: o.default_effort ?? global.default_effort, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
 })
 
@@ -45,6 +47,7 @@ beforeEach(() => {
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
   m.getRepoSettings.mockResolvedValue(view(overrides))
   m.getGlobalSettings.mockResolvedValue(global)
+  m.getManagerCatalog.mockResolvedValue(CATALOG)
   m.getDoctor.mockResolvedValue({ ok: true, checks: [{ id: 'repo', label: 'Repo', status: 'ok', detail: 'fine', fix: null }] })
   m.getRuntime.mockResolvedValue(RUNTIME)
   m.listWorkflows.mockResolvedValue([wf('default', 1, { name: 'Development' }), wf('triage', 2, { name: 'Triage' }), wf('off', null)])
@@ -103,6 +106,7 @@ describe('RepoSettingsPage', () => {
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
       labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
+      manager: NO_MANAGER_OVERRIDES,
     })
   })
 

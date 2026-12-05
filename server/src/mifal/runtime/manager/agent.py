@@ -23,7 +23,7 @@ from ... import merge_manager as mm
 from ...agents import load_agent_meta, strip_frontmatter
 from ...db import IssueRow, ManagerEventRow, ManagerProblemRow
 from ...schemas import ManagerDecision, TraceEntry
-from ...settings import load_repo_settings, manager_enabled
+from ...settings import load_manager, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
@@ -98,7 +98,7 @@ def spent_today(rt: Runtime, now: datetime) -> float:
 
 
 def cap_usd(rt: Runtime) -> float:
-    return load_repo_settings(rt.project).manager.daily_cap_usd
+    return load_manager(rt.project).daily_cap_usd
 
 
 def over_budget(rt: Runtime, now: datetime) -> bool:
@@ -229,6 +229,49 @@ def _history_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     return lines if events else lines + ["None."]
 
 
+def _question_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    """What a run that waits in a User review step asks: the questions and what they are about (#415)."""
+    if row.ticket is None:
+        return []
+    try:
+        record = rt.index.latest_for_issue(row.ticket)
+    except Exception:  # noqa: BLE001 - the brief is a best effort
+        log.exception("manager: could not read the waiting run of #%s", row.ticket)
+        return []
+    step = None
+    if record is not None and record.status == "waiting":
+        step = next((s for s in record.steps if s.status == "waiting" and s.review is not None), None)
+    if step is None:
+        return ["## The question", "", "The run no longer waits for an answer."]
+    rv = step.review
+    lines = ["## The question", "", f"Run {record.seq} waits at {step.node_name} (review kind: {rv.kind})."]
+    if rv.kind == "environment":
+        lines += [f"Check that failed: {rv.target or 'setup'}"]
+        if rv.env_needed:
+            lines += ["Environment names it needs: " + ", ".join(rv.env_needed)]
+        from ... import base_red
+
+        red = base_red.current(rt.engine)
+        lines += ["The base branch is red now: " + (f"yes, at {red[0][:7]}" if red else "no (no known red base commit)")]
+        lines += ["", "Diagnosis:", _untrusted(_cut(rv.diagnosis_md or "", CUT_BODY))]
+        return lines
+    if rv.questions:
+        lines += ["", "Questions:", *[f"{i}. {_cut(q, CUT_LINE)}" for i, q in enumerate(rv.questions, 1)]]
+    if rv.kind == "ticket_changed":
+        lines += ["", "What changed in the ticket:", _untrusted(_cut(rv.change_md, CUT_BODY))]
+    if rv.kind == "overlap":
+        lines += ["", "Overlapping tickets:", _untrusted(_cut(json.dumps([o.model_dump() for o in rv.overlaps], default=str), CUT_BODY))]
+    if rv.source_step:
+        try:
+            plan = (rt.paths.step_dir(record.ticket, record.seq, rv.source_step) / "output.md").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            plan = ""
+        if plan.strip():
+            lines += ["", f"The plan or output of {rv.source_step}:", _untrusted(_cut(plan, CUT_BODY))]
+    return lines
+
+
 def _owner_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     lines = [f"## What the owner chose for other problems of kind {row.kind}", ""]
     choices = [e for e in store.events_of(rt.engine, kinds=["owner_choice"]) if store.data_of(e).get("kind") == row.kind]
@@ -236,6 +279,13 @@ def _owner_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     for e in choices:
         data = store.data_of(e)
         lines.append(f"- {e.at[:10]} #{e.ticket}: {_cut(e.text, CUT_LINE)} -> {data.get('result', '')[:120]}".rstrip())
+    if row.kind in ("question", "environment"):  # the answers given before, for questions like this one
+        for e in [e for e in store.events_of(rt.engine, kinds=["action"]) if store.data_of(e).get("action") == "answer"][-MAX_HISTORY:]:
+            data = store.data_of(e)
+            text = str((data.get("params") or {}).get("text") or "")
+            who = "the manager" if data.get("auto") else "the owner"
+            lines.append(f"- {e.at[:10]} #{e.ticket}: {who} answered: {_cut(text, CUT_LINE)}")
+            choices.append(e)
     lines = lines if choices else lines + ["Nothing yet."]
     note = learn.note_text(rt, row.kind)
     if note:
@@ -260,8 +310,11 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     ci = _ci_section(rt, row, detail)
     if ci:
         lines += [""] + ci
+    if row.kind in ("question", "environment"):
+        lines += [""] + _question_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
-    offered = [n for n in actions.ACTIONS if levels.level_of(load_repo_settings(rt.project).manager, n) != "off"]
+    settings = load_manager(rt.project)
+    offered = [n for n in actions.ACTIONS if levels.level_of(settings, n) != "off"]
     lines += ["", "## Actions you may offer", "", "Use exactly these names:", *actions.prompt_lines(offered)]
     lines += ["", "Answer with your analysis and two to four options, as the structured decision."]
     return (redactor or default_redactor()).text("\n".join(lines))
@@ -280,7 +333,7 @@ def without_off_actions(rt: Runtime, decision: dict[str, Any]) -> dict[str, Any]
     """The decision as it is stored: the options whose action the owner turned `off` are gone, even when the agent
     returned them. `recommended` follows its option; when that one is gone it points at the first one left and
     `recommended_dropped` is set (the manager does not apply an option it did not recommend)."""
-    settings = load_repo_settings(rt.project).manager
+    settings = load_manager(rt.project)
     options = list(decision.get("options") or [])
     keep = [i for i, o in enumerate(options) if levels.level_of(settings, str(o.get("action"))) != "off"]
     if len(keep) == len(options):
@@ -381,6 +434,22 @@ def needs_stronger_model(decision: ManagerDecision) -> bool:
     return decision.confidence < CONFIDENCE_MIN or decision.escalate
 
 
+def _note_draft(rt: Runtime, row: ManagerProblemRow, decision_id: int, now: datetime) -> None:
+    """Log the recommended answer of a question as a draft: it is shown, never sent (the owner clicks)."""
+    event = store.get_event(rt.engine, decision_id)
+    data = store.data_of(event) if event is not None else {}
+    options, rec = data.get("options"), data.get("recommended")
+    if not isinstance(options, list) or not isinstance(rec, int) or not 0 <= rec < len(options):
+        return
+    option = options[rec]
+    text = (option.get("params") or {}).get("text") if isinstance(option, dict) else None
+    if isinstance(option, dict) and option.get("action") == "answer" and isinstance(text, str) and text.strip():
+        store.add_event(
+            rt.engine, "draft", text, at=now, problem_key=row.key, ticket=row.ticket, link=row.link,
+            data={"text": text, "why": str(option.get("why") or "")},
+        )
+
+
 async def decide(rt: Runtime, key: str) -> str:
     """Analyse one problem. Returns `decided`, `capped`, `failed` or `skipped` (nothing was called).
 
@@ -394,19 +463,20 @@ async def decide(rt: Runtime, key: str) -> str:
         _note_cap(rt, row, now)
         return "capped"
     brief = build_brief(rt, row)
+    models = load_manager(rt.project)
     try:
         if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
-            used = await _ask(rt, row, brief, OPUS, now)
+            used = await _ask(rt, row, brief, models.escalation_model, now)
             final = used
         else:
-            used = await _ask(rt, row, brief, SONNET, now)
+            used = await _ask(rt, row, brief, models.model, now)
             final = used
             if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
-                stronger = await _ask(rt, row, brief, OPUS, now)
+                stronger = await _ask(rt, row, brief, models.escalation_model, now)
                 if stronger.decision is not None:  # Opus's answer is the one that is shown
                     final = stronger
                 else:
-                    log.warning("manager: Opus failed on %s; Sonnet's answer stays", key)
+                    log.warning("manager: The stronger model failed on %s; the first answer stays", key)
     except UsageLimited:
         return "skipped"
     if final.decision is None:
@@ -422,6 +492,8 @@ async def decide(rt: Runtime, key: str) -> str:
         )
         return "failed"
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
+    if row.kind == "question":
+        _note_draft(rt, row, final.event_id, now)
     rt.bus.attention()
     return "decided"
 

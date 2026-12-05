@@ -296,7 +296,8 @@ def test_the_default_is_off_and_not_written_to_config(ctx):
     assert manager_enabled(ctx.project) is False
     turn_on(ctx)
     assert manager_enabled(ctx.project) is True and load_repo_settings(ctx.project).manager.enabled
-    turn_on(ctx, False)
+    save_repo_settings(ctx.project, RepoSettings())
+    assert manager_enabled(ctx.project) is False
     assert "manager" not in (ctx.project.config_path.read_text(encoding="utf-8"))
 
 

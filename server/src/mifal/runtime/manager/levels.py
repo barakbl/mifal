@@ -5,7 +5,14 @@ manager when it is the recommendation, logged, with Undo). An action that is not
 
 from __future__ import annotations
 
-from ...schemas.settings import ManagerSettings
+from typing import Protocol
+
+
+class HasLevels(Protocol):
+    """An `EffectiveManager` (what the engine reads), a `ManagerSettings` or a `ManagerDefaults`."""
+
+    levels: dict[str, str]  # noqa: the settings models declare `Literal` levels
+
 
 #: automatic by default: each is safe to repeat and changes nothing the owner would not retry by hand
 DEFAULT_AUTO = frozenset({"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge"})
@@ -15,14 +22,18 @@ NEVER_AUTO_UNLESS_EXPLICIT = frozenset({"close_issue", "cancel_run", "change_set
 MAX_AUTO_PER_CAUSE = 2
 
 
-def level_of(settings: ManagerSettings, name: str) -> str:
+def default_level(name: str) -> str:
+    return "auto" if name in DEFAULT_AUTO and name not in NEVER_AUTO_UNLESS_EXPLICIT else "suggest"
+
+
+def level_of(settings: HasLevels, name: str) -> str:
     """`off`, `suggest` or `auto`: the owner's choice, else the default."""
     explicit = settings.levels.get(name)
     if explicit is not None:
         return explicit
-    return "auto" if name in DEFAULT_AUTO and name not in NEVER_AUTO_UNLESS_EXPLICIT else "suggest"
+    return default_level(name)
 
 
-def risky_auto(settings: ManagerSettings) -> list[str]:
+def risky_auto(settings: HasLevels) -> list[str]:
     """The actions of `NEVER_AUTO_UNLESS_EXPLICIT` the owner set to `auto` (the settings page warns)."""
     return sorted(n for n in NEVER_AUTO_UNLESS_EXPLICIT if settings.levels.get(n) == "auto")

@@ -1,0 +1,45 @@
+"""The action catalog as the settings page shows it (docs/manager.md): group, one line, the undo note, the default."""
+
+from __future__ import annotations
+
+from ...schemas import ACTION_NAMES, ManagerCatalogEntry
+from . import levels
+from .actions import ACTIONS
+
+GROUPS = ("Run", "CI & merge", "Board", "Follow-up", "Questions")
+
+#: name -> (group, one-line description, undo note)
+_META: dict[str, tuple[str, str, str]] = {
+    "resume": ("Run", "Continue a failed or interrupted run from where it stopped.", "Undo cancels the new run if it has not started."),
+    "retry_scratch": ("Run", "Start the ticket again from scratch.", "Undo cancels the new run if it has not started."),
+    "send_back": ("Run", "Send the finished run back to the Coder with a note.", "Undo cancels the new run if it has not started."),
+    "answer_environment_retry": ("Run", "Answer an environment problem with Retry once the cause is gone.", "Cannot be undone: the run it continued stays."),
+    "rerun_failed_jobs": ("CI & merge", "Run the failed CI jobs again.", "Cannot be undone: a CI run that started cannot be stopped from here."),
+    "retry_merge": ("CI & merge", "Run the merge again after a cause that has passed.", "Cannot be undone: a merge cannot be taken back."),
+    "rebase": ("CI & merge", "Rebase the PR on its base branch.", "Cannot be undone: the rebase has been pushed."),
+    "quarantine_test": ("CI & merge", "Open the PR that quarantines a flaky test.", "Cannot be undone: close the PR by hand."),
+    "cancel_run": ("Board", "Cancel the ticket's active or queued run.", "Cannot be undone: retry the ticket instead."),
+    "park": ("Board", "Move the ticket to the Backlog.", "Undo moves the card back."),
+    "reorder_ready": ("Board", "Move the ticket in the Ready column.", "Undo puts the card back."),
+    "reorder_merge_line": ("Board", "Move the PR in the merge line.", "Undo puts the PR back before the one that followed it."),
+    "close_issue": ("Follow-up", "Close the GitHub issue and delete its local run records.", "Undo reopens the issue; the run records are gone."),
+    "open_ticket": ("Follow-up", "Open a follow-up GitHub issue.", "Undo closes the new issue."),
+    "change_setting": ("Follow-up", "Change one of a few settings (concurrency, test modes).", "Undo restores the old value."),
+    "draft_answer": ("Questions", "Save a draft answer for you to read.", "Nothing to undo: it only saves a draft."),
+    "answer": ("Questions", "Answer the ticket's question.", "Cannot be undone: the run it continued stays."),
+}
+if tuple(_META) != tuple(ACTION_NAMES) or any(g not in GROUPS for g, _, _ in _META.values()):
+    raise RuntimeError("the action UI catalog and the ManagerAction schema differ")
+
+
+def catalog() -> list[ManagerCatalogEntry]:
+    """Every action in the order of `ACTION_NAMES`."""
+    out: list[ManagerCatalogEntry] = []
+    for name in ACTIONS:
+        group, summary, undo_note = _META[name]
+        out.append(ManagerCatalogEntry(
+            name=name, group=group, description=summary, undo_note=undo_note,
+            default_level=levels.default_level(name),
+            risky=name in levels.NEVER_AUTO_UNLESS_EXPLICIT,
+        ))
+    return out

@@ -9,7 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
-from ...settings import load_repo_settings, save_repo_settings
+from ...settings import load_manager, load_repo_settings, save_repo_settings
 from . import learn, levels, store
 from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute
 
@@ -84,7 +84,7 @@ async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: An
     action = ACTIONS.get(name)
     if action is None:
         raise ApplyError(409, f"Unknown action {name!r}")
-    if levels.level_of(load_repo_settings(ctx.project).manager, name) == "off":
+    if levels.level_of(load_manager(ctx.project), name) == "off":
         raise ApplyError(409, f"The action {name} is turned off")
     outcome = await execute(ctx, action, row, params, label)
     undo = undo_data(action, outcome)
@@ -158,7 +158,7 @@ async def undo_event(ctx: RepoContext, event_id: int) -> str:
     if event.problem_key:
         row = store.get_problem(ctx.engine, event.problem_key)
         if row is not None and row.state != "resolved":
-            store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, levels.MAX_AUTO_PER_CAUSE))
+            store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, load_manager(ctx.project).max_auto_per_cause))
             store.set_state(ctx.engine, row.key, "open")
             learn.record_choice(ctx, row, "undone", choice=f"undid {data.get('action')}: {data.get('label') or ''}")
     ctx.bus.attention()

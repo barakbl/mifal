@@ -10,7 +10,43 @@ export const REPO_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 export type TldrStyle = 'technical' | 'human'
 
+export type ManagerLevel = 'off' | 'suggest' | 'auto'
+
+/** The board manager's global defaults and, once resolved, a repo's effective values (docs/manager.md). */
+export interface ManagerDefaults {
+  enabled: boolean
+  /** per action; an action not listed has its default (see the catalog) */
+  levels: Record<string, ManagerLevel>
+  model: string
+  escalation_model: string
+  /** the agent's budget per UTC day and repo, in USD */
+  daily_cap_usd: number
+  sweep_interval_s: number
+  stuck_factor: number
+  max_auto_per_cause: number
+  /** Pause: the manager only suggests */
+  paused: boolean
+  /** one inbox and Telegram message a day with what the manager handled (off by default) */
+  digest?: boolean
+}
+
+/** A repo's overrides of `ManagerDefaults`: null (or an action not listed) inherits. */
+export interface ManagerOverrides {
+  enabled?: boolean | null
+  levels?: Record<string, ManagerLevel>
+  model?: string | null
+  escalation_model?: string | null
+  daily_cap_usd?: number | null
+  sweep_interval_s?: number | null
+  stuck_factor?: number | null
+  max_auto_per_cause?: number | null
+  paused?: boolean | null
+  digest?: boolean | null
+}
+
 export interface GlobalSettings {
+  /** the board manager's defaults for every repo (off by default) */
+  manager: ManagerDefaults
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number
@@ -147,18 +183,8 @@ export interface RepoSettings {
   local_tests?: 'everything' | 'near_change' | null
   merge_tests?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
-  /** the board manager (docs/manager.md): off by default, set in config.yaml */
-  manager?: {
-    enabled: boolean
-    /** the agent's budget per UTC day, in USD (default 5) */
-    daily_cap_usd?: number
-    /** Pause: the manager only suggests */
-    paused?: boolean
-    /** one inbox and Telegram message a day with what the manager handled (off by default) */
-    digest?: boolean
-    /** per action: off, suggest or auto; an action not listed has its default */
-    levels?: Record<string, 'off' | 'suggest' | 'auto'>
-  }
+  /** the board manager's overrides (docs/manager.md): null or an unlisted action inherits the global value */
+  manager?: ManagerOverrides
   /** "Ask me to approve" for brain notes: null = inherit (everything) */
   brain_approval?: 'everything' | 'decisions' | null
   /** null = inherit (3 days) */
@@ -175,6 +201,8 @@ export interface RepoSettingsView {
   overrides: RepoSettings
   /** global ⊕ overrides: what the engine uses */
   effective: RuntimeSettings
+  /** the manager's settings, global ⊕ overrides */
+  manager: ManagerDefaults
 }
 
 export type RepoState = 'ok' | 'missing' | 'not_git'

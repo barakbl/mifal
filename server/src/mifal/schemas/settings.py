@@ -135,6 +135,75 @@ class ChatStatus(BaseModel):
 DEFAULT_AUTO_TAKE_AUTHORS: list[str] = []
 
 
+DEFAULT_MANAGER_CAP_USD = 5.0
+DEFAULT_MANAGER_MODEL = "claude-sonnet-5-5"
+DEFAULT_MANAGER_ESCALATION_MODEL = "claude-opus-5-5"
+DEFAULT_MANAGER_SWEEP_S = 300
+DEFAULT_MANAGER_STUCK_FACTOR = 3
+DEFAULT_MANAGER_MAX_AUTO = 2
+
+ManagerLevel = Literal["off", "suggest", "auto"]
+
+
+def _known_actions(v: dict[str, str]) -> dict[str, str]:
+    unknown = sorted(set(v) - set(ACTION_NAMES))
+    if unknown:
+        raise ValueError(f"unknown manager action: {', '.join(unknown)}")
+    return v
+
+
+class ManagerDefaults(BaseModel):
+    """`manager` of the global settings (docs/manager.md): the board manager's defaults for every repo. Off by default."""
+
+    enabled: bool = False
+    #: per action: `off` (never offered), `suggest` (a button) or `auto` (applied by the manager); an action that is
+    #: not listed has its default (`runtime/manager/levels.py`)
+    levels: dict[str, ManagerLevel] = Field(default_factory=dict)
+    model: str = Field(DEFAULT_MANAGER_MODEL, pattern=MODEL_PATTERN)
+    escalation_model: str = Field(DEFAULT_MANAGER_ESCALATION_MODEL, pattern=MODEL_PATTERN)
+    #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more
+    daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0, le=100000)
+    sweep_interval_s: int = Field(DEFAULT_MANAGER_SWEEP_S, ge=30, le=3600)
+    #: a step is stuck when it runs this many times longer than its usual duration
+    stuck_factor: int = Field(DEFAULT_MANAGER_STUCK_FACTOR, ge=1, le=20)
+    #: automatic actions on one problem cause; the next decision is a suggestion
+    max_auto_per_cause: int = Field(DEFAULT_MANAGER_MAX_AUTO, ge=0, le=10)
+    #: Pause: while true the manager only suggests, it applies nothing by itself
+    paused: bool = False
+    #: one inbox and Telegram message a day with what the manager handled, what waits and the cost
+    digest: bool = False
+
+    @field_validator("levels")
+    @classmethod
+    def _known(cls, v: dict[str, str]) -> dict[str, str]:
+        return _known_actions(v)
+
+
+class ManagerSettings(BaseModel):
+    """`runtime.manager` of a repo (docs/manager.md): overrides of `ManagerDefaults`. None (and an unlisted action)
+    inherits the global value."""
+
+    enabled: bool | None = None
+    levels: dict[str, ManagerLevel] = Field(default_factory=dict)
+    model: str | None = Field(None, pattern=MODEL_PATTERN)
+    escalation_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    daily_cap_usd: float | None = Field(None, ge=0, le=100000)
+    sweep_interval_s: int | None = Field(None, ge=30, le=3600)
+    stuck_factor: int | None = Field(None, ge=1, le=20)
+    max_auto_per_cause: int | None = Field(None, ge=0, le=10)
+    paused: bool | None = None
+    digest: bool | None = None
+
+    @field_validator("levels")
+    @classmethod
+    def _known(cls, v: dict[str, str]) -> dict[str, str]:
+        return _known_actions(v)
+
+
+class EffectiveManager(ManagerDefaults):
+    """global ⊕ repo: every field concrete, exactly what the engine uses."""
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -171,6 +240,8 @@ class GlobalSettings(BaseModel):
     #: authors' tasks are only taken when moved by hand. Only used when `node_name` is set. Empty = the GitHub account
     #: mifal acts as
     auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
+    #: the board manager's defaults (docs/manager.md); a repo overrides them under `runtime.manager`
+    manager: ManagerDefaults = Field(default_factory=ManagerDefaults)
 
 
 class UpdateCommit(BaseModel):
@@ -215,32 +286,6 @@ class RuntimeLimitsOverride(BaseModel):
     check_timeout_s: int | None = Field(None, ge=5, le=86400)
     run_max_cost_usd: float | None = Field(None, gt=0, le=1000)
     run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
-
-
-DEFAULT_MANAGER_CAP_USD = 5.0
-
-
-class ManagerSettings(BaseModel):
-    """`runtime.manager` of a repo (docs/manager.md): the board manager. Off by default."""
-
-    enabled: bool = False
-    #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more (docs/manager.md)
-    daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0)
-    #: Pause (a board toolbar button): while true the manager only suggests, it applies nothing by itself
-    paused: bool = False
-    #: one inbox and Telegram message a day with what the manager handled, what waits and the cost (off by default)
-    digest: bool = False
-    #: per action: `off` (never offered), `suggest` (a button) or `auto` (applied by the manager); an action that is
-    #: not listed has its default (`runtime/manager/levels.py`)
-    levels: dict[str, Literal["off", "suggest", "auto"]] = Field(default_factory=dict)
-
-    @field_validator("levels")
-    @classmethod
-    def _known_actions(cls, v: dict[str, str]) -> dict[str, str]:
-        unknown = sorted(set(v) - set(ACTION_NAMES))
-        if unknown:
-            raise ValueError(f"unknown manager action: {', '.join(unknown)}")
-        return v
 
 
 class RepoSettings(BaseModel):
@@ -289,3 +334,5 @@ class RepoSettingsView(BaseModel):
     overrides: RepoSettings
     #: global ⊕ overrides, exactly what the engine uses (without the MIFAL_POLL_INTERVAL_S test override)
     effective: RuntimeSettings
+    #: the manager's settings, global ⊕ overrides
+    manager: EffectiveManager = Field(default_factory=EffectiveManager)

@@ -15,7 +15,7 @@ from sqlmodel import Session
 
 from ...db import ManagerProblemRow
 from ...schemas import ManagerDaySummary
-from ...settings import get_setting, load_repo_settings, set_setting
+from ...settings import get_setting, load_manager, set_setting
 from .agent import _utc, day_of
 from . import store
 
@@ -80,7 +80,7 @@ def build(engine: Engine, day: str, now: datetime) -> str:
 
 def maybe_send(rt: Runtime) -> bool:
     """Once per UTC day, after `SEND_HOUR_UTC`, when `manager.digest` is on: the digest of yesterday. True when sent."""
-    settings = load_repo_settings(rt.project).manager
+    settings = load_manager(rt.project)
     if not settings.enabled or not settings.digest:
         return False
     now = rt.manager_clock()

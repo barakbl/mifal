@@ -143,7 +143,8 @@ def test_no_toggle_rolls_back_confirms_merges_the_revert_pr_and_starts_a_fix_run
 
     fix = wait_for_sync(lambda: fix_runs(live, 602))
     assert len(fix) == 1 and run.verify.fix_seq == fix[0].seq
-    assert [e for e, _ in seen if e not in ("deploy_started", "deploy_finished")] == [
+    # only this task's events: the first verify (verified_first) may still report its "passed" after `seen` started
+    assert [e for e, t in seen if t == "602" and e not in ("deploy_started", "deploy_finished")] == [
         "failed", "rollback_started", "rollback_finished", "revert_pr", "fix_started"]
     rt = ctx_of(live).runtime
     created = [e for e in _events(live, "602", fix[0].seq) if e.type == "run.created"]
@@ -172,7 +173,7 @@ def test_a_second_failure_ends_failed_with_no_more_automation(live, policy, prod
     second = wait_for_sync(lambda: (r := rt.index.load("602", again.seq)).status in ("failed", "succeeded") and r)
     assert second.status == "failed" and second.verify.recovery == "toggled_off"
     assert second.verify.fix_seq is None and len(fix_runs(live, 602)) == 1  # no second fix run
-    assert [e for e, _ in seen][-1] == "second_failure"
+    assert [e for e, t in seen if t == "602"][-1] == "second_failure"  # not the first verify's late "passed"
     assert board_card(live, 602)["column"] in ("failed", "ready")  # the fix run (if it still queues) or the failed card
 
 
@@ -191,7 +192,7 @@ def test_no_toggle_rolls_back_and_a_rollback_failure_stops_the_repo(live, policy
     rt = ctx_of(live).runtime
     assert rt.is_paused()  # everything for this repo stops
     assert run.verify.revert_pr is None and fix_runs(live, 602) == [] and run.verify.fix_seq is None
-    assert [e for e, _ in seen if e not in ("deploy_started", "deploy_finished")] == ["failed", "rollback_started", "rollback_failed"]
+    assert [e for e, t in seen if t == "602" and e not in ("deploy_started", "deploy_finished")] == ["failed", "rollback_started", "rollback_failed"]
     assert any(e.action == "rollback" and e.result == "failed" for e in release_log(live))
     from mifal.chat.core import verify_reply
 

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mifal: a factory for AI workflows on your GitHub issues</title>
+  <meta name="description" content="mifal (מפעל, factory) runs AI workflows on your GitHub issues: Claude agents do the work, checks validate it, outcomes route the issue to a PR and the merge line. Local, with a board per workflow.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1013" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="mifal: a factory for AI workflows on your GitHub issues">
+  <meta property="og:description" content="Agents do the work, checks validate it, outcomes route the issue to a PR and the merge line.">
+  <meta property="og:image" content="img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The mifal board with tickets in progress">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6.2 8.2l4.5 7.6M17.8 8.2l-4.5 7.6"/></symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13v1.5M15 13v1.5M2 13v2M22 13v2"/></symbol>
+      <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/></symbol>
+      <symbol id="i-merge" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="14" r="2.5"/><path d="M6 7.5v9M18 11.5C18 8 14 8 9 8.5"/></symbol>
+      <symbol id="i-ci" viewBox="0 0 24 24"><path d="M8 12.5l3 3 5-6"/><circle cx="12" cy="12" r="9"/></symbol>
+      <symbol id="i-brain" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/><path d="M7 8.5h1.5M15.5 8.5H17M7 12h1.5M15.5 12H17"/></symbol>
+      <symbol id="i-repos" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z"/></symbol>
+      <symbol id="i-dash" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20.5 5.4 16A8 8 0 1 1 21 12z"/></symbol>
+      <symbol id="i-skills" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+      <symbol id="i-prod" viewBox="0 0 24 24"><path d="M12 3c3.5 2 5.5 5.5 5 10l-2.5 2.5h-5L7 13c-.5-4.5 1.5-8 5-10z"/><circle cx="12" cy="9.5" r="1.5"/><path d="M9.5 18.5L8 21.5M14.5 18.5l1.5 3"/></symbol>
+      <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+    </defs>
+  </svg>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="#top" aria-label="mifal, home">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--brand)"/><path d="M7 23V13.5c0-1.4 1-2.5 2.4-2.5s2.1 1 2.1 2.2V23m0-9.8c0-1.3 1.1-2.2 2.5-2.2s2.5.9 2.5 2.2V23m0-9.8c0-1.3 1.1-2.2 2.5-2.2 1.4 0 2.5.9 2.5 2.2V23" fill="none" stroke="var(--brand-foreground)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        mifal
+      </a>
+      <nav aria-label="Sections">
+        <a class="hide-sm" href="#how">How it works</a>
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#screenshots">Screenshots</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/barakbl/mifal">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="hero" id="top">
+      <div class="wrap">
+        <p class="eyebrow">Local, open source, MIT</p>
+        <h1>mifal <span class="he" lang="he" dir="rtl">מפעל</span></h1>
+        <p class="pitch">A factory for <strong>AI workflows</strong> on your GitHub issues.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="#install">Install</a>
+          <a class="btn" href="https://github.com/barakbl/mifal"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
+        </div>
+        <div class="shot-hero frame">
+          <picture>
+            <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="img/board-light.png" alt="The mifal board with work in progress: two tickets in the Planner step, three in the Coder step, one queued in Ready and four waiting in Backlog" width="1440" height="642" fetchpriority="high" decoding="async">
+          </picture>
+        </div>
+      </div>
+    </div>
+
+    <section id="how" aria-labelledby="how-h">
+      <div class="wrap">
+        <p class="kicker">How it works</p>
+        <h2 id="how-h">An issue goes in. A merged PR comes out.</h2>
+        <p class="lede">A workflow is a graph. Agents do the work, checks validate it, and outcomes decide where the issue goes next.</p>
+        <div class="flow-card">
+          <svg class="flow flow-wide" viewBox="0 0 1040 250" role="img" aria-labelledby="flow-t flow-d" xmlns="http://www.w3.org/2000/svg"><title id="flow-t">How mifal works</title><desc id="flow-d">A GitHub issue enters a workflow graph where agents do the work, checks validate it and outcomes route the issue. The result is a pull request, which waits in the merge line and lands on main.</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" class="head"/></marker></defs><rect class="node plain" x="10" y="98" width="110" height="64" rx="10"/><text class="lbl" x="65.0" y="127.0" text-anchor="middle">GitHub issue</text><text class="sub" x="65.0" y="144.0" text-anchor="middle">#42</text><path class="edge" d="M122 130H156" marker-end="url(#ah)"/><rect class="group" x="160" y="18" width="496" height="214" rx="16"/><text class="grp" x="180" y="46">Workflow graph</text><rect class="node agent" x="180" y="104" width="100" height="52" rx="10"/><text class="lbl" x="230.0" y="127.0" text-anchor="middle">Planner</text><text class="sub" x="230.0" y="144.0" text-anchor="middle">agent</text><rect class="node agent" x="302" y="104" width="100" height="52" rx="10"/><text class="lbl" x="352.0" y="127.0" text-anchor="middle">Coder</text><text class="sub" x="352.0" y="144.0" text-anchor="middle">agent</text><rect class="node check" x="424" y="104" width="100" height="52" rx="10"/><text class="lbl" x="474.0" y="127.0" text-anchor="middle">Run tests</text><text class="sub" x="474.0" y="144.0" text-anchor="middle">check</text><rect class="node agent" x="546" y="104" width="100" height="52" rx="10"/><text class="lbl" x="596.0" y="127.0" text-anchor="middle">Review</text><text class="sub" x="596.0" y="144.0" text-anchor="middle">agent</text><path class="edge" d="M282 130H300" marker-end="url(#ah)"/><path class="edge" d="M404 130H422" marker-end="url(#ah)"/><path class="edge" d="M526 130H544" marker-end="url(#ah)"/><text class="out" x="292" y="122" text-anchor="middle">done</text><text class="out" x="414" y="122" text-anchor="middle">done</text><text class="out" x="536" y="122" text-anchor="middle">pass</text><path class="edge fail" d="M474 158C474 204 352 204 352 160" marker-end="url(#ah)"/><text class="out fail" x="413.0" y="204" text-anchor="middle">fail: back to the Coder</text><path class="edge" d="M658 130H700" marker-end="url(#ah)"/><rect class="node plain" x="704" y="98" width="90" height="64" rx="10"/><text class="lbl" x="749.0" y="127.0" text-anchor="middle">Pull request</text><text class="sub" x="749.0" y="144.0" text-anchor="middle">opened</text><path class="edge" d="M796 130H828" marker-end="url(#ah)"/><rect class="node plain" x="832" y="98" width="104" height="64" rx="10"/><text class="lbl" x="884.0" y="135.0" text-anchor="middle">Merge line</text><circle class="car" cx="858" cy="148" r="6"/><circle class="car" cx="880" cy="148" r="6"/><circle class="car" cx="902" cy="148" r="6"/><path class="edge" d="M938 130H962" marker-end="url(#ah)"/><rect class="node main" x="966" y="106" width="68" height="48" rx="24"/><text class="lbl" x="1000.0" y="135.0" text-anchor="middle">main</text></svg>
+          <svg class="flow flow-narrow" viewBox="0 0 320 760" role="img" aria-labelledby="flowv-t flowv-d" xmlns="http://www.w3.org/2000/svg"><title id="flowv-t">How mifal works</title><desc id="flowv-d">A GitHub issue enters a workflow graph where agents do the work, checks validate it and outcomes route the issue. The result is a pull request, which waits in the merge line and lands on main.</desc><defs><marker id="ahv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" class="head"/></marker></defs><rect class="node plain" x="100" y="8" width="120" height="52" rx="10"/><text class="lbl" x="160.0" y="31.0" text-anchor="middle">GitHub issue</text><text class="sub" x="160.0" y="48.0" text-anchor="middle">#42</text><path class="edge" d="M160 62V90" marker-end="url(#ahv)"/><rect class="group" x="20" y="94" width="280" height="356" rx="16"/><text class="grp" x="40" y="122">Workflow graph</text><rect class="node agent" x="90" y="138" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="159.0" text-anchor="middle">Planner</text><text class="sub" x="160.0" y="176.0" text-anchor="middle">agent</text><rect class="node agent" x="90" y="214" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="235.0" text-anchor="middle">Coder</text><text class="sub" x="160.0" y="252.0" text-anchor="middle">agent</text><rect class="node check" x="90" y="290" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="311.0" text-anchor="middle">Run tests</text><text class="sub" x="160.0" y="328.0" text-anchor="middle">check</text><rect class="node agent" x="90" y="366" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="387.0" text-anchor="middle">Review</text><text class="sub" x="160.0" y="404.0" text-anchor="middle">agent</text><path class="edge" d="M160 188V212" marker-end="url(#ahv)"/><path class="edge" d="M160 264V288" marker-end="url(#ahv)"/><path class="edge" d="M160 340V364" marker-end="url(#ahv)"/><text class="out" x="172" y="204">done</text><text class="out" x="172" y="280">done</text><text class="out" x="172" y="356">pass</text><path class="edge fail" d="M232 314C282 314 282 238 232 238" marker-end="url(#ahv)"/><text class="out fail" x="252" y="278" text-anchor="end" transform="translate(0,0)">fail</text><path class="edge" d="M160 452V484" marker-end="url(#ahv)"/><rect class="node plain" x="100" y="488" width="120" height="52" rx="10"/><text class="lbl" x="160.0" y="511.0" text-anchor="middle">Pull request</text><text class="sub" x="160.0" y="528.0" text-anchor="middle">opened</text><path class="edge" d="M160 542V572" marker-end="url(#ahv)"/><rect class="node plain" x="90" y="576" width="140" height="52" rx="10"/><text class="lbl" x="160.0" y="607.0" text-anchor="middle">Merge line</text><circle class="car" cx="136" cy="612" r="6"/><circle class="car" cx="160" cy="612" r="6"/><circle class="car" cx="184" cy="612" r="6"/><path class="edge" d="M160 630V664" marker-end="url(#ahv)"/><rect class="node main" x="110" y="668" width="100" height="48" rx="24"/><text class="lbl" x="160.0" y="697.0" text-anchor="middle">main</text></svg>
+        </div>
+        <ol class="steps">
+          <li><h3>Mark an issue Ready</h3><p>Drag it on the board, or add the <code>mifal:ready</code> label on GitHub.</p></li>
+          <li><h3>The workflow runs</h3><p>Agents plan and code in their own git worktree. Checks pass or fail, and a fail loops back.</p></li>
+          <li><h3>A pull request opens</h3><p>Reviewers weigh in. If an agent needs a decision, it asks you and waits.</p></li>
+          <li><h3>The merge line lands it</h3><p>PRs merge one at a time, rebased, tested and green on CI, onto <code>main</code>.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="features" aria-labelledby="features-h">
+      <div class="wrap">
+        <p class="kicker">Features</p>
+        <h2 id="features-h">Everything between the issue and the merge</h2>
+        <ul class="features">
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-graph"/></svg></span><h3>Workflows as graphs</h3><p>Draw how an issue flows: steps, outcomes and loops. The editor autosaves a draft, and every publish is an immutable version. Runs keep the version they started on.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-agent"/></svg></span><h3>Real agents, honest checks</h3><p>Claude agents plan, code and review in their own git worktree. Check scripts (tests, lint, typecheck) pass or fail without opinion, and the outcome routes the issue.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-board"/></svg></span><h3>A board per workflow</h3><p>Drag an issue from Backlog to Ready and it is claimed by that workflow. Click a card for the timeline, traces, diffs and verdicts.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-merge"/></svg></span><h3>The merge stage</h3><p>Ready PRs wait in a merge queue and land one at a time: rebase, tests, CI, merge. Two PRs never race.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-ci"/></svg></span><h3>Local tests and CI</h3><p>Checks run on your machine first. The CI step pushes the branch, waits for the GitHub checks and sends a red run back to the Coder.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-brain"/></svg></span><h3>The brain</h3><p>What earlier runs learned about your repo is kept as notes: gotchas, conventions, decisions. You approve each change before it is saved.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-repos"/></svg></span><h3>Multi-repo</h3><p>One UI and one engine for every local repo you register. Each repo keeps its own workflows and state in <code>.mifal/</code>.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-dash"/></svg></span><h3>Dashboard and attention list</h3><p>Every ticket and run across your repos on one timeline, and one list of everything that waits for you.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-chat"/></svg></span><h3>Telegram chat</h3><p>Drive mifal from your phone: see what needs you, answer a review question, approve, retry or cancel.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-skills"/></svg></span><h3>Skills</h3><p>A library of skills agents can use. Import from GitHub or this machine, pin a snapshot, update with a diff and roll back.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-prod"/></svg></span><h3>Production verify</h3><p>After a merge, run your own deploy script and verify the change in production. The setup stays local and agents cannot read it.</p></li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="screenshots" aria-labelledby="shots-h">
+      <div class="wrap">
+        <p class="kicker">Screenshots</p>
+        <h2 id="shots-h">See it work</h2>
+        <p class="lede">Real screens from mifal in fake mode, with a demo repo. Click one to enlarge it. They follow your light or dark theme.</p>
+        <ul class="gallery">
+        <li>
+          <figure>
+            <a class="shot" href="img/board-light.png" data-title="Board with runs in progress">
+              <picture>
+                <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/board-light.png" alt="Desktop board: tickets running in the Planner and Coder columns, one queued in Ready and four waiting in Backlog" width="1440" height="642" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>Board with runs in progress</strong>Two tickets in the Planner step, three in the Coder step, one queued and the rest waiting in Backlog. One column per workflow node.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/run-light.png" data-title="A run, step by step">
+              <picture>
+                <source srcset="img/run-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/run-light.png" alt="The run drawer for a ticket showing the step chips and a timeline with Start and Planner done and the Coder step working" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>A run, step by step</strong>The timeline of one run: each step with its cost and duration, and the live trace of the agent working.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/editor-light.png" data-title="The workflow editor">
+              <picture>
+                <source srcset="img/editor-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/editor-light.png" alt="The workflow graph editor with the node palette on the left, a graph of agents, checks and reviewers in the middle and its details on the right" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The workflow editor</strong>Agents, checks, reviewers and outcomes on a canvas. Publish a version when it is ready.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/merge-light.png" data-title="The merge line">
+              <picture>
+                <source srcset="img/merge-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/merge-light.png" alt="The board with a merge queue strip above the columns listing three tickets: one waiting for CI, two queued behind it" width="1440" height="642" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The merge line</strong>Finished PRs wait their turn. The strip above the board shows who is merging now and who is next.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/dashboard-light.png" data-title="The dashboard">
+              <picture>
+                <source srcset="img/dashboard-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/dashboard-light.png" alt="The dashboard with live runs, success rate, cost and a timeline of six tickets" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The dashboard</strong>Runs, success rate and cost across all your repos, on a timeline.</figcaption>
+          </figure>
+        </li>
+        <li class="phone">
+          <figure>
+            <a class="shot" href="img/board-phone-light.png" data-title="The board on a phone">
+              <picture>
+                <source srcset="img/board-phone-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/board-phone-light.png" alt="The board on a phone: the column tabs, with the Planner tab open on one running ticket" width="780" height="1688" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The board on a phone</strong>The same board at 390 px wide: columns become tabs, cards stay readable.</figcaption>
+          </figure>
+        </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="install" aria-labelledby="install-h">
+      <div class="wrap">
+        <p class="kicker">Install</p>
+        <h2 id="install-h">Running in five minutes</h2>
+        <p class="lede">You need:</p>
+        <ul class="reqs">
+          <li>macOS or Linux</li>
+          <li><code>git</code></li>
+          <li><code>gh</code>, logged in</li>
+          <li><a href="https://docs.astral.sh/uv/">uv</a></li>
+          <li>Node 20+ and npm</li>
+          <li>Claude Code</li>
+        </ul>
+        <ol class="install-steps">
+          <li><div class="body"><h3>Clone it</h3><div class="code"><pre tabindex="0"><code>git clone https://github.com/barakbl/mifal.git &amp;&amp; cd mifal</code></pre><button class="copy" type="button" aria-label="Copy: git clone https://github.com/barakbl/mifal.git && cd mifal">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Install</h3><p>Builds the web UI, syncs the server and writes <code>~/.local/bin/mifal</code>. Make sure that folder is on your <code>PATH</code>.</p><div class="code"><pre tabindex="0"><code>scripts/install.sh</code></pre><button class="copy" type="button" aria-label="Copy: scripts/install.sh">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Register a repo</h3><p>It seeds <code>.mifal/</code> in the repo and queues the explorer, a real agent run.</p><div class="code"><pre tabindex="0"><code>mifal repo add ~/dev/my-project</code></pre><button class="copy" type="button" aria-label="Copy: mifal repo add ~/dev/my-project">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Open the UI</h3><p>Every repo in one UI, on 127.0.0.1:8765 by default.</p><div class="code"><pre tabindex="0"><code>mifal ui --open</code></pre><button class="copy" type="button" aria-label="Copy: mifal ui --open">Copy</button><span class="sr" role="status"></span></div></div></li>
+          <li><div class="body"><h3>Optional: keep it running</h3><p>Runs mifal in the background as a macOS launchd service.</p><div class="code"><pre tabindex="0"><code>mifal service install</code></pre><button class="copy" type="button" aria-label="Copy: mifal service install">Copy</button><span class="sr" role="status"></span></div></div></li>
+        </ol>
+        <p class="then">Then drag an issue from Backlog to Ready. The <a href="https://github.com/barakbl/mifal#usage">README</a> has the full command list.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>mifal (<span lang="he" dir="rtl">מפעל</span>), a factory for AI workflows.</p>
+      <ul>
+        <li><a href="https://github.com/barakbl/mifal">GitHub</a></li>
+        <li><a href="https://github.com/barakbl/mifal/tree/main/docs">Docs</a></li>
+        <li><a href="https://github.com/barakbl/mifal/blob/main/LICENSE">MIT license</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" id="lightbox" aria-label="Screenshot">
+    <div class="bar"><p></p><form method="dialog"><button class="btn" type="submit">Close</button></form></div>
+    <div class="view"></div>
+  </dialog>
+</body>
+</html>

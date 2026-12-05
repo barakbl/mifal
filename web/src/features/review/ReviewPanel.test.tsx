@@ -19,11 +19,12 @@ const review = (over: Partial<StepReview> = {}): StepReview => ({
 })
 const detail = (r: StepReview, output: string | null = null) => ({ step: {}, output, trace_lines: 0, diff_files: null, verdict: null, result: null, review: r }) as unknown as StepDetail
 
-function open(r: StepReview = review(), output: string | null = null, props: Partial<React.ComponentProps<typeof ReviewPanel>> = {}) {
+function open(r: StepReview = review(), output: string | null = null, props: Partial<React.ComponentProps<typeof ReviewPanel>> = {}, entry?: string) {
   m.getStep.mockResolvedValue(detail(r, output))
   const onOpenChange = vi.fn()
   renderWithProviders(
     <ReviewPanel open onOpenChange={onOpenChange} number={7} ticket="7" seq={2} stepId="05-ask" title="Pick a format" {...props} />,
+    entry,
   )
   return { onOpenChange }
 }
@@ -48,6 +49,12 @@ describe('ReviewPanel', () => {
     await userEvent.click(send)
     await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['', 'UTC'], note: '' }))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('"Write my own" from the inbox: ?draft starts the first answer, a saved draft wins', async () => {
+    open(review(), null, {}, '/r/test?draft=Use%20Postgres')
+    expect(await screen.findByTestId('answer-0')).toHaveValue('Use Postgres')
+    expect(screen.getByTestId('answer-1')).toHaveValue('')
   })
 
   it('sends with Ctrl+Enter', async () => {

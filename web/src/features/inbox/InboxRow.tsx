@@ -46,9 +46,17 @@ export function actionLabel(item: AttentionItem): string {
   return ACTION_LABEL[item.action]
 }
 
+/** The review page of an item, with the draft the form starts from. */
+function withDraft(link: string, draft: string): string {
+  return `${link}${link.includes('?') ? '&' : '?'}draft=${encodeURIComponent(draft)}`
+}
+
 /** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
  * ignores the problem for this cause. */
 function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
+  // an answer to a question: "Write my own" opens the review form with the recommended text in it
+  const answers = (item.options ?? []).filter((o) => o.action === 'answer' && o.draft)
+  const writeOwn = (answers.find((o) => o.recommended) ?? answers[0])?.draft ?? null
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
@@ -63,6 +71,11 @@ function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: 
           {o.why && <span data-testid="manager-why" className="text-xs text-muted-foreground">{o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}</span>}
         </div>
       ))}
+      {writeOwn && (
+        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={withDraft(item.link, writeOwn)} data-testid="manager-write-own" />}>
+          Write my own
+        </Button>
+      )}
       <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} onClick={() => onRun(item, { dismiss: true })}>
         Dismiss
       </Button>

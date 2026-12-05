@@ -92,7 +92,7 @@ def test_levels_name_real_actions_only():
 def test_pause_and_levels_survive_a_save(ctx):
     save_repo_settings(ctx.project, RepoSettings(manager=ManagerSettings(paused=True, levels={"park": "off"})))
     got = load_repo_settings(ctx.project).manager
-    assert got.paused is True and got.levels == {"park": "off"} and got.enabled is False
+    assert got.paused is True and got.levels == {"park": "off"} and got.enabled is None
 
 
 def test_an_auto_recommendation_is_applied_logged_and_shown_with_undo(ctx):
@@ -120,7 +120,7 @@ def test_an_action_that_cannot_be_undone_says_so_in_its_event(ctx):
         {"action": "answer_environment_retry", "params": {}, "label": "Retry", "why": "x"},
         {"action": "send_back", "params": {}, "label": "Send back", "why": "x"}])
 
-    async def answer(n, req):
+    async def answer(n, req, **kw):
         rt.calls.append(("answer", n))
 
     rt.answer_review = answer

@@ -12,6 +12,8 @@ export interface AttentionOption {
   why: string
   action: string
   recommended: boolean
+  /** the answer text of an `answer` option; "Write my own" starts from it */
+  draft?: string | null
 }
 
 /** `manager` items: the owner picked this action for this kind of problem often enough to offer to make it automatic */

@@ -7,7 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerEvent } from '@/lib/api/types'
-import { ManagerControl, latestUndoable } from './ManagerControl'
+import { ManagerControl, latestUndoable, managerStatusText } from './ManagerControl'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -55,17 +55,41 @@ describe('latestUndoable', () => {
   })
 })
 
+describe('managerStatusText', () => {
+  it('names only what is true', () => {
+    expect(managerStatusText(false, 0)).toBe('Manager: on')
+    expect(managerStatusText(true, 0)).toBe('Manager: on · paused')
+    expect(managerStatusText(false, 3)).toBe('Manager: on · 3 waiting')
+    expect(managerStatusText(true, 1)).toBe('Manager: on · paused · 1 waiting')
+  })
+})
+
 describe('ManagerControl', () => {
+  it('shows a status chip that links to the activity log', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: true, waiting: 2 })
+    renderControl()
+    const chip = await screen.findByTestId('manager-status')
+    expect(chip).toHaveTextContent('Manager: on · paused · 2 waiting')
+    expect(chip).toHaveAttribute('href', '/r/widgets/settings#manager')
+  })
+
+  it('has no status chip while the manager is off', async () => {
+    m.getManagerStatus.mockResolvedValue({ enabled: false, paused: false, waiting: 0 })
+    renderControl()
+    await waitFor(() => expect(m.getManagerStatus).toHaveBeenCalled())
+    expect(screen.queryByTestId('manager-status')).toBeNull()
+  })
+
   it('shows nothing while the manager is off', async () => {
-    m.getManagerStatus.mockResolvedValue({ enabled: false, paused: false })
+    m.getManagerStatus.mockResolvedValue({ enabled: false, paused: false, waiting: 0 })
     const { container } = renderControl()
     await waitFor(() => expect(m.getManagerStatus).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
   })
 
   it('pauses the manager and shows it paused', async () => {
-    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
-    m.setManagerPaused.mockResolvedValue({ enabled: true, paused: true })
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false, waiting: 0 })
+    m.setManagerPaused.mockResolvedValue({ enabled: true, paused: true, waiting: 0 })
     renderControl()
     const button = await screen.findByTestId('manager-pause')
     expect(button).toHaveAttribute('aria-pressed', 'false')
@@ -76,7 +100,7 @@ describe('ManagerControl', () => {
   })
 
   it('offers Undo for the managers last automatic action', async () => {
-    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false, waiting: 0 })
     m.listManagerEvents.mockResolvedValue([event({ at: new Date().toISOString() })])
     m.undoManagerEvent.mockResolvedValue({ ok: true, message: 'Cancelled run 2 of #7.' })
     renderControl()
@@ -87,7 +111,7 @@ describe('ManagerControl', () => {
   })
 
   it('says what the manager did in a toast with Undo when a new automatic action arrives', async () => {
-    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false })
+    m.getManagerStatus.mockResolvedValue({ enabled: true, paused: false, waiting: 0 })
     m.listManagerEvents.mockResolvedValue([event({ id: 4, at: new Date().toISOString() })])
     const { qc } = renderControl()
     await screen.findByTestId('manager-undo')

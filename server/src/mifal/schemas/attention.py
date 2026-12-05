@@ -26,6 +26,7 @@ class AttentionOption(BaseModel):
     why: str = ""
     action: str
     recommended: bool = False
+    draft: str | None = None  # the answer text of an `answer` option: "Write my own" starts from it
 
 
 class AttentionPromotion(BaseModel):
