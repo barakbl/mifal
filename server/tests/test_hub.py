@@ -19,6 +19,7 @@ from mifal.hub import (
     RepoInvalid,
     RepoNotFound,
     RepoUnavailable,
+    _display,
     complete_path,
     inspect_path,
     suggest_repo_id,
@@ -78,7 +79,7 @@ def test_inspect_and_complete(tmp_path, home, monkeypatch):
     assert i.is_git and i.github == "o/r" and i.git_root == str(repo) and i.error is None
     assert i.suggested_id == "blog" and i.suggested_name == "Blog" and not i.has_mifal
     sub = inspect_path(str(repo / "sub"))
-    assert sub.git_root == str(repo) and str(repo) in (sub.error or "")
+    assert sub.git_root == str(repo) and _display(repo) in (sub.error or "")
     assert "not a git" in (inspect_path(str(tmp_path / "dev" / "plain")).error or "")
     assert inspect_path(str(tmp_path / "nope")).exists is False
     c = complete_path(str(tmp_path / "dev") + "/")
@@ -106,7 +107,7 @@ def test_add_list_duplicates(tmp_path, home):
     (a / "sub").mkdir()
     with pytest.raises(RepoInvalid) as e2:
         add(hub, a / "sub")
-    assert str(a) in str(e2.value)
+    assert _display(a) in str(e2.value)
     r = add(hub, c, id="other", name="Other")
     assert r.repo.position == 1 and r.repo.name == "Other" and r.repo.github is None
     with pytest.raises(RepoConflictError):
