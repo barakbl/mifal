@@ -18,13 +18,11 @@ from test_merge_manager import ME, board_card, fake, merge, merge_all, merge_on,
 from test_merge_manager import seed as seed_row
 
 from mifal import prod_verify
-from sqlmodel import Session, select
-
-from mifal.db import RunRow
 from mifal.prod import ProdService
 from mifal.runtime.recovery import recover_interrupted
-from mifal.runtime.runindex import now_iso, save_record
-from mifal.schemas import PrRef, ProdResult, StepRecord
+from mifal.runtime.paths import RuntimePaths
+from mifal.runtime.runindex import RunIndex, now_iso, save_record
+from mifal.schemas import PrRef, ProdResult, Risk, StepRecord
 
 
 @pytest.fixture
@@ -48,13 +46,12 @@ def seed(live, number: int, risk: str) -> int:
     """A task with an open PR whose finished run has a run.json (the verify run's seq follows it)."""
     pr = seed_row(live, number, risk)
     ctx = ctx_of(live)
-    write_run(ctx.project, ctx.engine, str(number), 1, status="succeeded", workflow_id="default", workflow_version=1,
-              pr=PrRef(number=pr, url=f"https://github.com/acme/widgets/pull/{pr}"))
-    with Session(ctx.engine) as s:  # write_run replaced the row: the risk level the merge rules read lives on it
-        row = s.exec(select(RunRow).where(RunRow.ticket == str(number), RunRow.seq == 1)).one()
-        row.risk_json = f'{{"level": "{risk}", "note": ""}}'
-        s.add(row)
-        s.commit()
+    # The level lives in run.json: the runs table is rebuilt from it by any index refresh, so a row-only level is lost.
+    record = write_run(ctx.project, ctx.engine, str(number), 1, status="succeeded", workflow_id="default",
+                       workflow_version=1, pr=PrRef(number=pr, url=f"https://github.com/acme/widgets/pull/{pr}"))
+    record.risk = Risk(level=risk, note="")  # type: ignore[arg-type]
+    save_record(RuntimePaths(ctx.project), record)
+    RunIndex(ctx.project, ctx.engine).upsert(record)
     return pr
 
 
