@@ -15,6 +15,13 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def safe_record(h: Harness, n: int):
+    try:
+        return h.record(n)
+    except (FileNotFoundError, IndexError):
+        return None
+
+
 def step_running(h: Harness, n: int, name: str):
     def pred():
         try:
@@ -71,12 +78,23 @@ def test_pause_blocks_start_and_parks_at_step_boundary(tmp_path):
         assert h.rt.status().state == "paused"
         n = h.issue()
         await h.rt.sync_now()
-        await asyncio.sleep(0.3)
+        await wait_for(lambda: safe_record(h, n) is not None and h.rt.status().queued == 1)
         assert h.record(n).status == "queued" and h.rt.status().queued == 1
         await h.rt.resume()
         await wait_for(step_running(h, n, "Planner"))
         await h.rt.pause()
-        await asyncio.sleep(1.0)  # planner finished; the run waits at the boundary
+
+        def parked():  # planner finished; the run waits at the boundary
+            rec = safe_record(h, n)
+            if rec is None or rec.status != "running" or len(rec.steps) != 2:
+                return None
+            return rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_code"
+
+        def describe():
+            rec = safe_record(h, n)
+            return "no record" if rec is None else f"{rec.status} {[(s.node_name, s.status) for s in rec.steps]} {rec.frontier}"
+
+        await wait_for(parked, describe=describe)
         rec = h.record(n)
         assert rec.status == "running" and [s.node_name for s in rec.steps] == ["Start", "Planner"]
         assert rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_code"
