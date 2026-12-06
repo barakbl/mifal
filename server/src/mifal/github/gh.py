@@ -372,6 +372,10 @@ class GhCliGitHub:
                                completed_at=(d.get("updated_at") or "") if state != "pending" else ""))  # type: ignore[arg-type]
         return out
 
+    def run_event(self, run_id: int) -> str:
+        d = self._get(self._repo_path(f"actions/runs/{run_id}"))
+        return str((d or {}).get("event") or "")
+
     def _run_raw(self, path: str) -> bytes:
         """GET `path` and return the body as it is (an artifact zip, a job log)."""
         return self._transport.raw(path)

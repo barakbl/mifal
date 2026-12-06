@@ -281,6 +281,11 @@ class GitHub(Protocol):
         """The commit's check runs and commit statuses, merged into one list (one call for the caller)."""
         ...
 
+    def run_event(self, run_id: int) -> str:
+        """The event that started the workflow run (`push`, `pull_request`, `schedule`, `workflow_dispatch`); "" when
+        GitHub does not say."""
+        ...
+
     def run_report(self, run_id: int, artifact: str) -> str | None:
         """The text of the first file in the workflow run's artifact `artifact` (the JUnit report), None when the run
         has no such artifact (docs/flaky-tests.md)."""
@@ -347,6 +352,7 @@ class FakeGitHubState(BaseModel):
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text
+    run_events: dict[str, str] = Field(default_factory=dict)  # "<run id>" -> event ("push" when absent)
     branch_reports: dict[str, tuple[str, str]] = Field(default_factory=dict)  # "<branch>/<artifact>" -> (sha, text)
     workflow_runs: dict[str, list[GhWorkflowRun]] = Field(default_factory=dict)  # workflow file -> finished runs, newest first
     run_logs: dict[str, str] = Field(default_factory=dict)  # str(run id) -> failed jobs' log

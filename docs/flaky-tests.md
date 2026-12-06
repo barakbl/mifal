@@ -176,7 +176,7 @@ The normal runs keep random order off (`addopts = -p no:randomly`). Artifacts: `
 
 mifal reads each finished run (`flake_hunt.py`, from the merge loop, at most every 30 minutes): every test that failed in a
 pass becomes an occurrence with `source: "nightly"` and its failure text (`[chaos] ...`), and counts towards the fix ticket
-like a retry in a PR. A test that is red on every pass is more likely a broken test than a flake; it is also red on `main`.
+like a retry in a PR. The hunt's jobs never count for main's health (`base_health.py` ignores runs started by `schedule` or `workflow_dispatch`). A test that is red on every pass is more likely a broken test than a flake; it is also red on `main`.
 
 ### Stability of changed tests on a PR
 

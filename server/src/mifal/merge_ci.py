@@ -60,6 +60,12 @@ class CiScan:
     source: str = "none"  # junit | log | none
 
 
+def run_id_in(url: str) -> int | None:
+    """The workflow run id in a check's URL, None for a commit status or any other link."""
+    m = _RUN_ID.search(url or "")
+    return int(m.group(1)) if m else None
+
+
 def run_id_of(checks: list[GhCheck]) -> tuple[int | None, str]:
     """The workflow run of the checks, from the check's URL (`…/actions/runs/<id>/job/<job>`), failing checks first."""
     for c in sorted(checks, key=lambda c: c.state != "failure"):
