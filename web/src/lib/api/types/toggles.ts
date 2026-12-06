@@ -94,6 +94,13 @@ export interface TestersView {
   machine_ip: string | null
 }
 
+/** What `POST /api/toggles/{repo}/testers/machine` did: added, already the machine entry, listed under another label, or replaced a stale entry. */
+export interface MachineIpResult extends TestersView {
+  outcome: 'added' | 'unchanged' | 'listed' | 'updated'
+  previous_ip: string | null
+  label: string | null
+}
+
 export interface CleanupTicket {
   number: number
   url: string

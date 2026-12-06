@@ -1,13 +1,22 @@
 import { useState } from 'react'
-import { PlusIcon, Trash2Icon, UsersIcon } from 'lucide-react'
+import { LocateFixedIcon, PlusIcon, Trash2Icon, UsersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { ServiceToggles, Tester } from '@/lib/api/types'
-import { usePutTesters } from './hooks'
+import type { MachineIpResult, ServiceToggles, Tester } from '@/lib/api/types'
+import { usePutTesters, useRefreshMachineIp } from './hooks'
 import { MACHINE_LABEL } from './lib'
 
 const IP_RE = /^[0-9a-fA-F:.]+$/
+
+function machineMessage(r: MachineIpResult) {
+  switch (r.outcome) {
+    case 'added': return `Added ${r.machine_ip ?? ''} as this machine`
+    case 'listed': return `Already a tester (as "${r.label ?? ''}")`
+    case 'unchanged': return `${r.machine_ip ?? ''} is already this machine`
+    case 'updated': return `Updated: ${r.previous_ip ?? ''} → ${r.machine_ip ?? ''}`
+  }
+}
 
 function isMachine(t: Tester, machineIp: string | null) {
   return (machineIp !== null && t.ip === machineIp) || t.label === MACHINE_LABEL
@@ -19,6 +28,8 @@ function Editor({ service }: { service: ServiceToggles }) {
   const [ip, setIp] = useState('')
   const [label, setLabel] = useState('')
   const save = usePutTesters()
+  const machineIp = useRefreshMachineIp()
+  const [machineResult, setMachineResult] = useState<{ ok: boolean; text: string } | null>(null)
   const serverJson = JSON.stringify(service.testers)
   const [base, setBase] = useState(serverJson)
   const [remoteChanged, setRemoteChanged] = useState(false)
@@ -44,6 +55,17 @@ function Editor({ service }: { service: ServiceToggles }) {
     setRows([...rows, { ip: newIp, label: label.trim() }])
     setIp('')
     setLabel('')
+  }
+  const applyCurrentIp = () => {
+    setMachineResult(null)
+    machineIp.mutate(service.repo, {
+      onSuccess: (r) => setMachineResult({ ok: true, text: machineMessage(r) }),
+      onError: (e) => {
+        const text = (e as Error).message
+        setMachineResult({ ok: false, text })
+        toast.error('Could not update this machine\'s IP', { description: text })
+      },
+    })
   }
   const submit = () =>
     save.mutate(
@@ -108,12 +130,27 @@ function Editor({ service }: { service: ServiceToggles }) {
           The list changed on the server while you were editing. Saving overwrites it; Discard loads the current list.
         </p>
       )}
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button type="button" onClick={submit} disabled={!dirty || save.isPending} data-testid="testers-save" className="max-md:h-11">
           {save.isPending ? 'Saving…' : 'Save testers'}
         </Button>
         {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => { setRows(service.testers); setRemoteChanged(false) }}>Discard</Button>}
+        <Button
+          type="button" variant="outline" onClick={applyCurrentIp} disabled={dirty || machineIp.isPending}
+          title={dirty ? 'Save or discard your edits first' : undefined} data-testid="tester-use-my-ip" className="max-md:h-11 sm:ml-auto"
+        >
+          <LocateFixedIcon /> {machineIp.isPending ? 'Checking…' : 'Use my current IP'}
+        </Button>
       </div>
+      {dirty && <p className="mt-1.5 text-xs text-muted-foreground">Save or discard your edits to use your current IP.</p>}
+      {machineResult && (
+        <p
+          role={machineResult.ok ? 'status' : 'alert'} data-testid="tester-machine-result"
+          className={`mt-2 text-sm ${machineResult.ok ? 'text-muted-foreground' : 'text-destructive'}`}
+        >
+          {machineResult.text}
+        </p>
+      )}
     </div>
   )
 }
@@ -137,7 +174,7 @@ export function TestersPanel({ services }: { services: ServiceToggles[] }) {
         )}
       </div>
       <p className="mb-3 text-sm text-muted-foreground">
-        Toggles set to Testers are on only for these IPs. This machine&apos;s IP is refreshed every hour and before each verify.
+        Toggles set to Testers are on only for these IPs. This machine&apos;s IP is refreshed every hour, when this page first loads, and when you press Use my current IP.
       </p>
       {service ? (
         <Editor key={service.repo} service={service} />

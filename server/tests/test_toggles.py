@@ -131,6 +131,57 @@ def test_hub_refresh_before_verify_and_hourly_job(api):
     assert [t.ip for t in service.testers()] == ["127.0.0.1"]
 
 
+def test_machine_route_adds_a_missing_ip(api, svc):
+    service = tg.service_of(ctx_of(api))
+    service.put_testers([])
+    r = api.post("/api/toggles/test/testers/machine")
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["outcome"], body["machine_ip"]) == ("added", "127.0.0.1")
+    assert body["testers"] == [{"ip": "127.0.0.1", "label": tg.MACHINE_LABEL}]
+    assert [t.ip for t in service.testers()] == ["127.0.0.1"]
+
+
+def test_machine_route_leaves_an_ip_listed_under_another_label(api, svc):
+    service = tg.service_of(ctx_of(api))
+    service.put_testers([tg.Tester(ip="127.0.0.1", label="Ann")])
+    body = api.post("/api/toggles/test/testers/machine").json()
+    assert (body["outcome"], body["label"]) == ("listed", "Ann")
+    assert [(t.ip, t.label) for t in service.testers()] == [("127.0.0.1", "Ann")]
+
+
+def test_machine_route_replaces_a_stale_machine_entry(api, svc):
+    service = tg.service_of(ctx_of(api))
+    service.put_testers([tg.Tester(ip="198.51.100.2", label=tg.MACHINE_LABEL), tg.Tester(ip="203.0.113.5", label="Ann")])
+    body = api.post("/api/toggles/test/testers/machine").json()
+    assert (body["outcome"], body["previous_ip"], body["machine_ip"]) == ("updated", "198.51.100.2", "127.0.0.1")
+    assert {t["ip"]: t["label"] for t in body["testers"]} == {"203.0.113.5": "Ann", "127.0.0.1": tg.MACHINE_LABEL}
+
+
+def test_machine_route_is_a_no_op_when_current(api, svc):
+    service = tg.service_of(ctx_of(api))
+    service.put_testers([tg.Tester(ip="127.0.0.1", label=tg.MACHINE_LABEL)])
+    body = api.post("/api/toggles/test/testers/machine").json()
+    assert body["outcome"] == "unchanged"
+    assert [t.ip for t in service.testers()] == ["127.0.0.1"]
+
+
+def test_machine_route_reports_a_failing_whoami(api, svc, monkeypatch):
+    def boom(self):
+        raise tg.ToggleServiceError("cannot reach the service")
+
+    monkeypatch.setattr(tg.Service, "whoami", boom)
+    r = api.post("/api/toggles/test/testers/machine")
+    assert r.status_code == 502
+    assert "cannot reach the service" in r.json()["detail"]
+    assert ADMIN_TOKEN not in r.text
+
+
+def test_machine_route_without_a_service_config_is_404(api, svc, monkeypatch):
+    monkeypatch.setattr(tg, "service_of", lambda ctx: None)
+    assert api.post("/api/toggles/test/testers/machine").status_code == 404
+
+
 def test_unreachable_service_does_not_fail_the_page(api, tmp_path, web_dist, monkeypatch):
     write_prod(ctx_of(api).project.root, "http://127.0.0.1:9")  # nothing listens there
     r = api.get("/api/toggles")

@@ -46,7 +46,7 @@ Base path `/__mifal`. Every endpoint except `POST /session` requires `Authorizat
 | `GET /toggles/{name}/history` | history entries, newest first |
 | `GET /testers` | the IP allowlist: `[{ip, label}]` |
 | `PUT /testers` | replace the list. Body `{testers: [{ip, label}]}`. `422` for an invalid IP |
-| `GET /whoami` | `{ip}`: the client IP after the trusted proxy rules. mifal calls it every hour and before each verify to keep the "this machine" testers entry current |
+| `GET /whoami` | `{ip}`: the client IP after the trusted proxy rules. mifal calls it every hour, on the first toggles list and from the Testers panel button (`POST /api/toggles/{repo}/testers/machine`) to keep the "this machine" testers entry current |
 | `POST /session` | returns a session for a dedicated **non-admin** smoke user. Needs `Authorization: Bearer <smoke token>` **and** a client IP on the testers list (`401` / `403` otherwise). The admin token does not work here. Every use, allowed or denied, is logged with the IP (never the token) |
 
 ## mifal's API (what the UI uses)

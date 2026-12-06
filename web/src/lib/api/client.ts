@@ -14,7 +14,7 @@ import type {
   WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
-  CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, TestersView, Tester, ToggleState, ToggleView, TogglesView,
+  CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
 export class HttpError extends Error {
@@ -339,6 +339,7 @@ export const api = {
   deleteFeature: (name: string) => req<void>('DELETE', `/api/features/${enc(name)}`),
   markFeaturesSeen: () => req<FeaturesView>('POST', '/api/features/seen'),
   getTesters: (repo: string) => req<TestersView>('GET', `/api/toggles/${enc(repo)}/testers`),
+  refreshMachineIp: (repo: string) => req<MachineIpResult>('POST', `/api/toggles/${enc(repo)}/testers/machine`),
   putTesters: (repo: string, testers: Tester[]) => req<TestersView>('PUT', `/api/toggles/${enc(repo)}/testers`, { testers }),
   createCleanupTicket: (repo: string, name: string) =>
     req<CleanupTicket>('POST', `/api/toggles/${enc(repo)}/${enc(name)}/cleanup-ticket`),
