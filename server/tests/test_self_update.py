@@ -231,7 +231,7 @@ def test_unrecognised_install_blocks_dependency_change(repos, monkeypatch):
     assert st.status == "blocked" and st.blocker == "manual_deps" and "uv sync" in (st.command or "")
 
 
-def test_unavailable_cases(repos, tmp_path):
+def test_unavailable_cases(repos, tmp_path, monkeypatch):
     u = make(repos, mode="off")
     st = run(u.check())
     assert st.status == "unavailable" and "off" in (st.reason or "")
@@ -244,13 +244,13 @@ def test_unavailable_cases(repos, tmp_path):
     u._injected = True
     import mifal
 
-    orig = mifal.__file__
-    try:
-        mifal.__file__ = str(tmp_path / "site-packages" / "mifal" / "__init__.py")
-        (tmp_path / "site-packages" / "mifal").mkdir(parents=True)
-        st = run(u.check())
-    finally:
-        mifal.__file__ = orig
+    # a scratch dir inside a checkout is not that repo: stop git walking up from it
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    monkeypatch.delenv("GIT_WORK_TREE", raising=False)
+    monkeypatch.setattr(mifal, "__file__", str(tmp_path / "site-packages" / "mifal" / "__init__.py"))
+    (tmp_path / "site-packages" / "mifal").mkdir(parents=True)
+    st = run(u.check())
     assert st.status == "unavailable" and "git checkout" in (st.reason or "")
 
 
