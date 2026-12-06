@@ -1,7 +1,8 @@
 """Base health (docs/merge-stage.md, "Red main"): the checks on the head commit of the base branch.
 
 While the latest finished result is red, the merge manager merges nothing into that base. `evaluate` reads the checks
-(same "counted checks" as the stage uses for a PR head), saves a snapshot the board reads (so the web never calls
+(same "counted checks" as the stage uses for a PR head, minus the runs started by `schedule` or `workflow_dispatch`, such
+as the nightly Flake hunt), saves a snapshot the board reads (so the web never calls
 GitHub), reruns the failed jobs of a completed run (`base_rerun_limit` times per base commit) when `auto_ci_recovery` is on, and says whether merging is paused.
 A GitHub error never pauses: a failed read must not block merging."""
 
@@ -15,7 +16,7 @@ from typing import Any
 from sqlalchemy.engine import Engine
 
 from . import merge_manager as mm
-from .runtime.ports import GitHub, GitHubError
+from .runtime.ports import GhCheck, GitHub, GitHubError
 from .schemas import BaseHealth, MergeRules
 
 log = logging.getLogger("mifal.merge")
@@ -26,6 +27,7 @@ KEEP_COMMITS = 20
 MAX_ERRORS = 3  # other GitHub errors on a rerun of one base commit before it gives up
 _RUN_URL = re.compile(r"^(.*?/actions/runs/\d+)")
 _TEST_JOB = re.compile(r"^(server \(\d+\)|test)$")  # the checks whose failures the JUnit report explains
+BACKGROUND_EVENTS = frozenset({"schedule", "workflow_dispatch"})  # runs that never count for main's health
 STALE_S = 180  # after an accepted rerun, a read that is still complete is taken as GitHub's stale view for this long
 
 
@@ -57,6 +59,21 @@ def read(hub: GitHub) -> BaseHealth:
     return _read(hub)[0]
 
 
+def _base_checks(hub: GitHub, checks: list[GhCheck]) -> list[GhCheck]:
+    """Drop the checks of runs started by `schedule` or `workflow_dispatch` (the nightly Flake hunt): they attach to the
+    head commit but never gate it, so they must not make main red or running. Raises GitHubError."""
+    from . import merge_ci
+
+    events: dict[int, str] = {}
+    kept = []
+    for c in checks:
+        run_id = merge_ci.run_id_in(c.url)
+        if run_id is not None and events.setdefault(run_id, hub.run_event(run_id)) in BACKGROUND_EVENTS:
+            continue
+        kept.append(c)
+    return kept
+
+
 def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool]:
     """`read`, the workflow run of the head's checks whatever their state (the test times come from it) and whether a
     counted check is still pending."""
@@ -64,7 +81,7 @@ def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool]:
 
     branch = hub.default_branch()
     sha = hub.get_ref_sha(branch)
-    checks = mm.counted(hub.list_checks(sha))
+    checks = _base_checks(hub, mm.counted(hub.list_checks(sha)))
     failed = [c for c in checks if c.state == "failure"]
     pending = any(c.state == "pending" for c in checks)
     if failed:

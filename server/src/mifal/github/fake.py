@@ -464,6 +464,15 @@ class FakeGitHub:
         with self._mutate() as s:
             s.checks[sha] = list(checks)
 
+    def run_event(self, run_id: int) -> str:
+        with self._locked():
+            return self._state.run_events.get(str(run_id), "push")
+
+    def set_run_event(self, run_id: int, event: str) -> None:
+        """Test helper: the event that started a workflow run (default `push`)."""
+        with self._mutate() as s:
+            s.run_events[str(run_id)] = event
+
     def run_report(self, run_id: int, artifact: str) -> str | None:
         with self._locked():
             return self._state.run_reports.get(f"{run_id}/{artifact}")

@@ -389,7 +389,8 @@ checks are being run again (a re-run); a head that is simply red keeps the outco
 ## Red main: merging pauses
 
 CI also runs on every push to `main` (`docs/ci.md`). mifal reads the checks on the head commit of the base branch (the
-repo's default branch) with the same counted checks as for a PR head (`base_health.py`; the optional `quarantine` and `stability` jobs are ignored).
+repo's default branch) with the same counted checks as for a PR head (`base_health.py`; the optional `quarantine` and `stability` jobs are ignored, and so are the checks of any workflow run started by `schedule` or
+`workflow_dispatch`, such as the nightly Flake hunt: it attaches to the head commit but never gates it).
 The state is **green**, **running**, **red** or **none** (the repo has no CI).
 
 - **Pause.** While the latest result is red, nothing merges into that base, by any path: the minute tick, Start merging,

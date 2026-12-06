@@ -382,3 +382,45 @@ def test_rerun_now_while_the_run_is_going_is_a_409_not_a_502(live):
     set_base(live, "failure")
     with pytest.raises(base_health.NotRed):
         base_health.rerun_now(fake(live), ctx_of(live).engine)
+
+
+HUNT = "https://github.com/acme/widgets/actions/runs/88/job/2"
+
+
+def set_with_hunt(live, hunt_state: str, ci_state: str | None = "success", event: str = "schedule") -> None:
+    checks = [GhCheck(name="hunt (chaos)", state=hunt_state, url=HUNT)]
+    if ci_state:
+        checks.append(GhCheck(name="test", state=ci_state, url=URL))
+    fake(live).set_checks(base_sha(live), checks)
+    fake(live).set_run_event(88, event)
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_a_failing_flake_hunt_does_not_make_main_red(live, event):
+    set_with_hunt(live, "failure", event=event)
+    h = base_health.evaluate(fake(live), ctx_of(live).engine, MergeRules())
+    assert h.state == "green" and not h.paused and h.checks_failed == []
+
+
+def test_a_failing_ci_job_is_red_next_to_a_passing_hunt(live):
+    set_with_hunt(live, "success", ci_state="failure")
+    h = base_health.read(fake(live))
+    assert h.state == "red" and h.checks_failed == ["test"]
+
+
+def test_a_running_flake_hunt_does_not_make_main_running(live):
+    set_with_hunt(live, "pending")
+    assert base_health.read(fake(live)).state == "green"
+
+
+def test_a_hunt_only_base_is_none(live):
+    set_with_hunt(live, "failure", ci_state=None)
+    assert base_health.read(fake(live)).state == "none"
+
+
+def test_a_failing_hunt_pauses_nothing_on_the_board(live):
+    set_with_hunt(live, "failure")
+    pr = seed(live, 650, "low")
+    merge_started(live, 650)
+    assert health(live)["state"] == "green" and health(live)["paused"] is False
+    assert state_of(live, pr) != "base_red"
