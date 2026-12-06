@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return {
     ...mod,
-    api: { listRepos: vi.fn(), getToggles: vi.fn(), setToggle: vi.fn(), getToggleHistory: vi.fn(), putTesters: vi.fn(), createCleanupTicket: vi.fn(),
+    api: { listRepos: vi.fn(), getToggles: vi.fn(), setToggle: vi.fn(), getToggleHistory: vi.fn(), putTesters: vi.fn(), refreshMachineIp: vi.fn(), createCleanupTicket: vi.fn(),
       getFeatures: vi.fn(), setFeature: vi.fn(), getFeatureHistory: vi.fn(), createFeatureCleanup: vi.fn(), deleteFeature: vi.fn(), markFeaturesSeen: vi.fn(),
     },
   }
@@ -165,6 +165,52 @@ describe('TogglesPage', () => {
     await waitFor(() => expect(m.putTesters).toHaveBeenCalledWith('shop', [
       { ip: '127.0.0.1', label: 'this machine' }, { ip: '198.51.100.9', label: 'Bob' },
     ]))
+  })
+
+  it.each([
+    [{ outcome: 'added', machine_ip: '46.121.1.1', previous_ip: null, label: null }, 'Added 46.121.1.1 as this machine'],
+    [{ outcome: 'listed', machine_ip: '46.121.1.1', previous_ip: null, label: 'Barak (owner)' }, 'Already a tester (as "Barak (owner)")'],
+    [{ outcome: 'updated', machine_ip: '5.6.7.8', previous_ip: '1.2.3.4', label: null }, 'Updated: 1.2.3.4 → 5.6.7.8'],
+    [{ outcome: 'unchanged', machine_ip: '127.0.0.1', previous_ip: null, label: null }, '127.0.0.1 is already this machine'],
+  ])('use my current IP runs the refresh and says what happened (%#)', async (res, text) => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.refreshMachineIp.mockResolvedValue({ testers: [], ...res })
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.click(within(panel).getByTestId('tester-use-my-ip'))
+    expect(await within(panel).findByTestId('tester-machine-result')).toHaveTextContent(text)
+    expect(m.refreshMachineIp).toHaveBeenCalledWith('shop')
+  })
+
+  it('use my current IP is pending while the call runs', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.refreshMachineIp.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.click(within(panel).getByTestId('tester-use-my-ip'))
+    await waitFor(() => expect(within(panel).getByTestId('tester-use-my-ip')).toBeDisabled())
+    expect(within(panel).getByTestId('tester-use-my-ip')).toHaveTextContent('Checking…')
+  })
+
+  it('use my current IP shows the error when the service fails', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.refreshMachineIp.mockRejectedValue(new Error('cannot reach the service'))
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.click(within(panel).getByTestId('tester-use-my-ip'))
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('cannot reach the service')
+    expect(toast.error).toHaveBeenCalled()
+  })
+
+  it('use my current IP is disabled while there are unsaved rows, which stay', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.type(within(panel).getByTestId('tester-ip'), '198.51.100.9')
+    await userEvent.click(within(panel).getByTestId('tester-add'))
+    expect(within(panel).getByTestId('tester-use-my-ip')).toBeDisabled()
+    expect(within(panel).getAllByTestId('tester-row')).toHaveLength(3)
+    expect(panel).not.toHaveTextContent('before each verify')
   })
 
   it('rejects an invalid or duplicate IP in the testers panel', async () => {

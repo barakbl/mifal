@@ -4,7 +4,7 @@ The service tokens are resolved server-side (see `mifal.toggles`) and never appe
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Request
 from pydantic import BaseModel, Field
@@ -32,6 +32,12 @@ class TestersRequest(BaseModel):
 class TestersView(BaseModel):
     testers: list[tg.Tester]
     machine_ip: str | None = None
+
+
+class MachineIpView(TestersView):
+    outcome: Literal["added", "unchanged", "listed", "updated"]
+    previous_ip: str | None = None
+    label: str | None = None
 
 
 class CleanupTicket(BaseModel):
@@ -83,6 +89,16 @@ async def put_testers(repo: RepoParam, body: TestersRequest, request: Request) -
     testers = await _call(svc.put_testers, body.testers)
     ip = ctx.extra.get(tg.MACHINE_IP_KEY)
     return TestersView(testers=testers, machine_ip=ip if isinstance(ip, str) else None)
+
+
+@router.post("/{repo}/testers/machine")
+async def use_machine_ip(repo: RepoParam, request: Request) -> MachineIpView:
+    """Ask the service for the IP it sees for mifal and make it the "this machine" tester now."""
+    ctx, svc = _service(request, repo)
+    r = await _call(tg.sync_machine_ip, ctx, svc)
+    return MachineIpView(
+        testers=r.testers, machine_ip=r.ip, outcome=r.outcome, previous_ip=r.previous_ip, label=r.label
+    )
 
 
 @router.put("/{repo}/{name}")

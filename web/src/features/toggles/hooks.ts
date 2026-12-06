@@ -36,6 +36,15 @@ export function usePutTesters() {
   })
 }
 
+/** Make this machine's current IP the "this machine" tester now. */
+export function useRefreshMachineIp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (repo: string) => api.refreshMachineIp(repo),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.toggles() }),
+  })
+}
+
 export function useCleanupTicket() {
   return useMutation({
     mutationFn: (v: { repo: string; name: string }) =>

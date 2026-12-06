@@ -235,23 +235,55 @@ def with_machine(testers: list[Tester], ip: str) -> list[Tester]:
     return [*others, Tester(ip=ip, label=MACHINE_LABEL)]
 
 
-def refresh_machine_ip(ctx: RepoContext, svc: Service | None = None) -> str | None:
+class MachineSync(BaseModel):
+    """What `sync_machine_ip` did: `added`, `unchanged` (already the machine entry), `listed` (the IP is under another
+    label, `label`) or `updated` (a stale machine entry, `previous_ip`, was replaced)."""
+
+    ip: str
+    outcome: Literal["added", "unchanged", "listed", "updated"]
+    previous_ip: str | None = None
+    label: str | None = None
+    testers: list[Tester]
+
+
+def sync_machine_ip(ctx: RepoContext, svc: Service | None = None) -> MachineSync | None:
     """Ask the service who we are and update its "this machine" testers entry. Blocking. None when the repo has no
-    prod config or the service can't be reached (logged, never raised)."""
+    prod config; a `ToggleServiceError` / `ValueError` from the service is raised."""
     svc = svc or service_of(ctx)
     if svc is None:
         return None
+    ip = svc.whoami()
+    current = svc.testers()
+    wanted = with_machine(current, ip)
+    machine = next((t for t in current if t.label == MACHINE_LABEL), None)
+    other = next((t for t in current if t.ip == ip and t.label != MACHINE_LABEL), None)
+    previous_ip = None
+    label = None
+    if machine is not None and machine.ip == ip:
+        outcome = "unchanged"
+    elif other is not None:
+        outcome, label = "listed", other.label
+        previous_ip = machine.ip if machine is not None else None
+    elif machine is not None:
+        outcome, previous_ip = "updated", machine.ip
+    else:
+        outcome = "added"
+    testers = current
+    if sorted((t.ip, t.label) for t in wanted) != sorted((t.ip, t.label) for t in current):
+        testers = svc.put_testers(wanted)
+    ctx.extra[MACHINE_IP_KEY] = ip
+    return MachineSync(ip=ip, outcome=outcome, previous_ip=previous_ip, label=label, testers=testers)
+
+
+def refresh_machine_ip(ctx: RepoContext, svc: Service | None = None) -> str | None:
+    """Like `sync_machine_ip`, but returns the IP; None when the repo has no prod config or the service can't be
+    reached (logged, never raised)."""
     try:
-        ip = svc.whoami()
-        current = svc.testers()
-        wanted = with_machine(current, ip)
-        if sorted((t.ip, t.label) for t in wanted) != sorted((t.ip, t.label) for t in current):
-            svc.put_testers(wanted)
+        result = sync_machine_ip(ctx, svc)
     except (ToggleServiceError, ValueError) as exc:
         log.info("repo %s: toggles whoami refresh failed: %s", ctx.id, exc, extra={"repo": ctx.id})
         return None
-    ctx.extra[MACHINE_IP_KEY] = ip
-    return ip
+    return result.ip if result else None
 
 
 def ticket_specs(ctx: RepoContext) -> set[int]:
