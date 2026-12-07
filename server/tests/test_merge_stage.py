@@ -16,7 +16,7 @@ from test_merge_manager import (  # noqa: F401  (fixtures)
     board_card, fake, merge, merge_all, merge_manager, merge_on, merge_started, seed, state_of, wait_for_stages,
 )
 
-from mifal import merge_stage
+from mifal import merge_stage, merge_tests_default
 from mifal.profile import save_profile
 from mifal.runtime.checks_runner import ShellResult
 from mifal.runtime.paths import RuntimePaths
@@ -1442,6 +1442,7 @@ def test_a_repo_with_ci_and_no_merge_tests_value_skips_the_tests_after_a_rebase(
     wf = root / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "ci.yml").write_text("on:\n  pull_request:\njobs: {}\n")
+    merge_tests_default.refresh(ctx_of(live).project)  # the settings load (or a setup) recomputes the cached default
     pr = conflicting_pr(live, 361)
     set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
 

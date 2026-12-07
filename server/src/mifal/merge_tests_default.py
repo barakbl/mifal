@@ -3,13 +3,12 @@
 `ci` when the repo has GitHub CI the merge waits for: a workflow triggered by `pull_request`, or merge rules with
 required checks that the board saved. Otherwise `local`, so a repo without CI still tests after a rebase.
 
-Computed once per repo (setup, the settings view, saving merge rules) and cached in `.mifal/runtime/`; the engine
+Computed once per repo (setup, the settings view, saving merge rules) and cached in the repo DB; the engine
 reads the cache on every merge and never scans files or calls GitHub there.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Literal
 
@@ -18,7 +17,6 @@ from sqlalchemy import Engine
 
 from .config import Project
 from .profile import has_pr_ci
-from .util import atomic_write
 
 log = logging.getLogger(__name__)
 
@@ -27,16 +25,12 @@ MergeTestsValue = Literal["local", "ci"]
 REASON_PR_CI = "this repo has CI"
 REASON_REQUIRED_CHECKS = "the merge rules require checks"
 REASON_NO_CI = "this repo has no CI"
-CACHE_NAME = "merge_tests_default.json"
+SETTING_KEY = "merge_tests_default"
 
 
 class MergeTestsDefault(BaseModel):
     value: MergeTestsValue
     reason: str
-
-
-def _cache_path(project: Project):
-    return project.mifal_dir / "runtime" / CACHE_NAME
 
 
 def _saved_required_checks(project: Project, engine: Engine) -> bool:
@@ -64,23 +58,37 @@ def compute(project: Project, engine: Engine | None = None) -> MergeTestsDefault
 
 
 def refresh(project: Project, engine: Engine | None = None) -> MergeTestsDefault:
-    """Compute and store. Called at setup, when the settings load and when merge rules are saved."""
+    """Compute and store (in the repo DB). Called at setup, when the settings load and when merge rules are saved."""
+    from .db import make_engine
+    from .settings import set_setting
+
     result = compute(project, engine)
-    path = _cache_path(project)
+    own = engine is None
+    db = make_engine(project.db_path) if own else engine
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(path, result.model_dump_json() + "\n")
-    except OSError:
-        log.warning("merge tests default: could not write %s", path, exc_info=True)
+        set_setting(db, SETTING_KEY, result.model_dump())
+    except Exception:  # a DB that is not set up yet: the next load recomputes
+        log.warning("merge tests default: could not store the default", exc_info=True)
+    finally:
+        if own:
+            db.dispose()
     return result
 
 
 def cached(project: Project) -> MergeTestsDefault:
-    """The stored default; a file-only compute when none was stored yet (no DB, no GitHub)."""
-    try:
-        return MergeTestsDefault.model_validate(json.loads(_cache_path(project).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return compute(project)
+    """The stored default; a file-only compute when none was stored yet (no GitHub call, no rule scan)."""
+    from .db import make_engine
+    from .settings import get_setting
+
+    if project.db_path.is_file():
+        engine = make_engine(project.db_path)
+        try:
+            return MergeTestsDefault.model_validate(get_setting(engine, SETTING_KEY))
+        except Exception:  # not stored yet, or the DB is not set up
+            pass
+        finally:
+            engine.dispose()
+    return compute(project)
 
 
 def describe(default: MergeTestsDefault) -> str:
