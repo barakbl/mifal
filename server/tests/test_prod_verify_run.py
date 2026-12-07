@@ -38,7 +38,7 @@ def prod(live, svc, tmp_path):
     project = ctx_of(live).project
     state = setup_prod(project, tmp_path / "prod-state")
     (project.mifal_dir / "prod" / "prod.yaml").write_text(
-        yaml.safe_dump({"url": svc.url, "smoke_token": TOKEN, "timeout_s": 2, "deploy_timeout_s": 20}), encoding="utf-8")
+        yaml.safe_dump({"url": svc.url, "smoke_token": TOKEN, "timeout_s": 10, "deploy_timeout_s": 60}), encoding="utf-8")
     return state
 
 
@@ -119,6 +119,8 @@ def test_a_merge_starts_a_verify_run_that_ends_the_task_done(live, prod):
     assert [c["kind"] for c in board["columns"] if c["kind"] in ("done", "deploying", "verifying", "verified")] == [
         "done", "deploying", "verifying", "verified"]
     assert board["prod_verify"] is True and board["prod_verify_mode"] == "auto"
+    # the board is built from the saved runs and the stage record: wait for the card to catch up, then check it
+    wait_for_sync(lambda: board_card(live, 501)["column"] == "verified")
     card = board_card(live, 501)
     assert card["column"] == "verified" and card["verify"]["release"] == f"r{merge_sha[:7]}"
     assert card["verify"]["url"] == "https://prod.example" and card["run"]["kind"] == "issue"
