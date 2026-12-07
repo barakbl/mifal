@@ -208,7 +208,7 @@ export interface RunRecord {
 export type RunEventType =
   | 'run.created' | 'run.started' | 'run.resumed' | 'run.finished' | 'step.started' | 'step.finished'
   | 'label.added' | 'label.removed' | 'comment.created' | 'comment.updated' | 'pr.opened' | 'pr.replied'
-  | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'info'
+  | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'warning' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
   | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
   | 'label.request' | 'label.reverted'
