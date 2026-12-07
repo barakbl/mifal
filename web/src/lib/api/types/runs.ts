@@ -96,6 +96,8 @@ export interface StepRecord {
   check_source?: CheckSource | null
   failure_category?: StepFailureCategory | null
   baseline?: BaselineRef | null
+  /** #472: set while the step waits for its failed tests to run on the base commit */
+  waiting_on?: WaitingOn | null
   /** test check compared with the base test by test (#242): new failures / ones the base already has */
   new_failed_tests?: string[]
   base_failed_tests?: string[]
@@ -289,6 +291,17 @@ export interface TraceEntry {
 }
 
 /** #303: the live state of a running test step (in memory on the server, sent as `progress` events, never stored) */
+/** #472: what a running step waits for; `ahead` set = the baseline run itself waits for a test slot */
+export interface WaitingOn {
+  kind: 'baseline' | 'slot'
+  sha: string
+  since: string
+  ahead?: number | null
+  done?: number | null
+  total?: number | null
+  failed?: number | null
+}
+
 export interface StepProgressData {
   state: 'waiting' | 'running'
   /** waiting: checks of this mifal waiting before this one */

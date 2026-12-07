@@ -485,6 +485,23 @@ The same environment problem three times in 14 days opens one ticket for the cau
 - The baseline is "unavailable" when there is no base sha, the worktree fails, or it times out. Classification then
   uses the heuristics alone.
 
+### Baseline of a failed Run tests step (#472)
+
+When a test check fails, `_baseline` answers "were these failures already on the base?" in this order:
+
+1. **Main's CI.** If the base sha has finished GitHub checks and a `server-junit` report (`runtime/main_ci.py`, the same
+   report `merge_ci.read_report` reads), the report answers each failed id: red there, green there, or not listed
+   (unknown). Pending checks, no report or an unreadable one answer nothing. With every id answered nothing runs locally
+   (`BaselineRef.source = "ci"`).
+2. **Only the failed ids, locally.** The ids still unknown run on the base worktree as `MIFAL_TEST_CMD` narrowed to those
+   node ids (ids whose file is not on the base are new on the branch and are skipped); the service then reruns the
+   ids that fail. A command that cannot be narrowed (not pytest, no profile) runs the selection as before.
+3. **A time limit.** While it waits, the step shows `Tests done: 6 failed. Checking them on main (48263c5): 412 of 1,180
+   tests, 38 min` (or `waiting for a test slot (2 ahead)`) in its summary and in `StepRecord.waiting_on`; the run page,
+   the attention list and the board manager read that. After `baseline_timeout_min` (global setting, default 20) the
+   baseline is stopped: `BaselineRef.timed_out`, `failure_category = code`, the failures count as the branch's and the run
+   goes back to the Coder.
+
 ## 8. Env allow-list (S3; S1 and S2 consume it)
 
 - **`RepoSettings.env_allow: list[str]`** holds names matching `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, at most 50.

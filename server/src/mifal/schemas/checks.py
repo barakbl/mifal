@@ -52,3 +52,15 @@ class CheckRunResult(CheckResult):
     failed_tests: list[str] | None = None
     #: pytest-xdist workers the check was capped to (`PYTEST_XDIST_AUTO_NUM_WORKERS`); None = no cap set
     workers: int | None = None
+
+
+class WaitingOn(BaseModel):
+    """#472: what a running step waits for (`StepRecord.waiting_on`), with the live counts of the baseline run."""
+
+    kind: Literal["baseline", "slot"]
+    sha: str = ""
+    since: str = ""
+    ahead: int | None = None
+    done: int | None = None
+    total: int | None = None
+    failed: int | None = None

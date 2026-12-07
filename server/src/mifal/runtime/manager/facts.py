@@ -216,11 +216,31 @@ class StepWait:
                 f"{self.progress + '; ' if self.progress else ''}the wait is {state}" + ("; it is past its limit" if self.over_limit else "") + ".")
 
 
+def _declared_wait(rt: Runtime, step: StepRecord, now: datetime) -> StepWait:
+    """`StepRecord.waiting_on`, written by the step itself while it waits for the baseline (#472)."""
+    from ...settings import load_settings
+
+    w = step.waiting_on
+    assert w is not None
+    since = _when(w.since)
+    waited = max(0.0, (now - since).total_seconds()) if since is not None else 0.0
+    limit_s = load_settings(rt.project).baseline_timeout_min * 60.0 + 300.0  # the step stops the wait itself at the limit
+    snap = progress.snapshot(rt.project.root, BASELINE_TICKET, 0, w.sha) or {}
+    since_move = _age_s(snap.get("last_move_at"), now)
+    detail = (f"baseline {w.done or 0} done, {w.failed or 0} failed" + (f" of {w.total}" if w.total else "")
+              if w.ahead is None else f"the baseline itself waits for a slot ({w.ahead} ahead)")
+    moving = (since_move is None or since_move < BASELINE_STALL_S or w.ahead is not None) and waited < limit_s
+    return StepWait("baseline", since=w.since, sha=w.sha, ahead=w.ahead, progress=detail,
+                    moving=moving, over_limit=waited >= limit_s)
+
+
 def step_wait(rt: Runtime, record: RunRecord, step: StepRecord, now: datetime) -> StepWait | None:
     """A running step waits for a check slot (its live state says so) or, with its own tests finished (result.json
     exists), for the baseline run of the base branch. None when it waits for neither."""
     if step.status != "running":
         return None
+    if step.waiting_on is not None:  # #472: the step says what it waits for
+        return _declared_wait(rt, step, now)
     root = rt.project.root
     snap = progress.snapshot(root, record.ticket, record.seq, step.id)
     if snap is not None and snap.get("state") == "waiting":

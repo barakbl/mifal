@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
-from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory
+from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory, WaitingOn
 from .progress import StepProgressData
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
@@ -102,6 +102,8 @@ class BaselineRef(BaseModel):
     failed_tests: list[str] | None = None  # the base's failing test ids, when known
     #: #351: time spent getting the base result (the run itself, or waiting for another run's); None = not recorded
     duration_ms: int | None = None
+    source: Literal["local", "ci"] = "local"  # #472: the local baseline run, or main's finished GitHub CI
+    timed_out: bool = False  # #472: stopped at `baseline_timeout_min`: the failures count as the branch's
 
 
 class RepairRecord(BaseModel):
@@ -248,6 +250,7 @@ class StepRecord(BaseModel):
     check_source: CheckSource | None = None
     failure_category: StepFailureCategory | None = None
     baseline: BaselineRef | None = None
+    waiting_on: WaitingOn | None = None
     #: the test-by-test split of a failed test check (docs/repo-knowledge.md §6): tests the run breaks / tests the base already fails
     new_failed_tests: list[str] = Field(default_factory=list)
     base_failed_tests: list[str] = Field(default_factory=list)

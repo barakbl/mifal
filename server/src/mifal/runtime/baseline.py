@@ -17,6 +17,7 @@ from .. import disk
 from ..config import Project
 from ..schemas import CheckRunResult
 from ..util import atomic_write, utc_now_iso
+from .main_ci import MainCi
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
 from . import progress
@@ -66,6 +67,7 @@ class BaselineService:
         self._ready_sha: str | None = None  # the sha the worktree currently holds, installed
         self._install_failed: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
+        self.main_ci = MainCi()  # #472: main's finished CI run answers before a local baseline starts
 
     @property
     def worktree(self) -> Path:
