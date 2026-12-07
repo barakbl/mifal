@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
 import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
+import { BaselineWait } from './BaselineWait'
 import { StepProgress } from './StepProgress'
 import { SetupRow } from './SetupRow'
 import { StepDetailPanel } from './StepDetailPanel'
@@ -206,7 +207,9 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         </button>
         {step.node_type === 'check' && step.check_kind === 'test' && step.status === 'running' && (
           <div className="px-3 pb-2">
-            <LiveStepProgress ticket={ticket} seq={seq} step={step} now={now} estimateMs={estimateMs} seed={progressSeed} />
+            {step.waiting_on?.kind === 'baseline'
+              ? <BaselineWait waiting={step.waiting_on} now={now} />
+              : <LiveStepProgress ticket={ticket} seq={seq} step={step} now={now} estimateMs={estimateMs} seed={progressSeed} />}
           </div>
         )}
         {expanded && expandable && (

@@ -88,7 +88,7 @@ from .review import (
     SendBackRequest,
 )
 from .runs import (
-    Activation, ActivationError, BaselineRef, DiffFileStat, DoctorCheck, DoctorReport,
+    Activation, ActivationError, BaselineRef, WaitingOn, DiffFileStat, DoctorCheck, DoctorReport,
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
     PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
     RunError, RunEvent, RunRecord, RunRef, RunSummary, ServerEvent, SetupRecord,
@@ -144,7 +144,7 @@ __all__ = [
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
-    "BaseHealth", "BaseHealthOverride", "BaselineRef", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
+    "BaseHealth", "BaseHealthOverride", "BaselineRef", "WaitingOn", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",

@@ -37,6 +37,7 @@ from ..schemas import (
     AgentNode,
     AgentRole,
     BaselineRef,
+    WaitingOn,
     CheckNode,
     CheckRunResult,
     EndNode,
@@ -86,6 +87,7 @@ from . import (
     finding_outcomes,
     junit,
     librarian,
+    main_ci,
     local_tests,
     progress,
     retro,
@@ -109,6 +111,7 @@ from .brief import (
 )
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
+from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
@@ -164,7 +167,7 @@ from .ports import (
 from . import in_flight
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
 from .redact import Redactor, allowed_values, project_redactor
-from ..util import atomic_write
+from ..util import atomic_write, utc_now_iso
 from .roles import (
     EXPLORER_SCHEMA,
     CHECKER_TOOLS,
@@ -209,6 +212,10 @@ from .runindex import (
 from .status_comment import StatusComment, render_review_comment
 from .stagger import StaggerGate
 from .trace import TraceWriter, last_trace_ref
+
+#: #472: the clock and the poll of the wait for the baseline (tests replace them with a fake clock)
+_clock = time.monotonic
+_poll_s = 2.0
 
 log = logging.getLogger("mifal.runtime")
 
@@ -489,6 +496,21 @@ def _verdict_summary(v: VerdictOutput) -> str:
 
 
 FEATURE_BRAIN_PACK = "mifal-260-brain-pack"
+
+
+
+class _BaselineTimeout(Exception):
+    """The baseline run took longer than `baseline_timeout_min` (#472)."""
+
+
+def _baseline_state(snap: dict[str, Any], waiting: bool, counts: bool, minutes: int) -> str:
+    """The live text of the baseline run: `412 of 1,180 tests, 38 min` or `waiting for a test slot (2 ahead)`."""
+    if waiting:
+        ahead = snap.get("ahead")
+        return "waiting for a test slot" + (f" ({ahead} ahead)" if ahead is not None else "") + f", {minutes} min"
+    if counts and snap.get("total"):
+        return f"{snap.get('done', 0):,} of {snap['total']:,} tests, {minutes} min"
+    return f"running, {minutes} min"
 
 
 class RunExecutor:
@@ -2943,7 +2965,7 @@ class RunExecutor:
         if await self._stale_branch(step, result, check_path, script):
             return False  # the branch is behind main and its failures pass there: merged, or handed to the Coder
         category = classify_failure(result)
-        ref, base = await self._baseline(step, check_path, script)
+        ref, base = await self._baseline(step, result, check_path, script)
         base_env = base is not None and base.status == "fail" and classify_base(base) == "environment"
         if category == "environment" or base_env:
             step.failure_category = "environment"
@@ -3023,10 +3045,42 @@ class RunExecutor:
         r = self.record
         return f"`{r.base_branch or 'the base branch'}` (`{(r.base_sha or '')[:7]}`)"
 
-    async def _check_inputs(self, step: StepRecord, script: Path) -> tuple[str, dict[str, str]] | None:
+    async def _failed_ids_command(self, ids: list[str]) -> tuple[bool, str | None]:
+        """#472: the test command narrowed to the failed ids that exist on the base commit (a test file the branch adds
+        cannot fail there). (False, None): the command cannot be narrowed, run the selection; (True, None): none of
+        the ids exists on the base."""
+        prof = repo_profile.load_profile(self.env.project)
+        command = prof.commands.get("test") if prof is not None else None
+        if command is None or self._narrow_ids_cmd(command.command, ids) is None:
+            return False, None
+        git = self.env.ports.git
+        keep = ids
+        if git is not None and self.record.base_sha:
+            files = sorted({junit.file_of(i) for i in ids})
+            found = {name for name, _ in await asyncio.to_thread(git.ls_tree, self.record.base_sha, files)}
+            keep = [i for i in ids if junit.file_of(i) in found]
+        if not keep:
+            return True, None
+        return True, self._narrow_ids_cmd(command.command, keep)
+
+    @staticmethod
+    def _narrow_ids_cmd(base_command: str, ids: list[str]) -> str | None:
+        cmds = targeted_tests.build_node_commands(base_command, ids)
+        return targeted_tests.join_commands(cmds) if cmds else None
+
+    async def _check_inputs(
+        self, step: StepRecord, script: Path, ids: list[str] | None = None,
+    ) -> tuple[str, dict[str, str]] | None:
         """The digest and env the same check runs with on another commit; None when the narrowed command selects no
-        test that exists there."""
+        test that exists there. With `ids` (the failed tests, #472) the command runs only those."""
         digest = await asyncio.to_thread(repo_profile.script_hash, script)
+        if ids:
+            narrowed, cmd = await self._failed_ids_command(ids)
+            if narrowed:
+                if cmd is None:
+                    return None
+                env = {**self._allowed, "MIFAL_TEST_CMD": cmd}
+                return f"{digest}:{hashlib.sha1(cmd.encode()).hexdigest()[:8]}", dict(env)
         plan = self._local_plans.get(step.id)
         env: Mapping[str, str] = self._allowed
         if plan is not None and plan.env_cmd:  # the narrowed command, cached apart from the full suite
@@ -3150,21 +3204,38 @@ class RunExecutor:
             f"Commits on `{base}` that the branch does not have:\n{commits}\n\nFailing tests:\n{tests}"
         )
 
-    async def _baseline(self, step: StepRecord, check_path: str, script: Path) -> tuple[BaselineRef | None, CheckRunResult | None]:
-        """The same check on the base commit (cached per commit); the ref is recorded on the step, None = no service."""
+    async def _baseline(
+        self, step: StepRecord, result: CheckRunResult, check_path: str, script: Path,
+    ) -> tuple[BaselineRef | None, CheckRunResult | None]:
+        """The same check on the base commit (cached per commit); the ref is recorded on the step, None = no service.
+        #472: main's finished CI answers first; the rest runs on the base as the failed tests only, with a time limit."""
         r, svc = self.record, self.env.baseline
         if svc is None or not r.base_sha:
             return None, None
         base: CheckRunResult | None = None
         t0 = time.monotonic()
+        ids = list(result.failed_tests or []) if step.check_kind == "test" else []
+        mci = getattr(svc, "main_ci", None)
+        ci = await mci.answer(self.env.ports.github, r.base_sha, ids) if ids and mci is not None else None
+        if ci is not None and not ci.unknown:
+            return self._ci_baseline(step, ci, t0)
+        todo = ci.unknown if ci is not None else ids
         try:
-            inputs = await self._check_inputs(step, script)
+            inputs = await self._check_inputs(step, script, todo or None)
             if inputs is None:  # no selected test exists on the base commit: nothing to compare with
+                if ci is not None and ci.failed:
+                    return self._ci_baseline(step, ci, t0)
                 step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable")
                 return step.baseline, None
-            base = await self._check_on(r.base_sha, step, check_path, inputs)
+            base = await self._watch_baseline(step, check_path, inputs, ids)
+        except _BaselineTimeout:
+            step.baseline = BaselineRef(
+                base_sha=r.base_sha, status="unavailable", timed_out=True, duration_ms=int((time.monotonic() - t0) * 1000))
+            return step.baseline, None
         except Exception as exc:  # noqa: BLE001 - unavailable: the heuristics decide alone
             log.info("baseline of %s unavailable: %s", step.node_name, exc)
+        if ci is not None and ci.failed:
+            return self._merge_ci(step, ci, base, t0)
         if base is None:
             step.baseline = BaselineRef(base_sha=r.base_sha, status="unavailable", duration_ms=int((time.monotonic() - t0) * 1000))
             return step.baseline, None
@@ -3175,6 +3246,93 @@ class RunExecutor:
         )
         self.redactor.write_text(self.paths.step_dir(r.ticket, r.seq, step.id) / BASELINE_JSON, base.model_dump_json(indent=1))
         return step.baseline, base
+
+    def _ci_baseline(
+        self, step: StepRecord, ci: main_ci.MainCiAnswer, t0: float,
+    ) -> tuple[BaselineRef, CheckRunResult]:
+        """The base's result when main's CI answers every id: red for the ids it fails, green otherwise."""
+        sha = (self.record.base_sha or "")[:7]
+        failed = list(ci.failed)
+        text = (f"main's CI ({sha}): {len(failed)} of these tests fail there" if failed
+                else f"main's CI ({sha}): these tests pass there")
+        res = CheckRunResult(
+            status="fail" if failed else "pass", summary=text, failed_tests=failed,
+            duration_ms=int((time.monotonic() - t0) * 1000))
+        step.baseline = BaselineRef(
+            base_sha=self.record.base_sha or "", status=res.status, summary=text,
+            failed_tests=failed or None, source="ci", duration_ms=res.duration_ms)
+        return step.baseline, res
+
+    def _merge_ci(
+        self, step: StepRecord, ci: main_ci.MainCiAnswer, local: CheckRunResult | None, t0: float,
+    ) -> tuple[BaselineRef | None, CheckRunResult | None]:
+        """Main's CI failed some ids, the local run answered the rest (or did not): one base result."""
+        extra = usable_base_ids(local, classify_base(local)) if local is not None else None
+        merged = CheckRunResult(
+            status="fail", summary=f"{len(ci.failed) + len(extra or [])} of these tests fail on main",
+            failed_tests=list(dict.fromkeys([*ci.failed, *(extra or [])])),
+            duration_ms=int((time.monotonic() - t0) * 1000))
+        step.baseline = BaselineRef(
+            base_sha=self.record.base_sha or "", status="fail", summary=merged.summary,
+            failed_tests=merged.failed_tests, source="ci" if not extra else "local", duration_ms=merged.duration_ms)
+        return step.baseline, merged
+
+    async def _watch_baseline(
+        self, step: StepRecord, check_path: str, inputs: tuple[str, dict[str, str]], ids: list[str],
+    ) -> CheckRunResult | None:
+        """#472: wait for the baseline run, show what it does on the step (summary and `waiting_on`), and stop it after
+        `baseline_timeout_min`: raises `_BaselineTimeout` and the step goes on as "no baseline" (a code failure)."""
+        r, svc = self.record, self.env.baseline
+        assert svc is not None and r.base_sha
+        digest, env = inputs
+        sha, sha12 = r.base_sha, r.base_sha[:12]
+        limit_s = self.env.settings.baseline_timeout_min * 60.0
+        started, since = _clock(), utc_now_iso()
+        previous = step.summary
+        head = f"Tests done: {len(ids)} failed" if ids else f"Tests done: {previous}"
+        task = asyncio.ensure_future(svc.get(
+            sha, check_path, digest, env=env, timeout_s=r.limits.check_timeout_s,
+            use_slot=step.check_kind not in UNSLOTTED_KINDS))
+        shown: tuple[Any, ...] | None = None
+        timed_out = False
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=_poll_s)
+                if done:
+                    return task.result()
+                elapsed = _clock() - started
+                if elapsed >= limit_s:
+                    timed_out = True
+                    break
+                snap = progress.snapshot(self.env.project.root, BASELINE_TICKET, 0, sha12) or {}
+                waiting = snap.get("state") == "waiting"
+                counts = bool(snap.get("has_counts"))
+                minutes = int(elapsed // 60)
+                key = (waiting, snap.get("ahead"), snap.get("done"), snap.get("total"), snap.get("failed"), minutes)
+                if key == shown:
+                    continue
+                shown = key
+                step.waiting_on = WaitingOn(
+                    kind="baseline", sha=sha12, since=since, ahead=snap.get("ahead") if waiting else None,
+                    done=snap.get("done") if counts else None, total=snap.get("total") if counts else None,
+                    failed=snap.get("failed") if counts else None)
+                step.summary = f"{head}. Checking them on main ({sha[:7]}): {_baseline_state(snap, waiting, counts, minutes)}"
+                self._save(step)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            if step.waiting_on is not None:
+                step.waiting_on = None
+                step.summary = previous
+        if timed_out:
+            step.failure_category = "code"
+            step.summary = (f"{previous} · no baseline: it took over {self.env.settings.baseline_timeout_min} min; "
+                            f"the {len(ids) or 'failing'} test failures count as the branch's")
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            self._save(step)
+            raise _BaselineTimeout()
+        return None
 
     def _check_tail(self, step: StepRecord) -> str:
         """The failing output of a check step (result details, else its logs), for briefs and reviews."""

@@ -33,6 +33,8 @@ class RuntimeSettings(BaseModel):
     max_concurrent_checks: int = Field(2, ge=1, le=20)
     #: free GB the repo's volume must have before a run, check or merge stage starts (#359; below 3 GB syncs stop writing too)
     min_free_disk_gb: int = Field(10, ge=1, le=1000)
+    #: #472: minutes the Run tests step waits for the failed tests on the base commit; then it goes on with no baseline
+    baseline_timeout_min: int = Field(20, ge=1, le=600)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
@@ -214,6 +216,8 @@ class GlobalSettings(BaseModel):
     max_concurrent_checks: int = Field(2, ge=1, le=20)
     #: free GB the repo's volume must have before a run, check or merge stage starts (#359; below 3 GB syncs stop writing too)
     min_free_disk_gb: int = Field(10, ge=1, le=1000)
+    #: #472: minutes the Run tests step waits for the failed tests on the base commit; then it goes on with no baseline
+    baseline_timeout_min: int = Field(20, ge=1, le=600)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)

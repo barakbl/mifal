@@ -46,9 +46,10 @@ const BASELINE_LABEL = { pass: 'passed', fail: 'failed', unavailable: 'unavailab
 export function BaselineLine({ baseline, base }: { baseline: NonNullable<StepRecord['baseline']>; base: string | null }) {
   return (
     <p data-testid="baseline-line" className="text-xs text-muted-foreground">
-      On {base || 'main'} (<code className="font-mono">{baseline.base_sha.slice(0, 7)}</code>):{' '}
+      {baseline.source === 'ci' ? "main's CI" : `On ${base || 'main'}`} (<code className="font-mono">{baseline.base_sha.slice(0, 7)}</code>):{' '}
       <span className={cn('font-medium', baseline.status === 'fail' && 'text-status-warn-text', baseline.status === 'pass' && 'text-status-ok-text')}>{BASELINE_LABEL[baseline.status]}</span>
       {baseline.summary && <span className="text-muted-foreground"> · {baseline.summary}</span>}
+      {baseline.timed_out && <span data-testid="baseline-timed-out" className="text-status-warn-text"> · stopped at its time limit, the failures count as the branch's</span>}
     </p>
   )
 }

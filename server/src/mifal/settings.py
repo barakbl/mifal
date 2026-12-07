@@ -82,6 +82,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         idle_poll_interval_s=repo.idle_poll_interval_s if repo.idle_poll_interval_s is not None else 180,
         max_concurrent_checks=global_.max_concurrent_checks,
         min_free_disk_gb=global_.min_free_disk_gb,
+        baseline_timeout_min=global_.baseline_timeout_min,
         max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
         default_model=repo.default_model or global_.default_model,
         default_effort=repo.default_effort or global_.default_effort,

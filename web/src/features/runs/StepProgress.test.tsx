@@ -129,3 +129,14 @@ describe('Timeline with live counts', () => {
     expect(screen.getAllByText('812 / 2,314 · 1 failed')).toHaveLength(1)
   })
 })
+
+describe('Timeline, a step that waits for the baseline', () => {
+  it('shows the baseline wait instead of the time bar', () => {
+    const detail = runningTests('test')
+    const last = detail.record.steps[detail.record.steps.length - 1]
+    last.waiting_on = { kind: 'baseline', sha: '48263c5abcdef', since: at(0), done: 412, total: 1180 }
+    renderWithProviders(<Timeline detail={detail} expanded={new Set<string>()} onToggle={() => {}} />)
+    expect(screen.getByTestId('baseline-wait')).toHaveTextContent('412 of 1,180 tests')
+    expect(screen.queryByText('Progress unknown')).not.toBeInTheDocument()
+  })
+})

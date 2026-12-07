@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -135,6 +135,19 @@ def test_a_step_with_its_result_waits_for_the_baseline_and_says_so(ctx, rt):
         progress.finish(rt.project.root, BASELINE_TICKET, 0, "abcdef123456")
     assert "waiting for the baseline of the base branch (abcdef123456)" in text and "the wait is progressing" in text
     assert "baseline of abcdef123456: running" in text  # the machine part lists the baseline test run
+
+
+def test_a_step_that_declares_its_wait_is_read_from_waiting_on(ctx, rt):
+    from mifal.schemas import WaitingOn
+
+    record, _ = running_tests(ctx, rt)
+    step = record.steps[0]
+    step.waiting_on = WaitingOn(kind="baseline", sha="abcdef123456", since=ago(3), done=412, total=1180, failed=3)
+    wait = facts.step_wait(rt, record, step, datetime.now(timezone.utc))
+    assert wait is not None and wait.kind == "baseline" and wait.sha == "abcdef123456"
+    assert "baseline 412 done, 3 failed of 1180" in wait.text() and "progressing" in wait.text()
+    step.waiting_on = WaitingOn(kind="baseline", sha="abcdef123456", since=ago(3), ahead=2)
+    assert "the baseline itself waits for a slot (2 ahead)" in facts.step_wait(rt, record, step, datetime.now(timezone.utc)).text()
 
 
 def test_a_step_in_the_slot_queue_says_how_many_are_ahead(ctx, rt):

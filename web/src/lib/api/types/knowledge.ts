@@ -90,6 +90,9 @@ export interface BaselineRef {
   category: FailureCategory | null
   /** the base's failing test ids, when known (#242) */
   failed_tests?: string[] | null
+  /** #472: the answer came from the local baseline run or from main's finished CI; the baseline was stopped at its time limit */
+  source?: 'local' | 'ci'
+  timed_out?: boolean
 }
 export type RepairFix = 'check_command' | 'install_command' | 'env_vars' | 'code' | 'none'
 export interface RepairOutput {

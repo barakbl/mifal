@@ -102,6 +102,22 @@ class BaselineRef(BaseModel):
     failed_tests: list[str] | None = None  # the base's failing test ids, when known
     #: #351: time spent getting the base result (the run itself, or waiting for another run's); None = not recorded
     duration_ms: int | None = None
+    #: #472: where the answer came from: the local baseline run, or main's finished GitHub CI
+    source: Literal["local", "ci"] = "local"
+    #: #472: the baseline took longer than `baseline_timeout_min` and was stopped: the failures count as the branch's
+    timed_out: bool = False
+
+
+class WaitingOn(BaseModel):
+    """#472: what a running step waits for (`StepRecord.waiting_on`), with the live counts of the baseline run."""
+
+    kind: Literal["baseline", "slot"]
+    sha: str = ""
+    since: str = ""
+    ahead: int | None = None
+    done: int | None = None
+    total: int | None = None
+    failed: int | None = None
 
 
 class RepairRecord(BaseModel):
@@ -248,6 +264,8 @@ class StepRecord(BaseModel):
     check_source: CheckSource | None = None
     failure_category: StepFailureCategory | None = None
     baseline: BaselineRef | None = None
+    #: #472: set while the step waits for the failed tests to run on the base commit
+    waiting_on: WaitingOn | None = None
     #: the test-by-test split of a failed test check (docs/repo-knowledge.md §6): tests the run breaks / tests the base already fails
     new_failed_tests: list[str] = Field(default_factory=list)
     base_failed_tests: list[str] = Field(default_factory=list)
