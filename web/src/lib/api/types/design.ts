@@ -146,3 +146,24 @@ export interface FinishGate { can_finish: boolean; review_version: string | null
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
 export interface DecisionRequest { action: 'accept' | 'dismiss'; reason?: string }
+
+/** An image of the real app uploaded for the design profile. */
+export interface ProfileScreenshot { id: string; name: string; bytes: number }
+
+/** `GET /design/profile`: the repo's design profile (docs/design-studio.md). */
+export interface DesignProfileState {
+  exists: boolean
+  status: 'missing' | 'ok' | 'neutral'
+  made_at: string | null
+  /** the styling files or screenshots changed since the profile was made */
+  stale: boolean
+  changed_files: string[]
+  note: string
+  summary: string
+  css_bytes: number
+  screenshots: ProfileScreenshot[]
+  running: boolean
+  error: string | null
+  recognisable: boolean
+  cost_usd: number
+}

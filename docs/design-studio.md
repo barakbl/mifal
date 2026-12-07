@@ -136,6 +136,48 @@ result is checked like a build and renamed to `v<n+1>`. Then, for each pin that 
 pin is `applied`; skipped and its selector still matches the new HTML → a copy (`carried_from: "v1/p2"`) is open on the
 new version; skipped and gone → `lost` ("the target no longer exists in v2"). Applied messages get `applied_in`.
 
+## Design profile and fake data
+
+So a demo looks like the product and uses realistic data. Both go into the prompts of `build` and `apply`
+(`design_build._design_context`).
+
+**The profile** is made once per repo and kept in the repo's mifal folder, `design/` (`design_profile.py`):
+
+| File | What |
+|---|---|
+| `profile.md` | a compact description: tokens (light and dark), fonts, spacing, radius, how buttons, cards, inputs and tables look |
+| `design.css` | a small self-contained stylesheet; copied into every demo folder as `design-profile.css` (a change request gets the current one) |
+| `profile.json` | when it was made, `status` (`ok` or `neutral`), the fingerprint of the styling files it saw, the cost, the last error |
+| `screenshots/` | images of the real app the person uploaded |
+
+`extract_styling` is deterministic: it reads `tailwind.config.*`, `components.json`, the CSS files that declare custom
+properties, `@theme`, `@font-face` or `font-family`, font links in `index.html` and the styling dependencies of
+`package.json`, and lists `components/ui/{button,card,input,table,…}`. It skips `node_modules`, build output, `.git`,
+`.mifal` and symlinks. The fingerprint is a hash of those files, so the profile is **stale** when a styling file changed
+or a screenshot was added or removed since (the settings card then offers a refresh; nothing runs by itself).
+
+- A repo with nothing recognisable gets the built-in **neutral** profile (system font, grey scale, 8 px radius, light and
+  dark) with no agent run, `status: neutral`, and the card says so.
+- Otherwise one read-only agent run (researcher, 25 turns, 10 min, $1) gets the extracted facts, the file list and the
+  screenshot paths and answers `{profile_md, css}`. mifal writes the files; the CSS is refused when it has `@import`, a
+  `url()` that is not `data:`, script-like CSS or is over 20 KB, and the old profile stays with the error recorded.
+  One run at a time per repo (409 `profile_busy`); it runs in the background and the card polls.
+- Screenshots: PNG, JPEG or WebP (checked by their first bytes), 5 MB each, at most 8. Names are random ids; the run gets
+  the folder as a read-only root so the Designer can Read them.
+
+API (under `/api/repos/{repo}`): `GET /design/profile`, `POST /design/profile/refresh` (202), `POST
+/design/profile/screenshots?name=` (the image as the raw body with its `Content-Type`; 413, 415, 409 `too_many_screenshots`),
+`GET` and `DELETE /design/profile/screenshots/{id}`. The web shows it in repo settings, section **Design**.
+
+**Fake data** (`design_schemas.collect_schemas`): the build prompt gets the repo's types most relevant to the brief's
+"Data shown" (and the screens and goals): Python `SQLModel`/`BaseModel`/`TypedDict`/dataclass classes, TypeScript
+interfaces and object types, Prisma models and SQL tables, scored by how their names and fields match the brief's words
+(10 types, 40 lines each, 12 KB, through the redactor). Env files, databases, tests and `.mifal` are never read. With no
+match the prompt tells the Designer to look in the repo. The prompt's rules: real type and field names and shapes,
+5 to 25 realistic records in `data.js`, never real or production data, and edge cases for the brief's states (empty, one very
+long text, many items, optional fields missing, an error payload) reachable from the state switcher. Each version's
+`versions.json` entry records the `profile_fingerprint` it was made with.
+
 ## Versions
 
 All versions are kept. `GET .../options/a` lists them with how they were made (`build`, `apply`, `restore`), the cost of

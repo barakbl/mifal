@@ -31,3 +31,9 @@ Production-polished, not a sketch: consistent spacing and type scale, real state
 ## Changing a demo
 
 When the brief starts with `# Design change request`, your folder already holds the current version. Change **only what was asked** (pins, chat messages, brief edits) and keep everything else as it is, including the state switcher and `data-` marks. Answer with the structured result the brief asks for: one line per pin saying whether you applied it.
+
+## Look and data
+
+- Your folder starts with `design-profile.css`: the app's own tokens, fonts, radius and light/dark colours. Link it first (`<link rel="stylesheet" href="design-profile.css">`) and build with its `var(--…)` tokens; do not invent colours or fonts. Your own CSS only adds layout.
+- The prompt carries the app's design profile (and screenshots to Read) and the repo's real types. Shape the fake data like those types: the same field names, enums, id and date formats. Never use real or production data, secrets, or real people's names and emails.
+- Put the fake data in one `data.js`, and cover the edge cases of the brief's states through the state switcher: empty, one very long text, many items, optional fields missing, error.

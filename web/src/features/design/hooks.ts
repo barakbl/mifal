@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, FinishGate, PatchPinRequest, Pin, ReviewState,
-  SaveBriefRequest, ShotsState, StudioState,
+  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate,
+  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, StudioState,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -274,5 +274,41 @@ export function useFinishGate(number: number, option: string, enabled = true) {
     enabled: enabled && Number.isInteger(number) && number > 0,
     refetchInterval: 5_000,
     retry: false,
+  })
+}
+
+/** The repo's design profile; polled every 3 s while it is being made. */
+export function useDesignProfile(repo: string) {
+  return useQuery<DesignProfileState>({
+    queryKey: qk.designProfile(repo),
+    queryFn: () => api.getDesignProfile(repo),
+    refetchInterval: (q) => (q.state.data?.running ? 3_000 : false),
+  })
+}
+
+export function useRefreshDesignProfile(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.refreshDesignProfile(repo),
+    onSuccess: (state) => qc.setQueryData(qk.designProfile(repo), state),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not refresh the design profile'),
+  })
+}
+
+export function useUploadProfileScreenshot(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (file: File) => api.uploadProfileScreenshot(repo, file),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.designProfile(repo) }),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not upload the screenshot'),
+  })
+}
+
+export function useDeleteProfileScreenshot(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.deleteProfileScreenshot(repo, id),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.designProfile(repo) }),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not remove the screenshot'),
   })
 }

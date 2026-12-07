@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 
 import pytest
 from engine_stubs import Harness
 from test_design_run import run, setup_design, studio_of
 
 from mifal import design_build as db
+from mifal.design_profile import DesignProfileStore
+from mifal.design_profile import drain as dp_drain
 from mifal.design_selector import parse_selector, selector_matches
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
@@ -490,3 +493,93 @@ async def _wait(api, url: str, versions: int = 1) -> dict:
             return state
         assert loop.time() < end, state
         await asyncio.sleep(0.05)
+
+
+# -- design profile and fake data (feature design 4/8) ----------------------------------------------------------
+
+DATA_BRIEF = BRIEF.replace("## Constraints", "## Data shown\n- Invoices with the customer name, total and status\n\n## Constraints")
+MODELS = (
+    "from sqlmodel import SQLModel\n\nclass Invoice(SQLModel, table=True):\n    id: int\n    customer_name: str\n"
+    "    total_cents: int\n    due_date: str | None = None\n"
+)
+
+
+def recording(h):
+    """Wrap the fake runner: keep every request."""
+    seen = []
+    inner = h.agents.run
+
+    async def run_(req, on_trace):
+        seen.append(req)
+        return await inner(req, on_trace)
+
+    h.agents.run = run_
+    return seen
+
+
+def prepare_repo(h) -> Path:
+    root = h.project.root
+    (root / "app/models").mkdir(parents=True)
+    (root / "app/models/billing.py").write_text(MODELS)
+    (root / "web/src").mkdir(parents=True)
+    (root / "web/src/index.css").write_text(":root{--primary:#2563eb}\n.dark{--primary:#3b82f6}\n")
+    return root
+
+
+def test_the_build_prompt_carries_profile_fake_data_rules_and_types(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path, brief=DATA_BRIEF)
+        root = prepare_repo(h)
+        store = DesignProfileStore(h.project)
+        shot = store.add_screenshot("home.png", b"\x89PNG\r\n\x1a\n" + b"0" * 16, "image/png")
+        store.refresh(h.agents)
+        await dp_drain()
+        assert store.status()["status"] == "ok"
+        seen = recording(h)
+        b = db.DesignBuilder(studio)
+        job = b.build(n, "a")
+        await db.drain()
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "## Design profile" in prompt and "--primary: #2563eb" in prompt  # the profile text
+        assert "design-profile.css" in prompt and str(store.shots_dir / shot["id"]) in prompt
+        assert "## Fake data" in prompt and "class Invoice(SQLModel" in prompt
+        for field in ("customer_name", "total_cents", "due_date"):
+            assert field in prompt
+        assert "app/models/billing.py" in prompt and "never copy real or production data" in prompt.lower()
+        for edge in ("empty list", "very long text", "many items", "missing or null", "error payload"):
+            assert edge in prompt
+        assert seen[0].read_dirs == [store.shots_dir]
+        v1 = design_of(h, n) / "options" / "a" / "v1"
+        assert "--primary" in (v1 / "design-profile.css").read_text()
+        meta = ds.read_json(design_of(h, n) / ds.VERSIONS_JSON, {})["a"]["v1"]
+        assert meta["profile_fingerprint"] == store.fingerprint() != ""
+        # a refreshed profile reaches the change request
+        (root / "web/src/index.css").write_text(":root{--primary:#ff0000}\n")
+        store.refresh(h.agents)
+        await dp_drain()
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Bigger"))
+        job2 = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        prompt2 = (design_of(h, n) / "jobs" / job2.id / "prompt.md").read_text()
+        assert "# Design change request" in prompt2 and "## Fake data" in prompt2 and "customer_name" in prompt2
+        assert "--primary: #ff0000" in prompt2
+        assert "--primary:#ff0000" in (design_of(h, n) / "options" / "a" / "v2" / "design-profile.css").read_text()
+        assert seen[-1].read_dirs == [store.shots_dir]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_without_a_profile_the_build_works_with_the_neutral_look_and_no_types(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)  # BRIEF has no data section
+        job = h.record(n).studio_jobs[0]
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "neutral look" in prompt and "design-profile.css" in prompt
+        assert "No matching types were found" in prompt
+        v1 = design_of(h, n) / "options" / "a" / "v1"
+        assert "prefers-color-scheme" in (v1 / "design-profile.css").read_text()
+        assert b.state(n, "a").versions[0].warnings == []
+        await h.rt.stop()
+
+    run(main())
