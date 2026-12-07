@@ -15,7 +15,7 @@ from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
-from .ports import Git, GitError, GitHub, GitHubError
+from .ports import Git, GitError, GitHub, GitHubError, is_transient
 from .roles import PLAN_MIN, is_stub
 from .status_comment import fmt_duration
 from .where_to_look import render_markdown, replace_block
@@ -59,6 +59,40 @@ async def _call(fn: Callable[..., T], *args: Any) -> T:
         raise RunFailure("git_error", str(exc)) from exc
     except GitHubError as exc:
         raise RunFailure("github_error", str(exc)) from exc
+
+
+#: tries for a GitHub call that must work to go on (the PR lookup and creation), and the wait between them
+_TRIES = 3
+_RETRY_S = 5.0
+_sleep = asyncio.sleep  # a module attribute so tests run without real waits
+
+
+def _transient(exc: RunFailure) -> bool:
+    return exc.reason == "github_error" and exc.__cause__ is not None and is_transient(exc.__cause__)
+
+
+_NETWORK_PUSH_RE = re.compile(
+    r"timed out|could not resolve host|connection (reset|refused|timed)|unable to access|"
+    r"the remote end hung up|early eof|HTTP (code )?5\d\d|returned error: 5\d\d", re.IGNORECASE)
+_REJECTED_PUSH_RE = re.compile(r"rejected|non-fast-forward|stale info|denied|authentication", re.IGNORECASE)
+
+
+def _network_push_error(exc: RunFailure) -> bool:
+    """A push that failed on the network, not one GitHub rejected (non-fast-forward, stale lease, hooks)."""
+    text = str(exc)
+    return exc.reason == "git_error" and not _REJECTED_PUSH_RE.search(text) and bool(_NETWORK_PUSH_RE.search(text))
+
+
+async def _retry(fn: Callable[..., T], *args: Any) -> T:
+    """`_call`, tried again after a timeout, a dropped connection or a 5xx from GitHub. Anything else fails at once."""
+    for attempt in range(1, _TRIES + 1):
+        try:
+            return await _call(fn, *args)
+        except RunFailure as exc:
+            if attempt == _TRIES or not _transient(exc):
+                raise
+            await _sleep(_RETRY_S * attempt)
+    raise AssertionError("unreachable")
 
 
 def _read(path: Path) -> str:
@@ -400,7 +434,15 @@ async def push_branch(env: DeliverEnv, worktree: Path, branch: str) -> tuple[str
         previous = await _call(git.rev_parse, f"origin/{branch}")
     except RunFailure:
         previous = None
-    await _call(git.push, worktree, branch, True)
+    for attempt in range(1, _TRIES + 1):
+        try:
+            await _call(git.push, worktree, branch, True)
+            break
+        except RunFailure as exc:
+            if attempt == _TRIES or not _network_push_error(exc):
+                raise
+            env.emit("info", f"The push did not reach GitHub: retrying ({exc})")
+            await _sleep(_RETRY_S * attempt)
     env.emit("git.push", f"Pushed {branch}", branch=branch)
     head = await _call(git.rev_parse, "HEAD", worktree)
     env.emit("info", f"Verified commit {head[:7]}", sha=head)
@@ -422,10 +464,25 @@ async def open_pr(env: DeliverEnv, record: RunRecord, issue_title: str, branch: 
                                                  f"the repository's base branch before its PR opens on {record.base_branch}")
     # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
     body = pr_body(env, record, record.stack_pr if record.stack_on is not None else None)
+    args: tuple[Any, ...] = (branch, record.base_branch, f"{issue_title} (#{n})", body)
     if draft:
-        created = await _call(env.github.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", body, True)
-    else:
-        created = await _call(env.github.create_pr, branch, record.base_branch, f"{issue_title} (#{n})", body)
+        args += (True,)
+    created = None
+    for attempt in range(1, _TRIES + 1):
+        try:
+            created = await _call(env.github.create_pr, *args)
+            break
+        except RunFailure as exc:
+            if attempt == _TRIES or not _transient(exc):
+                raise
+            env.emit("info", f"GitHub did not answer while opening the PR: retrying ({exc})")
+            await _sleep(_RETRY_S * attempt)
+            # the request may have worked even though its answer never came: look before opening a second PR
+            found = await _retry(env.github.find_pr, branch)
+            if found is not None and found.state == "open":
+                created = found
+                break
+    assert created is not None
     env.emit("pr.opened", f"Opened {'draft ' if draft else ''}PR #{created.number}", pr=created.number, url=created.url)
     return Delivered(PrRef(number=created.number, url=created.url), f"opened PR #{created.number}", "")
 

@@ -47,6 +47,7 @@ class FakeGitHub:
         self._state = state or FakeGitHubState()
         self._tlock = threading.RLock()
         self._sig: tuple[int, int] | None = None
+        self._faults: dict[str, tuple[Exception, int, bool]] = {}
         if state_path is not None:
             if state is not None or not state_path.exists():
                 self._write()
@@ -284,12 +285,35 @@ class FakeGitHub:
             issue.body = body
             self._touch(issue)
 
+    def fail_next(self, call: str, exc: Exception, times: int = 1, after: bool = False) -> None:
+        """Test helper: the next `times` calls of `call` raise `exc` (not persisted). With `after`, a mutating call does its
+        work first and then raises, like a request that GitHub served but whose answer never arrived."""
+        self._faults[call] = (exc, times, after)
+
+    def _fault(self, call: str, after: bool = False) -> None:
+        fault = self._faults.get(call)
+        if fault is None or fault[2] != after:
+            return
+        exc, times, _ = fault
+        if times <= 1:
+            del self._faults[call]
+        else:
+            self._faults[call] = (exc, times - 1, after)
+        raise exc
+
     def find_pr(self, head: str) -> GhPr | None:
+        self._fault("find_pr")
         with self._locked():
             matches = [p for p in self._state.prs if p.head == head]
             return max(matches, key=lambda p: p.number).model_copy() if matches else None
 
     def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
+        self._fault("create_pr")
+        pr = self._create_pr(head, base, title, body, draft)
+        self._fault("create_pr", after=True)
+        return pr
+
+    def _create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
         with self._mutate(f"create_pr {head} -> {base}") as s:
             if any(p.head == head and p.state == "open" for p in s.prs):
                 raise GitHubError(f"GitHub returned HTTP 422 for POST pulls: a pull request for {head} already exists")
@@ -445,6 +469,7 @@ class FakeGitHub:
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
     def get_pr(self, number: int) -> GhPr:
+        self._fault("get_pr")
         with self._locked():
             for p in self._state.prs:
                 if p.number == number:
@@ -456,6 +481,7 @@ class FakeGitHub:
         raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
     def list_checks(self, sha: str) -> list[GhCheck]:
+        self._fault("list_checks")
         with self._locked():
             return [c.model_copy() for c in self._state.checks.get(sha, [])]
 
@@ -501,6 +527,7 @@ class FakeGitHub:
             return self._state.run_logs.get(str(run_id), "")
 
     def rerun_failed_jobs(self, run_id: int) -> None:
+        self._fault("rerun_failed_jobs")
         with self._mutate(f"rerun_failed_jobs {run_id}") as s:
             error, s.rerun_error = s.rerun_error, None  # raised once, then cleared
             if error is None:
