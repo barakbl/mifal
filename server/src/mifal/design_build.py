@@ -19,7 +19,8 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import Coroutine
+import math
+from collections.abc import Callable, Coroutine
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -35,17 +36,15 @@ from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
 from .schemas import (
-    AddPinRequest, ApplyRequest, ChatMessage, ChatState, DesignOptionState, DesignVersion, PatchPinRequest, Pin,
-    RunRecord, StudioJob,
+    AddPinRequest, ApplyRequest, BringFrom, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
+    DirectionsProposal, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
 )
 from .studio import (
-    Studio, StudioBudgetExceeded, StudioError, _parked_step,
+    Studio, StudioBudgetExceeded, StudioError, _parked_step, remaining_usd,
 )
 
 log = logging.getLogger("mifal.design_build")
 
-#: this ticket builds one option; the id stays generic for the ones that come later
-BUILDABLE_OPTIONS = ("a",)
 BUILD_HEADER = "# Design build"
 CHANGE_HEADER = "# Design change request"
 CHAT_HEADER = "# Design chat"
@@ -59,6 +58,21 @@ DESIGNER_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 BUILD_LIMITS = (40, 1200, 5.0)
 APPLY_LIMITS = (30, 900, 2.0)
 CHAT_LIMITS = (4, 120, 0.3)
+DIRECTIONS_LIMITS = (6, 180, 0.5)
+DIRECTIONS_HEADER = "# Design directions"
+DIRECTIONS_MODEL = "claude-sonnet-5-5"
+#: parallel builds share the budget: each gets at most the build cap and at least this much (for 2 or 3 options)
+MIN_BUILD_CAP = 1.0
+MAX_OPTIONS = 3
+DIRECTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"options": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "direction": {"type": "string"}},
+        "required": ["name", "direction"],
+    }}},
+    "required": ["options"],
+}
 JOB_KINDS = ("build", "apply")
 _DIFF_LINES = 200
 
@@ -125,6 +139,32 @@ class PinClosed(DesignError):
     reason = "pin_closed"
 
 
+class NotPicked(DesignError):
+    reason = "not_picked"
+
+
+class NotBuilt(DesignError):
+    reason = "not_built"
+
+
+class OptionArchived(DesignError):
+    reason = "option_archived"
+
+
+class BadBringOver(DesignError):
+    status = 422
+    reason = "bad_bring_over"
+
+
+class BadDirections(DesignError):
+    status = 422
+    reason = "bad_directions"
+
+
+class TooManyOptions(DesignError):
+    reason = "too_many_options"
+
+
 async def drain() -> None:
     """Wait for the background jobs of this process (tests; a clean shutdown)."""
     while _TASKS:
@@ -139,6 +179,10 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> None:
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
 
 
 def _vnum(version: str) -> int:
@@ -223,8 +267,13 @@ class DesignBuilder:
         if versions:
             changed = self._brief_diff(design, option, versions[-1], approved_only=True) != ""
             pending = len(self._pending_messages(design, option, versions[-1]))
+        plan = self._plan(design)
+        info = _planned(plan, option)
+        current = _current(plan)
         return DesignOptionState(
-            id=option, versions=out, building=self._running(record, option), failed=self._last_failed(record, option),
+            id=option, name=info[1].get("name", "") if info else "", direction=info[1].get("direction", "") if info else "",
+            round=int(info[0]["n"]) if info else 0, archived=info is None or info[0] is not current,
+            picked=plan.get("picked") == option and info is not None and info[0] is current, versions=out, building=self._running(record, option), failed=self._last_failed(record, option),
             brief_changed=changed, pending_messages=pending,
         )
 
@@ -288,29 +337,176 @@ class DesignBuilder:
 
     # -- build ----------------------------------------------------------------------------------------
 
-    def build(self, number: int, option: str) -> StudioJob:
-        """Start the build of the first version. Returns the running job; the demo appears when it ends."""
-        if option not in BUILDABLE_OPTIONS:
-            raise NotFound("this option cannot be built")
+    # -- the options plan --------------------------------------------------------------------------------
+
+    def _plan(self, design: Path) -> dict[str, Any]:
+        """`options.json`, or one made from the options on disk (a design built before several options existed)."""
+        data = ds.read_json(design / ds.OPTIONS_JSON, {})
+        rounds = [r for r in data.get("rounds", []) if isinstance(r, dict) and isinstance(r.get("options"), list)]
+        if rounds:
+            picked = data.get("picked")
+            return {"rounds": rounds, "picked": picked if isinstance(picked, str) else None}
+        on_disk = [str(o["id"]) for o in ds.list_options(design)]
+        if not on_disk:
+            return {"rounds": [], "picked": None}
+        first = self._meta(design).get(on_disk[0], {})
+        sha = next((str(m.get("brief_sha", "")) for m in first.values() if isinstance(m, dict)), "")
+        return {
+            "rounds": [{"n": 1, "brief_sha": sha, "options": [{"id": i, "name": "", "direction": ""} for i in on_disk]}],
+            "picked": on_disk[0] if len(on_disk) == 1 else None,
+        }
+
+    def _write_plan(self, design: Path, plan: dict[str, Any]) -> None:
+        ds.write_json(design / ds.OPTIONS_JSON, {"rounds": plan["rounds"], "picked": plan.get("picked")})
+
+    def plan_state(self, number: int) -> OptionsPlan:
+        record = self._sweep(self._record(number))
+        design = self._design(record)
+        plan = self._plan(design)
+        rounds = [
+            OptionsRound(
+                n=int(r["n"]), brief_sha=str(r.get("brief_sha", "")),
+                options=[PlannedOption(
+                    id=str(o["id"]), name=str(o.get("name", "")), direction=str(o.get("direction", "")), round=int(r["n"]),
+                ) for o in r["options"]],
+            )
+            for r in plan["rounds"]
+        ]
+        cur = _current(plan)
+        approved = bool(self.studio._meta(design).get("approved"))
+        changed = bool(cur and approved and cur.get("brief_sha") and cur["brief_sha"] != _sha(self._brief_text(design)))
+        picked = plan.get("picked")
+        if cur is None or picked not in [o["id"] for o in cur["options"]]:
+            picked = None
+        return OptionsPlan(
+            rounds=rounds, current=int(cur["n"]) if cur else 0, picked=picked, brief_changed=changed,
+            build_cap_usd=BUILD_LIMITS[2],
+        )
+
+    def _require_editable(self, design: Path, option: str) -> None:
+        """Changes (apply, restore, pins) go to the picked option when the round has several; never to an earlier round."""
+        plan = self._plan(design)
+        cur = _current(plan)
+        if cur is None:
+            return
+        ids = [o["id"] for o in cur["options"]]
+        if option not in ids:
+            raise OptionArchived("this option is from an earlier round: it can be viewed, not changed")
+        if len(ids) > 1 and plan.get("picked") != option:
+            raise NotPicked("pick this option to change it")
+
+    def pick(self, number: int, option: str) -> OptionsPlan:
         record = self._sweep(self._record(number))
         _parked_step(record)
         design = self._design(record)
+        self._check_option(option)
+        plan = self._plan(design)
+        cur = _current(plan)
+        if cur is None or option not in [o["id"] for o in cur["options"]]:
+            if _planned(plan, option) is not None:
+                raise OptionArchived("this option is from an earlier round")
+            raise NotFound("no such option")
+        if not self._versions(design, option):
+            raise NotBuilt("this option has no demo yet")
+        plan["picked"] = option
+        self._write_plan(design, plan)
+        self.studio.bus.run(record.ticket, record.seq)
+        return self.plan_state(number)
+
+    def _validate_bring(self, design: Path, option: str, bring: BringFrom | None) -> BringFrom | None:
+        """A bring-over names another built option of the active round (and a version of it, the latest by default)."""
+        if bring is None:
+            return None
+        cur = _current(self._plan(design))
+        if bring.option == option or cur is None or bring.option not in [o["id"] for o in cur["options"]]:
+            raise BadBringOver("an idea can only come from another option of this round")
+        versions = self._versions(design, bring.option)
+        if not versions:
+            raise BadBringOver(f"option {bring.option} has no demo yet")
+        version = bring.version or versions[-1]
+        if version not in versions:
+            raise BadBringOver(f"option {bring.option} has no version {version}")
+        return BringFrom(option=bring.option, version=version)
+
+    def _check_drafts(self, drafts: list[DirectionDraft]) -> None:
+        """The directions must be distinct (names and sentences) and, for several options, all written."""
+        names = [_norm(d.name) for d in drafts]
+        if not all(names) or len(set(names)) != len(names):
+            raise BadDirections("every option needs its own name")
+        texts = [_norm(d.direction) for d in drafts]
+        if len(drafts) > 1 and not all(texts):
+            raise BadDirections("every option needs a direction")
+        filled = [t for t in texts if t]
+        if len(set(filled)) != len(filled):
+            raise BadDirections("the directions must differ from each other")
+
+    async def propose_directions(self, number: int, count: int) -> DirectionsProposal:
+        """A short read-only job suggests `count` distinct directions (a name and a sentence each) for the brief."""
+        record = self._sweep(self._record(number))
+        _parked_step(record)
         brief = self.studio._brief_state(record)
         if not brief.has_ui:
             raise NoUi("the brief says this feature has no UI: there is nothing to build")
         if not brief.approved:
-            raise BriefNotApproved("approve the brief before building a demo")
-        if self._running(record, option) is not None:
-            raise OptionBusy("a job is already running for this option")
-        if self._versions(design, option):
-            raise AlreadyBuilt("this option is already built: ask for changes instead")
+            raise BriefNotApproved("approve the brief before choosing directions")
+        design = self._design(record)
+        prompt = "\n".join([
+            DIRECTIONS_HEADER, "",
+            f"Propose {count} directions for the demo of this feature. They must differ in layout and interaction model "
+            "(for example a dense table, cards with a drawer, a step wizard), so the person can compare real alternatives. "
+            "Give each a short `name` and one sentence `direction`.", "",
+            "## Brief (approved)", "", brief.markdown.strip(), "",
+            "## Answer", "", f"Reply with the structured result: exactly {count} options, each with `name` and `direction`.",
+        ])
+        turns, timeout, cap = DIRECTIONS_LIMITS
+        job, jdir = self.studio.begin_job(
+            number, kind="directions", prompt=prompt, system_prompt="", model=DIRECTIONS_MODEL, max_budget_usd=cap,
+        )
+        key = (record.ticket, record.seq, job.id)
+        _ACTIVE.add(key)
+        try:
+            done, result = await self.studio.execute_job(
+                number, record.seq, job, jdir, role="researcher", agent_file=None, cwd=design, tools=list(READ_ONLY_TOOLS),
+                system_prompt="", prompt=prompt, max_turns=turns, timeout_s=timeout, effort="low", output_schema=DIRECTIONS_SCHEMA,
+            )
+        finally:
+            _ACTIVE.discard(key)
+        structured = result.structured if result is not None and isinstance(result.structured, dict) else {}
+        red = project_redactor(self.project)
+        drafts = [
+            DirectionDraft(name=red.text(str(o["name"]).strip())[:60], direction=red.text(str(o.get("direction", "")).strip())[:600])
+            for o in structured.get("options", []) if isinstance(o, dict) and str(o.get("name", "")).strip()
+        ]
+        if done.status != "succeeded" or len(drafts) < count:
+            raise DesignError(f"could not propose directions: {done.error or 'the answer had too few options'}")
+        return DirectionsProposal(options=drafts[:count])
+
+    # -- build ----------------------------------------------------------------------------------------
+
+    def _begin_build(
+        self, number: int, record: RunRecord, option: str, round_options: list[dict[str, Any]], cap: float,
+    ) -> tuple[StudioJob, Callable[[], None]]:
+        """Record the build job of one option (holding its cap now) and return the job and a function that starts it."""
+        design = self._design(record)
+        brief = self.studio._brief_state(record)
         file, body, model, tools = self._designer()
         version = "v1"
         context, read_dirs, fingerprint = self._design_context(brief.markdown)
-        prompt = "\n".join([
+        lines = [
             BUILD_HEADER, "",
             f"Option {option}, version {version}. Your working folder holds only `{DEMO_CSS}`: write the whole demo there "
             "(`index.html` is the entry point).", "",
+        ]
+        me = next((o for o in round_options if o["id"] == option), None)
+        if me is not None and (me.get("name") or me.get("direction")):
+            others = [str(o.get("name") or o["id"]) for o in round_options if o["id"] != option]
+            lines += [
+                "## Direction", "",
+                f"Option {option.upper()} of {len(round_options)}: {me.get('name', '')}. Direction: {me.get('direction', '')}",
+                *([f"Other options explore: {', '.join(others)}."] if others else []),
+                "Follow your direction clearly; do not copy the others.", "",
+            ]
+        lines += [
             "## Brief (approved)", "", brief.markdown.strip(), "",
             *context,
             "## Rules", "",
@@ -321,24 +517,108 @@ class DesignBuilder:
             "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "
             "mifal takes its screenshots through those links.",
             "- Fake data in `data.js`, shaped as above. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
-        ])
-        turns, timeout, cap = BUILD_LIMITS
+        ]
+        prompt = "\n".join(lines)
+        turns, timeout, _ = BUILD_LIMITS
         job, jdir = self.studio.begin_job(
             number, kind="build", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap, option=option, version=version,
         )
-        _ACTIVE.add((record.ticket, record.seq, job.id))
         stage = ds.staging_dir(design, option, job.id)
-        stage.mkdir(parents=True, exist_ok=True)
-        self._stage_css(stage)
         text = brief.markdown
 
         def finish(done: StudioJob, result: Any) -> None:
             self._finalize(number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=_first_line(result.text if result else ""), profile=fingerprint)
 
-        _spawn(self._job_task(
-            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs,
-        ))
+        def start() -> None:
+            _ACTIVE.add((record.ticket, record.seq, job.id))
+            stage.mkdir(parents=True, exist_ok=True)
+            self._stage_css(stage)
+            _spawn(self._job_task(
+                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs,
+            ))
+
+        return job, start
+
+    def _check_buildable(self, number: int) -> tuple[RunRecord, Path]:
+        record = self._sweep(self._record(number))
+        _parked_step(record)
+        brief = self.studio._brief_state(record)
+        if not brief.has_ui:
+            raise NoUi("the brief says this feature has no UI: there is nothing to build")
+        if not brief.approved:
+            raise BriefNotApproved("approve the brief before building a demo")
+        return record, self._design(record)
+
+    def build(self, number: int, option: str) -> StudioJob:
+        """Build the first version of one option of the active round (a retry of a failed one, or the first and only
+        option of a design with no plan). Returns the running job; the demo appears when it ends."""
+        record, design = self._check_buildable(number)
+        plan = self._plan(design)
+        cur = _current(plan)
+        if cur is None:
+            if option != "a":
+                raise NotFound("this option cannot be built")
+            brief_sha = _sha(self._brief_text(design))
+            plan = {"rounds": [{"n": 1, "brief_sha": brief_sha, "options": [{"id": "a", "name": "", "direction": ""}]}], "picked": None}
+            cur = plan["rounds"][0]
+            fresh = True
+        else:
+            fresh = False
+            if option not in [o["id"] for o in cur["options"]]:
+                if _planned(plan, option) is not None:
+                    raise OptionArchived("this option is from an earlier round")
+                raise NotFound("this option cannot be built")
+        if self._running(record, option) is not None:
+            raise OptionBusy("a job is already running for this option")
+        if self._versions(design, option):
+            raise AlreadyBuilt("this option is already built: ask for changes instead")
+        job, start = self._begin_build(number, record, option, cur["options"], BUILD_LIMITS[2])
+        if fresh:
+            self._write_plan(design, plan)
+        start()
         return job
+
+    def start_options(self, number: int, drafts: list[DirectionDraft], rebuild: bool = False) -> list[StudioJob]:
+        """Start one build job per option, in parallel, each with its direction. The cap of every job is held back from
+        the budget before any of them starts; a rebuild adds a new round and keeps the earlier ones in history."""
+        if not 1 <= len(drafts) <= MAX_OPTIONS:
+            raise BadDirections(f"choose 1 to {MAX_OPTIONS} options")
+        record, design = self._check_buildable(number)
+        plan = self._plan(design)
+        if rebuild:
+            if not plan["rounds"]:
+                raise NotBuilt("there is nothing to rebuild yet")
+        elif plan["rounds"] or any(o["versions"] for o in ds.list_options(design)):
+            raise AlreadyBuilt("the options are already planned: rebuild them from the brief instead")
+        if any(j.option is not None and j.kind in JOB_KINDS and j.status == "running" for j in record.studio_jobs):
+            raise OptionBusy("a job is still running: wait for it to end")
+        self._check_drafts(drafts)
+        planned_ids = [str(o["id"]) for r in plan["rounds"] for o in r["options"]]
+        try:
+            ids = ds.next_option_ids(design, len(drafts), planned_ids)
+        except ValueError as exc:
+            raise TooManyOptions(str(exc)) from exc
+        n = len(drafts)
+        per_cap = math.floor(min(BUILD_LIMITS[2], remaining_usd(record) / n) * 100) / 100
+        if n >= 2 and per_cap < MIN_BUILD_CAP:
+            raise StudioBudgetExceeded(
+                f"the budget left is too low for {n} options (each needs at least ${MIN_BUILD_CAP:.2f}): raise it or build fewer"
+            )
+        round_options = [{"id": i, "name": d.name.strip(), "direction": d.direction.strip()} for i, d in zip(ids, drafts, strict=True)]
+        started: list[tuple[StudioJob, Callable[[], None]]] = []
+        try:
+            for i in ids:
+                started.append(self._begin_build(number, record, i, round_options, per_cap))
+        except BaseException:
+            for job, _ in started:
+                self.studio.fail_job(number, record.seq, job.id, "not started: another option of the same round could not start")
+            raise
+        plan["rounds"].append({"n": len(plan["rounds"]) + 1, "brief_sha": _sha(self._brief_text(design)), "options": round_options})
+        plan["picked"] = None
+        self._write_plan(design, plan)
+        for _, start in started:
+            start()
+        return [job for job, _ in started]
 
     # -- apply ------------------------------------------------------------------------------------
 
@@ -372,6 +652,7 @@ class DesignBuilder:
         _parked_step(record)
         design = self._design(record)
         self._check_option(option)
+        self._require_editable(design, option)
         versions = self._versions(design, option)
         if not versions:
             raise NotFound("nothing is built yet")
@@ -382,6 +663,13 @@ class DesignBuilder:
             raise OptionBusy("a job is already running for this option")
         pins = self._open_pins(design, option, latest)
         messages = self._pending_messages(design, option, latest)
+        refs: dict[str, str] = {}  # option → the version of it that is copied to `_ref/<option>/`
+        for item in [*pins, *messages]:
+            src = item.get("bring_from")
+            if isinstance(src, dict) and src.get("option") and src.get("version"):
+                refs.setdefault(str(src["option"]), str(src["version"]))
+        for src_option, src_version in refs.items():  # still there? (a bring-over was validated when it was written)
+            self._version_dir(design, src_option, src_version)
         diff = self._brief_diff(design, option, latest, approved_only=True)
         note = req.note.strip()
         if not (pins or messages or diff or note):
@@ -393,6 +681,9 @@ class DesignBuilder:
             f"Option {option}: change {latest} into {version}. Your working folder is a copy of {latest}: edit it in place. "
             "Change only what is asked below and keep everything else as it is.", "",
         ]
+        info = _planned(self._plan(design), option)
+        if info is not None and (info[1].get("name") or info[1].get("direction")):
+            lines += [f"This option's direction: {info[1].get('name', '')}. {info[1].get('direction', '')}".strip(), ""]
         if pins:
             lines += ["## Open pins", "", "Each pin is a comment on one spot of the demo (selector and position inside that element).", ""]
             for p in pins:
@@ -400,10 +691,11 @@ class DesignBuilder:
                     f"- id: {p['id']} · selector: `{p['selector']}` · at {round(float(p['rx']) * 100)}% / {round(float(p['ry']) * 100)}%"
                     f" · comment: {json.dumps(red.text(str(p.get('text', ''))), ensure_ascii=False)}"
                     + (f" · suggested fix: {json.dumps(red.text(str(p['fix'])), ensure_ascii=False)}" if p.get("fix") else "")
+                    + _bring_note(p, refs)
                 )
             lines.append("")
         if messages:
-            lines += ["## Chat messages", ""] + [f"- {json.dumps(red.text(str(m['text'])), ensure_ascii=False)}" for m in messages] + [""]
+            lines += ["## Chat messages", ""] + [f"- {json.dumps(red.text(str(m['text'])), ensure_ascii=False)}{_bring_note(m, refs)}" for m in messages] + [""]
         if note:
             lines += ["## Note", "", red.text(note), ""]
         if diff:
@@ -427,6 +719,8 @@ class DesignBuilder:
         stage = ds.staging_dir(design, option, job.id)
         ds.copy_tree(self._version_dir(design, option, latest), stage)
         self._stage_css(stage)
+        for src_option, src_version in refs.items():
+            ds.copy_tree(self._version_dir(design, src_option, src_version), ds.ref_dir(stage, src_option))
         # An unapproved brief edit was not sent to the agent: keep the old snapshot so re-approving still offers its diff.
         snap = ds.brief_snapshot_file(design, option, latest)
         text = snap.read_text(encoding="utf-8") if not diff and snap is not None and snap.is_file() else self._brief_text(design)
@@ -468,6 +762,7 @@ class DesignBuilder:
             if done.status != "succeeded":
                 return
             try:
+                shutil.rmtree(stage / "_ref", ignore_errors=True)  # a read-only reference, never part of a version
                 reason = ds.validate_demo(stage)
                 if reason is None:
                     finish(done, result)
@@ -509,6 +804,12 @@ class DesignBuilder:
             "profile_fingerprint": profile,
         })
         self._write_snapshot(design, option, version, brief_text)
+        if kind == "build":
+            plan = self._plan(design)
+            cur = _current(plan)
+            if cur is not None and [o["id"] for o in cur["options"]] == [option]:
+                plan["picked"] = option  # a round of one option needs no pick
+                self._write_plan(design, plan)
         if from_version is not None:
             self._carry_pins(design, option, from_version, version, target, outcomes or {}, set(pin_ids or []))
             self._mark_messages(design, option, from_version, version, set(message_ids or []))
@@ -569,6 +870,7 @@ class DesignBuilder:
         _parked_step(record)
         design = self._design(record)
         self._check_option(option)
+        self._require_editable(design, option)
         source = self._version_dir(design, option, version)
         if self._running(record, option) is not None:
             raise OptionBusy("a job is already running for this option")
@@ -608,12 +910,14 @@ class DesignBuilder:
         _parked_step(record)
         design = self._design(record)
         self._version_dir(design, option, version)
+        self._require_editable(design, option)
         if parse_selector(req.selector) is None:
             raise BadPin("that selector is not one the pin script writes")
+        bring = self._validate_bring(design, option, req.bring_from)
         data = ds.read_json(design / ds.PINS_JSON, {})
         pin = Pin(
             id=f"p{_next_pin_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry,
-            text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(),
+            text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(), bring_from=bring,
         )
         data.setdefault(option, {}).setdefault(version, []).append(pin.model_dump())
         ds.write_json(design / ds.PINS_JSON, data)
@@ -650,17 +954,21 @@ class DesignBuilder:
         self._version_dir(design, option, version)
         return ChatState(messages=[ChatMessage(**m) for m in self._read_chat(design, option, version)])
 
-    async def send_chat(self, number: int, option: str, version: str, text: str) -> ChatState:
+    async def send_chat(self, number: int, option: str, version: str, text: str, bring_from: BringFrom | None = None) -> ChatState:
         """Store the person's message, then a read-only job answers about that version. At the budget cap the message is
         kept and the answer skipped (`paused`)."""
         record = self._record(number)
         _parked_step(record)
         design = self._design(record)
         vdir = self._version_dir(design, option, version)
+        bring = self._validate_bring(design, option, bring_from)
         file = ds.chat_file(design, option, version)
         assert file is not None
         messages = self._read_chat(design, option, version)
-        messages.append({"id": f"m{len(messages) + 1}", "role": "user", "text": project_redactor(self.project).text(text.strip()), "at": now_iso()})
+        message: dict[str, Any] = {"id": f"m{len(messages) + 1}", "role": "user", "text": project_redactor(self.project).text(text.strip()), "at": now_iso()}
+        if bring is not None:
+            message["bring_from"] = bring.model_dump()
+        messages.append(message)
         ds.write_json(file, messages)
         convo = "\n".join(f"{'Person' if m['role'] == 'user' else 'You'}: {m['text']}" for m in messages[-12:])
         prompt = "\n".join([
@@ -691,6 +999,27 @@ class DesignBuilder:
         messages.append({"id": f"m{len(messages) + 1}", "role": "assistant", "text": reply[:8000], "at": now_iso()})
         ds.write_json(file, messages)
         return ChatState(messages=[ChatMessage(**m) for m in messages])
+
+
+def _current(plan: dict[str, Any]) -> dict[str, Any] | None:
+    return plan["rounds"][-1] if plan["rounds"] else None
+
+
+def _planned(plan: dict[str, Any], option: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """(round, option entry) of the latest round that holds the option."""
+    for r in reversed(plan["rounds"]):
+        for o in r["options"]:
+            if o["id"] == option:
+                return r, o
+    return None
+
+
+def _bring_note(item: dict[str, Any], refs: dict[str, str]) -> str:
+    src = item.get("bring_from")
+    if not isinstance(src, dict) or str(src.get("option")) not in refs:
+        return ""
+    o = str(src["option"])
+    return f" · bring over an idea from option {o} ({refs[o]}): a copy of its files is in `_ref/{o}/` (read only)"
 
 
 def _next_pin_number(data: dict[str, Any]) -> int:

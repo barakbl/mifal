@@ -37,3 +37,5 @@ When the brief starts with `# Design change request`, your folder already holds 
 - Your folder starts with `design-profile.css`: the app's own tokens, fonts, radius and light/dark colours. Link it first (`<link rel="stylesheet" href="design-profile.css">`) and build with its `var(--…)` tokens; do not invent colours or fonts. Your own CSS only adds layout.
 - The prompt carries the app's design profile (and screenshots to Read) and the repo's real types. Shape the fake data like those types: the same field names, enums, id and date formats. Never use real or production data, secrets, or real people's names and emails.
 - Put the fake data in one `data.js`, and cover the edge cases of the brief's states through the state switcher: empty, one very long text, many items, optional fields missing, error.
+
+You may be given a **direction** (a `## Direction` section): one of several options is being built, each explores a different layout and interaction model. Follow your direction clearly; do not copy the others. A change request may mention files under `_ref/<option>/`: a read-only copy of another option, to borrow an idea from. Read it, never write to it.

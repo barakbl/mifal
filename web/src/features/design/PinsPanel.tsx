@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { FindingSeverity, Pin } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { BringSelect } from './BringSelect'
 import { SEVERITY_LABEL, SOURCE_LABEL, STATUS_LABEL, type PinClick } from './pins'
 
 const CHIP: Record<Pin['status'], string> = {
@@ -22,10 +23,12 @@ export const SEVERITY_CHIP: Record<FindingSeverity, string> = {
   nice_to_have: 'bg-muted text-muted-foreground',
 }
 
-function Draft({ click, saving, onSave, onCancel }: {
-  click: PinClick; saving: boolean; onSave: (text: string) => void; onCancel: () => void
+function Draft({ click, saving, onSave, onCancel, bringChoices }: {
+  click: PinClick; saving: boolean; onSave: (text: string, bring?: string) => void; onCancel: () => void
+  bringChoices: { id: string; label: string }[]
 }) {
   const [text, setText] = useState('')
+  const [bring, setBring] = useState('')
   return (
     <div data-testid="pin-draft" className="space-y-2 rounded-lg border border-brand/40 bg-brand/5 p-3">
       <p className="truncate text-xs text-muted-foreground" title={click.selector}>
@@ -35,9 +38,10 @@ function Draft({ click, saving, onSave, onCancel }: {
         autoFocus data-testid="pin-draft-text" aria-label="Pin comment" value={text} maxLength={1000} rows={3}
         placeholder="What should change here?" onChange={(e) => setText(e.target.value)}
       />
+      {bringChoices.length > 0 && <BringSelect value={bring} choices={bringChoices} onChange={setBring} />}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onCancel}>Cancel</Button>
-        <Button size="sm" className="max-md:h-11" data-testid="pin-draft-save" disabled={saving || !text.trim()} onClick={() => onSave(text.trim())}>
+        <Button size="sm" className="max-md:h-11" data-testid="pin-draft-save" disabled={saving || !text.trim()} onClick={() => onSave(text.trim(), bring || undefined)}>
           Add pin
         </Button>
       </div>
@@ -45,13 +49,17 @@ function Draft({ click, saving, onSave, onCancel }: {
   )
 }
 
-export function PinsPanel({ pins, loading, error, editable, draft, saving, focused, onFocus, onSaveDraft, onCancelDraft, onToggle }: {
+export function PinsPanel({ pins, loading, error, editable, draft, saving, focused, onFocus, onSaveDraft, onCancelDraft, onToggle, bringChoices = [], blocked }: {
   pins: Pin[]; loading: boolean; error: string | null
   /** pins can be added and resolved only on the version you can still change (the latest one) */
   editable: boolean
   draft: PinClick | null; saving: boolean; focused: string | null
-  onFocus: (id: string) => void; onSaveDraft: (text: string) => void; onCancelDraft: () => void
+  onFocus: (id: string) => void; onSaveDraft: (text: string, bring?: string) => void; onCancelDraft: () => void
   onToggle: (pin: Pin) => void
+  /** the other built options of this round: a pin can ask to bring an idea over from one of them */
+  bringChoices?: { id: string; label: string }[]
+  /** why nothing can be changed here, when it is not just an old version */
+  blocked?: 'needsPick' | 'archived'
 }) {
   return (
     <section aria-label="Pins" data-testid="pins-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
@@ -59,14 +67,14 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
         <MapPinIcon className="size-4 text-muted-foreground" aria-hidden /> Pins
         <span className="text-xs font-normal text-muted-foreground tabular-nums">{pins.length}</span>
       </h2>
-      {draft && <Draft click={draft} saving={saving} onSave={onSaveDraft} onCancel={onCancelDraft} />}
+      {draft && <Draft click={draft} saving={saving} onSave={onSaveDraft} onCancel={onCancelDraft} bringChoices={bringChoices} />}
       {error ? (
         <p role="alert" className="text-sm text-status-fail-text">{error}</p>
       ) : loading ? (
         <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
       ) : pins.length === 0 && !draft ? (
         <p data-testid="pins-empty" className="text-sm text-muted-foreground">
-          {editable ? 'No pins yet. Turn on “Add pins”, then click a spot in the demo.' : 'No pins on this version.'}
+          {editable ? 'No pins yet. Turn on “Add pins”, then click a spot in the demo.' : blocked === 'needsPick' ? 'No pins yet. Pick this option to add pins.' : blocked === 'archived' ? 'No pins. Earlier round: view only.' : 'No pins on this version.'}
         </p>
       ) : (
         <ol className="space-y-2">
@@ -98,6 +106,7 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
                 </span>
               </div>
               {p.reason && <p className="mt-1.5 pl-8 text-xs text-muted-foreground" data-testid={`pin-reason-${p.id}`}>{p.reason}</p>}
+              {p.bring_from && <p className="mt-1 pl-8 text-xs text-muted-foreground" data-testid={`pin-bring-${p.id}`}>Bring an idea over from Option {p.bring_from.option.toUpperCase()}</p>}
               {p.carried_from && <p className="mt-1 pl-8 text-xs text-muted-foreground">Carried over from {p.carried_from.replace('/', ' · ')}</p>}
               {editable && (p.status === 'open' || p.status === 'resolved') && (p.source ?? 'user') === 'user' && (
                 <div className="mt-1.5 pl-8">

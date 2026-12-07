@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate,
-  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, StudioState,
+  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -182,7 +182,8 @@ export function useSendChat(number: number, option: string, version: string) {
   const repo = useRepoId()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (text: string) => api.sendDesignChat(repo, number, option, version, text),
+    mutationFn: ({ text, bring_from }: { text: string; bring_from?: BringFrom }) =>
+      bring_from ? api.sendDesignChat(repo, number, option, version, text, bring_from) : api.sendDesignChat(repo, number, option, version, text),
     onSuccess: (state) => {
       qc.setQueryData(qk.chat(repo, number, option, version), state)
       void qc.invalidateQueries({ queryKey: qk.design(repo, number) }) // the reply cost something
@@ -310,5 +311,61 @@ export function useDeleteProfileScreenshot(repo: string) {
     mutationFn: (id: string) => api.deleteProfileScreenshot(repo, id),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.designProfile(repo) }),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not remove the screenshot'),
+  })
+}
+
+// -- several options: the plan, the directions, parallel builds, pick and rebuild ----------------------------------------
+
+/** The rounds of options and the picked one. Polled while a build runs (`busy`). */
+export function useOptionsPlan(number: number, enabled = true, busy = false) {
+  const repo = useRepoId()
+  return useQuery<OptionsPlan>({
+    queryKey: qk.optionsPlan(repo, number),
+    queryFn: () => api.getOptionsPlan(repo, number),
+    enabled: enabled && Number.isInteger(number) && number > 0,
+    refetchInterval: busy ? 3_000 : false,
+    retry: false,
+  })
+}
+
+/** After a start / pick / rebuild the plan, the studio and every option are stale. */
+function useRefreshOptions(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return () => Promise.all([
+    qc.invalidateQueries({ queryKey: qk.design(repo, number) }),
+    qc.invalidateQueries({ queryKey: qk.optionsPlan(repo, number) }),
+  ])
+}
+
+/** A short job proposes `count` distinct directions; the person edits them before building. */
+export function useProposeDirections(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (count: number) => api.proposeDirections(repo, number, count),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.design(repo, number) }), // the job cost something
+    onError: (e) => toast.error('Could not propose directions', { description: errText(e) }),
+  })
+}
+
+/** Build the options (the first time, or a fresh round from the brief with `rebuild`). */
+export function useStartOptions(number: number, rebuild: boolean) {
+  const repo = useRepoId()
+  const refresh = useRefreshOptions(number)
+  return useMutation({
+    mutationFn: (options: DirectionDraft[]) => (rebuild ? api.rebuildOptions(repo, number, options) : api.startOptions(repo, number, options)),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error(rebuild ? 'Could not rebuild the options' : 'Could not start the build', { description: errText(e) }),
+  })
+}
+
+export function usePickOption(number: number) {
+  const repo = useRepoId()
+  const refresh = useRefreshOptions(number)
+  return useMutation({
+    mutationFn: (option: string) => api.pickOption(repo, number, option),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error('Could not pick the option', { description: errText(e) }),
   })
 }

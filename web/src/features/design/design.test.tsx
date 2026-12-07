@@ -17,7 +17,8 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return { ...mod, api: {
     getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(), listPins: vi.fn(),
-    addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
+    addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn(),
+    getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header data-testid="site-header" /> }))
@@ -46,7 +47,10 @@ function renderPage(path = '/r/test/design/9') {
   )
 }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.getOptionsPlan.mockResolvedValue({ rounds: [], current: 0, picked: null, brief_changed: false, build_cap_usd: 5 })
+})
 
 describe('DemoFrame', () => {
   it('is sandboxed with scripts only: no same-origin access, no referrer', () => {
@@ -82,7 +86,7 @@ describe('DesignStudioPage', () => {
     await waitFor(() => expect(screen.getByTestId('design-stage')).toHaveTextContent('Stage: Design studio'))
     expect(screen.getByTestId('budget-text')).toHaveTextContent('$2.50 of $10.00')
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2.5')
-    expect(screen.getByTestId('design-canvas-empty')).toBeInTheDocument()
+    expect(await screen.findByTestId('options-setup')).toBeInTheDocument()
     expect(screen.queryByTestId('design-paused')).not.toBeInTheDocument()
     expect(m.getDesign).toHaveBeenCalledWith('test', 9)
   })
@@ -231,7 +235,8 @@ describe('BriefPanel', () => {
 
   it('shows a failed brief load with a Retry that loads again', async () => {
     m.getDesign.mockResolvedValue(state())
-    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
+    // the options setup mounts after the plan loads and asks for the brief again: fail that load too
+    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
     renderPage()
     expect(await screen.findByTestId('brief-error')).toHaveTextContent('boom')
     await userEvent.click(within(screen.getByTestId('brief-error')).getByRole('button', { name: 'Retry' }))

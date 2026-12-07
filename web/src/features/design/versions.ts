@@ -4,6 +4,9 @@ import type { DesignVersion } from '@/lib/api/types'
 /** What one Apply job may cost at most (server design_build.APPLY_LIMITS), shown next to the button. */
 export const APPLY_CAP_USD = 2
 
+/** What one option's build may cost at most (server design_build.BUILD_LIMITS), also the cap of a single option. */
+export const BUILD_CAP_USD = 5
+
 const num = (v: string) => Number(v.slice(1))
 
 export function sortVersions(ids: string[]): string[] {

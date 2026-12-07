@@ -34,6 +34,7 @@ raises it (only up).
 
 ```
 design/brief.md
+design/options.json           the options plan: rounds of options (id, name, direction) and the picked one
 design/options/<k>/v<n>/…     the files of one demo version
 design/pins.json
 design/briefs/<k>-<v>.md      the brief a version was made from
@@ -242,6 +243,36 @@ design** is enabled only when the newest review of the **latest** version is `do
 resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
 stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and its
 blockers are on the studio page; the finish action itself belongs to feature design 7/8.
+
+## Several options
+
+Before building, the person picks how many options (1 to 3, default 2). `POST .../design/directions {count}` runs a short
+read-only job (kind `directions`, up to $0.5) that proposes a **distinct direction** for each (a name and one sentence:
+"dense table", "cards + drawer", "step wizard"). The person edits them. `POST .../design/options {options: [{name,
+direction}]}` (202) then starts **one build job per option, in parallel**; each prompt has a `## Direction` section (its
+own, and the names of the others). Ids stay letters: `a b c`, and a rebuild continues with `d e f`, so nothing on disk is
+ever renamed or deleted. `design/options.json` holds the plan: `rounds: [{n, brief_sha, options: [{id, name, direction}]}]`
+and `picked`; the **active** options are the last round's. A design built before this existed gets a plan made from the
+options on disk (one round, the only option picked). `GET .../design/options` returns the plan with `brief_changed` (the
+approved brief is not the one the active round was built from).
+
+**Budget.** Starting N builds holds back `min($5, remaining / N)` for each, all in one synchronous step, so the holds are
+in the run before any job starts. With 2 or 3 options each needs at least $1, otherwise the start is refused (402
+`budget_exhausted`, nothing begun). A job that cannot start releases the others. A failed option keeps its cost; the
+others stay built; `POST .../options/<k>/build` retries it with the same direction.
+
+**Pick.** With more than one option in the active round, **Pick this option** (`POST .../options/<k>/pick`, the option needs
+a version) chooses the one that Apply, Restore and new pins work on (409 `not_picked`); chat and reading stay open for all.
+A round of one option is picked when its build lands. Options of an earlier round can be viewed only (409
+`option_archived`).
+
+**Bring over.** A pin or a chat message may carry `bring_from {option, version?}` (another built option of the active round;
+422 `bad_bring_over`). Apply copies that version to `<staging>/_ref/<option>/` for the agent to read, says so in the change
+request, and removes `_ref` before the demo is checked, so it never becomes part of a version.
+
+**Rebuild options from brief** (`POST .../design/options/rebuild`, 202, same body) starts a fresh round (409 `option_busy`
+while a demo job runs). The earlier rounds, their versions, pins and chat stay on disk and are shown read-only under
+"Earlier rounds". On desktop the studio shows the options side by side; on a phone, tabs.
 
 ## Costs
 

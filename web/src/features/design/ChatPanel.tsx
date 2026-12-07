@@ -5,22 +5,28 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { ChatMessage } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { BringSelect } from './BringSelect'
 
-export function ChatPanel({ messages, loading, error, editable, sending, paused, onSend }: {
+export function ChatPanel({ messages, loading, error, editable, sending, paused, onSend, bringChoices = [], blocked }: {
   messages: ChatMessage[]; loading: boolean; error: string | null; editable: boolean
   sending: boolean
   /** the last message was kept but the budget is used up, so nobody answered */
   paused: boolean
   /** `done` is called once the message was stored, so a failed send keeps the typed text */
-  onSend: (text: string, done: () => void) => void
+  onSend: (text: string, done: () => void, bring?: string) => void
+  /** the other built options of this round: a message can bring an idea over from one of them */
+  bringChoices?: { id: string; label: string }[]
+  /** why nothing can be changed here, when it is not just an old version */
+  blocked?: 'needsPick' | 'archived'
 }) {
   const [text, setText] = useState('')
+  const [bring, setBring] = useState('')
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }) }, [messages.length, sending])
   const submit = () => {
     const t = text.trim()
     if (!t || sending) return
-    onSend(t, () => setText(''))
+    onSend(t, () => { setText(''); setBring('') }, bring && bringChoices.some((c) => c.id === bring) ? bring : undefined)
   }
   return (
     <section aria-label="Chat" data-testid="chat-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
@@ -37,6 +43,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
               <p className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm', m.role === 'user' ? 'bg-brand text-brand-foreground' : 'bg-muted')}>
                 {m.text}
               </p>
+              {m.bring_from && <span data-testid={`chat-bring-${m.id}`} className="text-xs text-muted-foreground">from Option {m.bring_from.option.toUpperCase()}</span>}
               {m.role === 'user' && (
                 <span className="text-xs text-muted-foreground">{m.applied_in ? `Applied in ${m.applied_in}` : 'Waiting for Apply changes'}</span>
               )}
@@ -51,6 +58,8 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
         </p>
       )}
       {editable ? (
+        <div className="space-y-2">
+        {bringChoices.length > 0 && <BringSelect value={bring} choices={bringChoices} onChange={setBring} />}
         <div className="flex items-end gap-2">
           <Textarea
             data-testid="chat-input" aria-label="Message" value={text} rows={2} maxLength={4000} placeholder="Ask or describe a change…"
@@ -61,8 +70,11 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
             <SendIcon />
           </Button>
         </div>
+        </div>
       ) : (
-        <p className="text-xs text-muted-foreground">Chat about the latest version to change it.</p>
+        <p data-testid="chat-blocked" className="text-xs text-muted-foreground">
+          {blocked === 'needsPick' ? 'Pick this option to chat and pin.' : blocked === 'archived' ? 'Earlier round: view only.' : 'Chat about the latest version to change it.'}
+        </p>
       )}
     </section>
   )
