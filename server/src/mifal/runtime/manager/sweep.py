@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ...settings import load_manager
-from . import detect, store
+from . import detect, facts, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -26,6 +26,7 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
     ctx = detect.DetectCtx(
         repo_id=rt.repo_key, engine=rt.engine, index=rt.index, now=now, free_slots=rt.slots.free(),
         attention=rt.manager_attention, stuck_factor=manager.stuck_factor,
+        wait_of=lambda record, step: facts.safe_wait(rt, record, step, now),
     )
     found: list[detect.Problem] = []
     skipped: set[str] = set()

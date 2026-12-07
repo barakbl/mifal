@@ -23,6 +23,7 @@ import asyncio
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
@@ -100,6 +101,17 @@ def depth_of(record: RunRecord, by_ticket: dict[int, RunRecord]) -> int:
             break
         cur = nxt
     return depth
+
+
+@dataclass
+class RebaseOutcome:
+    """What `Stacker.rebase_onto_base` did: `conflicts` (files; nothing was pushed) or the move it made."""
+
+    conflicts: list[str] = field(default_factory=list)
+    dropped: int = 0
+    head: str = ""
+    kept_ref: str = ""
+    base: str = ""
 
 
 class _RetargetFix(Exception):
@@ -624,6 +636,74 @@ class Stacker:
         self._event(fresh, "stack.retargeted", f"Retargeted onto {base} (was stacked on #{was})", base=base, sha=new_head)
         rt._wake.set()
         return True
+
+    async def rebase_onto_base(self, rec: RunRecord) -> RebaseOutcome:
+        """Drop the commits the branch carries from a blocker that merged and move the run's own commits onto the base
+        branch (the bottom-up move, by hand: the board manager's `rebase_onto_base`, #473). The carried commits are the
+        leading ones named for another ticket, or everything up to `stack_base_sha`. Pushes with a lease, keeps the old
+        head at `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the record and retargets the PR. A conflict
+        pushes nothing and returns the files. Raises ValueError when it cannot be done now (the run is busy, no PR, the
+        local branch differs from GitHub); GitError / GitHubError on a failed command."""
+        from .manager.facts import carried_subjects  # local: the manager imports the runtime
+
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        if git is None or gh is None:
+            raise ValueError("Not connected to git and GitHub")
+        if not rec.branch or rec.pr is None:
+            raise ValueError("The run has no branch and PR to rebase")
+        if not self._idle(rec):
+            raise ValueError("The run is active: wait for it to stop")
+        base = load_settings(rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
+        wt = rt.paths.worktree(rec.ticket)
+        self._working.add(rec.ticket)
+        stepped = False
+        try:
+            async with rt.git(f"rebase of #{rec.ticket} onto {base}"):
+                await asyncio.to_thread(git.fetch, base)
+                local = await self._prepare_worktree(rec, f"origin/{base}", remote=True, kind="retarget")
+                if local is None:
+                    raise ValueError(f"{rec.branch} differs from the PR on GitHub; resolve by hand")
+                stepped = True
+                ahead = await asyncio.to_thread(git.commits_ahead, f"origin/{base}", "HEAD", wt)
+                carried: list[str] = []
+                for sha, _subject, other in carried_subjects(ahead, rec.ticket):
+                    if other is None:
+                        break
+                    carried.append(sha)
+                if rec.stack_base_sha and await asyncio.to_thread(git.is_ancestor, rec.stack_base_sha, "HEAD", wt):
+                    upstream = rec.stack_base_sha
+                elif carried:
+                    upstream = carried[-1]
+                else:
+                    upstream = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+                conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", upstream)
+                if conflicted:
+                    await asyncio.to_thread(git.rebase_abort, wt)
+                    await asyncio.to_thread(git.reset_hard, wt, local)
+                    self._event(rec, "error", f"Not rebased onto {base}: conflicts in {', '.join(conflicted[:5])}")
+                    return RebaseOutcome(conflicts=conflicted)
+                new_head = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                kept = f"refs/mifal/replaced/{rec.ticket}-{local[:7]}"
+                await asyncio.to_thread(git.keep_ref, kept, local)
+                await asyncio.to_thread(git.push, wt, rec.branch, True)
+                new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+            pr = await asyncio.to_thread(gh.get_pr, rec.pr.number)
+            if pr.state == "open" and pr.base != base:
+                await asyncio.to_thread(gh.update_pr_base, rec.pr.number, base)
+        finally:
+            if stepped:
+                self._clear_step(rec.ticket)
+            self._working.discard(rec.ticket)
+        fresh = rt.index.load(rec.ticket, rec.seq)
+        was = fresh.stack_on
+        fresh.stack_on = fresh.stack_base_sha = fresh.stack_pr = None
+        fresh.base_branch, fresh.base_sha = base, new_base_sha
+        fresh.verified_sha = new_head if fresh.verified_sha else fresh.verified_sha
+        self._store(fresh)
+        self._event(fresh, "stack.retargeted", f"Rebased onto {base}: dropped {len(carried)} carried commit(s)"
+                    + (f" (was stacked on #{was})" if was else ""), base=base, sha=new_head, kept=kept)
+        return RebaseOutcome(dropped=len(carried), head=new_head, kept_ref=kept, base=base)
 
     async def _retarget_fix(self, rec: RunRecord, base: str, fix: _RetargetFix) -> None:
         """The base merged but moving onto `base` conflicts (or its tests fail): the stack is over. Clear it and send the

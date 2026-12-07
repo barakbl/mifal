@@ -258,6 +258,20 @@ class GitCli:
         rows = [line.split("\t", 1) for line in out.splitlines() if line.strip()]
         return [(r[0], r[1] if len(r) > 1 else "") for r in rows]
 
+    def commits_ahead(self, base: str, head: str, cwd: Path | None = None) -> list[tuple[str, str]]:
+        """[(sha, subject)] of the commits on `head` that `base` does not contain, newest first."""
+        return self.behind_commits(head, base, cwd=cwd)
+
+    def merge_conflicts(self, a: str, b: str, cwd: Path | None = None) -> list[str]:
+        """The files a merge of `b` into `a` would conflict in; [] when it is clean (`git merge-tree --write-tree`)."""
+        proc = self._run(["merge-tree", "--write-tree", "--name-only", "--no-messages", a, b], cwd=cwd, check=False)
+        if proc.returncode == 0:
+            return []
+        if proc.returncode != 1:
+            raise GitError(f"`git merge-tree {a} {b}` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
+        lines = proc.stdout.splitlines()[1:]  # the first line is the tree id; then the conflicted names
+        return [line for line in lines if line.strip()]
+
     def commit_time(self, ref: str, cwd: Path | None = None) -> int:
         """The committer time of `ref` in Unix seconds."""
         out = self._out(["show", "-s", "--format=%ct", f"{ref}^{{commit}}"], cwd=cwd).strip()

@@ -11,6 +11,7 @@ import logging
 from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -23,7 +24,7 @@ from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, Mo
 from ...settings import load_repo_settings, save_repo_settings
 from ..engine import MoveRefused, NotWaiting, WorkflowInactive
 from ..states import ACTIVE as ACTIVE_STATUSES
-from ..ports import GitHubError
+from ..ports import GitError, GitHubError
 from . import store
 
 if TYPE_CHECKING:
@@ -95,6 +96,14 @@ class TicketParams(_Params):
 class SettingParams(_Params):
     key: str
     value: Any = None
+
+
+class WaitParams(_Params):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    minutes: int = Field(15, ge=1, le=180)
+    #: what the run waits for ("the baseline of main", "a check slot")
+    waiting_for: str = Field("", alias="for", max_length=200)
 
 
 class TextParams(_Params):
@@ -238,6 +247,24 @@ async def _rebase(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: 
     return Outcome(await _merge_manager(ctx, row))
 
 
+async def _rebase_onto_base(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    n = _ticket(row)
+    rt = _runtime(ctx)
+    record = rt.index.latest_for_issue(n)
+    if record is None:
+        raise ApplyError(409, f"#{n} has no run")
+    try:
+        done = await rt.stack.rebase_onto_base(record)
+    except GitError as exc:
+        raise ApplyError(502, f"git: {exc}") from exc
+    if done.conflicts:
+        raise ApplyError(409, f"Rebasing #{n} onto the base conflicts in {', '.join(done.conflicts[:10])}; nothing was pushed")
+    run = await rt.retry_issue(n, "resume")
+    return Outcome(
+        f"Rebased #{n} onto {done.base}: dropped {done.dropped} carried commit(s), kept the old head at {done.kept_ref}; "
+        f"resumed as run {run.seq} ({run.status}).")
+
+
 async def _quarantine_test(ctx: RepoContext, row: ManagerProblemRow, p: QuarantineParams, label: str) -> Outcome:
     from ... import flaky, merge_ci
 
@@ -250,6 +277,13 @@ async def _quarantine_test(ctx: RepoContext, row: ManagerProblemRow, p: Quaranti
 
 
 # ---- board ----------------------------------------------------------------------------------------
+
+
+async def _wait(ctx: RepoContext, row: ManagerProblemRow, p: WaitParams, label: str) -> Outcome:
+    """Nothing is done. The manager leaves the problem alone for `minutes` (`agent._settled` reads it from the event)."""
+    at = _runtime(ctx).manager_clock() + timedelta(minutes=p.minutes)
+    what = f" for {p.waiting_for}" if p.waiting_for else ""
+    return Outcome(f"Waiting{what}; the manager looks again at {at.strftime('%H:%M UTC')} (in {p.minutes} min).")
 
 
 async def _cancel_run(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
@@ -470,11 +504,20 @@ _CATALOG = [
        "moved, a check turned green).", _retry_merge, no_undo="a merge cannot be taken back"),
     _a("rebase", NoParams, "rebase the PR on its base branch (the merge manager does it for a PR that is behind).",
        _rebase, no_undo="a rebase has been pushed"),
+    _a("rebase_onto_base", NoParams, "drop the commits this branch carries from a blocker that already merged (commits named "
+       "for another ticket) and move the run's own commits onto the base branch, push with a lease, then resume. Good "
+       "for a stale stack: CI never starts on a PR that conflicts with its base, or the PR shows another ticket's "
+       "commits. Refused with the file list when the rebase conflicts.", _rebase_onto_base,
+       no_undo="the rebase has been pushed; the old head is kept at refs/mifal/replaced/"),
     _a("quarantine_test", QuarantineParams, 'open the PR that quarantines a flaky test (params: {"test_id": "..."}). Only for '
        "a test that failed and passed on a rerun of the same commit.", _quarantine_test,
        no_undo="it opens a pull request; close that PR by hand"),
     _a("cancel_run", NoParams, "cancel the ticket's active or queued run.", _cancel_run,
        no_undo="a cancelled run cannot be revived (retry it instead)"),
+    _a("wait", WaitParams, 'say that nothing is wrong: the step waits for something that is progressing, such as the baseline '
+       'of the base branch or a check slot (params: {"minutes": <re-check after, 1-180>, "for": "what it waits for"}). '
+       "Prefer it to cancel or retry when the facts show a progressing wait or a loaded machine.", _wait,
+       no_undo="it changes nothing"),
     _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_park),
     _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_ready, _undo_reorder_ready),

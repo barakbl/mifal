@@ -17,8 +17,14 @@ _META: dict[str, tuple[str, str, str]] = {
     "rerun_failed_jobs": ("CI & merge", "Run the failed CI jobs again.", "Cannot be undone: a CI run that started cannot be stopped from here."),
     "retry_merge": ("CI & merge", "Run the merge again after a cause that has passed.", "Cannot be undone: a merge cannot be taken back."),
     "rebase": ("CI & merge", "Rebase the PR on its base branch.", "Cannot be undone: the rebase has been pushed."),
+    "rebase_onto_base": (
+        "Run", "Drop commits carried from a merged blocker and move the run's own commits onto the base, then resume.",
+        "Cannot be undone: the rebase has been pushed (the old head is kept at refs/mifal/replaced/)."),
     "quarantine_test": ("CI & merge", "Open the PR that quarantines a flaky test.", "Cannot be undone: close the PR by hand."),
     "cancel_run": ("Board", "Cancel the ticket's active or queued run.", "Cannot be undone: retry the ticket instead."),
+    "wait": (
+        "Board", "Nothing is wrong: the step waits for a baseline or a slot. Check again later.",
+        "Nothing to undo: it changes nothing."),
     "park": ("Board", "Move the ticket to the Backlog.", "Undo moves the card back."),
     "reorder_ready": ("Board", "Move the ticket in the Ready column.", "Undo puts the card back."),
     "reorder_merge_line": ("Board", "Move the PR in the merge line.", "Undo puts the PR back before the one that followed it."),

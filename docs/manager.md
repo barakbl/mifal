@@ -41,7 +41,7 @@ sweep is logged and the loop goes on. After a sweep the loop asks the agent abou
 |---|---|
 | `question`, `environment`, `run_failed`, `merge_failed`, `needs_review` | the repo's attention list |
 | `red_ci` | a mifal PR whose required checks failed, with no active run or merge stage ("Checks not passing") |
-| `stuck_step` | a step running longer than 3x its usual duration (median of earlier runs) and at least 20 minutes |
+| `stuck_step` | a step running longer than 3x its usual duration (median of the last 5 finished runs of the step, the one number the summary and the brief both show) and at least 20 minutes. A step that waits for the **baseline** of the base branch (its own tests finished) or for a **check slot**, and whose wait is progressing, is not stuck. It is raised when the wait stopped moving (the baseline shows no new result for 20 minutes, a slot wait of 90 minutes) or passed its limit (the baseline: 75 minutes), and then carries `detail.waiting` |
 | `idle_card` | a card Ready for over 2 hours with free slots and no run, or a card waiting for the owner over 12 hours |
 | `loop` | the same check failing with the same test ids 3 times in one run, or the same failure reason on 2 consecutive runs of a ticket |
 
@@ -65,6 +65,41 @@ not `off`, with their parameters.
 Its brief holds the ticket, the latest run (steps and the end of the failing step's output), the CI failures, the other
 cards on the board, the earlier decisions on this ticket and what the owner chose for this kind of problem before. Every
 part is cut to a size limit and redacted; issue text and logs are marked `<untrusted>`.
+
+The section **"Facts the failure does not show"** (`runtime/manager/facts.py`; one function per part, best effort: a part
+that cannot be read is logged and left out, and a part that does not apply is not shown) holds:
+
+* **The step.** Its `result.json` ("the check finished at 17:51 with status fail (6 failures) in 18 min", the failed ids),
+  the end of `stdout.log` and `stderr.log` read from the step directory (a running step has no `files` yet; a missing or
+  empty file is said so), and the last `progress.json`. Whether a process of the step is alive (pid, elapsed time, CPU %,
+  command; from `ps`, matched on the run's worktree or step directory; when none names them, how many test processes
+  the machine runs).
+* **What it waits for.** A baseline of the base branch (sha, since when, progress) or a check slot (how many ahead), and
+  whether that wait is progressing. This is `facts.step_wait`, the one place to change when the step gets its own
+  sub-state (#472); the detector reads the same function.
+* **The usual duration**, once, labelled with how it is computed.
+* **The machine.** Load average and CPU count, the check-slot limit, the active runs and their steps, the test runs in
+  progress (including the baseline).
+* **The run's PR and CI** (only for a run with a PR, for any kind of problem): `mergeable`, `mergeStateStatus`, draft,
+  the number of check runs on the head and their states ("0 check runs" on a PR that conflicts with its base means GitHub
+  never started CI), the last errors of the step, and the latency of one GitHub call now.
+* **The branch.** Commits ahead of the base with their subjects (those named for another ticket, `mifal(#454): ...`,
+  are flagged), the merge-base, the files a merge with the base would conflict in (`git merge-tree`), and blockers of
+  the ticket that merged or closed (a run still stacked on a merged blocker is flagged).
+
+The prompt (`agents/agent-manager.md`) tells the agent how to read them: no output in the brief is not "the step printed
+nothing"; do not blame the ticket's own change without evidence; a "transient" GitHub error that repeats 3 times at one
+step probably is not (check mergeability and whether any CI started); commits of another ticket mean a stale stack
+(offer `rebase_onto_base`); a long Run tests on a loaded machine is compared with the other active test runs; a
+progressing wait is `wait`, not cancel or retry. A repo that has its own copy of the agent keeps it: copy these rules
+into `.mifal/agents/agent-manager.md` or delete the copy to use the seed.
+
+**Eval set.** `server/tests/manager_evals/*.json` are four cases of 7 Dec (#455 a PR that conflicts with main, #466 and
+#467 a Run tests that waits for the baseline, #468 a loaded machine) as brief fixtures with the expected cause, the
+recommended action, what must not be recommended, and the facts the brief must hold. `test_manager_evals.py` builds each
+brief from fake run files, a fake GitHub, a fake process list and load, and runs a fake agent in CI.
+`scripts/manager_evals.py` sends the same briefs to the real models and prints their decisions (it costs money; never run
+in CI).
 
 * **Sonnet** decides first. **Opus** gets the same brief when `confidence < 0.6`, when `escalate` is true, or when the
   owner already applied a choice for this cause and it is still there 10 minutes later (then Opus decides alone). Opus's
@@ -99,6 +134,14 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 * CI and merge: `rerun_failed_jobs`, `retry_merge`, `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.
+* `rebase_onto_base`: for a stale stack (the blocker was squash-merged and its commits are still on the branch). It drops
+  the commits named for another ticket (or everything up to the recorded blocker head), moves the run's own commits onto
+  the base branch (`Stacker.rebase_onto_base`, the bottom-up move of a stacked run), pushes with a lease, keeps the old head at
+  `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the run record, retargets the PR and resumes the run. It is
+  refused with the file list (409, nothing pushed) when the rebase conflicts, and while the run is active. It cannot be undone.
+* Board: `wait(minutes, for)`: "nothing is wrong, it waits for X". It changes nothing; the manager leaves the problem alone
+  for `minutes` (at most 180) before it looks again. Use it for a progressing baseline or slot wait or a loaded machine, so
+  a stuck alarm does not end in cancel or retry. The detector does not raise a progressing wait in the first place.
 * Board: `cancel_run`, `park` (to the Backlog), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
 * Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
   (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
@@ -112,7 +155,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
   `action` event has the option's reason (`why`).
 
 **Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
-`answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else is `suggest`. An `off`
+`answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else (including `rebase_onto_base` and `wait`) is `suggest`. An `off`
 action is never offered: it is left out of the brief, taken out of the stored decision even when the agent returns it,
 and refused when applied (if the recommended option goes, nothing else is applied for the owner). A `suggest` action is a
 button. When the recommendation is `auto` the manager applies it, logs an `action` event ("Manager did X", with the data
