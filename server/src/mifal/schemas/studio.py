@@ -47,6 +47,8 @@ class StudioState(BaseModel):
     paused: bool
     jobs: list[StudioJob] = Field(default_factory=list)
     options: list[dict[str, object]] = Field(default_factory=list)
+    #: the design issue's title (the feature grill's starting name)
+    title: str = ""
 
 
 class RaiseBudgetRequest(BaseModel):

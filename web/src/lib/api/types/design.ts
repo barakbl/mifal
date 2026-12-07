@@ -34,6 +34,8 @@ export interface StudioState {
   paused: boolean
   jobs: StudioJob[]
   options: DemoOption[]
+  /** the design issue's title */
+  title?: string
 }
 
 export interface RaiseBudgetRequest { budget_usd: number }

@@ -1,9 +1,10 @@
 // The first stage of the design studio: the feature grill, then the Design brief (Markdown with fixed sections) to edit and approve.
 import { useEffect, useState } from 'react'
-import { CheckIcon, ExternalLinkIcon, FlameIcon } from 'lucide-react'
+import { CheckIcon, CircleAlertIcon, ExternalLinkIcon, FlameIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Skeleton } from '@/components/ui/skeleton'
 import { GrillFlow } from '@/features/grill/GrillFlow'
 import type { DesignBrief } from '@/lib/api/types'
 import { useApproveBrief, useBrief, useSaveBrief } from './hooks'
@@ -24,6 +25,18 @@ export function briefMarkdown(b: DesignBrief): string {
   ].join('\n\n') + '\n'
 }
 
+const HAS_UI_LINE = /^<!--\s*has-ui:\s*(?:true|false)\s*-->$/m
+
+/** The Markdown with its has-UI marker line set to `hasUi` (added under the title when missing). */
+function withHasUi(md: string, hasUi: boolean): string {
+  const line = `<!-- has-ui: ${hasUi} -->`
+  if (HAS_UI_LINE.test(md)) return md.replace(HAS_UI_LINE, line)
+  const nl = md.indexOf('\n')
+  return nl < 0 ? `${md}\n${line}\n` : `${md.slice(0, nl + 1)}${line}\n${md.slice(nl + 1)}`
+}
+
+const titleOf = (md: string) => /^#\s+(.+)$/m.exec(md)?.[1].trim() ?? ''
+
 export function BriefPanel({ number, title }: { number: number; title: string }) {
   const brief = useBrief(number)
   const save = useSaveBrief(number)
@@ -34,6 +47,7 @@ export function BriefPanel({ number, title }: { number: number; title: string })
   const [grilling, setGrilling] = useState(false)
   const [featureTitle, setFeatureTitle] = useState(title)
   const [description, setDescription] = useState('')
+  const [configuring, setConfiguring] = useState(false)
   useEffect(() => {
     if (brief.data && !loaded) {
       setMarkdown(brief.data.markdown)
@@ -41,17 +55,35 @@ export function BriefPanel({ number, title }: { number: number; title: string })
       setLoaded(true)
     }
   }, [brief.data, loaded])
-  if (!brief.data) return null
+  useEffect(() => {
+    if (title && !featureTitle) setFeatureTitle(title)
+  }, [title, featureTitle])
+  if (brief.isPending) return <Skeleton className="h-40 rounded-xl" aria-busy="true" data-testid="brief-loading" />
+  if (!brief.data) {
+    return (
+      <div role="alert" data-testid="brief-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
+        <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">{brief.error instanceof Error ? brief.error.message : 'Could not load the design brief.'}</span>
+        <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void brief.refetch()}>Retry</Button>
+      </div>
+    )
+  }
   const saved = brief.data
   const dirty = markdown !== saved.markdown || hasUi !== saved.has_ui
   const hasBrief = markdown.trim().length > 0
+  const mutationError = approve.error ?? save.error
+  const regrill = () => {
+    setFeatureTitle(titleOf(markdown) || title)
+    setDescription(markdown)
+    setConfiguring(true)
+  }
 
   return (
     <section aria-label="Design brief" data-testid="brief-panel" className="space-y-3 rounded-xl border bg-card p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">Design brief</h2>
-        {saved.approved && !dirty && <span className="rounded-full bg-status-ok/10 px-2 text-xs text-status-ok-text" data-testid="brief-approved">Approved</span>}
-        {saved.approved && dirty && <span className="rounded-full bg-status-warn/10 px-2 text-xs text-status-warn-text" data-testid="brief-changed">Brief changed</span>}
+        {saved.approved && !dirty && <span className="rounded-full bg-status-ok/10 px-2 py-0.5 text-xs text-status-ok-text" data-testid="brief-approved">Approved</span>}
+        {saved.approved && dirty && <span className="rounded-full bg-status-warn/10 px-2 py-0.5 text-xs text-status-warn-text" data-testid="brief-changed">Brief changed</span>}
         {saved.comment_url && (
           <a href={saved.comment_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs underline" data-testid="brief-comment-link">
             Comment on the issue <ExternalLinkIcon className="size-3" aria-hidden />
@@ -68,6 +100,7 @@ export function BriefPanel({ number, title }: { number: number; title: string })
           applyLabel="Use this brief"
           onApply={(r) => {
             if (!r.brief) return
+            if (hasBrief && dirty && !window.confirm('Replace your edits to the brief with this one?')) return
             setMarkdown(briefMarkdown(r.brief))
             setHasUi(r.brief.has_ui)
           }}
@@ -75,24 +108,28 @@ export function BriefPanel({ number, title }: { number: number; title: string })
         />
       ) : (
         <>
-          {!hasBrief && (
+          {(!hasBrief || configuring) && (
             <div className="space-y-2" data-testid="brief-start">
               <p className="text-sm text-muted-foreground">Start with a short interview about the feature. It ends in a brief you can edit.</p>
               <label htmlFor="brief-title" className="text-sm font-medium">Feature</label>
               <Input id="brief-title" data-testid="brief-title" value={featureTitle} maxLength={300} onChange={(e) => setFeatureTitle(e.target.value)} className="max-md:h-11" />
               <label htmlFor="brief-description" className="text-sm font-medium">What should it do?</label>
               <Textarea id="brief-description" data-testid="brief-description" rows={3} value={description} maxLength={20000} onChange={(e) => setDescription(e.target.value)} />
-              <Button type="button" disabled={!featureTitle.trim()} onClick={() => setGrilling(true)} data-testid="brief-grill" className="max-md:min-h-11">
-                <FlameIcon /> Grill me
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" disabled={!featureTitle.trim()} onClick={() => { setConfiguring(false); setGrilling(true) }} data-testid="brief-grill" className="max-md:min-h-11">
+                  <FlameIcon /> Grill me
+                </Button>
+                {hasBrief && <Button type="button" variant="ghost" onClick={() => setConfiguring(false)} className="max-md:min-h-11">Cancel</Button>}
+                {!featureTitle.trim() && <span className="text-xs text-muted-foreground" data-testid="brief-grill-hint">Name the feature to start.</span>}
+              </div>
             </div>
           )}
-          {hasBrief && (
+          {hasBrief && !configuring && (
             <div className="space-y-2">
               <label htmlFor="brief-text" className="sr-only">Brief (Markdown)</label>
               <Textarea id="brief-text" data-testid="brief-text" rows={16} value={markdown} maxLength={40000} onChange={(e) => setMarkdown(e.target.value)} className="font-mono text-xs" />
               <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
-                <input type="checkbox" checked={hasUi} onChange={(e) => setHasUi(e.target.checked)} data-testid="brief-has-ui" className="size-4 accent-primary" />
+                <input type="checkbox" checked={hasUi} onChange={(e) => { setHasUi(e.target.checked); setMarkdown((m) => withHasUi(m, e.target.checked)) }} data-testid="brief-has-ui" className="size-4 accent-primary" />
                 The feature has a UI
               </label>
               {saved.demos_exist && dirty && (
@@ -100,15 +137,20 @@ export function BriefPanel({ number, title }: { number: number; title: string })
               )}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" disabled={approve.isPending || !dirty && saved.approved} onClick={() => approve.mutate({ markdown, has_ui: hasUi })} data-testid="brief-approve" className="max-md:min-h-11">
-                  <CheckIcon /> Approve brief
+                  <CheckIcon /> {approve.isPending ? 'Approving…' : 'Approve brief'}
                 </Button>
                 <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={() => save.mutate({ markdown, has_ui: hasUi })} data-testid="brief-save" className="max-md:min-h-11">
-                  Save draft
+                  {save.isPending ? 'Saving…' : 'Save draft'}
                 </Button>
-                <Button type="button" variant="ghost" onClick={() => setGrilling(true)} data-testid="brief-regrill" className="max-md:min-h-11">
+                <Button type="button" variant="ghost" onClick={regrill} data-testid="brief-regrill" className="max-md:min-h-11">
                   <FlameIcon /> Grill again
                 </Button>
               </div>
+              {mutationError && (
+                <p role="alert" data-testid="brief-error-line" className="text-sm text-status-fail-text">
+                  {mutationError instanceof Error ? mutationError.message : 'The brief could not be saved.'}
+                </p>
+              )}
             </div>
           )}
         </>

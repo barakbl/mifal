@@ -81,6 +81,39 @@ def test_a_stale_comment_id_falls_back_to_a_new_comment(tmp_path):
     run(main())
 
 
+def test_a_failed_post_leaves_the_brief_unapproved_and_a_transient_update_error_does_not_duplicate(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        md = brief_markdown(BRIEF)
+
+        def boom(*_a, **_k):
+            raise RuntimeError("GitHub returned HTTP 500")
+
+        real_create = h.gh.create_comment
+        h.gh.create_comment = boom  # type: ignore[method-assign]
+        try:
+            studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("approve should fail when the post fails")
+        assert not studio.get_brief(n).approved
+
+        h.gh.create_comment = real_create  # type: ignore[method-assign]
+        assert studio.approve_brief(n, ApproveBriefRequest(markdown=md)).approved
+        h.gh.update_comment = boom  # type: ignore[method-assign]
+        try:
+            studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("a 500 on update must not fall back to a new comment")
+        assert len([c for c in h.gh.comment_bodies(n) if "mifal:design-brief" in c]) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_an_edit_after_approval_marks_the_brief_changed_and_the_flag_is_overridable(tmp_path):
     async def main():
         h, n, studio = await _parked(tmp_path)

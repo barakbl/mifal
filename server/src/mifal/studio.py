@@ -85,6 +85,7 @@ def state_of(record: RunRecord, paths: RuntimePaths) -> StudioState:
         budget_usd=record.studio_budget_usd, spent_usd=spent, remaining_usd=remaining_usd(record),
         paused=remaining_usd(record) <= _EPS, jobs=list(record.studio_jobs),
         options=design_state.list_options(paths.design_dir(record.ticket, record.seq)),
+        title=(record.issue.title if record.issue else "") or "",
     )
 
 
@@ -169,21 +170,26 @@ class Studio:
         if self.github is None:
             raise StudioError("GitHub is not available")
         design = self.paths.design_dir(record.ticket, record.seq)
-        text = self._write_brief(record, req.markdown, req.has_ui, True, {})
+        # Not approved until the comment is on the issue: a failed post leaves the brief open to a retry.
+        text = self._write_brief(record, req.markdown, req.has_ui, False, {})
         body = f"{BRIEF_MARKER}\n{text}"
         meta = self._meta(design)
         comment_id = meta.get("comment_id")
         if isinstance(comment_id, int):
             try:
                 self.github.update_comment(comment_id, body)
-            except Exception as exc:  # noqa: BLE001 - a deleted comment: post a new one
-                log.info("studio: cannot update brief comment %s: %s", comment_id, exc)
+            except Exception as exc:  # noqa: BLE001 - only a deleted comment (404) falls back to a new one
+                if "404" not in str(exc):
+                    raise
+                log.info("studio: brief comment %s is gone: %s", comment_id, exc)
                 comment_id = None
         if not isinstance(comment_id, int):
             comment_id = self.github.create_comment(int(record.ticket), body)
         url = review_comment_url(record.issue.url if record.issue else None, comment_id)
         meta.update(comment_id=comment_id, comment_url=url, has_ui=req.has_ui, approved=True)
-        (design / design_state.BRIEF_META_JSON).write_text(json.dumps(meta), encoding="utf-8")
+        tmp = design / (design_state.BRIEF_META_JSON + ".tmp")
+        tmp.write_text(json.dumps(meta), encoding="utf-8")
+        tmp.replace(design / design_state.BRIEF_META_JSON)
         append_event(self.paths, record.ticket, record.seq, "info", "Design brief approved", studio="studio.brief.approved")
         self.bus.run(record.ticket, record.seq)
         return self._brief_state(record)

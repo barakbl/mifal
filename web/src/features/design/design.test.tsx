@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -215,5 +215,35 @@ describe('BriefPanel', () => {
     renderPage()
     expect(await screen.findByTestId('brief-start')).toBeInTheDocument()
     expect(screen.getByTestId('brief-grill')).toBeDisabled()
+  })
+
+  it('shows a failed approve in an alert and keeps Approve available for a retry', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief())
+    m.approveBrief.mockRejectedValue(new Error('GitHub is down'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('brief-approve'))
+    expect(await screen.findByTestId('brief-error-line')).toHaveTextContent('GitHub is down')
+    expect(screen.getByTestId('brief-approve')).toBeEnabled()
+  })
+
+  it('shows a failed brief load with a Retry that loads again', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
+    renderPage()
+    expect(await screen.findByTestId('brief-error')).toHaveTextContent('boom')
+    await userEvent.click(within(screen.getByTestId('brief-error')).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('brief-text')).toBeInTheDocument()
+  })
+
+  it('keeps the has-UI marker line in the text in step with the checkbox, and Grill again asks for the feature first', async () => {
+    m.getDesign.mockResolvedValue(state({ title: 'Saved searches' }))
+    m.getBrief.mockResolvedValue(brief())
+    renderPage()
+    await userEvent.click(await screen.findByTestId('brief-has-ui'))
+    expect((screen.getByTestId('brief-text') as HTMLTextAreaElement).value).toContain('<!-- has-ui: false -->')
+    await userEvent.click(screen.getByTestId('brief-regrill'))
+    expect(screen.getByTestId('brief-title')).toHaveValue('T')
+    expect((screen.getByTestId('brief-description') as HTMLTextAreaElement).value).toContain('## Goals')
   })
 })

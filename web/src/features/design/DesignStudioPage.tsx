@@ -203,7 +203,7 @@ export default function DesignStudioPage() {
           </section>
         )}
 
-        {parked && <BriefPanel number={number} title="" />}
+        {parked && <BriefPanel number={number} title={s?.title ?? ''} />}
 
         {!s && design.isError ? (
           <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
