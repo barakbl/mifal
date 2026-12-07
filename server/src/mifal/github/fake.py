@@ -475,6 +475,11 @@ class FakeGitHub:
                 if p.number == number:
                     out = p.model_copy()
                     conflict = number in self._state.conflicts
+                    left = self._state.mergeable_unknown.get(str(number), 0)
+                    if left > 0:
+                        self._state.mergeable_unknown[str(number)] = left - 1
+                        out.mergeable, out.mergeable_state = None, "unknown"
+                        return out
                     out.mergeable = not conflict
                     out.mergeable_state = "dirty" if conflict else self._state.pr_checks.get(str(number), "clean")
                     return out
