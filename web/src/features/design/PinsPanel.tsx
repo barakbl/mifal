@@ -70,7 +70,7 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
               <div className="flex items-start gap-2">
                 <button
                   type="button" onClick={() => onFocus(p.id)} aria-label={`Show pin ${i + 1} in the demo`}
-                  className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-white max-md:size-8"
+                  className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-brand-foreground max-md:size-8"
                 >
                   {i + 1}
                 </button>

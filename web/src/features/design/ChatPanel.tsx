@@ -11,7 +11,8 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   sending: boolean
   /** the last message was kept but the budget is used up, so nobody answered */
   paused: boolean
-  onSend: (text: string) => void
+  /** `done` is called once the message was stored, so a failed send keeps the typed text */
+  onSend: (text: string, done: () => void) => void
 }) {
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
@@ -19,8 +20,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   const submit = () => {
     const t = text.trim()
     if (!t || sending) return
-    onSend(t)
-    setText('')
+    onSend(t, () => setText(''))
   }
   return (
     <section aria-label="Chat" data-testid="chat-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
@@ -34,7 +34,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
             </p>
           ) : messages.map((m) => (
             <div key={m.id} data-testid={`chat-${m.id}`} className={cn('flex flex-col gap-0.5', m.role === 'user' ? 'items-end' : 'items-start')}>
-              <p className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm', m.role === 'user' ? 'bg-brand text-white' : 'bg-muted')}>
+              <p className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm', m.role === 'user' ? 'bg-brand text-brand-foreground' : 'bg-muted')}>
                 {m.text}
               </p>
               {m.role === 'user' && (

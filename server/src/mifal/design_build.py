@@ -368,7 +368,9 @@ class DesignBuilder:
         _ACTIVE.add((record.ticket, record.seq, job.id))
         stage = ds.staging_dir(design, option, job.id)
         ds.copy_tree(self._version_dir(design, option, latest), stage)
-        text = self._brief_text(design)
+        # An unapproved brief edit was not sent to the agent: keep the old snapshot so re-approving still offers its diff.
+        snap = ds.brief_snapshot_file(design, option, latest)
+        text = snap.read_text(encoding="utf-8") if not diff and snap is not None and snap.is_file() else self._brief_text(design)
         pin_ids = [p["id"] for p in pins]
 
         def finish(done: StudioJob, result: Any) -> None:

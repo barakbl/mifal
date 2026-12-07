@@ -258,7 +258,7 @@ function OptionView({ number, state, option, parked, versions }: {
             messages={chatQ.data?.messages ?? []} loading={chatQ.isPending}
             error={chatQ.isError ? errorText(chatQ.error, 'Could not load the chat') : null}
             editable={editable} sending={send.isPending} paused={chatQ.data?.paused ?? false}
-            onSend={(text) => send.mutate(text)}
+            onSend={(text, done) => send.mutate(text, { onSuccess: done })}
           />
         </div>
       </div>

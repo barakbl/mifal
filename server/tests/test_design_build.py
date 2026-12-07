@@ -321,6 +321,23 @@ def test_a_brief_edit_is_a_change_request(tmp_path):
     run(main())
 
 
+def test_an_unapproved_brief_edit_is_not_marked_as_applied(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        edited = BRIEF.replace("- Mobile", "- Mobile\n- Works offline")
+        studio.save_brief(n, __import__("mifal.schemas", fromlist=["SaveBriefRequest"]).SaveBriefRequest(markdown=edited, has_ui=True))
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="x"))
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "## Brief changes" not in prompt
+        studio.approve_brief(n, ApproveBriefRequest(markdown=edited, has_ui=True))
+        assert b.state(n, "a").brief_changed is True  # the edit was never applied, so re-approving still offers it
+        await h.rt.stop()
+
+    run(main())
+
+
 # -- versions ---------------------------------------------------------------------------------------------
 
 def test_restore_copies_an_old_version_as_a_new_one_for_free(tmp_path):
