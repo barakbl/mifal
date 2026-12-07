@@ -757,11 +757,13 @@ async def create_batch(
                 await asyncio.to_thread(remote.add_blocked_by, me.number, other)
             except GitHubError as exc:
                 me.warning = f"Could not mark #{me.number} as blocked by #{other}: {exc}"
+                if other in t.blocked_by_issues:
+                    me.unlinked.append(other)
     await runtime.sync_now()
     for t in tasks:
         me = items[t.key]
         task_start, wf = starts.get(t.key, (False, None))
-        if me.number is None or not task_start or wf is None:
+        if me.number is None or not task_start or wf is None or me.unlinked:  # never start past a missing blocker
             continue
         try:
             await _start_issue(ctx, me.number, wf)
@@ -772,7 +774,7 @@ async def create_batch(
     made: CreatedIssue | None = None
     umbrella_error: str | None = None
     everything = [*(existing or []), *created]
-    if umbrella is None and len(everything) >= 2 and created:
+    if umbrella is None and len(everything) >= 2 and (created or existing):
         first = everything[0][1]
         title = " ".join((body.umbrella_title or "").split()) or f"Umbrella: {first} (+{len(everything) - 1})"
         labels = list(ctx.workflows.meta(workflow).filter_labels) if workflow and ctx.workflows.exists(workflow) else []

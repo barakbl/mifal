@@ -166,6 +166,23 @@ def test_batch_ties_tickets_to_existing_issues_marks_designs_and_names_them_in_t
     assert f"Design: #{design.number}" in fake.get_issue(out["umbrella"]["number"]).body
 
 
+def test_a_failed_design_link_is_reported_and_the_ticket_is_not_started(live, monkeypatch):
+    fake = _fake(live)
+    design = fake.create_issue("The design", "", [])
+    remote = ctx_of(live).runtime.ports.github
+    real = remote.add_blocked_by
+
+    def flaky(issue, blocker):
+        if blocker == design.number:
+            raise GitHubError("boom")
+        return real(issue, blocker)
+
+    monkeypatch.setattr(remote, "add_blocked_by", flaky)
+    out = _batch(live, [_task("a", start=True, blocked_by_issues=[design.number]), _task("b")]).json()
+    a = out["items"][0]
+    assert a["unlinked"] == [design.number] and a["started"] is False and "blocked by" in a["warning"]
+
+
 def test_batch_tasks_can_override_start_and_workflow_and_a_bad_design_ref_is_422(live):
     out = _batch(live, [_task("a", start=True), _task("b")]).json()
     a, b = (i["number"] for i in out["items"])

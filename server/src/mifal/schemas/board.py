@@ -324,6 +324,8 @@ class BatchItem(BaseModel):
     started: bool = False
     error: str | None = None  # the task was not created (number is None) or could not be started/linked
     warning: str | None = None
+    #: existing issues (the design issue) this ticket could not be marked as blocked by: it is not started
+    unlinked: list[int] = Field(default_factory=list)
 
 
 class UpdateIssueRequest(BaseModel):

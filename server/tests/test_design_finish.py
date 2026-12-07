@@ -26,6 +26,8 @@ class Calls:
 
     def __init__(self, gh, fail_keys: set[str] | None = None) -> None:
         self.gh, self.calls, self.fail_keys = gh, [], fail_keys or set()
+        self.umbrella_fails = False
+        self.unlink: set[str] = set()  # keys whose design-issue link fails
 
     async def __call__(self, tasks, opts, existing, umbrella):
         self.calls.append((tasks, opts, existing, umbrella))
@@ -35,12 +37,15 @@ class Calls:
                 items.append(BatchItem(key=t.key, error="GitHub refused"))
                 continue
             issue = self.gh.create_issue(t.title, t.body, [])
-            for blocker in t.blocked_by_issues:
+            for blocker in [] if t.key in self.unlink else t.blocked_by_issues:
                 self.gh.add_blocked_by(issue.number, blocker)
-            items.append(BatchItem(key=t.key, number=issue.number, url=issue.url))
+            lost = [t.blocked_by_issues[0]] if t.key in self.unlink else []
+            items.append(BatchItem(key=t.key, number=issue.number, url=issue.url, unlinked=lost))
             made.append((issue.number, t.title))
         made_umbrella = None
-        if umbrella is None and len(existing) + len(made) >= 2 and made:
+        if self.umbrella_fails and umbrella is None and len(existing) + len(made) >= 2:
+            return CreatedIssues(items=items, umbrella_error="GitHub refused the umbrella issue")
+        if umbrella is None and len(existing) + len(made) >= 2 and (made or existing):
             u = self.gh.create_issue(opts.umbrella_title or "Umbrella", "\n".join(f"Design: #{n}" for n in opts.link_issues), [])
             made_umbrella = CreatedIssue(number=u.number, url=u.url)
         return CreatedIssues(items=items, umbrella=made_umbrella)
@@ -154,6 +159,48 @@ def test_a_partial_failure_keeps_the_run_parked_and_a_retry_only_makes_what_is_m
         assert [t.key for t in tasks] == ["b"] and len(existing) == 1  # `a` is not made twice
         assert res.closed and len(h.gh._state.prs) == prs  # no second PR
         assert all(i.number for i in res.items)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failed_umbrella_is_made_on_retry_even_when_every_ticket_exists(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh)
+        calls.umbrella_fails = True
+        req = request("a", "b")
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert not res.closed and res.umbrella_error and all(i.number for i in res.items)
+        calls.umbrella_fails = False
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        tasks, _opts, existing, umbrella = calls.calls[1]
+        assert tasks == [] and len(existing) == 2 and umbrella is None
+        assert res.closed and res.umbrella is not None and res.umbrella_error is None
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ticket_not_blocked_by_the_design_issue_parks_the_run_until_the_link_is_made(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh)
+        calls.unlink = {"a"}
+        req = request("a")
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert not res.closed and any("not marked as blocked" in e for e in res.errors)
+        assert h.record(n).status == "waiting"
+        linked: list[tuple[int, list[int]]] = []
+
+        async def relink(ticket, blockers):
+            linked.append((ticket, blockers))
+            h.gh.add_blocked_by(ticket, blockers[0])
+            return []
+
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design, relink=relink)
+        assert res.closed and len(calls.calls) == 1  # nothing is made twice
+        assert linked == [(res.items[0].number, [n])]
         await h.rt.stop()
 
     run(main())

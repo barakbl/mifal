@@ -46,8 +46,8 @@ export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr
 
 const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
-function TicketCard({ t, index, all, workflows, onChange, onMove, onRemove }: {
-  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]
+function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemove }: {
+  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean
   onChange: (patch: Partial<SplitDraft>) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
 }) {
   const others = all.filter((o) => o.key !== t.key)
@@ -103,8 +103,13 @@ function TicketCard({ t, index, all, workflows, onChange, onMove, onRemove }: {
         )}
         <label className="flex min-h-9 items-center gap-2 text-sm max-md:min-h-11">
           <Switch checked={t.start} onCheckedChange={(v) => onChange({ start: v })} aria-label="Start now" data-testid={`split-start-${t.key}`} />
-          Start now
+          {waits ? 'Start when the docs are merged' : 'Start now'}
         </label>
+        {waits && t.start && (
+          <p className="text-xs text-muted-foreground" data-testid={`split-start-hint-${t.key}`}>
+            Waits for the docs PR to merge, then starts.
+          </p>
+        )}
       </div>
     </section>
   )
@@ -197,7 +202,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             )}
             {tickets.map((t, i) => (
               <TicketCard
-                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} onChange={(p) => patch(t.key, p)}
+                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} onChange={(p) => patch(t.key, p)}
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}

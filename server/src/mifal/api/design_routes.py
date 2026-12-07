@@ -6,6 +6,8 @@ directive, so a demo opened in its own tab is still an opaque origin without mif
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from importlib import resources
 from pathlib import Path
 from typing import Annotated
@@ -28,6 +30,8 @@ from ..schemas import (
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 kit_router = APIRouter(prefix="/api/design-kit")
@@ -512,6 +516,20 @@ async def finish_design(number: IssueParam, body: FinishRequest, request: Reques
         except HTTPException as exc:
             raise GithubFailed(str(exc.detail)) from exc
 
+    async def relink(ticket: int, blockers: list[int]) -> list[int]:
+        remote = runtime.ports.github
+        if remote is None:
+            return blockers
+        left: list[int] = []
+        for other in blockers:
+            try:
+                await asyncio.to_thread(remote.add_blocked_by, ticket, other)
+            except Exception as exc:  # noqa: BLE001 - reported as still unlinked, the run stays parked
+                log.warning("could not mark #%s as blocked by #%s: %s", ticket, other, exc)
+                left.append(other)
+        await runtime.sync_now()
+        return left
+
     def notes(items: list[tuple[str, str]]) -> int:
         env = runtime._exec_env()  # type: ignore[attr-defined]  # noqa: SLF001
         repo = librarian.repo_name(env)
@@ -526,7 +544,7 @@ async def finish_design(number: IssueParam, body: FinishRequest, request: Reques
 
     try:
         return await _finisher(request).finish(
-            number, body, create_tickets=create, end_run=runtime.finish_design, write_notes=notes,  # type: ignore[arg-type]
+            number, body, create_tickets=create, end_run=runtime.finish_design, write_notes=notes, relink=relink,  # type: ignore[arg-type]
         )
     except StudioError as exc:
         raise _api_error(exc) from exc

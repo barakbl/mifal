@@ -82,6 +82,8 @@ SPLIT_SYSTEM = (
 )
 
 #: (create the tickets) → the batch result. The route passes the `POST /issues/batch` logic.
+#: (ticket, blockers) -> the blockers that still could not be linked
+LinkBlockers = Callable[[int, list[int]], Awaitable[list[int]]]
 CreateTickets = Callable[[list[NewTask], CreateBatchOptions, list[tuple[int, str]], int | None], Awaitable[CreatedIssues]]
 #: raw brain notes (title, body) → how many were stored
 WriteNotes = Callable[[list[tuple[str, str]]], int]
@@ -491,7 +493,7 @@ class DesignFinisher:
 
     async def finish(
         self, number: int, req: FinishRequest, *, create_tickets: CreateTickets, end_run: EndRun,
-        write_notes: WriteNotes | None = None,
+        write_notes: WriteNotes | None = None, relink: LinkBlockers | None = None,
     ) -> FinishResult:
         """Docs PR, tickets, brain notes, then end the run. Errors of one part keep the others and leave the run parked."""
         c = self._ctx(number, req.option, req.version, gate=True)  # the gate is re-checked on the server
@@ -507,8 +509,14 @@ class DesignFinisher:
             result.pr = FinishPr(**saved["pr"])
         # 2. the tickets
         created: dict[str, dict[str, Any]] = saved.setdefault("created", {})
+        if relink is not None:  # a retry first re-adds the blockers an earlier try could not link
+            for v in created.values():
+                if v.get("unlinked"):
+                    v["unlinked"] = await relink(v["number"], list(v["unlinked"]))
+            ds.write_json(self._finish_file(c), saved)
         todo = [t for t in req.tickets if t.key not in created]
-        if todo:
+        # no umbrella yet although two tickets exist: an earlier umbrella failed, a retry makes it
+        if todo or (len(created) >= 2 and not saved.get("umbrella")):
             tasks = [
                 NewTask(
                     key=t.key, title=t.title, body=t.body, workflow=t.workflow or self.default_workflow, start=t.start,
@@ -526,7 +534,10 @@ class DesignFinisher:
             titles = {t.key: " ".join(t.title.split()) for t in todo}
             for item in batch.items:
                 if item.number is not None:
-                    created[item.key] = {"number": item.number, "title": titles[item.key], "url": item.url, "started": item.started}
+                    created[item.key] = {
+                        "number": item.number, "title": titles[item.key], "url": item.url, "started": item.started,
+                        "unlinked": list(item.unlinked),
+                    }
                 elif item.error:
                     result.errors.append(f"{titles[item.key]}: {item.error}")
                 if item.warning:
@@ -546,6 +557,13 @@ class DesignFinisher:
             result.umbrella = FinishPr(number=saved["umbrella"], url=saved.get("umbrella_url", ""))
         if any(t.key not in created for t in req.tickets) or result.umbrella_error:
             return result  # the run stays parked: a retry makes what is missing
+        unlinked = [v for v in created.values() if v.get("unlinked")]
+        if unlinked:  # a ticket not blocked by the design issue could start before the docs are on main
+            result.errors.extend(
+                f"#{v['number']} is not marked as blocked by the design issue: send the request again to retry the link"
+                for v in unlinked
+            )
+            return result
         # 3. brain notes (best effort), then end the run
         if write_notes is not None and not saved.get("notes"):
             try:
