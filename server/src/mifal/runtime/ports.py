@@ -432,6 +432,14 @@ class Git(Protocol):
         """[(sha, subject)] of the commits on `base` that `head` does not contain, newest first."""
         ...
 
+    def commits_ahead(self, base: str, head: str, cwd: Path | None = None) -> list[tuple[str, str]]:
+        """[(sha, subject)] of the commits on `head` that `base` does not contain, newest first (read only)."""
+        ...
+
+    def merge_conflicts(self, a: str, b: str, cwd: Path | None = None) -> list[str]:
+        """The files a merge of `b` into `a` would conflict in (`git merge-tree`; nothing is written to the tree)."""
+        ...
+
     def commit_time(self, ref: str, cwd: Path | None = None) -> int:
         """The committer time of `ref` in Unix seconds; GitError when `ref` is unknown."""
         ...

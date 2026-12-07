@@ -27,7 +27,7 @@ from ...settings import load_manager, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
-from . import actions, auto, detect, learn, levels, store
+from . import actions, auto, detect, facts, learn, levels, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -42,6 +42,8 @@ CONFIDENCE_MIN = 0.6
 SETTLE = timedelta(minutes=10)
 #: how long a problem whose decision failed (invalid output, agent error) is left alone
 FAIL_BACKOFF = timedelta(hours=1)
+#: the longest a `wait` action may ask the manager to leave a problem alone
+WAIT_MAX_MIN = 180
 MAX_TURNS = 12
 TIMEOUT_S = 300
 CALL_BUDGET_USD = 1.0
@@ -173,6 +175,40 @@ def _run_section(rt: Runtime, ticket: int) -> list[str]:
         tail = _step_tail(rt, record.ticket, record.seq, failed)
         lines += ["", f"Output of {failed.node_name} ({failed.id}), its end:", _untrusted(tail)]
     return lines
+
+
+def _facts_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    """The facts the failure alone does not show (#473): what the step wrote and whether it still runs, what it waits
+    for, the machine, the run's PR and CI, the branch. Each part only when it applies; each best effort."""
+    if row.ticket is None:
+        return []
+    try:
+        record = rt.index.latest_for_issue(row.ticket)
+    except Exception:  # noqa: BLE001
+        log.exception("manager: could not read the latest run of #%s", row.ticket)
+        return []
+    if record is None:
+        return []
+    now = rt.manager_clock()
+    running = next((s for s in reversed(record.steps) if s.status == "running"), None)
+    failed = next((s for s in reversed(record.steps) if s.status == "failed"), None)
+    step = running or failed
+    lines: list[str] = []
+    if step is not None:
+        lines += [f"Step {step.node_name} ({step.id}) [{step.status}]:"]
+        if running is not None or not step.files.stdout:
+            lines += facts.safe(lambda: facts.step_output_lines(rt, record, step), "step output")
+        if running is not None:
+            lines += facts.safe(lambda: facts.process_lines(rt, record, step), "process")
+            lines += facts.safe(lambda: facts.wait_lines(rt, record, step, now), "wait")
+        lines += facts.safe(lambda: facts.usual_lines(rt, record, step), "usual duration")
+    if running is not None or row.kind == "stuck_step":
+        lines += [""] + facts.safe(lambda: facts.machine_lines(rt), "machine")
+    if record.pr is not None:
+        lines += [""] + facts.safe(lambda: facts.pr_ci_lines(rt, record, step, rt.ports.github), "PR and CI")
+    if record.branch:
+        lines += [""] + facts.safe(lambda: facts.branch_lines(rt, record, rt.ports.git), "branch")
+    return ["## Facts the failure does not show", "", *lines] if lines else []
 
 
 def _ci_section(rt: Runtime, row: ManagerProblemRow, detail: dict[str, Any]) -> list[str]:
@@ -307,6 +343,9 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
         if issue is not None:
             lines += ["", f"## Ticket #{issue.number}: {_cut(issue.title, 200)}", "", _untrusted(_cut(issue.body, CUT_BODY))]
         lines += [""] + _run_section(rt, row.ticket)
+    found = _facts_section(rt, row)
+    if found:
+        lines += [""] + found
     ci = _ci_section(rt, row, detail)
     if ci:
         lines += [""] + ci
@@ -510,7 +549,12 @@ def _settled(rt: Runtime, key: str, now: datetime) -> bool:
     """The owner's last choice for this problem is older than `SETTLE`."""
     choices = store.events_of(rt.engine, problem_key=key, kinds=["owner_choice", "action"])
     at = _at(choices[-1]) if choices else None
-    return at is None or now - at >= SETTLE
+    if at is None:
+        return True
+    data = store.data_of(choices[-1])
+    minutes = (data.get("params") or {}).get("minutes") if data.get("action") == "wait" else None
+    window = timedelta(minutes=minutes) if isinstance(minutes, int) and 0 < minutes <= WAIT_MAX_MIN else SETTLE
+    return now - at >= window
 
 
 async def decide_pending(rt: Runtime) -> int:

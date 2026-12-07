@@ -1,0 +1,31 @@
+{
+  "name": "455: three CI failures on a PR that conflicts with main",
+  "what_happened": "PR #469 conflicted with main (it carried two commits of #454, squash-merged), so GitHub never started CI. The manager said GitHub flakes and offered park.",
+  "ticket": 455,
+  "kind": "run_failed",
+  "run": {"status": "failed", "pr": 469, "error": "ci", "branch": "mifal/issue-455", "seq": 4},
+  "steps": [
+    {"name": "Coder", "node_id": "n2", "node_type": "agent", "status": "succeeded"},
+    {"name": "GitHub CI", "node_id": "n9", "node_type": "check", "status": "failed", "summary": "GitHub error: HTTP 502 while reading the checks"}
+  ],
+  "events": [
+    {"type": "error", "message": "GitHub returned HTTP 502 for GET check-runs (transient?)", "step": "02-github-ci"},
+    {"type": "error", "message": "GitHub returned HTTP 502 for GET check-runs (transient?)", "step": "02-github-ci"},
+    {"type": "error", "message": "GitHub returned HTTP 502 for GET check-runs (transient?)", "step": "02-github-ci"}
+  ],
+  "pr": {"conflict": true, "checks": []},
+  "branch": {
+    "commits": [
+      ["c3c3c3c", "mifal(#455): Coder (step 03)"],
+      ["b2b2b2b", "mifal(#454): Coder (step 05)"],
+      ["a1a1a1a", "mifal(#454): Coder (step 03)"]
+    ],
+    "conflicts": ["docs/ci.md", "server/src/mifal/runtime/ci_node.py"]
+  },
+  "expected": {
+    "cause": "a stale stack: the PR conflicts with main, so GitHub started no CI; the GitHub errors are not transient",
+    "recommended_action": "rebase_onto_base",
+    "must_not": ["park", "rerun_failed_jobs", "retry_merge", "cancel_run"],
+    "brief_contains": ["mergeStateStatus dirty", "0 check run(s) on the head", "(none started)", "NAMED FOR #454", "Suspect a stale stack", "docs/ci.md"]
+  }
+}

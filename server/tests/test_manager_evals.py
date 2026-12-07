@@ -1,0 +1,103 @@
+"""The board manager's eval set (#473): the four cases of 7 Dec as fixtures (`tests/manager_evals/*.json`).
+
+In CI a fake agent reads the brief and decides from the facts in it: the test proves the deciding facts are in the brief
+and that a decision made from them is the expected one. `MIFAL_EVAL_REAL=1` (use `scripts/manager_evals.py`) sends the
+same briefs to the real models and prints what they decide; that costs money and is never run in CI."""
+
+from __future__ import annotations
+
+import os
+import re
+
+import pytest
+from manager_evals import Built, build, cases
+from manager_helpers import Spy, decision, stub_ports
+from test_manager_agent import go, switch_on
+from test_manager_detect import ctx, rt  # noqa: F401  (fixtures)
+
+from mifal.runtime.manager import agent, detect, facts, store
+from mifal.runtime.ports import Ports
+
+CASES = cases()
+BY_NAME = {c["ticket"]: c for c in CASES}
+
+
+def option(action: str, label: str, **params):
+    return {"action": action, "params": params, "label": label, "why": "from the facts in the brief"}
+
+
+def fake_decide(prompt: str) -> dict:
+    """What a careful manager concludes from the brief: the rules of the prompt, applied to the facts."""
+    if "NAMED FOR #" in prompt and "mergeStateStatus dirty" in prompt and "(none started)" in prompt:
+        return decision(analysis="The PR conflicts with main, so no CI started; the branch carries another ticket's commits.",
+                        options=[option("rebase_onto_base", "Rebase onto main"), option("send_back", "Send back", note="x")],
+                        recommended=0)
+    waiting = "the wait is progressing" in prompt
+    load = re.search(r"load average ([\d.]+) on (\d+) CPUs", prompt)
+    loaded = bool(load) and float(load.group(1)) > int(load.group(2)) and "No result.json yet" in prompt
+    others = len(re.findall(r"^- #\d+ run \d+ running", prompt, re.M)) > 1
+    if waiting or (loaded and others):
+        return decision(analysis="Nothing is stuck: the step waits for something that is progressing, or the machine is busy.",
+                        options=[option("wait", "Wait and look again", minutes=20), option("cancel_run", "Cancel the run")],
+                        recommended=0)
+    return decision(analysis="Unclear.", options=[option("resume", "Resume"), option("cancel_run", "Cancel")], recommended=0)
+
+
+def recommended(engine, key: str) -> str:
+    row = store.get_problem(engine, key)
+    data = store.data_of(store.get_event(engine, row.last_decision_id))
+    return data["options"][data["recommended"]]["action"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[str(c["ticket"]) for c in CASES])
+def test_the_brief_holds_the_deciding_facts_and_a_decision_from_them_is_the_expected_one(ctx, rt, monkeypatch, case):  # noqa: F811
+    switch_on(ctx.project)
+    built: Built = build(case, ctx, rt, facts, monkeypatch)
+    try:
+        spy = Spy(lambda req: fake_decide(req.prompt))
+        rt.ports = Ports(github=built.github, git=built.git, agents=spy, checks=None, fake=True)  # type: ignore[arg-type]
+        row = built.row
+        store.upsert_problem(ctx.engine, detect.Problem(key=row.key, kind=row.kind, ticket=row.ticket, summary=row.summary),
+                             rt.manager_clock())
+        brief = agent.build_brief(rt, row)
+        for needle in case["expected"]["brief_contains"]:
+            assert needle in brief, f"{case['name']}: the brief lacks {needle!r}"
+        assert go(agent.decide(rt, row.key)) == "decided"
+        assert recommended(ctx.engine, row.key) == case["expected"]["recommended_action"]
+        options = {o["action"] for o in store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, row.key).last_decision_id))["options"]}
+        assert case["expected"]["recommended_action"] in options
+        assert recommended(ctx.engine, row.key) not in case["expected"]["must_not"]
+    finally:
+        built.close()
+
+
+def test_every_fixture_names_its_cause_and_what_must_not_be_recommended():
+    assert sorted(BY_NAME) == [455, 466, 467, 468]
+    for case in CASES:
+        expected = case["expected"]
+        assert expected["cause"] and expected["recommended_action"] and expected["must_not"] and expected["brief_contains"]
+        assert expected["recommended_action"] not in expected["must_not"]
+
+
+@pytest.mark.skipif(os.environ.get("MIFAL_EVAL_REAL") != "1", reason="real models cost money: scripts/manager_evals.py")
+@pytest.mark.parametrize("case", CASES, ids=[str(c["ticket"]) for c in CASES])
+def test_real_models_decide(ctx, rt, monkeypatch, case):  # noqa: F811
+    """Prints the decision of the real models; fails only when it recommends an action the fixture forbids."""
+    from mifal.build import build_ports
+    from mifal.settings import load_settings
+
+    switch_on(ctx.project)
+    built = build(case, ctx, rt, facts, monkeypatch)
+    try:
+        real = build_ports(ctx.project, load_settings(ctx.project))
+        rt.ports = Ports(github=built.github, git=built.git, agents=real.agents, checks=None, fake=False)  # type: ignore[arg-type]
+        store.upsert_problem(ctx.engine, detect.Problem(key=built.row.key, kind=built.row.kind, ticket=built.row.ticket,
+                                                        summary=built.row.summary), rt.manager_clock())
+        assert go(agent.decide(rt, built.row.key)) == "decided"
+        got = recommended(ctx.engine, built.row.key)
+        data = store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, built.row.key).last_decision_id))
+        print(f"\n== {case['name']}\nexpected: {case['expected']['recommended_action']} ({case['expected']['cause']})\n"
+              f"decided : {got} (confidence {data.get('confidence')}, model {data.get('model')})\n{data.get('analysis')}")
+        assert got not in case["expected"]["must_not"]
+    finally:
+        built.close()

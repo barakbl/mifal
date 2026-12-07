@@ -21,6 +21,7 @@ from ...db import IssueRow, MergeOutcomeRow, RunRow
 from ...schemas import AttentionItem
 from ..runindex import RunIndex, is_withdrawn_feedback
 from ..states import ACTIVE, is_failed_or_interrupted
+from . import facts
 
 ATTENTION_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review")
 STUCK_FACTOR = 3
@@ -51,6 +52,8 @@ class DetectCtx:
     attention: Callable[[], list[AttentionItem]] | None = None
     #: a step is stuck at this many times its usual duration (`manager.stuck_factor`)
     stuck_factor: int = STUCK_FACTOR
+    #: (run, step) -> what the step waits for (a baseline or a check slot), or None; a progressing wait is not stuck
+    wait_of: Callable[[Any, Any], Any] | None = None
 
 
 def cause_key(kind: str, ticket: int | str | None, run: int | str | None, head: str | None, ids: list[str] | tuple[str, ...]) -> str:
@@ -181,12 +184,20 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
             if elapsed < max(timedelta(milliseconds=ctx.stuck_factor * usual), STUCK_MIN):
                 continue
             minutes = int(elapsed.total_seconds() // 60)
+            wait = ctx.wait_of(record, st) if ctx.wait_of is not None else None
+            if wait is not None and wait.moving and not wait.over_limit:
+                continue  # waiting for a baseline or a slot and getting there: not stuck
+            extra: dict[str, Any] = {}
+            if wait is not None:
+                extra["waiting"] = {"kind": wait.kind, "since": wait.since, "sha": wait.sha, "ahead": wait.ahead,
+                                    "moving": wait.moving, "over_limit": wait.over_limit}
             out.append(Problem(
                 key=cause_key("stuck_step", record.ticket, record.seq, "", [st.id]), kind="stuck_step",
                 ticket=_ticket(record.ticket), run_seq=record.seq,
                 link=_link(ctx, f"/runs/{record.ticket}/{record.seq}"),
-                summary=f"{st.node_name} has run for {minutes} min (usually {max(1, usual // 60000)} min)",
-                detail={"step": st.id, "usual_ms": usual, "elapsed_s": int(elapsed.total_seconds())},
+                summary=f"{st.node_name} has run for {minutes} min (usually {facts.usual_minutes(usual)} min)"
+                + (f"; {wait.text()}" if wait is not None else ""),
+                detail={"step": st.id, "usual_ms": usual, "elapsed_s": int(elapsed.total_seconds()), **extra},
             ))
     return out
 

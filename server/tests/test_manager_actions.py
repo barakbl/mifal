@@ -38,7 +38,7 @@ def undo(c, event_id: int) -> str:
 
 
 def test_the_catalog_has_every_action_with_an_undo_or_a_reason_for_none():
-    assert list(actions.ACTIONS) == list(ACTION_NAMES) and len(ACTION_NAMES) == 17
+    assert list(actions.ACTIONS) == list(ACTION_NAMES) and len(ACTION_NAMES) == 19
     for a in actions.ACTIONS.values():
         assert a.description and (a.undo is not None or a.no_undo), a.name
     assert actions.prompt_lines(["resume"]) == [f"- `resume`: {actions.ACTIONS['resume'].description}"]

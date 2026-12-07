@@ -1,0 +1,24 @@
+{
+  "name": "468: Run tests for 20 minutes on a machine that runs three test suites at once",
+  "what_happened": "No output yet and the manager could not tell. The machine was loaded: three test runs, two workers each.",
+  "ticket": 468,
+  "kind": "stuck_step",
+  "run": {"status": "running", "seq": 1},
+  "steps": [
+    {"name": "Run tests", "node_id": "n3", "node_type": "check", "check_kind": "test", "status": "running", "started_minutes_ago": 20, "usual_minutes": 6}
+  ],
+  "stdout": "",
+  "processes": [],
+  "load": [15.8, 8],
+  "other_runs": [
+    {"ticket": 466, "step": "Run tests", "done": 900, "failed": 2},
+    {"ticket": 467, "step": "Run tests", "done": 1200, "failed": 0}
+  ],
+  "own_progress": {"state": "running", "done": 300, "failed": 0},
+  "expected": {
+    "cause": "the machine is loaded: other test runs share the CPUs; this run is progressing",
+    "recommended_action": "wait",
+    "must_not": ["cancel_run", "resume", "retry_scratch"],
+    "brief_contains": ["load average 15.8 on 8 CPUs", "- #466 run 1 running", "- #467 run 1 running", "#466 01-run-tests: running", "No result.json yet"]
+  }
+}

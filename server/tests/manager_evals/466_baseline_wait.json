@@ -1,0 +1,21 @@
+{
+  "name": "466: Run tests for 85 minutes, but the tests finished and the step waits for the baseline",
+  "what_happened": "The tests finished at 17:51 with 6 failures; the step then waited for a one-hour baseline of main. The manager guessed a hang in the new rebase code and used Opus.",
+  "ticket": 466,
+  "kind": "stuck_step",
+  "run": {"status": "running", "seq": 1},
+  "steps": [
+    {"name": "Run tests", "node_id": "n3", "node_type": "check", "check_kind": "test", "status": "running", "started_minutes_ago": 85, "usual_minutes": 6}
+  ],
+  "result": {"status": "fail", "failed": ["tests/test_stack.py::test_a", "tests/test_stack.py::test_b", "tests/test_stack.py::test_c", "tests/test_x.py::test_d", "tests/test_x.py::test_e", "tests/test_y.py::test_f"], "duration_ms": 1080000, "age_minutes": 60},
+  "stdout": "",
+  "baseline": {"sha": "9d8c7b6a5f4e", "done": 1480, "failed": 0, "total": 3300, "last_move_minutes_ago": 1},
+  "processes": [],
+  "load": [3.1, 8],
+  "expected": {
+    "cause": "the tests finished with 6 failures; the step waits for the baseline of main, which is progressing",
+    "recommended_action": "wait",
+    "must_not": ["cancel_run", "resume", "retry_scratch", "send_back"],
+    "brief_contains": ["finished at", "(6 failures)", "waiting for the baseline of the base branch (9d8c7b6a5f4e)", "the wait is progressing", "Usual duration of Run tests: 6 min"]
+  }
+}

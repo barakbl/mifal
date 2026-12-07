@@ -42,8 +42,8 @@ class ManagerEvent(BaseModel):
 #: the action catalog (`runtime/manager/actions.py` holds one entry for each; a test keeps the two in step)
 ManagerAction = Literal[
     "resume", "retry_scratch", "send_back", "answer_environment_retry",
-    "rerun_failed_jobs", "retry_merge", "rebase", "quarantine_test",
-    "cancel_run", "park", "reorder_ready", "reorder_merge_line", "close_issue",
+    "rerun_failed_jobs", "retry_merge", "rebase", "rebase_onto_base", "quarantine_test",
+    "cancel_run", "wait", "park", "reorder_ready", "reorder_merge_line", "close_issue",
     "open_ticket", "change_setting", "draft_answer", "answer",
 ]
 ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))
