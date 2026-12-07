@@ -411,6 +411,15 @@ async def open_pr(env: DeliverEnv, record: RunRecord, issue_title: str, branch: 
     """Open the run's PR (the title and body are the same for a draft and for Done). Raises RunFailure."""
     assert env.github is not None and record.issue is not None and record.base_branch is not None
     n = record.issue.number
+    if record.stack_on is not None and record.stack_pr is not None:
+        try:
+            blocker = await asyncio.to_thread(env.github.get_pr, record.stack_pr)
+        except GitHubError as exc:
+            env.emit("info", f"Could not read the base PR #{record.stack_pr} before opening the PR: {exc}")
+        else:
+            if blocker.state == "merged":  # GitHub would answer 422 (base invalid): the run moves off it first (`ci_node`)
+                raise RunFailure("github_error", f"Base #{record.stack_on} already merged: the run must move onto "
+                                                 f"the repository's base branch before its PR opens on {record.base_branch}")
     # stacked umbrellas: `base_branch` is the blocker's branch, so the PR opens on top of the blocker's PR
     body = pr_body(env, record, record.stack_pr if record.stack_on is not None else None)
     if draft:
@@ -460,6 +469,10 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
+        if record.stack_on is None and existing.base != record.base_branch and existing.base.startswith("mifal/issue-"):
+            # still on a merged blocker's branch: the run moved onto the base branch (GitHub may not have retargeted it)
+            await _call(gh.update_pr_base, existing.number, record.base_branch)
+            env.emit("info", f"Retargeted PR #{existing.number} onto {record.base_branch}", pr=existing.number)
         if existing.draft:  # opened by the `ci` step: ready for review now, with the body of the finished run
             try:
                 await _call(gh.mark_pr_ready, existing.number)

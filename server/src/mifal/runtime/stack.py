@@ -126,6 +126,34 @@ class _Conflict(Exception):
     """The restack's rebase conflicts: leaves the git lock before the Coder run is queued."""
 
 
+async def move_onto_base(git: Any, wt: Any, base: str, old_sha: str | None, restore: str, in_run: bool = False) -> tuple[str, list[str]]:
+    """The rebase of a stacked branch onto the repo's base branch (`origin/<base>`, already fetched), from the blocker's
+    old head `old_sha`: shared by the Stacker (an idle run) and the GitHub CI step (inside the run). The caller holds the
+    git lock. Returns `("moved", [])`, `("unchanged", [])` (a restart left it rebased already: it holds the base branch
+    and no longer the blocker's old head) or `("conflict", files)`; a conflict is aborted and the branch reset to `restore`.
+    `in_run`: the CI step's call. A Coder that merged `origin/<base>` to resolve a conflict still has the old head
+    reachable, so holding the base branch is enough to be "unchanged"; the Stacker keeps the stricter check."""
+    main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+    has_main = await asyncio.to_thread(git.merge_base, main_sha, "HEAD", wt) == main_sha
+    has_old = bool(old_sha) and (await asyncio.to_thread(git.merge_base, old_sha, "HEAD", wt) == old_sha)
+    if has_main and (in_run or not has_old):
+        return "unchanged", []
+    if not old_sha:
+        raise GitError("the run has no recorded blocker head to rebase from")
+    conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", old_sha)
+    if conflicted:
+        await asyncio.to_thread(git.rebase_abort, wt)
+        await asyncio.to_thread(git.reset_hard, wt, restore)
+        return "conflict", list(conflicted)
+    return "moved", []
+
+
+def unstack_record(rec: RunRecord, base: str, base_sha: str | None) -> None:
+    """The run is on the repo's base branch now: no blocker, its diff starts at `base_sha`."""
+    rec.stack_on = rec.stack_base_sha = rec.stack_pr = None
+    rec.base_branch, rec.base_sha = base, base_sha
+
+
 class Stacker:
     """Owned by the `Runtime`; one tick at a time."""
 
@@ -563,24 +591,15 @@ class Stacker:
                         main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
                         if (rec.ticket, main_sha) in self._failed and not force:
                             return False
-                        # rebased already (a restart after the push) = it holds the base branch and no longer the blocker's old head
-                        has_main = await asyncio.to_thread(git.merge_base, main_sha, "HEAD", wt) == main_sha
-                        has_old = bool(rec.stack_base_sha) and (
-                            await asyncio.to_thread(git.merge_base, rec.stack_base_sha, "HEAD", wt) == rec.stack_base_sha)
-                        if not has_main or has_old:
-                            if not rec.stack_base_sha:
-                                raise GitError("the run has no recorded blocker head to rebase from")
-                            conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", rec.stack_base_sha)
-                            if conflicted:
-                                await asyncio.to_thread(git.rebase_abort, wt)
-                                await asyncio.to_thread(git.reset_hard, wt, local)
-                                self._failed.add((rec.ticket, main_sha))
-                                self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
-                                                          f"{', '.join(conflicted[:5])}; sent to Fix")
-                                if force:
-                                    return False
-                                raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
-                            tested = True
+                        moved, conflicted = await move_onto_base(git, wt, base, rec.stack_base_sha, local)
+                        if moved == "conflict":
+                            self._failed.add((rec.ticket, main_sha))
+                            self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
+                                                      f"{', '.join(conflicted[:5])}; sent to Fix")
+                            if force:
+                                return False
+                            raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
+                        tested = moved == "moved"
                         rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
                         if rebased != local:
                             self._add_step_sha(rec.ticket, rebased)
@@ -627,8 +646,7 @@ class Stacker:
             return False
         fresh = rt.index.load(rec.ticket, rec.seq)
         was = fresh.stack_on
-        fresh.stack_on = fresh.stack_base_sha = fresh.stack_pr = None
-        fresh.base_branch, fresh.base_sha = base, new_base_sha
+        unstack_record(fresh, base, new_base_sha)
         fresh.verified_sha = new_head if fresh.verified_sha else fresh.verified_sha
         self._store(fresh)
         if pr_before is not None and new_head != local:

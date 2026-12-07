@@ -18,8 +18,9 @@ from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
 from .deliver import DeliverEnv, RunFailure, _call, note_replaced, open_pr, push_branch
-from .ports import GhCheck, GitHubError
-from .paths import RESULT_JSON
+from .ports import GhCheck, GitError, GitHubError
+from .paths import RESULT_JSON, issue_branch
+from .stack import move_onto_base, unstack_record
 
 if TYPE_CHECKING:
     from .executor import RunExecutor
@@ -71,10 +72,16 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     denv = DeliverEnv(paths=ex.paths, git=git, github=gh, emit=ex._event)
 
     # ---- push, and open the PR as a draft --------------------------------------------------------
+    moved = False
     async with env.git_lock:
         sha = await _call(git.commit_all, worktree, f"mifal(#{r.issue.number}): final changes")
         if sha:
             ex._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
+        if r.stack_on is not None and r.kind in ("issue", "feedback"):
+            outcome = await _move_off_merged_base(ex, step, worktree)
+            if outcome == "fail":
+                return "fail"
+            moved = outcome == "moved"
         if not await _call(git.has_diff, worktree, r.base_sha):
             raise RunFailure("no_changes", f"The branch has no changes compared to {r.base_branch}")
         previous, local_head = await push_branch(denv, worktree, branch)
@@ -92,6 +99,11 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
             number = opened.pr.number if opened.pr is not None else None
         elif previous is not None and previous != local_head and not await _call(git.is_ancestor, previous, local_head, worktree):
             note_replaced(denv, r, number, previous, local_head)
+        if number is not None and r.stack_on is None and r.base_branch is not None:
+            pr_now = await _call(gh.get_pr, number)  # the PR still on a merged blocker's branch (or already moved by GitHub)
+            if pr_now.state == "open" and pr_now.base != r.base_branch and (moved or pr_now.base.startswith("mifal/issue-")):
+                await _call(gh.update_pr_base, number, r.base_branch)
+                ex._event("info", f"Retargeted PR #{number} onto {r.base_branch}", pr=number)
     if number is None:
         raise RunFailure("github_error", "The GitHub CI step has no PR to wait on")
     ex._save()
@@ -101,6 +113,59 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     step.ci_heads = list(dict.fromkeys([local_head, head]))
     ex._event("info", f"Waiting for CI on {short}", step=step.id, pr=number)
     return await _wait(ex, step, number, head, local_head, minutes, rerun_flaky, rules.required_checks)
+
+
+async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: Any) -> str | None:
+    """A stacked run whose blocker merged (or whose branch is gone) while the run worked moves onto the repo's base
+    branch before anything is pushed, as the Stacker does for an idle run (`stack.move_onto_base`): rebase, record the new
+    base, clear `stack_on`, write `stack.retargeted`. Call under the git lock. Returns `moved`, None (nothing to do, or the
+    blocker could not be read: go on as before) or `fail` (the rebase conflicts: the Coder resolves it)."""
+    env, r = ex.env, ex.record
+    git, gh = env.ports.git, env.ports.github
+    assert git is not None and gh is not None and r.stack_on is not None
+    try:
+        merged = r.stack_pr is not None and (await _call(gh.get_pr, r.stack_pr)).state == "merged"
+        if not merged and await _call(git.remote_branch_exists, issue_branch(r.stack_on)):
+            return None  # the blocker is still open: the PR opens on its branch
+        base = env.settings.base_branch or (await _call(gh.repo)).default_branch
+        await _call(git.fetch, base)
+        head = await _call(git.rev_parse, "HEAD", worktree)
+        outcome, files = await move_onto_base(git, worktree, base, r.stack_base_sha, head, in_run=True)
+        if outcome == "conflict":
+            return _conflict_to_coder(ex, step, base, files)
+        new_base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
+        new_head = await _call(git.rev_parse, "HEAD", worktree)
+    except (RunFailure, GitError) as exc:
+        if isinstance(exc, RunFailure) and exc.reason not in ("git_error", "github_error"):
+            raise
+        ex._event("warning", f"Could not check or move off base #{r.stack_on}: {exc}", step=step.id)
+        return None
+    was = r.stack_on
+    unstack_record(r, base, new_base_sha)
+    ex._diff_snap = None
+    ex._event("stack.retargeted", f"Retargeted onto {base} (was stacked on #{was})", base=base, sha=new_head)
+    ex._save()
+    return "moved"
+
+
+def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: list[str]) -> str:
+    """The rebase onto the base branch conflicts: back to the Coder on the step's `fail` edge, with the files."""
+    found = ex._fail_coder(step.node_id)
+    if found is None:
+        raise RunFailure("git_error", f"Moving onto {base} conflicts in {', '.join(files[:10])} and no Coder follows {step.node_name}")
+    coder = found[0]
+    names = "\n".join(f"- `{f}`" for f in files)
+    ex._conflict_files = list(files)
+    ex._node_change[coder.id] = (
+        f"**Move the branch onto `{base}` and resolve the conflicts.** The base PR merged while this run worked, so the "
+        f"branch must leave the stacked base. mifal tried `git rebase --onto origin/{base}` and it conflicts in:\n{names}\n\n"
+        f"Merge `origin/{base}` into the branch, resolve these files, and commit."
+    )
+    why = f"Moving onto {base} conflicts in {', '.join(files[:5])}"
+    step.summary = why
+    _write(ex, step, CheckRunResult(status="fail", summary=why, details={"conflicts": files}))
+    ex._event("error", f"{why}: the Coder resolves it", step=step.id)
+    return "fail"
 
 
 _UNREADABLE_POLLS = 3  # polls to wait for a readable CI report before judging a red run without it
