@@ -1,5 +1,5 @@
 // Pins on a demo: validating what the sandboxed frame says, numbering, grouping and what "Apply changes" would send.
-import type { ChatMessage, Pin, PinStatus } from '@/lib/api/types'
+import type { ChatMessage, FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
 
 /** A click the pin script in the demo reports (`source: 'mifal-pin'`, see server seeds/design-kit/pin.js). */
 export interface PinClick { selector: string; rx: number; ry: number; label: string }
@@ -33,15 +33,16 @@ export function isFromFrame(source: MessageEventSource | null, frame: HTMLIFrame
   return frame !== null && frame.contentWindow !== null && source === frame.contentWindow
 }
 
-/** The pins the frame draws: open ones only, numbered like the side panel (position in the list, from 1). */
+/** The pins the frame draws: open ones and review findings waiting for a decision (not dismissed, applied, lost or
+ * resolved ones), numbered like the side panel (position in the list, from 1). */
 export function framePins(pins: Pin[]): { id: string; n: number; selector: string; rx: number; ry: number }[] {
-  return pins.flatMap((p, i) => (p.status === 'open' ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry }] : []))
+  return pins.flatMap((p, i) => (p.status === 'open' || p.status === 'proposed' ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry }] : []))
 }
 
 export type PinGroups = Record<PinStatus, Pin[]>
 
 export function groupPins(pins: Pin[]): PinGroups {
-  const out: PinGroups = { open: [], resolved: [], applied: [], lost: [] }
+  const out: PinGroups = { open: [], resolved: [], applied: [], lost: [], proposed: [], dismissed: [] }
   for (const p of pins) out[p.status].push(p)
   return out
 }
@@ -64,4 +65,20 @@ export function applyLabel(n: { pins: number; messages: number }, briefChanged: 
   return parts.length ? `Apply changes (${parts.join(', ')})` : 'Apply changes'
 }
 
-export const STATUS_LABEL: Record<PinStatus, string> = { open: 'Open', resolved: 'Resolved', applied: 'Applied', lost: 'Lost' }
+export const STATUS_LABEL: Record<PinStatus, string> = {
+  open: 'Open', resolved: 'Resolved', applied: 'Applied', lost: 'Lost', proposed: 'To decide', dismissed: 'Dismissed',
+}
+
+export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocking: 'Blocking', should_fix: 'Should fix', nice_to_have: 'Nice to have' }
+export const SEVERITY_ORDER: FindingSeverity[] = ['blocking', 'should_fix', 'nice_to_have']
+export const SOURCE_LABEL: Record<PinSource, string> = { user: 'You', ui: 'UI review', ux: 'UX review' }
+
+/** Findings by severity, most severe first; one without a severity counts as `should_fix`. */
+export function groupFindings(findings: Pin[]): { severity: FindingSeverity; items: Pin[] }[] {
+  return SEVERITY_ORDER.map((severity) => ({
+    severity, items: findings.filter((f) => (f.severity ?? 'should_fix') === severity),
+  })).filter((g) => g.items.length > 0)
+}
+
+/** The dismissal reason must be one non-empty line (the server writes it into the brief as one bullet). */
+export const validReason = (reason: string): boolean => reason.trim().length > 0 && !reason.trim().includes('\n') && reason.length <= 200

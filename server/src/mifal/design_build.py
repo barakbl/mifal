@@ -268,6 +268,9 @@ class DesignBuilder:
             "- Standalone HTML/CSS/JS; scripts in .js files only (no inline scripts); no network.",
             "- Every screen and every state in the brief is reachable, through a small state switcher; mark them with "
             "`data-screen=\"<name>\"` and `data-state=\"<name>\"`.",
+            "- The demo reads `location.hash` (`#screen=<name>&state=<name>`, names lower-cased with every run of other "
+            "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "
+            "mifal takes its screenshots through those links.",
             "- Fake data inline. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
         ])
         turns, timeout, cap = BUILD_LIMITS
@@ -346,6 +349,7 @@ class DesignBuilder:
                 lines.append(
                     f"- id: {p['id']} · selector: `{p['selector']}` · at {round(float(p['rx']) * 100)}% / {round(float(p['ry']) * 100)}%"
                     f" · comment: {json.dumps(red.text(str(p.get('text', ''))), ensure_ascii=False)}"
+                    + (f" · suggested fix: {json.dumps(red.text(str(p['fix'])), ensure_ascii=False)}" if p.get("fix") else "")
                 )
             lines.append("")
         if messages:
@@ -566,8 +570,10 @@ class DesignBuilder:
         pin = next((p for p in data.get(option, {}).get(version, []) if p.get("id") == pin_id), None)
         if pin is None:
             raise NotFound("no such pin")
-        if pin["status"] in ("applied", "lost"):
+        if pin["status"] in ("applied", "lost", "dismissed"):
             raise PinClosed(f"a pin that is {pin['status']} cannot be changed")
+        if req.status is not None and pin.get("source", "user") != "user":
+            raise BadPin("a review finding is decided with accept or dismiss")
         if req.status is not None:
             pin["status"] = req.status
         if req.text is not None:

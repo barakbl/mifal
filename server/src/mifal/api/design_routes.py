@@ -15,11 +15,12 @@ from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..design_build import DesignBuilder
+from ..design_review import DesignReview
 from ..runtime import design_state
 from ..schemas import (
-    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, DesignOptionState, DesignVersion,
-    PatchPinRequest, Pin, RaiseBudgetRequest, RestoreRequest, SaveBriefRequest, SendChatRequest, StartStudioJobRequest,
-    StudioJob, StudioState,
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, DecisionRequest, DesignOptionState,
+    DesignVersion, FinishGate, PatchPinRequest, Pin, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ReviewState,
+    SaveBriefRequest, SendChatRequest, ShotsState, StartStudioJobRequest, StudioJob, StudioState,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -80,6 +81,10 @@ def _api_error(exc: StudioError) -> ApiError:
 
 def _builder(request: Request) -> DesignBuilder:
     return DesignBuilder(_studio(request))
+
+
+def _reviewer(request: Request) -> DesignReview:
+    return DesignReview(_builder(request))
 
 
 def _with_pin_script(html: bytes) -> bytes:
@@ -183,7 +188,7 @@ VersionParam = Annotated[str, PathParam(max_length=8)]
 _OPT = "/issues/{number}/design/options/{option}"
 
 
-async def _paused(exc: StudioBudgetExceeded) -> ApiError:
+def _paused(exc: StudioBudgetExceeded) -> ApiError:
     return ApiError(exc.status, str(exc), exc.reason, paused=True)
 
 
@@ -248,6 +253,80 @@ async def patch_pin(
 ) -> Pin:
     try:
         return _builder(request).patch_pin(number, option, version, pin_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/versions/{version}/screenshots", status_code=202)
+async def take_screenshots(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ShotsState:
+    """Take (or retake) the screenshots of a version in the background; poll the GET."""
+    try:
+        return _reviewer(request).take_shots(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/versions/{version}/screenshots")
+async def get_screenshots(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ShotsState:
+    try:
+        return _reviewer(request).shots_state(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/versions/{version}/screenshots/{viewport}/{theme}/{name}")
+def get_screenshot_file(
+    number: IssueParam, option: OptionParam, version: VersionParam, viewport: Annotated[str, PathParam(max_length=16)],
+    theme: Annotated[str, PathParam(max_length=16)], name: Annotated[str, PathParam(max_length=100)], request: Request,
+) -> Response:
+    """One screenshot (PNG). Anything that is not a plain `.png` file of that version's shots is a 404."""
+    studio = _studio(request)
+    try:
+        record = studio.latest(number)
+    except StudioError as exc:
+        raise HTTPException(404, "not found") from exc
+    file = design_state.shot_file(studio.paths.design_dir(record.ticket, record.seq), option, version, viewport, theme, name)
+    if file is None:
+        raise HTTPException(404, "not found")
+    return Response(file.read_bytes(), media_type=MEDIA[".png"], headers=DEMO_HEADERS)
+
+
+@router.post(_OPT + "/versions/{version}/review", status_code=202)
+async def start_review(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ReviewInfo:
+    """Start the UI and UX reviewers on the latest version. At the run budget: 402 `budget_exhausted`."""
+    try:
+        return _reviewer(request).start(number, option, version)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/versions/{version}/review")
+async def get_review(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ReviewState:
+    try:
+        return _reviewer(request).review_state(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/versions/{version}/pins/{pin_id}/decision")
+async def decide_finding(
+    number: IssueParam, option: OptionParam, version: VersionParam, pin_id: Annotated[str, PathParam(max_length=16)],
+    body: DecisionRequest, request: Request,
+) -> Pin:
+    """Accept a review finding (it joins the next change request) or dismiss it with a one-line reason."""
+    try:
+        return _reviewer(request).decide(number, option, version, pin_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/finish-gate")
+async def get_finish_gate(number: IssueParam, option: OptionParam, request: Request) -> FinishGate:
+    """Whether "Finish design" is enabled for the option, and what blocks it."""
+    try:
+        return _reviewer(request).finish_gate(number, option)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

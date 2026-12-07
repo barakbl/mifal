@@ -7,7 +7,8 @@
     <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, warnings, brief_sha, …}}}
     <run>/design/briefs/<k>-<v>.md       the brief a version was made from (a later brief edit is a change request)
     <run>/design/chat/<k>-<v>.json       the side chat about one version
-    <run>/design/reviews/
+    <run>/design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   screenshots of one version
+    <run>/design/reviews/<k>-<v>.json    the reviews of one version: [{id, status, reviewers, …}]
     <run>/design/profile.json            reference to the repo profile
     <run>/design/jobs/<id>/              prompt and output of one studio job
 """
@@ -189,6 +190,39 @@ def write_json(path: Path, data: Any) -> None:
 def chat_file(design: Path, option: str, version: str) -> Path | None:
     base = version_dir(design, option, version)
     return None if base is None else design / "chat" / f"{option}-{version}.json"
+
+
+SHOT_VIEWPORTS = ("360", "desktop")
+SHOT_THEMES = ("light", "dark")
+_SHOT_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}\.png$")
+
+
+def shots_dir(design: Path, option: str, version: str) -> Path | None:
+    """`shots/<option>/<version>`: where the screenshots of one version live (None for bad ids)."""
+    return None if version_dir(design, option, version) is None else design / "shots" / option / version
+
+
+def shot_file(design: Path, option: str, version: str, viewport: str, theme: str, name: str) -> Path | None:
+    """One screenshot, or None unless it is a plain `.png` file strictly inside the version's shots folder."""
+    base = shots_dir(design, option, version)
+    if base is None or viewport not in SHOT_VIEWPORTS or theme not in SHOT_THEMES or not _SHOT_FILE_RE.match(name):
+        return None
+    cur = base / f"{viewport}-{theme}" / name
+    for part in (base, base / f"{viewport}-{theme}", cur):
+        if part.is_symlink():
+            return None
+    if not cur.is_file():
+        return None
+    try:
+        cur.resolve().relative_to(base.resolve())
+    except (ValueError, OSError):
+        return None
+    return cur
+
+
+def review_file(design: Path, option: str, version: str) -> Path | None:
+    base = version_dir(design, option, version)
+    return None if base is None else design / "reviews" / f"{option}-{version}.json"
 
 
 def brief_snapshot_file(design: Path, option: str, version: str) -> Path | None:

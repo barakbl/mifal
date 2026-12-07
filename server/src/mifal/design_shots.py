@@ -1,0 +1,211 @@
+"""Screenshots of a demo version (docs/design-studio.md): every screen x state of the brief at 360 px and desktop, in
+light and dark, taken with Playwright's Chromium.
+
+No socket is opened: the page lives at the made-up origin `http://demo.invalid/`, and every request is answered from
+the version folder (and the vendored design kit) through `page.route`, with the same CSP headers the real route sends,
+so a shot shows what the sandboxed frame shows. Anything else (another host) is aborted. The demo opens a screen and
+state from the URL hash (`#screen=<slug>&state=<slug>`); a state it does not show is still shot but flagged
+`reached: false`. Without Chromium the result is `unavailable` with the install hint (not an error)."""
+
+from __future__ import annotations
+
+import base64
+import logging
+import os
+import re
+import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from .runtime import design_state as ds
+from .runtime.runindex import now_iso
+from .schemas import DesignBrief
+
+log = logging.getLogger("mifal.design_shots")
+
+ORIGIN = "http://demo.invalid"
+VIEWPORT_SIZES = {"360": (360, 740), "desktop": (1280, 800)}
+MAX_ITEMS = 30
+PAGE_TIMEOUT_MS = 15_000
+INSTALL_HINT = "install the browser with `python -m playwright install chromium`"
+INDEX_JSON = "index.json"
+
+_REACHED_JS = """([screen, state]) => {
+  const norm = (x) => String(x).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const shown = (e) => {
+    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const has = (attr, name) => [...document.querySelectorAll('[' + attr + ']')]
+    .some((e) => norm(e.getAttribute(attr)) === name && shown(e));
+  return (!screen || has('data-screen', screen)) && (!state || has('data-state', state));
+}"""
+
+
+class ChromiumMissing(RuntimeError):
+    """Playwright has no browser to launch."""
+
+
+@dataclass(frozen=True)
+class ShotItem:
+    screen: str
+    screen_slug: str
+    state: str  # "" for a screen without states
+    state_slug: str
+
+    @property
+    def file(self) -> str:
+        return f"{self.screen_slug or 'demo'}--{self.state_slug or 'default'}.png"
+
+    @property
+    def hash(self) -> str:
+        if not self.screen_slug:  # a brief with no screens: the page as it opens
+            return ""
+        return f"#screen={self.screen_slug}" + (f"&state={self.state_slug}" if self.state_slug else "")
+
+
+def slug(name: str) -> str:
+    """The name as the demo's hash convention spells it: lower case, every run of other characters one `-`."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower().strip()).strip("-")[:40] or "x"
+
+
+def plan_shots(brief: DesignBrief) -> list[ShotItem]:
+    """One item per screen x state (a screen without states gives one). Capped; file names are unique and safe."""
+    items: list[ShotItem] = []
+    seen: set[str] = set()
+    for screen in brief.screens:
+        for state in screen.states or [""]:
+            item = ShotItem(screen.name, slug(screen.name), state, slug(state) if state else "")
+            base, n = item, 2
+            while item.file in seen:
+                item = ShotItem(base.screen, f"{base.screen_slug}-{n}", base.state, base.state_slug)
+                n += 1
+            seen.add(item.file)
+            items.append(item)
+    return items[:MAX_ITEMS] or [ShotItem("Demo", "", "", "")]
+
+
+def matrix(items: list[ShotItem]) -> list[tuple[ShotItem, str, str]]:
+    return [(i, v, t) for v in ds.SHOT_VIEWPORTS for t in ds.SHOT_THEMES for i in items]
+
+
+#: (design dir, option, version, items, out dir) → shots as dicts; tests swap it for a function that writes tiny PNGs
+Shooter = Callable[[Path, str, str, list[ShotItem], Path], Awaitable[list[dict[str, Any]]]]
+SHOOTER: Shooter | None = None
+
+#: a 1x1 transparent PNG (what a fake shooter writes)
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+async def _playwright_shooter(
+    design: Path, option: str, version: str, items: list[ShotItem], out: Path,
+) -> list[dict[str, Any]]:
+    from .api.design_routes import DEMO_HEADERS, KIT_FILES, MEDIA  # lazy: the routes import the builder, which imports this
+
+    try:
+        from playwright.async_api import Error as PlaywrightError
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise ChromiumMissing(f"Playwright is not installed ({INSTALL_HINT})") from exc
+    from .smoke.flows import browsers_path
+
+    if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and browsers_path().is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_path())
+
+    async def serve(route: Any) -> None:
+        url = urlsplit(route.request.url)
+        if f"{url.scheme}://{url.netloc}" != ORIGIN:
+            await route.abort()
+            return
+        path = unquote(url.path)
+        if path.startswith("/api/design-kit/"):
+            name = path.rsplit("/", 1)[-1]
+            if name not in KIT_FILES:
+                await route.fulfill(status=404, body=b"not found")
+                return
+            body = (resources.files("mifal") / "seeds" / "design-kit" / name).read_bytes()
+            await route.fulfill(status=200, headers={**DEMO_HEADERS, "Content-Type": MEDIA[".js"]}, body=body)
+            return
+        file = ds.demo_file(design, option, version, path.lstrip("/") or "index.html")
+        ext = file.suffix.lower() if file is not None else ""
+        if file is None or ext not in MEDIA:
+            await route.fulfill(status=404, body=b"not found")
+            return
+        await route.fulfill(status=200, headers={**DEMO_HEADERS, "Content-Type": MEDIA[ext]}, body=file.read_bytes())
+
+    shots: list[dict[str, Any]] = []
+    async with async_playwright() as pw:
+        try:
+            browser = await pw.chromium.launch()
+        except PlaywrightError as exc:
+            if "xecutable doesn't exist" in str(exc) or "playwright install" in str(exc):
+                raise ChromiumMissing(f"Chromium is not installed ({INSTALL_HINT})") from exc
+            raise
+        try:
+            for viewport in ds.SHOT_VIEWPORTS:
+                w, h = VIEWPORT_SIZES[viewport]
+                for theme in ds.SHOT_THEMES:
+                    ctx = await browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme)  # type: ignore[arg-type]
+                    try:
+                        await ctx.route("**/*", serve)
+                        folder = out / f"{viewport}-{theme}"
+                        folder.mkdir(parents=True, exist_ok=True)
+                        for item in items:
+                            page = await ctx.new_page()
+                            try:
+                                page.set_default_timeout(PAGE_TIMEOUT_MS)
+                                await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
+                                reached = bool(await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug]))
+                                await page.screenshot(path=str(folder / item.file), full_page=True)
+                            finally:
+                                await page.close()
+                            shots.append({
+                                "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme,
+                                "file": item.file, "reached": reached,
+                            })
+                    finally:
+                        await ctx.close()
+        finally:
+            await browser.close()
+    return shots
+
+
+def read_index(design: Path, option: str, version: str) -> dict[str, Any]:
+    base = ds.shots_dir(design, option, version)
+    return ds.read_json(base / INDEX_JSON, {}) if base is not None else {}
+
+
+def write_index(design: Path, option: str, version: str, data: dict[str, Any]) -> None:
+    base = ds.shots_dir(design, option, version)
+    if base is not None:
+        ds.write_json(base / INDEX_JSON, data)
+
+
+async def take_shots(design: Path, option: str, version: str, brief: DesignBrief) -> dict[str, Any]:
+    """Take every shot of the version and write `shots/<option>/<version>/index.json`; returns the index. A missing
+    browser is `unavailable`; any other failure is `failed` with the message (the old shots are gone either way)."""
+    base = ds.shots_dir(design, option, version)
+    if base is None:
+        raise ValueError("bad option or version")
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True, exist_ok=True)
+    items = plan_shots(brief)
+    shooter = SHOOTER or _playwright_shooter
+    index: dict[str, Any] = {"status": "ok", "error": "", "shots": [], "made_at": now_iso()}
+    try:
+        index["shots"] = await shooter(design, option, version, items, base)
+    except ChromiumMissing as exc:
+        shutil.rmtree(base, ignore_errors=True)
+        base.mkdir(parents=True, exist_ok=True)
+        index.update(status="unavailable", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - the demo or the browser failed: the person sees why, the studio goes on
+        log.exception("design: screenshots of %s/%s failed", option, version)
+        index.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500], shots=[])
+    write_index(design, option, version, index)
+    return index

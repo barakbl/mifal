@@ -75,6 +75,27 @@ def parse_brief_markdown(text: str, default_has_ui: bool = True) -> DesignBrief:
     )
 
 
+DECIDED_HEADING = "## Decided"
+
+
+def add_decision(markdown: str, line: str) -> str:
+    """Append `- <line>` to the `## Decided` section (created at the end when missing). A line already there is not
+    added twice. Nothing else in the brief changes, and the grill's sections do not include this one."""
+    item = "- " + " ".join(line.split())
+    lines = markdown.rstrip("\n").split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == DECIDED_HEADING.lower()), None)
+    if start is None:
+        return "\n".join(lines + ["", DECIDED_HEADING, item]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    if any(ln.strip() == item for ln in lines[start + 1:end]):
+        return markdown
+    at = end
+    while at > start + 1 and not lines[at - 1].strip():
+        at -= 1
+    lines.insert(at, item)
+    return "\n".join(lines) + "\n"
+
+
 def with_has_ui(markdown: str, has_ui: bool) -> str:
     """Make the marker line agree with the switch (the person's override)."""
     line = f"<!-- has-ui: {'true' if has_ui else 'false'} -->"

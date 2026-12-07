@@ -36,7 +36,9 @@ raises it (only up).
 design/brief.md
 design/options/<k>/v<n>/…     the files of one demo version
 design/pins.json
-design/reviews/
+design/briefs/<k>-<v>.md      the brief a version was made from
+design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
+design/reviews/<k>-<v>.json   the reviews of a version
 design/profile.json           a reference to the repo profile
 design/jobs/<id>/             prompt.md, output.md, trace.jsonl of a studio job
 ```
@@ -140,9 +142,68 @@ All versions are kept. `GET .../options/a` lists them with how they were made (`
 the job, its summary and warnings. **Restore** (`POST .../restore {version}`) copies a version as the newest one: no agent,
 no cost, no pins. **Compare** puts two versions side by side (two sandboxed frames); it is desktop only (`hidden md:block`).
 
+## Screenshots
+
+`POST .../options/a/versions/<v>/screenshots` (202) takes the screenshots of a version in the background; `GET` on the
+same path says `none`, `running`, `ok`, `unavailable` or `failed` with the list of shots (screen, state, viewport, theme,
+file, `reached`). `design_shots.py` renders every **screen x state of the brief** (a screen without states counts once, at
+most 30) at **360 px and 1280 px** wide, in **light and dark** (`color_scheme`), with Playwright's Chromium: full page PNGs
+under `design/shots/<option>/<version>/<viewport>-<theme>/<screen>--<state>.png` with an `index.json`. Names are slugged
+(lower case, other characters → `-`); `GET .../screenshots/<viewport>/<theme>/<file>` serves one as a PNG (a plain `.png`
+inside that folder only, with the demo CSP and `nosniff`).
+
+No socket is opened: the page lives at `http://demo.invalid/` and every request is answered from the version folder and the
+vendored kit through `page.route`, with the same CSP headers the real route sends; any other host is aborted. The demo opens
+a screen and state from its **URL hash**, `index.html#screen=main-screen&state=empty`, and follows `prefers-color-scheme`
+(the Designer's instructions and the build prompt say so). After loading, a `[data-screen]` / `[data-state]` of that name
+must be visible, else the shot is still taken but flagged `reached: false` (shown as "Unreachable"; a change request and
+**Retake** fix it). Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
+demand (the Screenshots tab, or first thing in a review), not on every build, and cost nothing.
+
+## Review
+
+**Review** (`POST .../versions/<v>/review`, 202; only for the latest version, 409 `not_latest`; 409 `review_running`,
+`option_busy` while a build / change runs, 402 at the budget cap) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
+(the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
+each). Reviewers have no browser: the prompt lists the absolute paths of the screenshots (grouped by screen and state), which
+they open with the Read tool (it shows images, `read_dirs` lets them read that folder), with the demo code as their working
+folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state, viewport, selector}]}`.
+If there are no shots yet the review takes them first; with no Chromium it fails with the hint and starts no job.
+
+A review is stored in `design/reviews/<option>-<version>.json` (`running`, `done`, `failed`; `done` only when both
+reviewers succeeded, otherwise `failed`, the cost counts and a retry is allowed; a review that was running when mifal
+stopped reads as failed "interrupted"). `GET .../versions/<v>/review` gives the newest review, its findings and the finish gate.
+
+**Findings are pins** on the reviewed version (`pins.json`): `source` `ui` or `ux`, `severity` (`blocking`, `should_fix`,
+`nice_to_have`), `review`, `fix`, and status `proposed`. A selector outside the pin subset falls back to `body`; where the
+reviewer saw it (screen, state, viewport) stays in the text. A new review closes the undecided findings of the old one
+(`lost`, "replaced by review r2"). A finding is decided, not resolved by hand (`PATCH` with a status is refused).
+
+## Decisions and the brief
+
+`POST .../versions/<v>/pins/<id>/decision {action, reason}`:
+
+- `accept`: `proposed` → `open`; the next **Apply changes** carries it (with the reviewer's suggested fix) like any pin.
+- `dismiss`: the pin becomes `dismissed`. The `reason` is required, one line, at most 200 characters (422 otherwise). It is
+  written into the brief as a bullet `Decided: <finding> — dismissed: <reason>` under a `## Decided` section, so the dev
+  workflow's reviewers, who read the brief, do not raise it again. The same line goes into every version's brief snapshot,
+  so it is **not a brief change** (no "Apply brief edit", the approval stays) and, best effort, into the issue comment (a
+  failed update is only logged).
+
+Only review findings are decided (422 for a pin of the person's).
+
+## The finish gate
+
+`GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers}`. **Finish
+design** is enabled only when the newest review of the **latest** version is `done` and none of its findings is `proposed`
+(not decided) or `open` (accepted but not applied: applying makes a new version, which is reviewed again). Dismissed,
+resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
+stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and its
+blockers are on the studio page; the finish action itself belongs to feature design 7/8.
+
 ## Costs
 
-Every build, apply and chat is a studio job: it shows with its cost per job and per version, holds its cap against the
+Every build, apply, chat and review is a studio job: it shows with its cost per job and per version, holds its cap against the
 run budget while it runs, and a failed one still counts what it spent. At the cap the studio is paused until the budget is
 raised.
 

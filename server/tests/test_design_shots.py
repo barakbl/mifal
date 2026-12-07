@@ -1,0 +1,159 @@
+"""Feature design 6/8: the screenshot plan, the files and route, and (with Chromium) the real shots."""
+
+from __future__ import annotations
+
+import struct
+
+import pytest
+from api_helpers import R, app_client, ctx_of, stub_factory
+from test_design_run import run
+from test_design_serve import _parked, stub  # noqa: F401 - `stub` is a fixture
+
+from mifal import design_shots as shots
+from mifal.config import Project
+from mifal.design_brief import parse_brief_markdown
+from mifal.runtime import design_state as ds
+from mifal.runtime.agent_fake import _FAKE_APP_JS
+from mifal.runtime.paths import RuntimePaths
+from mifal.smoke.flows import chromium_installed, node_available
+
+needs_chromium = pytest.mark.skipif(
+    not (node_available() and chromium_installed()), reason="Playwright driver or Chromium is not installed"
+)
+
+BRIEF = (
+    "# Settings\n<!-- has-ui: true -->\n\n## Screens\n- **Main screen**: the list\n  - Empty\n  - Error\n- **Detail**: one item\n"
+)
+
+
+def test_the_plan_is_every_state_by_viewport_and_theme():
+    items = shots.plan_shots(parse_brief_markdown(BRIEF))
+    assert [i.file for i in items] == ["main-screen--empty.png", "main-screen--error.png", "detail--default.png"]
+    assert [i.hash for i in items] == [
+        "#screen=main-screen&state=empty", "#screen=main-screen&state=error", "#screen=detail",
+    ]
+    combos = shots.matrix(items)
+    assert len(combos) == 3 * 2 * 2
+    assert {(v, t) for _, v, t in combos} == {("360", "light"), ("360", "dark"), ("desktop", "light"), ("desktop", "dark")}
+
+
+def test_slugs_are_safe_and_names_that_collide_stay_apart():
+    assert shots.slug("Main / Screen ../x") == "main-screen-x"
+    assert shots.slug("???") == "x"
+    brief = parse_brief_markdown("# T\n\n## Screens\n- **A b**\n- **A-b**\n")
+    assert [i.file for i in shots.plan_shots(brief)] == ["a-b--default.png", "a-b-2--default.png"]
+    assert len(shots.plan_shots(parse_brief_markdown("# T\n\n## Screens\n" + "".join(f"- **S{i}**\n" for i in range(50))))) == shots.MAX_ITEMS
+
+
+def test_a_brief_without_screens_still_gets_one_shot():
+    items = shots.plan_shots(parse_brief_markdown("# T\n"))
+    assert len(items) == 1 and items[0].hash == "" and items[0].file == "demo--default.png"
+
+
+async def _fake_shooter(design, option, version, items, out):
+    made = []
+    for item, viewport, theme in shots.matrix(items):
+        folder = out / f"{viewport}-{theme}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / item.file).write_bytes(shots.TINY_PNG)
+        made.append({"screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme, "file": item.file, "reached": True})
+    return made
+
+
+def test_take_shots_writes_every_state_viewport_and_theme_to_the_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)
+    design = tmp_path / "design"
+    index = run(shots.take_shots(design, "a", "v1", parse_brief_markdown(BRIEF)))
+    assert index["status"] == "ok" and len(index["shots"]) == 12
+    assert shots.read_index(design, "a", "v1")["shots"] == index["shots"]
+    for s in index["shots"]:
+        assert ds.shot_file(design, "a", "v1", s["viewport"], s["theme"], s["file"]) is not None
+
+
+def test_no_chromium_is_unavailable_not_an_error(tmp_path, monkeypatch):
+    async def missing(*_a):
+        raise shots.ChromiumMissing(f"Chromium is not installed ({shots.INSTALL_HINT})")
+
+    monkeypatch.setattr(shots, "SHOOTER", missing)
+    index = run(shots.take_shots(tmp_path / "design", "a", "v1", parse_brief_markdown(BRIEF)))
+    assert index["status"] == "unavailable" and "playwright install chromium" in index["error"] and index["shots"] == []
+
+
+def test_another_failure_is_failed_with_the_message(tmp_path, monkeypatch):
+    async def boom(*_a):
+        raise RuntimeError("page crashed")
+
+    monkeypatch.setattr(shots, "SHOOTER", boom)
+    index = run(shots.take_shots(tmp_path / "design", "a", "v1", parse_brief_markdown(BRIEF)))
+    assert index["status"] == "failed" and "page crashed" in index["error"]
+
+
+# -- the route ---------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def api(project: Project, web_dist, stub):  # noqa: F811
+    with app_client(project, web_dist, runtime_factory=stub_factory(stub)) as c:
+        _parked(project, ctx_of(c).engine)
+        yield c
+
+
+def _shots_dir(project: Project):
+    return RuntimePaths(project).design_dir("5", 1) / "shots" / "a" / "v1"
+
+
+def test_a_screenshot_is_served_as_a_png_and_nothing_else(api, project):
+    folder = _shots_dir(project) / "360-light"
+    folder.mkdir(parents=True)
+    (folder / "main--default.png").write_bytes(shots.TINY_PNG)
+    (folder / "notes.txt").write_text("x")
+    url = f"{R}/issues/5/design/options/a/versions/v1/screenshots"
+    ok = api.get(f"{url}/360/light/main--default.png")
+    assert ok.status_code == 200 and ok.headers["content-type"] == "image/png" and ok.content == shots.TINY_PNG
+    assert ok.headers["x-content-type-options"] == "nosniff"
+    for bad in ("360/light/notes.txt", "360/light/%2e%2e%2fx.png", "999/light/main--default.png", "360/neon/main--default.png",
+                "360/light/missing.png", "360/light/Main--default.png"):
+        assert api.get(f"{url}/{bad}").status_code == 404, bad
+    link = folder / "link--default.png"
+    link.symlink_to(folder / "main--default.png")
+    assert api.get(f"{url}/360/light/link--default.png").status_code == 404
+
+
+def test_the_shots_state_is_none_before_any_shot(api):
+    r = api.get(f"{R}/issues/5/design/options/a/versions/v1/screenshots")
+    assert r.status_code == 200 and r.json()["status"] == "none" and r.json()["shots"] == []
+
+
+# -- the real browser ----------------------------------------------------------------------------------------
+
+def _png_width(path) -> int:
+    return struct.unpack(">I", path.read_bytes()[16:20])[0]
+
+
+@needs_chromium
+def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path):
+    design = tmp_path / "design"
+    v1 = design / "options" / "a" / "v1"
+    v1.mkdir(parents=True)
+    brief = parse_brief_markdown(BRIEF)
+    body = "".join(
+        f'<section data-screen="{s.name}"><h2>{s.name}</h2>'
+        + "".join(f'<div data-state="{st}">{st}</div>' for st in s.states) + "</section>"
+        for s in brief.screens
+    )
+    (v1 / "index.html").write_text(
+        f'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body>{body}'
+        '<script src="app.js"></script></body></html>', encoding="utf-8",
+    )
+    (v1 / "style.css").write_text("body{font-family:system-ui}@media (prefers-color-scheme:dark){body{background:#111;color:#eee}}")
+    (v1 / "app.js").write_text(_FAKE_APP_JS)
+    index = run(shots.take_shots(design, "a", "v1", brief))
+    assert index["status"] == "ok", index["error"]
+    assert len(index["shots"]) == 12 and all(s["reached"] for s in index["shots"])
+    narrow = ds.shot_file(design, "a", "v1", "360", "light", "main-screen--empty.png")
+    wide = ds.shot_file(design, "a", "v1", "desktop", "light", "main-screen--empty.png")
+    assert narrow is not None and wide is not None and narrow.stat().st_size > 0
+    assert _png_width(narrow) == 360 and _png_width(wide) == 1280
+    assert ds.shot_file(design, "a", "v1", "360", "dark", "detail--default.png") is not None
+    # a state the demo cannot show is still shot, and flagged
+    again = run(shots.take_shots(design, "a", "v1", parse_brief_markdown("# T\n\n## Screens\n- **Detail**\n  - Nope\n")))
+    assert again["status"] == "ok" and [s["reached"] for s in again["shots"]] == [False] * 4

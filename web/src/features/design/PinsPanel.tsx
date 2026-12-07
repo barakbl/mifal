@@ -3,15 +3,23 @@ import { useState } from 'react'
 import { CheckIcon, MapPinIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import type { Pin } from '@/lib/api/types'
+import type { FindingSeverity, Pin } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { STATUS_LABEL, type PinClick } from './pins'
+import { SEVERITY_LABEL, SOURCE_LABEL, STATUS_LABEL, type PinClick } from './pins'
 
 const CHIP: Record<Pin['status'], string> = {
   open: 'bg-brand/12 text-brand',
   resolved: 'bg-muted text-muted-foreground',
   applied: 'bg-status-ok/15 text-status-ok-text',
   lost: 'bg-status-fail/10 text-status-fail-text',
+  proposed: 'bg-status-warn/15 text-status-warn-text',
+  dismissed: 'bg-muted text-muted-foreground',
+}
+
+export const SEVERITY_CHIP: Record<FindingSeverity, string> = {
+  blocking: 'bg-status-fail/10 text-status-fail-text',
+  should_fix: 'bg-status-warn/15 text-status-warn-text',
+  nice_to_have: 'bg-muted text-muted-foreground',
 }
 
 function Draft({ click, saving, onSave, onCancel }: {
@@ -65,7 +73,7 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
           {pins.map((p, i) => (
             <li
               key={p.id} data-testid={`pin-${p.id}`}
-              className={cn('rounded-lg border p-2.5 text-sm', focused === p.id && 'border-brand ring-1 ring-brand/40', p.status !== 'open' && 'opacity-80')}
+              className={cn('rounded-lg border p-2.5 text-sm', focused === p.id && 'border-brand ring-1 ring-brand/40', p.status !== 'open' && p.status !== 'proposed' && 'opacity-80')}
             >
               <div className="flex items-start gap-2">
                 <button
@@ -74,14 +82,24 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
                 >
                   {i + 1}
                 </button>
-                <p className="min-w-0 flex-1 break-words">{p.text || <span className="text-muted-foreground">(no comment)</span>}</p>
+                <div className="min-w-0 flex-1 space-y-1">
+                  {p.source && p.source !== 'user' && (
+                    <p className="flex flex-wrap items-center gap-1.5 text-xs" data-testid={`pin-source-${p.id}`}>
+                      <span className="font-medium text-muted-foreground">{SOURCE_LABEL[p.source]}</span>
+                      {p.severity && (
+                        <span className={cn('rounded-full px-2 py-0.5 font-medium', SEVERITY_CHIP[p.severity])}>{SEVERITY_LABEL[p.severity]}</span>
+                      )}
+                    </p>
+                  )}
+                  <p className="break-words">{p.text || <span className="text-muted-foreground">(no comment)</span>}</p>
+                </div>
                 <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', CHIP[p.status])} data-testid={`pin-status-${p.id}`}>
                   {STATUS_LABEL[p.status]}
                 </span>
               </div>
               {p.reason && <p className="mt-1.5 pl-8 text-xs text-muted-foreground" data-testid={`pin-reason-${p.id}`}>{p.reason}</p>}
               {p.carried_from && <p className="mt-1 pl-8 text-xs text-muted-foreground">Carried over from {p.carried_from.replace('/', ' · ')}</p>}
-              {editable && (p.status === 'open' || p.status === 'resolved') && (
+              {editable && (p.status === 'open' || p.status === 'resolved') && (p.source ?? 'user') === 'user' && (
                 <div className="mt-1.5 pl-8">
                   <Button
                     variant="ghost" size="sm" className="-ml-2 max-md:h-11" data-testid={`pin-toggle-${p.id}`} onClick={() => onToggle(p)}

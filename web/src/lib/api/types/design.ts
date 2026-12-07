@@ -1,5 +1,7 @@
 // Design studio (docs/design-studio.md): mirrors server/src/mifal/schemas/studio.py.
 
+import type { FindingSeverity } from './runs'
+
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
 
 /** One short one-shot agent job of a parked design run, counted against the run budget. */
@@ -55,7 +57,10 @@ export interface BriefState {
 }
 export interface SaveBriefRequest { markdown: string; has_ui: boolean }
 
-export type PinStatus = 'open' | 'resolved' | 'applied' | 'lost'
+/** `proposed`: a review finding nobody decided on; `dismissed`: turned down with a reason */
+export type PinStatus = 'open' | 'resolved' | 'applied' | 'lost' | 'proposed' | 'dismissed'
+/** who made a pin: the person, or a review (`ui` / `ux`) */
+export type PinSource = 'user' | 'ui' | 'ux'
 export type VersionKind = 'build' | 'apply' | 'restore'
 
 /** One version of a demo option (`options/<k>/v<n>/`). */
@@ -95,6 +100,12 @@ export interface Pin {
   reason: string
   carried_from: string | null
   created_at: string
+  /** a review finding is a pin on the reviewed version (absent: the person's own pin) */
+  source?: PinSource
+  severity?: FindingSeverity | null
+  /** the review (`r1`) a finding came from, and what the reviewer suggested */
+  review?: string | null
+  fix?: string
 }
 export interface AddPinRequest { selector: string; rx: number; ry: number; text: string }
 export interface PatchPinRequest { status?: 'open' | 'resolved'; text?: string }
@@ -102,3 +113,36 @@ export interface PatchPinRequest { status?: 'open' | 'resolved'; text?: string }
 export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null }
 export interface ChatState { messages: ChatMessage[]; /** the budget ran out: the message was kept, not answered */ paused: boolean }
 export interface ApplyRequest { version: string; note?: string }
+
+// -- screenshots, review and the finish gate ----------------------------------------------------------------
+
+export type ShotsStatus = 'none' | 'running' | 'ok' | 'unavailable' | 'failed'
+export type ShotViewport = '360' | 'desktop'
+export type ShotTheme = 'light' | 'dark'
+
+export interface Shot {
+  screen: string
+  state: string
+  viewport: ShotViewport
+  theme: ShotTheme
+  file: string
+  /** the demo showed that screen and state; false: the page as it opened */
+  reached: boolean
+}
+export interface ShotsState { status: ShotsStatus; error: string; shots: Shot[]; made_at: string }
+
+export type ReviewStatus = 'running' | 'done' | 'failed'
+export interface ReviewerRef { agent: string; job: string | null; status: 'running' | 'succeeded' | 'failed'; error: string }
+export interface ReviewInfo {
+  id: string
+  version: string
+  status: ReviewStatus
+  reviewers: ReviewerRef[]
+  started_at: string
+  error: string
+  summaries: Record<string, string>
+}
+export interface FinishGate { can_finish: boolean; review_version: string | null; blockers: string[] }
+/** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
+export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
+export interface DecisionRequest { action: 'accept' | 'dismiss'; reason?: string }

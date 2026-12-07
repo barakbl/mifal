@@ -1,7 +1,8 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { CircleAlertIcon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
+import { CircleAlertIcon, FlagIcon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import NotFound from '@/app/NotFound'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -18,7 +19,7 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
 import { Canvas } from './Canvas'
-import { useCloseDesign, useDesign, useRaiseBudget } from './hooks'
+import { useCloseDesign, useDesign, useFinishGate, useRaiseBudget } from './hooks'
 
 /** What the budget meter shows: share used (0..1), and the tone it is drawn in. */
 export function budgetMeter(s: Pick<StudioState, 'budget_usd' | 'spent_usd' | 'paused'>): { share: number; tone: 'ok' | 'warn' | 'fail' } {
@@ -94,6 +95,30 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
   )
 }
 
+/**
+ * "Finish design": enabled only when the latest version has a complete review and every finding is decided (the server's
+ * finish gate). What blocks it is listed under the button. The finish action itself is added by feature design 7/8 (#459).
+ */
+function FinishDesign({ number, option }: { number: number; option: string }) {
+  const gate = useFinishGate(number, option)
+  const can = gate.data?.can_finish === true
+  const blockers = gate.data?.blockers ?? []
+  return (
+    <div className="max-md:w-full">
+      <Button
+        className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-describedby="finish-blockers"
+        title={can ? 'The review is complete' : blockers.join(' ')}
+        onClick={() => toast.info('Finishing the design is added in the next step of this feature (#459).')}
+      >
+        <FlagIcon /> Finish design
+      </Button>
+      <ul id="finish-blockers" data-testid="finish-blockers" className="mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64">
+        {!can && blockers.map((b) => <li key={b}>{b}</li>)}
+      </ul>
+    </div>
+  )
+}
+
 export default function DesignStudioPage() {
   const { issue = '' } = useParams()
   const number = Number(issue)
@@ -109,6 +134,8 @@ export default function DesignStudioPage() {
   const s = design.data
   const meter = s ? budgetMeter(s) : null
   const parked = s?.status === 'waiting'
+  const built = s?.options.find((o) => o.versions.length > 0)
+  const gateOption = built?.id ?? null
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />
@@ -134,6 +161,7 @@ export default function DesignStudioPage() {
               <XIcon /> Close design
             </Button>
           )}
+          {parked && gateOption && <FinishDesign number={number} option={gateOption} />}
         </div>
 
         {s && meter && (
