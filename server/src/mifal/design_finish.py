@@ -1,0 +1,572 @@
+"""Finish design: the hand-off to the dev workflow (docs/design-studio.md, "Finish").
+
+    docs PR   a PR from the design run adds `docs/design/<issue>-<slug>/`: the chosen demo (latest version), its
+              screenshots, `brief.md` and a README. It says `Closes #<issue>`, so merging it (the normal merge stage:
+              docs only, low risk) closes the design issue
+    split     mifal proposes one ticket or several (a short read-only studio job, else one ticket from the brief); the
+              person edits titles, bodies, order, links, workflow and "start now"
+    create    through the batch path of `POST /issues/batch`: each ticket is blocked by the design issue (so nothing
+              starts before the docs are on main), two or more get an umbrella that names the design issue; a ticket
+              made from a design starts with `<!-- mifal:design <issue>-<slug> -->`, the marker the dev reviewers use
+    brain     raw notes for the librarian (patterns chosen, dismissed findings, the profile)
+    no UI     the brief says no UI: no demo and no review; brief, split, tickets. The docs PR (the brief) is an offer
+
+A finish that fails half way stays retryable: `design/finish.json` remembers the PR, the umbrella and the tickets made,
+and a retry only does what is missing. The run ends only when everything exists."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .design_brief import parse_brief_markdown
+from .design_build import BriefNotApproved, DesignError, NotLatest
+from .design_review import DesignReview
+from .design_shots import read_index
+from .runtime import design_state as ds
+from .runtime.paths import issue_branch
+from .runtime.ports import GitError, GitHubError
+from .runtime.roles import READ_ONLY_TOOLS
+from .schemas import (
+    CreateBatchOptions, CreatedIssues, DesignBrief, FinishDesignRequest, FinishPr, FinishRequest, FinishResult,
+    FinishResultItem, NewTask, SplitDraft, SplitProposal, SplitScreen,
+)
+from .studio import StudioBudgetExceeded, _parked_step
+
+log = logging.getLogger("mifal.design_finish")
+
+SPLIT_HEADER = "# Design split"
+SPLIT_MODEL = "claude-sonnet-5-5"
+#: (max turns, timeout s, cost cap USD)
+SPLIT_LIMITS = (10, 300, 0.5)
+MAX_TICKETS = 6
+MAX_DOCS_BYTES = 25 * 1024 * 1024
+FINISH_JSON = "finish.json"
+MATCH_SENTENCE = (
+    "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, "
+    "do not copy the demo code."
+)
+
+SPLIT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "tickets": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string"},
+                "title": {"type": "string"},
+                "goal": {"type": "string"},
+                "acceptance": {"type": "array", "items": {"type": "string"}},
+                "screens": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"screen": {"type": "string"}, "state": {"type": "string"}},
+                    "required": ["screen"],
+                }},
+                "out_of_scope": {"type": "array", "items": {"type": "string"}},
+                "blocked_by": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["key", "title", "goal"],
+        }},
+    },
+    "required": ["tickets"],
+}
+
+SPLIT_SYSTEM = (
+    "You split a finished feature design into development tickets. Reply with the structured result only."
+)
+
+#: (create the tickets) → the batch result. The route passes the `POST /issues/batch` logic.
+CreateTickets = Callable[[list[NewTask], CreateBatchOptions, list[tuple[int, str]], int | None], Awaitable[CreatedIssues]]
+#: raw brain notes (title, body) → how many were stored
+WriteNotes = Callable[[list[tuple[str, str]]], int]
+EndRun = Callable[[int, FinishDesignRequest], Awaitable[Any]]
+
+
+class FinishError(DesignError):
+    reason = "finish_error"
+
+
+class GateBlocked(FinishError):
+    reason = "gate_blocked"
+
+
+class TooLarge(FinishError):
+    reason = "too_large"
+
+
+class GitFailed(FinishError):
+    status = 502
+    reason = "git_error"
+
+
+class GithubFailed(FinishError):
+    status = 502
+    reason = "github_error"
+
+
+class BadSplit(FinishError):
+    status = 422
+    reason = "bad_split"
+
+
+def slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+    return slug or "design"
+
+
+@dataclass
+class _Ctx:
+    record: Any
+    design: Path
+    brief_md: str
+    brief: DesignBrief
+    has_ui: bool
+    option: str
+    version: str | None
+    number: int
+    ref: str = ""
+    path: str = ""
+    shots: list[dict[str, Any]] = field(default_factory=list)
+
+
+def decided_lines(brief_md: str) -> list[str]:
+    """The `Decided:` bullets of the brief (what the design review already settled), without the prefix."""
+    stripped = (ln.lstrip("- ").strip() for ln in brief_md.splitlines())
+    return [ln[len("Decided:"):].strip() for ln in stripped if ln.startswith("Decided:")]
+
+
+def ticket_body(
+    *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
+    design_path: str, shots: list[dict[str, Any]], has_ui: bool,
+) -> str:
+    """The body of one ticket (the marker line is added when it is created)."""
+    out = ["## Goal", "", goal.strip() or "See the design brief.", ""]
+    if acceptance:
+        out += ["## Acceptance criteria", "", *[f"- {a.strip()}" for a in acceptance if a.strip()], ""]
+    if has_ui:
+        out += ["## Screens and states", ""]
+        by: dict[tuple[str, str], dict[str, str]] = {}
+        for s in shots:
+            if s.get("theme") == "light":
+                by.setdefault((str(s.get("screen", "")), str(s.get("state", ""))), {})[str(s.get("viewport"))] = str(s.get("file"))
+        for sc in screens:
+            files = by.get((sc.screen, sc.state), {})
+            links = " · ".join(
+                f"[{vp}]({design_path}screenshots/{vp}-light/{files[vp]})" for vp in ds.SHOT_VIEWPORTS if vp in files
+            )
+            out.append(f"- {sc.screen}" + (f" · {sc.state}" if sc.state else "") + (f": {links}" if links else ""))
+        if not screens:
+            out.append("- See the screenshots in the design folder.")
+        out += ["", MATCH_SENTENCE, ""]
+    out += [f"The design lives in `{design_path}` (brief, demo and screenshots).", ""]
+    if out_of_scope:
+        out += ["## Out of scope", "", *[f"- {o.strip()}" for o in out_of_scope if o.strip()], ""]
+    if decided:
+        out += ["## Decided in the design review", "", *[f"- {d}" for d in decided], ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _acyclic(drafts: list[SplitDraft]) -> list[SplitDraft]:
+    """Drop blockers that are unknown, self, duplicated or close a cycle (the earlier edge wins)."""
+    keys = [d.key for d in drafts]
+    edges: dict[str, list[str]] = {k: [] for k in keys}
+
+    def reaches(a: str, b: str) -> bool:
+        seen, todo = set(), [a]
+        while todo:
+            x = todo.pop()
+            if x == b:
+                return True
+            if x not in seen:
+                seen.add(x)
+                todo += edges[x]
+        return False
+
+    for d in drafts:
+        for k in d.blocked_by:
+            if k in edges and k != d.key and k not in edges[d.key] and not reaches(k, d.key):
+                edges[d.key].append(k)
+        d.blocked_by = edges[d.key]
+    return drafts
+
+
+def check_split(tickets: list[Any]) -> None:
+    """422 for duplicate keys, unknown or self blockers and cycles (the editor sends what the person made)."""
+    keys = [t.key for t in tickets]
+    if len(set(keys)) != len(keys):
+        raise BadSplit("ticket keys must be unique")
+    for t in tickets:
+        for k in t.blocked_by:
+            if k not in keys or k == t.key:
+                raise BadSplit(f"ticket {t.key!r} has a bad blocked-by link {k!r}")
+    probe = [SplitDraft(key=t.key, title="x", blocked_by=list(t.blocked_by)) for t in tickets]
+    if sum(len(d.blocked_by) for d in _acyclic(probe)) != sum(len(t.blocked_by) for t in tickets):
+        raise BadSplit("the blocked-by links form a cycle")
+
+
+def _one_line(text: str, limit: int = 300) -> str:
+    return " ".join(text.split())[:limit]
+
+
+class DesignFinisher:
+    """Companion of `DesignBuilder` / `DesignReview` for the last step of a design."""
+
+    def __init__(
+        self, reviewer: DesignReview, *, git: Any = None, workflows: list[str] | None = None,
+        default_workflow: str | None = None,
+    ) -> None:
+        self.rv = reviewer
+        self.b = reviewer.b
+        self.studio = reviewer.studio
+        self.git = git
+        self.workflows = workflows or []
+        self.default_workflow = default_workflow
+
+    # -- context -------------------------------------------------------------------------------------
+
+    def _ctx(self, number: int, option: str, version: str | None, *, gate: bool) -> _Ctx:
+        record = self.b._sweep(self.b._record(number))
+        _parked_step(record)
+        design = self.b._design(record)
+        meta = self.studio._meta(design)
+        brief_md = self.b._brief_text(design)
+        if not meta.get("approved") or not brief_md.strip():
+            raise BriefNotApproved("approve the brief first")
+        brief = parse_brief_markdown(brief_md)
+        has_ui = bool(meta.get("has_ui", brief.has_ui))
+        c = _Ctx(record, design, brief_md, brief, has_ui, option, None, number)
+        c.ref = f"{number}-{slugify(brief.title)}"
+        c.path = f"docs/design/{c.ref}/"
+        if has_ui:
+            self.b._check_option(option)
+            versions = self.b._versions(design, option)
+            if not versions:
+                raise GateBlocked("Nothing is built yet.")
+            c.version = versions[-1]
+            if version is not None and version != c.version:
+                raise NotLatest(f"the latest version is {c.version}: finish from that one")
+            if gate:
+                g = self.rv.finish_gate(number, option)
+                if not g.can_finish:
+                    raise GateBlocked(" ".join(g.blockers) or "The design is not ready to finish.")
+            index = read_index(design, option, c.version)
+            if index.get("status") == "ok":
+                c.shots = [s for s in index.get("shots", []) if isinstance(s, dict)]
+        return c
+
+    # -- the files of the docs PR ----------------------------------------------------------------------
+
+    def _readme(self, c: _Ctx) -> str:
+        out = [f"# {c.brief.title}", "", f"Design of #{c.number}.", ""]
+        if c.has_ui and c.version:
+            out += [f"- Demo: option `{c.option}`, version `{c.version}` (`demo/index.html`; open it in a browser)."]
+            reviews = self.rv._reviews(c.design, c.option, c.version, c.record)
+            done = [r for r in reviews if r.get("status") == "done"]
+            for who, text in (done[-1].get("summaries", {}) if done else {}).items():
+                out.append(f"- {who.upper()} review: {_one_line(str(text), 400)}")
+            out += ["- Screenshots: `screenshots/` (`index.json` lists them)."]
+        out += [
+            "- Brief: `brief.md`.", "",
+            f"Tickets made from this design start with `<!-- mifal:design {c.ref} -->`: the dev reviewers check the "
+            "result against these screenshots. The demo is a reference for layout, flow, states and copy, not code to copy.",
+            "",
+        ]
+        return "\n".join(out)
+
+    def collect(self, c: _Ctx) -> list[tuple[str, Path | bytes]]:
+        """(path relative to the design folder, source) of everything the docs PR adds. Only plain files inside the
+        version folders: symlinks and anything outside are left out."""
+        files: list[tuple[str, Path | bytes]] = [
+            ("README.md", self._readme(c).encode()), ("brief.md", c.brief_md.encode()),
+        ]
+        if c.has_ui and c.version:
+            vdir = self.b._version_dir(c.design, c.option, c.version)
+            sdir = ds.shots_dir(c.design, c.option, c.version)
+            for root, prefix in ((vdir, "demo"), (sdir, "screenshots")):
+                if root is None or not root.is_dir():
+                    continue
+                base = root.resolve()
+                for p in sorted(root.rglob("*")):
+                    if p.is_symlink() or not p.is_file() or any(part.startswith(".") for part in p.relative_to(root).parts):
+                        continue
+                    try:
+                        p.resolve().relative_to(base)
+                    except (ValueError, OSError):
+                        continue
+                    files.append((f"{prefix}/{p.relative_to(root).as_posix()}", p))
+        total = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
+        if total > MAX_DOCS_BYTES:
+            raise TooLarge(f"the design files are {total // (1024 * 1024)} MB: over the {MAX_DOCS_BYTES // (1024 * 1024)} MB limit")
+        return files
+
+    def _docs_blocking(self, c: _Ctx, files: list[tuple[str, Path | bytes]], base: str, branch: str) -> None:
+        """Write the files into the run's worktree, commit and push (blocking: run it in a thread)."""
+        git = self.git
+        if git is None:
+            raise GitFailed("git is not available")
+        wt = self.studio.paths.worktree(c.record.ticket)
+        try:
+            try:
+                git.fetch(base)
+            except Exception as exc:  # noqa: BLE001 - a stale base is fine for a docs-only branch
+                log.info("design finish: could not fetch %s: %s", base, exc)
+            git.ensure_worktree(wt, branch, f"origin/{base}")
+            target = wt / c.path
+            if target.exists():
+                shutil.rmtree(target)
+            for rel, src in files:
+                dest = target / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(src, bytes):
+                    dest.write_bytes(src)
+                else:
+                    shutil.copyfile(src, dest)
+            git.commit_all(wt, f"mifal(#{c.number}): design {c.ref}")
+            git.push(wt, branch, True)
+        except (GitError, OSError) as exc:
+            raise GitFailed(f"could not push the docs branch: {exc}") from exc
+
+    async def docs_pr(self, c: _Ctx) -> tuple[FinishPr, str]:
+        """Open the docs PR; returns it and the branch it targets."""
+        gh = self.studio.github
+        if gh is None:
+            raise GithubFailed("GitHub is not configured for this repo")
+        files = self.collect(c)
+        branch = c.record.branch or issue_branch(c.number)
+        try:
+            base = gh.repo().default_branch
+        except GitHubError as exc:
+            raise GithubFailed(f"could not read the repo: {exc}") from exc
+        await asyncio.to_thread(self._docs_blocking, c, files, base, branch)
+        body = "\n".join([
+            f"Closes #{c.number}", "", f"Design of #{c.number}: `{c.path}` (docs only, no code).", "",
+            *[f"- `{c.path}{rel}`" for rel, _ in files[:60]], *(["- …"] if len(files) > 60 else []),
+        ])
+        try:
+            existing = await asyncio.to_thread(gh.find_pr, branch)
+            if existing is not None and existing.state == "open":
+                return FinishPr(number=existing.number, url=existing.url), base
+            pr = await asyncio.to_thread(gh.create_pr, branch, base, f"Design: {c.brief.title} (#{c.number})", body)
+        except GitHubError as exc:
+            raise GithubFailed(f"GitHub refused the docs PR: {exc}") from exc
+        return FinishPr(number=pr.number, url=pr.url), base
+
+    # -- the split proposal --------------------------------------------------------------------------
+
+    def _fallback(self, c: _Ctx) -> list[SplitDraft]:
+        screens = [SplitScreen(screen=s.name, state=st) for s in c.brief.screens for st in (s.states or [""])]
+        body = ticket_body(
+            goal="; ".join(c.brief.goals) or c.brief.title, acceptance=[*c.brief.goals, *c.brief.constraints],
+            screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
+            design_path=c.path, shots=c.shots, has_ui=c.has_ui,
+        )
+        return [SplitDraft(
+            key="t1", title=c.brief.title[:200] or f"Design #{c.number}", body=body, screens=screens,
+            workflow=self.default_workflow,
+        )]
+
+    def _split_prompt(self, c: _Ctx) -> str:
+        known = [f"- {s.name}" + (f" ({', '.join(s.states)})" if s.states else "") for s in c.brief.screens]
+        return "\n".join([
+            SPLIT_HEADER, "",
+            f"Split the design of #{c.number} into development tickets. One ticket when the work is one coherent change; "
+            f"several (at most {MAX_TICKETS}) when it has parts that can be built and merged separately. A ticket that needs "
+            "another one first lists its key in `blocked_by`.", "",
+            "## Screens", "", *(known or ["(none: no UI)"]), "",
+            "## Brief (approved)", "", c.brief_md.strip(), "", "## Rules", "",
+            "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
+            "as in the brief) it covers, and `out_of_scope`.",
+            "- Lines of the brief that start with `Decided:` are decisions: do not reopen them.",
+            "- Reply with the structured result: `tickets`.",
+        ])
+
+    def _drafts_from(self, c: _Ctx, structured: Any) -> list[SplitDraft]:
+        if not isinstance(structured, dict) or not isinstance(structured.get("tickets"), list):
+            return []
+        decided = decided_lines(c.brief_md)
+        drafts: list[SplitDraft] = []
+        for i, raw in enumerate(structured["tickets"][:MAX_TICKETS], 1):
+            if not isinstance(raw, dict) or not str(raw.get("title", "")).strip():
+                continue
+            key = str(raw.get("key") or f"t{i}")[:64]
+            if any(d.key == key for d in drafts):
+                key = f"t{i}"
+            screens = [
+                SplitScreen(screen=str(s.get("screen", ""))[:200], state=str(s.get("state", ""))[:200])
+                for s in raw.get("screens", []) if isinstance(s, dict) and str(s.get("screen", "")).strip()
+            ] if isinstance(raw.get("screens"), list) else []
+
+            def strs(name: str, raw: dict[str, Any] = raw) -> list[str]:
+                v = raw.get(name)
+                return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
+
+            drafts.append(SplitDraft(
+                key=key, title=" ".join(str(raw["title"]).split())[:200], screens=screens,
+                body=ticket_body(
+                    goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
+                    out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.shots, has_ui=c.has_ui,
+                ),
+                blocked_by=strs("blocked_by"), workflow=self.default_workflow,
+            ))
+        return _acyclic(drafts)
+
+    async def propose(self, number: int, option: str = "a", version: str | None = None) -> SplitProposal:
+        """The proposal: an agent's split, else (failed, or the budget is used up) one ticket from the brief."""
+        c = self._ctx(number, option, version, gate=False)
+        proposal = SplitProposal(
+            tickets=self._fallback(c), umbrella_title=f"Design: {c.brief.title}"[:200], design_path=c.path,
+            has_ui=c.has_ui, files=[rel for rel, _ in self.collect(c)] if c.has_ui else ["README.md", "brief.md"],
+            workflows=self.workflows, default_workflow=self.default_workflow,
+        )
+        turns, timeout, cap = SPLIT_LIMITS
+        prompt = self._split_prompt(c)
+        try:
+            job, jdir = self.studio.begin_job(
+                number, kind="split", prompt=prompt, system_prompt=SPLIT_SYSTEM, model=SPLIT_MODEL, max_budget_usd=cap,
+            )
+        except StudioBudgetExceeded:
+            proposal.fallback = proposal.paused = True
+            return proposal
+        try:
+            done, result = await self.studio.execute_job(
+                number, c.record.seq, job, jdir, role="researcher", agent_file=None, cwd=c.design,
+                tools=list(READ_ONLY_TOOLS), system_prompt=SPLIT_SYSTEM, prompt=prompt, max_turns=turns, timeout_s=timeout,
+                effort="low", output_schema=SPLIT_SCHEMA,
+            )
+        except Exception as exc:  # noqa: BLE001 - the proposal never blocks the flow
+            log.warning("design split job failed: %s", exc)
+            proposal.fallback = True
+            return proposal
+        drafts = self._drafts_from(c, result.structured if result is not None else None) if done.status == "succeeded" else []
+        if not drafts:
+            if done.status == "succeeded":
+                self.studio.fail_job(number, c.record.seq, job.id, "the split gave no usable tickets")
+            proposal.fallback = True
+            return proposal
+        proposal.tickets = drafts
+        return proposal
+
+    # -- finishing -----------------------------------------------------------------------------------
+
+    def _finish_file(self, c: _Ctx) -> Path:
+        return c.design / FINISH_JSON
+
+    def _saved(self, c: _Ctx) -> dict[str, Any]:
+        data = ds.read_json(self._finish_file(c), {})
+        return data if isinstance(data, dict) else {}
+
+    def _notes(self, c: _Ctx, tickets: list[FinishRequest | Any]) -> list[tuple[str, str]]:
+        source = f"Source: design of #{c.number} ({c.brief.title}), `{c.path}`"
+        notes: list[tuple[str, str]] = []
+        chosen = [f"Goals: {'; '.join(c.brief.goals)}" if c.brief.goals else "", f"Constraints: {'; '.join(c.brief.constraints)}" if c.brief.constraints else ""]
+        screens = ", ".join(s.name for s in c.brief.screens)
+        notes.append((
+            f"Design of #{c.number}: patterns chosen",
+            "\n".join([ln for ln in chosen if ln] + ([f"Screens: {screens}"] if screens else [])
+                      + [f"Tickets: {', '.join(t.title for t in tickets)}", "", source]),
+        ))
+        if c.has_ui and c.version:
+            pins = ds.read_json(c.design / ds.PINS_JSON, {}).get(c.option, {})
+            dismissed = [
+                f"- {_one_line(str(p.get('text', '')), 200)} — {_one_line(str(p.get('reason', '')), 200)}"
+                for pins_of in pins.values() for p in pins_of if isinstance(p, dict) and p.get("status") == "dismissed"
+            ]
+            if dismissed:
+                notes.append((f"Design of #{c.number}: why review findings were dismissed", "\n".join([*dismissed, "", source])))
+        profile = c.design / ds.PROFILE_JSON
+        if profile.is_file():
+            try:
+                text = profile.read_text(encoding="utf-8")[:3000]
+            except OSError:
+                text = ""
+            if text.strip():
+                notes.append((f"Design of #{c.number}: the design profile", f"{text}\n\n{source}"))
+        return notes
+
+    async def finish(
+        self, number: int, req: FinishRequest, *, create_tickets: CreateTickets, end_run: EndRun,
+        write_notes: WriteNotes | None = None,
+    ) -> FinishResult:
+        """Docs PR, tickets, brain notes, then end the run. Errors of one part keep the others and leave the run parked."""
+        c = self._ctx(number, req.option, req.version, gate=True)  # the gate is re-checked on the server
+        check_split(req.tickets)
+        saved = self._saved(c)
+        result = FinishResult()
+        # 1. the docs PR
+        if req.docs_pr and not saved.get("pr"):
+            pr, base = await self.docs_pr(c)
+            saved["pr"], saved["base"] = pr.model_dump(), base
+            ds.write_json(self._finish_file(c), saved)
+        if saved.get("pr"):
+            result.pr = FinishPr(**saved["pr"])
+        # 2. the tickets
+        created: dict[str, dict[str, Any]] = saved.setdefault("created", {})
+        todo = [t for t in req.tickets if t.key not in created]
+        if todo:
+            tasks = [
+                NewTask(
+                    key=t.key, title=t.title, body=t.body, workflow=t.workflow or self.default_workflow, start=t.start,
+                    blocked_by=[k for k in t.blocked_by if k not in created],
+                    blocked_by_issues=[number, *[created[k]["number"] for k in t.blocked_by if k in created]],
+                    design=c.ref if c.has_ui else None,
+                )
+                for t in todo
+            ]
+            opts = CreateBatchOptions(
+                umbrella_title=req.umbrella_title or f"Design: {c.brief.title}", link_issues=[number],
+            )
+            existing = [(v["number"], v["title"]) for v in created.values()]
+            batch = await create_tickets(tasks, opts, existing, saved.get("umbrella"))
+            titles = {t.key: " ".join(t.title.split()) for t in todo}
+            for item in batch.items:
+                if item.number is not None:
+                    created[item.key] = {"number": item.number, "title": titles[item.key], "url": item.url, "started": item.started}
+                elif item.error:
+                    result.errors.append(f"{titles[item.key]}: {item.error}")
+                if item.warning:
+                    result.errors.append(f"{titles[item.key]}: {item.warning}")
+            if batch.umbrella is not None:
+                saved["umbrella"] = batch.umbrella.number
+                saved["umbrella_url"] = batch.umbrella.url
+            result.umbrella_error = batch.umbrella_error
+            ds.write_json(self._finish_file(c), saved)
+        for t in req.tickets:
+            v = created.get(t.key)
+            result.items.append(FinishResultItem(
+                key=t.key, number=v["number"] if v else None, url=v.get("url", "") if v else "", started=bool(v and v.get("started")),
+                error=None if v else "not created",
+            ))
+        if saved.get("umbrella"):
+            result.umbrella = FinishPr(number=saved["umbrella"], url=saved.get("umbrella_url", ""))
+        if any(t.key not in created for t in req.tickets) or result.umbrella_error:
+            return result  # the run stays parked: a retry makes what is missing
+        # 3. brain notes (best effort), then end the run
+        if write_notes is not None and not saved.get("notes"):
+            try:
+                result.notes_written = write_notes(self._notes(c, list(req.tickets)))
+            except Exception as exc:  # noqa: BLE001 - the brain never fails a finish
+                log.warning("design finish: could not write the brain notes: %s", exc)
+            saved["notes"] = result.notes_written
+            ds.write_json(self._finish_file(c), saved)
+        listing = ", ".join(f"#{v['number']}" for v in created.values())
+        note = f"Design finished: tickets {listing}." if not result.pr else f"Design finished: docs PR #{result.pr.number}, tickets {listing}."
+        record = c.record
+        try:
+            await end_run(number, FinishDesignRequest(
+                pr_number=result.pr.number if result.pr else None, pr_url=result.pr.url if result.pr else "",
+                branch=(record.branch or issue_branch(number)) if result.pr else "", base_branch=saved.get("base", ""), note=note,
+            ))
+        except Exception as exc:  # noqa: BLE001 - everything exists: say so, a retry only ends the run
+            log.warning("design finish: could not end the run: %s", exc)
+            result.errors.append(f"Everything was created, but the design run could not be ended: {exc}")
+            return result
+        result.closed = True
+        return result
+
+

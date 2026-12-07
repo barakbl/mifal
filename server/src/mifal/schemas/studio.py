@@ -322,6 +322,7 @@ class DecisionRequest(BaseModel):
     #: dismiss only: one line; it is written into the brief as "Decided: ..."
     reason: str = Field("", max_length=200)
 
+
 class ProfileScreenshot(BaseModel):
     """An image of the real app the person uploaded for the design profile."""
 
@@ -349,3 +350,87 @@ class DesignProfileState(BaseModel):
     #: false: the repo has no styling mifal recognises (the profile is neutral)
     recognisable: bool = True
     cost_usd: float = 0.0
+
+
+# -- finish: docs PR, split editor, tickets (design_finish.py) ---------------------------------------------------
+
+
+class SplitScreen(BaseModel):
+    screen: str = Field(max_length=200)
+    state: str = Field("", max_length=200)
+
+
+class SplitDraft(BaseModel):
+    """One proposed ticket. The editor edits `title` and `body`; the server builds the first body from the brief."""
+
+    key: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field("", max_length=60000)
+    #: the keys of the drafts that must finish first
+    blocked_by: list[str] = Field(default_factory=list, max_length=20)
+    #: the screens and states it covers (for the screenshot list of the body)
+    screens: list[SplitScreen] = Field(default_factory=list, max_length=30)
+    #: the repo's default development workflow, until the person picks another
+    workflow: str | None = None
+    start: bool = False
+
+
+class SplitProposal(BaseModel):
+    """`POST /issues/{n}/design/split/propose`: the tickets mifal proposes from the brief and the demo."""
+
+    tickets: list[SplitDraft]
+    umbrella_title: str = ""
+    #: `docs/design/<issue>-<slug>/`
+    design_path: str
+    has_ui: bool = True
+    #: the files the docs PR would add (relative to `design_path`)
+    files: list[str] = Field(default_factory=list)
+    #: the proposal is the deterministic one-ticket fallback (the agent failed or the budget is used up)
+    fallback: bool = False
+    paused: bool = False
+    workflows: list[str] = Field(default_factory=list)
+    default_workflow: str | None = None
+
+
+class FinishTicket(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field("", max_length=60000)
+    blocked_by: list[str] = Field(default_factory=list, max_length=20)
+    workflow: str | None = None
+    start: bool = False
+
+
+class FinishRequest(BaseModel):
+    option: str = Field("a", max_length=32)
+    #: the version the person looked at; refused (`not_latest`) when a newer one exists
+    version: str | None = Field(None, max_length=8)
+    tickets: list[FinishTicket] = Field(min_length=1, max_length=12)
+    umbrella_title: str | None = Field(None, max_length=200)
+    #: open the docs PR (the no-UI path offers it: the brief is kept only when asked)
+    docs_pr: bool = True
+
+
+class FinishResultItem(BaseModel):
+    key: str
+    number: int | None = None
+    url: str = ""
+    started: bool = False
+    error: str | None = None
+    warning: str | None = None
+
+
+class FinishPr(BaseModel):
+    number: int
+    url: str = ""
+
+
+class FinishResult(BaseModel):
+    pr: FinishPr | None = None
+    items: list[FinishResultItem] = Field(default_factory=list)
+    umbrella: FinishPr | None = None
+    umbrella_error: str | None = None
+    notes_written: int = 0
+    #: the design run ended (every ticket exists and the PR, when asked for, is open)
+    closed: bool = False
+    errors: list[str] = Field(default_factory=list)

@@ -242,7 +242,40 @@ design** is enabled only when the newest review of the **latest** version is `do
 (not decided) or `open` (accepted but not applied: applying makes a new version, which is reviewed again). Dismissed,
 resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
 stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and its
-blockers are on the studio page; the finish action itself belongs to feature design 7/8.
+blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
+
+## Finish: the hand-off to the dev workflow
+
+Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, the dialog in `web/src/features/design/FinishDialog.tsx`.
+
+- **Split proposal** `POST /issues/{n}/design/split/propose`: a short read-only studio job (kind `split`, Sonnet, at most
+  6 tickets, $0.50) drafts one ticket or several (with blocked-by between them) from the brief, the screens and the decided
+  points. If it fails or the budget is used up the answer is one ticket made from the brief (`fallback`, `paused`): the flow
+  never stops. Ticket bodies are built on the server: goal, acceptance criteria, the screens and states with screenshot
+  links, "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, do not
+  copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, and the `Decided:` review points.
+- **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
+  repo's first active `dev` workflow) and "Start now".
+- **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
+  1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
+     (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md` and a README. The body starts with
+     `Closes #<n>`; the run ends with this PR, which the normal merge stage merges (docs only, risk low), and the design issue
+     closes when it merges. Limit 25 MB (409 `too_large`);
+  2. creates the tickets through the batch logic of `POST /issues/batch` (`create_batch`): every ticket is **blocked by the
+     design issue** (`NewTask.blocked_by_issues`), so nothing starts before the docs are on main, "start now" included;
+     two or more get an umbrella that names the design issue (`CreateBatchOptions.link_issues`, `Design: #<n>`); one ticket
+     gets none. Each body starts with `<!-- mifal:design <issue>-<slug> -->` (added by the server, `NewTask.design`);
+  3. writes raw brain notes (patterns chosen, why findings were dismissed, the design profile) for the librarian, which
+     proposes them as one diff as today (best effort, never fails a finish);
+  4. ends the run (`Engine.finish_design`).
+  A part that fails is reported in the answer (`errors`, per-item `error`) and the run stays parked. `design/finish.json`
+  remembers the PR, the umbrella and the tickets made, so sending the same request again only does what is missing.
+- **Dev reviewers use the design**: the brief of a reviewer of a ticket with the marker has a `## Design` section listing
+  the screenshots of `docs/design/<ref>/` (read from the worktree, so the docs must be on the branch; a missing folder is a
+  one-line note) and asking to check the result against them. `agent-ui` and `agent-ux` say so in their rules.
+- **No UI**: when the brief says no UI the studio hides the build and review (and there is no gate): after **Approve brief**,
+  **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the
+  design issue is closed with a note listing the tickets, and they are unblocked.
 
 ## Several options
 

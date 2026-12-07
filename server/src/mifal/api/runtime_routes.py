@@ -69,6 +69,7 @@ from ..schemas import (
     CheckRunResult,
     CloseFailedRequest,
     CloseReviewRequest,
+    FinishDesignRequest,
     DiffFileStat,
     DoctorReport,
     ExploreRequest,
@@ -159,6 +160,7 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
+    async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary: ...
 
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None: ...
 

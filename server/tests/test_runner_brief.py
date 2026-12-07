@@ -277,3 +277,33 @@ def test_reviewer_with_curl_has_the_same_system_prompt_and_a_different_tail(proj
 def test_non_reviewer_roles_keep_their_body_in_the_system_prompt(project: Project, tmp_path: Path) -> None:
     b = build_brief(make_ctx(project, tmp_path))
     assert b.system_prompt.startswith("You are the coder.") and "## Your role" not in b.prompt
+
+
+def _design_issue(ref: str = "7-settings") -> GhIssueDetail:
+    return GhIssueDetail(number=7, title="Build settings", body=f"<!-- mifal:design {ref} -->\n## Goal\n\nBuild it.", comments=[])
+
+
+def test_reviewers_of_a_ticket_made_from_a_design_get_its_screenshots(project: Project, tmp_path: Path) -> None:
+    import json
+
+    shots = tmp_path / "wt" / "docs" / "design" / "7-settings" / "screenshots"
+    (shots / "360-light").mkdir(parents=True)
+    (shots / "360-light" / "main--empty.png").write_bytes(b"png")
+    (shots / "index.json").write_text(json.dumps({"status": "ok", "shots": [
+        {"screen": "Main", "state": "empty", "viewport": "360", "theme": "light", "file": "main--empty.png"},
+        {"screen": "Main", "state": "gone", "viewport": "360", "theme": "dark", "file": "main--gone.png"},  # no file
+    ]}))
+    p = build_brief(make_ctx(project, tmp_path, role="reviewer", issue=_design_issue())).prompt
+    assert "## Design" in p and "docs/design/7-settings/" in p
+    assert f"Main · empty · 360 · light: {shots / '360-light' / 'main--empty.png'}" in p
+    assert "main--gone.png" not in p and "reference, not the implementation" in p
+    assert p.index("## Design") < p.index("## Your step")
+
+
+def test_the_design_section_is_for_reviewers_of_marked_tickets_and_never_fails(project: Project, tmp_path: Path) -> None:
+    coder = build_brief(make_ctx(project, tmp_path / "coder", issue=_design_issue())).prompt
+    assert "## Design" not in coder
+    plain = build_brief(make_ctx(project, tmp_path / "plain", role="reviewer")).prompt
+    assert "## Design" not in plain
+    missing = build_brief(make_ctx(project, tmp_path / "missing", role="reviewer", issue=_design_issue())).prompt  # docs not merged yet
+    assert "## Design" in missing and "not in this worktree" in missing

@@ -474,6 +474,43 @@ def _cleanup_section(ctx: BriefContext) -> str:
     )
 
 
+_DESIGN_SHOTS_MAX = 40
+
+
+def _design_section(ctx: BriefContext) -> str:
+    """A ticket made from a design (its body starts with `<!-- mifal:design <ref> -->`): the design's screenshots, so the
+    reviewers check the result against them. "" for any other ticket; a missing folder (the docs are not on this
+    branch yet) is a one-line note, never a failure."""
+    from .design_state import DESIGN_MARKER_RE
+
+    issue = ctx.issue
+    if issue is None or ctx.role != "reviewer":
+        return ""
+    m = DESIGN_MARKER_RE.search(issue.body or "")
+    if m is None:
+        return ""
+    ref = m.group(1)
+    head = f"## Design\n\nThis ticket was made from the design `docs/design/{ref}/`. "
+    root = ctx.worktree / "docs" / "design" / ref
+    try:
+        index = json.loads((root / "screenshots" / "index.json").read_text(encoding="utf-8"))
+        shots = [x for x in index.get("shots", []) if isinstance(x, dict)] if isinstance(index, dict) else []
+    except (OSError, ValueError):
+        return head + "Its folder is not in this worktree (the docs may not be merged yet): there are no screenshots to compare with."
+    lines = []
+    for x in shots[:_DESIGN_SHOTS_MAX]:
+        path = root / "screenshots" / f"{x.get('viewport')}-{x.get('theme')}" / str(x.get("file"))
+        if path.is_file():
+            lines.append(f"- {x.get('screen', '')}" + (f" · {x['state']}" if x.get("state") else "") + f" · {x.get('viewport')} · {x.get('theme')}: {path}")
+    if not lines:
+        return head + "Its folder has no screenshots to compare with."
+    return _cap("\n".join([
+        head + "Open the screenshots with the Read tool and check the result against them: report a finding for a deviation "
+        "in layout, flow, states or copy. The demo code in that folder is a reference, not the implementation. The brief is "
+        f"`{root / 'brief.md'}`; lines that start with `Decided:` are settled.", "", *lines,
+    ]), 8 * 1024)
+
+
 def _migration_section(ctx: BriefContext) -> str:
     """The migration rules of the plan. "" when the plan flagged none."""
     if not ctx.migration or ctx.role not in ("coder", "reviewer"):
@@ -1001,7 +1038,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
             _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), ctx.where_to_look.strip(),
-            _step_section(ctx),
+            _design_section(ctx), _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []
         tail = role_tail

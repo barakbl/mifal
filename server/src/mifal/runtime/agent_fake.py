@@ -359,6 +359,22 @@ def _design_default(req: AgentRequest) -> _Base | None:
     prompt = req.prompt.lstrip()
     if prompt.startswith("# Design review"):
         return _review_default(prompt)
+    if prompt.startswith("# Design split"):
+        # `[fake:two-tickets]`: the second ticket is blocked by the first; `[fake:bad-split]`: no usable answer
+        if "[fake:bad-split]" in prompt:
+            return _Base(text="no tickets", structured={"tickets": []})
+        brief = parse_brief_markdown(prompt.split("## Brief (approved)", 1)[-1].split("## Rules", 1)[0])
+        screens = [{"screen": s.name, "state": st} for s in brief.screens for st in (s.states or [""])]
+        tickets: list[dict[str, Any]] = [{
+            "key": "t1", "title": f"Build {brief.title}", "goal": "Build the screens", "acceptance": ["It works"],
+            "screens": screens, "out_of_scope": brief.out_of_scope, "blocked_by": [],
+        }]
+        if "[fake:two-tickets]" in prompt:
+            tickets.append({
+                "key": "t2", "title": f"Polish {brief.title}", "goal": "Polish it", "acceptance": [], "screens": [],
+                "out_of_scope": [], "blocked_by": ["t1"],
+            })
+        return _Base(text="Split the design.", structured={"tickets": tickets})
     if prompt.startswith("# Design chat"):
         m = re.search(r"version (v\d+)", prompt)
         return _Base(text=f"Fake chat reply about {m.group(1) if m else 'this version'}.")

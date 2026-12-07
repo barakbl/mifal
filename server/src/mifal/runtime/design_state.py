@@ -41,6 +41,14 @@ _VERSION_RE = re.compile(r"^v[1-9][0-9]{0,3}$")
 _JOB_RE = re.compile(r"^j[0-9]{1,6}$")
 
 
+#: the first line of a ticket made from a design: `<!-- mifal:design 12-saved-filters -->` (the dev reviewers look for it)
+DESIGN_MARKER_RE = re.compile(r"<!--\s*mifal:design\s+(\d+-[a-z0-9-]+)\s*-->")
+
+
+def design_marker(ref: str) -> str:
+    return f"<!-- mifal:design {ref} -->"
+
+
 def ensure_design_dirs(design: Path) -> None:
     """Create the layout (idempotent); `pins.json` starts empty."""
     for sub in ("options", "reviews", "jobs"):

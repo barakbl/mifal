@@ -2,7 +2,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { CircleAlertIcon, FlagIcon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
-import { toast } from 'sonner'
 import NotFound from '@/app/NotFound'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -19,7 +18,8 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
 import { Canvas } from './Canvas'
-import { useCloseDesign, useDesign, useFinishGate, useRaiseBudget } from './hooks'
+import { FinishDialog } from './FinishDialog'
+import { useBrief, useCloseDesign, useDesign, useFinishGate, useRaiseBudget } from './hooks'
 
 /** What the budget meter shows: share used (0..1), and the tone it is drawn in. */
 export function budgetMeter(s: Pick<StudioState, 'budget_usd' | 'spent_usd' | 'paused'>): { share: number; tone: 'ok' | 'warn' | 'fail' } {
@@ -97,24 +97,39 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
 
 /**
  * "Finish design": enabled only when the latest version has a complete review and every finding is decided (the server's
- * finish gate). What blocks it is listed under the button. The finish action itself is added by feature design 7/8 (#459).
+ * finish gate). What blocks it is listed under the button. It opens the split editor (FinishDialog).
  */
-function FinishDesign({ number, option }: { number: number; option: string }) {
+function FinishDesign({ number, option, onDone }: { number: number; option: string; onDone: () => void }) {
   const gate = useFinishGate(number, option)
+  const [open, setOpen] = useState(false)
   const can = gate.data?.can_finish === true
   const blockers = gate.data?.blockers ?? []
   return (
     <div className="max-md:w-full">
       <Button
         className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-describedby="finish-blockers"
-        title={can ? 'The review is complete' : blockers.join(' ')}
-        onClick={() => toast.info('Finishing the design is added in the next step of this feature (#459).')}
+        title={can ? 'The review is complete' : blockers.join(' ')} onClick={() => setOpen(true)}
       >
         <FlagIcon /> Finish design
       </Button>
       <ul id="finish-blockers" data-testid="finish-blockers" className="mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64">
         {!can && blockers.map((b) => <li key={b}>{b}</li>)}
       </ul>
+      <FinishDialog open={open} onOpenChange={setOpen} number={number} option={option} onDone={onDone} />
+    </div>
+  )
+}
+
+/** The no-UI path: the brief says no UI, so there is no demo and no review: the approved brief goes straight to tickets. */
+function SplitIntoTickets({ number, approved, onDone }: { number: number; approved: boolean; onDone: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="max-md:w-full">
+      <Button className="max-md:h-11 max-md:w-full" data-testid="split-into-tickets" disabled={!approved} onClick={() => setOpen(true)}>
+        <FlagIcon /> Split into tickets
+      </Button>
+      {!approved && <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">Approve the brief first.</p>}
+      <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
     </div>
   )
 }
@@ -128,6 +143,7 @@ export default function DesignStudioPage() {
   const design = useDesign(number, valid)
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
+  const brief = useBrief(number, valid && design.data?.status === 'waiting')
   usePageTitle(valid ? [`#${number} design`, design.data?.stage ?? null] : ['Not found'])
   if (!valid) return <NotFound />
   if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
@@ -136,6 +152,7 @@ export default function DesignStudioPage() {
   const parked = s?.status === 'waiting'
   const built = s?.options.find((o) => o.versions.length > 0)
   const gateOption = built?.id ?? null
+  const noUi = brief.data?.has_ui === false
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />
@@ -161,7 +178,8 @@ export default function DesignStudioPage() {
               <XIcon /> Close design
             </Button>
           )}
-          {parked && gateOption && <FinishDesign number={number} option={gateOption} />}
+          {parked && !noUi && gateOption && <FinishDesign number={number} option={gateOption} onDone={() => navigate(repoPath(repo))} />}
+          {parked && noUi && <SplitIntoTickets number={number} approved={brief.data?.approved === true} onDone={() => navigate(repoPath(repo))} />}
         </div>
 
         {s && meter && (

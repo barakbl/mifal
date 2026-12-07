@@ -31,6 +31,16 @@ class CloseReviewRequest(BaseModel):
     note: str = Field("", max_length=8000)
 
 
+class FinishDesignRequest(BaseModel):
+    """End a parked design run: with a docs PR (the issue stays open until it merges) or, with none, close the issue."""
+
+    pr_number: int | None = None
+    pr_url: str = ""
+    branch: str = ""
+    base_branch: str = ""
+    note: str = Field("", max_length=8000)
+
+
 class CloseFailedRequest(BaseModel):
     """Close a failed task: the optional reason goes to the repo's log history only."""
 

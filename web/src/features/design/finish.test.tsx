@@ -1,0 +1,184 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api/client'
+import type { BriefState, DesignOptionState, FinishGate, FinishResult, ReviewState, SplitDraft, SplitProposal, StudioState } from '@/lib/api/types'
+import DesignStudioPage from './DesignStudioPage'
+import { buildFinishRequest, moved, wouldCycle } from './FinishDialog'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
+    },
+  }
+})
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header /> }))
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const draft = (key: string, over: Partial<SplitDraft> = {}): SplitDraft => ({
+  key, title: `Ticket ${key}`, body: `Body ${key}`, blocked_by: [], screens: [], workflow: 'default', start: false, ...over,
+})
+const proposal = (over: Partial<SplitProposal> = {}): SplitProposal => ({
+  tickets: [draft('t1'), draft('t2', { blocked_by: ['t1'] })], umbrella_title: 'Design: Settings', design_path: 'docs/design/9-settings/',
+  has_ui: true, files: ['brief.md', 'demo/index.html'], fallback: false, paused: false, workflows: ['default', 'other'],
+  default_workflow: 'default', ...over,
+})
+const studio = (): StudioState => ({
+  ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 1, remaining_usd: 9, paused: false,
+  jobs: [], options: [{ id: 'a', versions: ['v1'] }],
+})
+const brief = (over: Partial<BriefState> = {}): BriefState => ({ markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: true, ...over })
+const gate = (over: Partial<FinishGate> = {}): FinishGate => ({ can_finish: true, review_version: 'v1', blockers: [], ...over })
+const result = (over: Partial<FinishResult> = {}): FinishResult => ({
+  pr: { number: 30, url: 'https://x/pull/30' }, umbrella: { number: 33, url: 'https://x/33' }, notes_written: 2, closed: true, errors: [],
+  umbrella_error: null, items: [
+    { key: 't1', number: 31, url: 'https://x/31', started: false, error: null, warning: null },
+    { key: 't2', number: 32, url: 'https://x/32', started: false, error: null, warning: null },
+  ], ...over,
+})
+
+function renderPage() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/r/test/design/9']}>
+        <Routes>
+          <Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} />
+          <Route path="/r/:repo" element={<p>board</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.getDesign.mockResolvedValue(studio())
+  m.getDesignOption.mockResolvedValue({ id: 'a', versions: [], building: null, failed: null, brief_changed: false, pending_messages: 0 } satisfies DesignOptionState)
+  m.getBrief.mockResolvedValue(brief())
+  m.listPins.mockResolvedValue([])
+  m.getDesignChat.mockResolvedValue({ messages: [], paused: false })
+  m.getDesignShots.mockResolvedValue({ status: 'none', error: '', shots: [], made_at: '' })
+  m.getDesignReview.mockResolvedValue({ review: null, findings: [], gate: gate(), shots: { status: 'none', error: '', shots: [], made_at: '' } } satisfies ReviewState)
+  m.getFinishGate.mockResolvedValue(gate())
+  m.proposeDesignSplit.mockResolvedValue(proposal())
+  m.finishDesign.mockResolvedValue(result())
+})
+
+describe('split helpers', () => {
+  it('knows which blocked-by link would close a loop', () => {
+    const all = [draft('a'), draft('b', { blocked_by: ['a'] }), draft('c', { blocked_by: ['b'] })]
+    expect(wouldCycle(all, 'a', 'c')).toBe(true) // c waits for b waits for a
+    expect(wouldCycle(all, 'a', 'a')).toBe(true)
+    expect(wouldCycle(all, 'c', 'a')).toBe(false)
+  })
+  it('moves a ticket and stays put at the ends', () => {
+    expect(moved(['a', 'b', 'c'], 2, -1)).toEqual(['a', 'c', 'b'])
+    expect(moved(['a', 'b'], 0, -1)).toEqual(['a', 'b'])
+  })
+  it('names the umbrella only for several tickets', () => {
+    expect(buildFinishRequest('a', [draft('t1')], true, 'U').umbrella_title).toBeNull()
+    const req = buildFinishRequest('a', [draft('t1'), draft('t2')], false, ' U ')
+    expect(req.umbrella_title).toBe('U')
+    expect(req.docs_pr).toBe(false)
+    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false })
+  })
+})
+
+describe('the finish dialog', () => {
+  it('proposes tickets, lets the person edit them and creates them', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    const title = await screen.findByTestId('split-title-t1')
+    expect(m.proposeDesignSplit).toHaveBeenCalledWith('test', 9, 'a')
+    expect(screen.getByTestId('split-block-t2-t1')).toBeChecked()
+    expect(screen.getByTestId('split-block-t1-t2')).toBeDisabled() // it would close a loop
+    await user.clear(title)
+    await user.type(title, 'Settings page')
+    await user.click(screen.getByTestId('split-start-t1'))
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    const body = m.finishDesign.mock.calls[0][2]
+    expect(body.docs_pr).toBe(true)
+    expect(body.umbrella_title).toBe('Design: Settings')
+    expect(body.tickets.map((t: { title: string; start: boolean }) => [t.title, t.start])).toEqual([['Settings page', true], ['Ticket t2', false]])
+    expect(await screen.findByTestId('finish-result')).toHaveTextContent('Docs PR #30')
+    expect(screen.getByTestId('finish-result')).toHaveTextContent('Ticket #32')
+    await user.click(screen.getByTestId('finish-done'))
+    expect(await screen.findByText('board')).toBeInTheDocument()
+  })
+
+  it('says so when it is the one-ticket fallback and cannot be created without a title', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: [draft('t1')], fallback: true, paused: true }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('split-fallback')).toHaveTextContent('budget is used up')
+    expect(screen.queryByTestId('split-remove-t1')).not.toBeInTheDocument() // the last ticket stays
+    await user.clear(screen.getByTestId('split-title-t1'))
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+  })
+
+  it('lists what is missing after a partial failure and tries again', async () => {
+    m.finishDesign.mockResolvedValueOnce(result({
+      closed: false, errors: ['Ticket t2: GitHub refused'], items: [
+        { key: 't1', number: 31, url: 'https://x/31', started: false, error: null, warning: null },
+        { key: 't2', number: null, url: '', started: false, error: 'not created', warning: null },
+      ],
+    }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('finish-create'))
+    expect(await screen.findByText('Not everything was created. Try again to make what is missing.')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('GitHub refused')
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('The design is finished.')).toBeInTheDocument()
+  })
+
+  it('shows the server error of a refused finish', async () => {
+    m.finishDesign.mockRejectedValue(new Error('the design is not ready'))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('finish-create'))
+    expect(await screen.findByTestId('finish-error')).toHaveTextContent('not ready')
+  })
+})
+
+describe('the no-UI path', () => {
+  beforeEach(() => {
+    m.getBrief.mockResolvedValue(brief({ has_ui: false }))
+    m.getDesign.mockResolvedValue({ ...studio(), options: [] })
+  })
+
+  it('goes from the approved brief to the split with no demo, review or gate', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: [draft('t1')], has_ui: false, files: ['brief.md'] }))
+    const user = userEvent.setup()
+    renderPage()
+    const btn = await screen.findByTestId('split-into-tickets')
+    await waitFor(() => expect(btn).toBeEnabled())
+    expect(screen.queryByTestId('finish-design')).not.toBeInTheDocument()
+    await user.click(btn)
+    const docs = await screen.findByTestId('split-docs-pr')
+    expect(docs).not.toBeChecked() // the brief is kept only when asked for
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].docs_pr).toBe(false)
+  })
+
+  it('waits for the brief to be approved', async () => {
+    m.getBrief.mockResolvedValue(brief({ has_ui: false, approved: false }))
+    renderPage()
+    expect(await screen.findByTestId('split-into-tickets')).toBeDisabled()
+    expect(screen.getByTestId('finish-blockers')).toHaveTextContent('Approve the brief first')
+  })
+})

@@ -1,0 +1,345 @@
+"""Feature design 7/8: finish: the docs PR, the split proposal, the tickets (blocked by the design issue, a marker, an
+umbrella), the brain notes, ending the run, and the no-UI path."""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+from test_design_build import BRIEF, built, design_of, parked
+from test_design_review import dismiss, fake_shots  # noqa: F401  (autouse fixture)
+from test_design_run import run
+
+from mifal import design_build as db
+from mifal import design_finish as df
+from mifal import design_review as dr
+from mifal import merge_manager
+from mifal.runtime import design_state as ds
+from mifal.schemas import (
+    ApproveBriefRequest, CreatedIssues, FinishRequest, FinishTicket, BatchItem, CreatedIssue,
+)
+from mifal.studio import StudioBudgetExceeded
+
+
+class Calls:
+    """Stands in for the batch route: records what the finisher asks for and makes the issues on the fake GitHub."""
+
+    def __init__(self, gh, fail_keys: set[str] | None = None) -> None:
+        self.gh, self.calls, self.fail_keys = gh, [], fail_keys or set()
+
+    async def __call__(self, tasks, opts, existing, umbrella):
+        self.calls.append((tasks, opts, existing, umbrella))
+        items, made = [], []
+        for t in tasks:
+            if t.key in self.fail_keys:
+                items.append(BatchItem(key=t.key, error="GitHub refused"))
+                continue
+            issue = self.gh.create_issue(t.title, t.body, [])
+            for blocker in t.blocked_by_issues:
+                self.gh.add_blocked_by(issue.number, blocker)
+            items.append(BatchItem(key=t.key, number=issue.number, url=issue.url))
+            made.append((issue.number, t.title))
+        made_umbrella = None
+        if umbrella is None and len(existing) + len(made) >= 2 and made:
+            u = self.gh.create_issue(opts.umbrella_title or "Umbrella", "\n".join(f"Design: #{n}" for n in opts.link_issues), [])
+            made_umbrella = CreatedIssue(number=u.number, url=u.url)
+        return CreatedIssues(items=items, umbrella=made_umbrella)
+
+
+async def ready(tmp_path, *, brief: str = BRIEF, dismiss_all: bool = True):
+    """A built, reviewed demo whose findings were decided: the gate is open."""
+    h, studio, b, n = await built(tmp_path, brief=brief)
+    studio.github = h.gh
+    rv = dr.DesignReview(b)
+    rv.start(n, "a", "v1")
+    await db.drain()
+    if dismiss_all:
+        for p in rv.review_state(n, "a", "v1").findings:
+            dismiss(rv, n, p.id, "fine as it is")
+    fin = df.DesignFinisher(rv, git=h.git, workflows=["default"], default_workflow="default")
+    return h, studio, rv, fin, n
+
+
+def request(*keys: str, **kw) -> FinishRequest:
+    return FinishRequest(tickets=[FinishTicket(key=k, title=f"Ticket {k}", body=f"Body {k}") for k in keys], **kw)
+
+
+def main_files(h, branch: str) -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", f"origin/{branch}"], cwd=h.root, capture_output=True, text=True, check=True,
+    )
+    return out.stdout.split()
+
+
+# -- the docs PR -----------------------------------------------------------------------------------------------
+
+def test_the_docs_pr_holds_the_demo_the_shots_the_brief_and_closes_the_design_issue(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh)
+        res = await fin.finish(n, request("t1"), create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed and res.pr is not None
+        pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
+        assert pr.body.startswith(f"Closes #{n}") and pr.base == "main" and pr.head == f"mifal/issue-{n}"
+        subprocess.run(["git", "fetch", "origin", pr.head], cwd=h.root, check=True, capture_output=True)
+        files = subprocess.run(
+            ["git", "ls-tree", "-r", "--name-only", f"origin/{pr.head}"], cwd=h.root, capture_output=True, text=True, check=True,
+        ).stdout.split()
+        base = f"docs/design/{n}-settings/"
+        assert {f"{base}brief.md", f"{base}README.md", f"{base}demo/index.html", f"{base}demo/app.js"} <= set(files)
+        assert f"{base}screenshots/index.json" in files
+        assert any(f.startswith(f"{base}screenshots/360-light/") and f.endswith(".png") for f in files)
+        assert not any(".build-" in f for f in files)
+        brief = subprocess.run(
+            ["git", "show", f"origin/{pr.head}:{base}brief.md"], cwd=h.root, capture_output=True, text=True, check=True,
+        ).stdout
+        assert "Decided:" in brief  # the dismissed findings travel with the brief
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_run_ends_with_the_pr_and_the_merge_stage_sees_a_finished_pr(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        res = await fin.finish(n, request("t1"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        rec = h.record(n)
+        assert rec.status == "succeeded" and rec.pr is not None and rec.pr.number == res.pr.number
+        assert rec.branch == f"mifal/issue-{n}" and rec.base_branch == "main"
+        assert rec.risk is not None and rec.risk.level == "low"
+        assert h.gh.get_issue(n).state == "open"  # the PR's `Closes #N` closes it on merge
+        assert merge_manager._has_finished_pr(h.engine, n)
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- the tickets -----------------------------------------------------------------------------------------------
+
+def test_every_ticket_is_blocked_by_the_design_issue_and_two_get_an_umbrella_naming_it(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh)
+        req = FinishRequest(tickets=[
+            FinishTicket(key="a", title="First", body="b1", start=True, workflow="default"),
+            FinishTicket(key="b", title="Second", body="b2", blocked_by=["a"]),
+        ], umbrella_title="Settings page")
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        tasks, opts, existing, umbrella = calls.calls[0]
+        assert [t.blocked_by_issues for t in tasks] == [[n], [n]]
+        assert tasks[1].blocked_by == ["a"] and tasks[0].start is True and tasks[1].start is False
+        assert all(t.design == f"{n}-settings" for t in tasks)
+        assert opts.link_issues == [n] and opts.umbrella_title == "Settings page" and existing == [] and umbrella is None
+        assert res.umbrella is not None and len(res.items) == 2 and all(i.number for i in res.items)
+        assert res.closed and res.errors == []
+        for item in res.items:
+            assert [b.number for b in h.gh.list_blocked_by(item.number)] == [n]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_partial_failure_keeps_the_run_parked_and_a_retry_only_makes_what_is_missing(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh, fail_keys={"b"})
+        req = request("a", "b")
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert not res.closed and res.pr is not None and res.errors and res.items[1].number is None
+        assert h.record(n).status == "waiting"
+        prs = len(h.gh._state.prs)
+        calls.fail_keys.clear()
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        tasks, _opts, existing, _umbrella = calls.calls[1]
+        assert [t.key for t in tasks] == ["b"] and len(existing) == 1  # `a` is not made twice
+        assert res.closed and len(h.gh._state.prs) == prs  # no second PR
+        assert all(i.number for i in res.items)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ticket_body_has_the_goal_the_screens_with_shots_the_match_sentence_and_the_decided_points(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        assert not prop.fallback and len(prop.tickets) == 1 and prop.design_path == f"docs/design/{n}-settings/"
+        body = prop.tickets[0].body
+        assert "## Goal" in body and "## Acceptance criteria" in body and df.MATCH_SENTENCE in body
+        assert f"`docs/design/{n}-settings/`" in body and "## Decided in the design review" in body
+        assert "Main screen · Empty" in body and "screenshots/360-light/" in body
+        assert prop.default_workflow == "default" and prop.tickets[0].workflow == "default"
+        job = next(j for j in h.record(n).studio_jobs if j.kind == "split")
+        assert job.status == "succeeded" and df.SPLIT_HEADER in (design_of(h, n) / job.prompt_file).read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_proposal_can_be_several_tickets_with_links_and_falls_back_to_one(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:two-tickets]\n")
+        prop = await fin.propose(n)
+        assert [t.key for t in prop.tickets] == ["t1", "t2"] and prop.tickets[1].blocked_by == ["t1"]
+        await h.rt.stop()
+        h, studio, rv, fin, n = await ready(tmp_path / "bad", brief=BRIEF + "\n## Open questions\n- [fake:bad-split]\n")
+        prop = await fin.propose(n)
+        assert prop.fallback and len(prop.tickets) == 1 and "## Goal" in prop.tickets[0].body
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_used_up_budget_gives_the_one_ticket_fallback_and_says_paused(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        rec = h.record(n)
+        rec.studio_budget_usd = 0.0001
+        from mifal.runtime.runindex import save_record
+
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        prop = await fin.propose(n)
+        assert prop.fallback and prop.paused and len(prop.tickets) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- the gate and validation -------------------------------------------------------------------------------------
+
+def test_the_server_rechecks_the_gate_and_the_latest_version(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, dismiss_all=False)
+        with pytest.raises(df.GateBlocked):
+            await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        for p in rv.review_state(n, "a", "v1").findings:
+            dismiss(rv, n, p.id)
+        with pytest.raises(db.NotLatest):
+            await fin.finish(n, request("a", version="v0"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert h.gh._state.prs == [] and h.record(n).status == "waiting"
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("links", [{"a": ["b"], "b": ["a"]}, {"a": ["zzz"]}, {"a": ["a"]}])
+def test_bad_links_are_refused_before_anything_is_made(tmp_path, links):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        req = FinishRequest(tickets=[
+            FinishTicket(key=k, title=k, blocked_by=links.get(k, [])) for k in ("a", "b")
+        ])
+        with pytest.raises(df.BadSplit):
+            await fin.finish(n, req, create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert h.gh._state.prs == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_docs_are_refused_over_the_size_limit(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", 10)
+        with pytest.raises(df.TooLarge):
+            await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- brain notes -----------------------------------------------------------------------------------------------
+
+def test_brain_notes_cover_the_patterns_the_dismissed_findings_and_never_fail_the_finish(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        (design_of(h, n) / ds.PROFILE_JSON).write_text('{"tokens": "tailwind"}')
+        seen: list[tuple[str, str]] = []
+
+        def notes(items):
+            seen.extend(items)
+            return len(items)
+
+        res = await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design, write_notes=notes)
+        assert res.notes_written == 3 and res.closed
+        titles = [t for t, _ in seen]
+        assert any("patterns chosen" in t for t in titles) and any("dismissed" in t for t in titles)
+        assert any("profile" in t for t in titles)
+        assert any("fine as it is" in b for _, b in seen)
+        await h.rt.stop()
+        h, studio, rv, fin, n = await ready(tmp_path / "boom")
+
+        def boom(items):
+            raise RuntimeError("no vault")
+
+        res = await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design, write_notes=boom)
+        assert res.closed and res.notes_written == 0
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- the no-UI path --------------------------------------------------------------------------------------------
+
+NO_UI = "# Rename the setting\n<!-- has-ui: false -->\n\n## Goals\n- Rename it everywhere\n\n## Out of scope\n- Docs\n"
+
+
+async def no_ui(tmp_path):
+    h, studio, n = await parked(tmp_path, approved=False)
+    studio.github = h.gh
+    studio.approve_brief(n, ApproveBriefRequest(markdown=NO_UI, has_ui=False))
+    fin = df.DesignFinisher(dr.DesignReview(db.DesignBuilder(studio)), git=h.git, workflows=["default"], default_workflow="default")
+    return h, fin, n
+
+
+def test_no_ui_goes_from_the_brief_to_tickets_without_a_demo_a_review_or_a_gate(tmp_path):
+    async def main():
+        h, fin, n = await no_ui(tmp_path)
+        prop = await fin.propose(n)
+        assert not prop.has_ui and prop.files == ["README.md", "brief.md"]
+        assert "Screens and states" not in prop.tickets[0].body and df.MATCH_SENTENCE not in prop.tickets[0].body
+        calls = Calls(h.gh)
+        res = await fin.finish(n, request("a", docs_pr=False), create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed and res.pr is None and h.gh._state.prs == []
+        assert calls.calls[0][0][0].design is None and calls.calls[0][0][0].blocked_by_issues == [n]
+        assert h.gh.get_issue(n).state == "closed"  # closed with a note: the tickets are unblocked
+        assert h.record(n).status == "succeeded" and h.record(n).pr is None
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_ui_can_keep_the_brief_in_the_repo(tmp_path):
+    async def main():
+        h, fin, n = await no_ui(tmp_path)
+        res = await fin.finish(n, request("a", docs_pr=True), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert res.pr is not None and res.closed
+        pr = h.gh._state.prs[0]
+        subprocess.run(["git", "fetch", "origin", pr.head], cwd=h.root, check=True, capture_output=True)
+        files = subprocess.run(
+            ["git", "ls-tree", "-r", "--name-only", f"origin/{pr.head}"], cwd=h.root, capture_output=True, text=True, check=True,
+        ).stdout.split()
+        assert f"docs/design/{n}-rename-the-setting/brief.md" in files
+        assert not any("/demo/" in f or "/screenshots/" in f for f in files)
+        assert h.gh.get_issue(n).state == "open"  # the PR closes it
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_unapproved_brief_cannot_be_split(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path, approved=False)
+        fin = df.DesignFinisher(dr.DesignReview(db.DesignBuilder(studio)))
+        with pytest.raises(db.BriefNotApproved):
+            await fin.propose(n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_slugs():
+    assert df.slugify("Saved Filters: a page!") == "saved-filters-a-page"
+    assert df.slugify("???") == "design" and len(df.slugify("x" * 100)) == 40
+    assert StudioBudgetExceeded.status == 402

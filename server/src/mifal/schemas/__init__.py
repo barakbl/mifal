@@ -18,7 +18,7 @@ from .attention import (
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
-    CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
+    CreateBatchOptions, CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
     MoveIssueRequest, NewTask, ToggleMode, UpdateIssueRequest, WorkflowCounts, WorkflowDetail,
     WorkflowSummary,
 )
@@ -84,7 +84,7 @@ from .repos import (
     RepoProfileView, RepoState, RepoSummary, UpdateRepoRequest, VerifiedCommand,
 )
 from .review import (
-    AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, SEND_BACK_NOTE_MAX,
+    AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
     SendBackRequest,
 )
 from .runs import (
@@ -114,7 +114,7 @@ from .skills import (
 )
 from .studio import (
     AddPinRequest, ApplyRequest, ChatMessage, ChatState, DesignOptionState, DesignVersion, PatchPinRequest, Pin, PinStatus, RestoreRequest, SendChatRequest, VersionKind,
-    DecisionRequest, FinishGate, PinSource, ReviewInfo, ReviewState, ReviewStatus, ReviewerRef, Shot, ShotsState, ShotsStatus, BringFrom, DirectionDraft, DirectionsProposal, DirectionsRequest, OptionsPlan, OptionsRound, PlannedOption, StartOptionsRequest,
+    DecisionRequest, FinishGate, FinishRequest, FinishResult, FinishTicket, SplitDraft, SplitProposal, SplitScreen, FinishResultItem, FinishPr, PinSource, ReviewInfo, ReviewState, ReviewStatus, ReviewerRef, Shot, ShotsState, ShotsStatus, BringFrom, DirectionDraft, DirectionsProposal, DirectionsRequest, OptionsPlan, OptionsRound, PlannedOption, StartOptionsRequest,
     ApproveBriefRequest, BriefState, DesignProfileState, ProfileScreenshot, RaiseBudgetRequest, SaveBriefRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobStatus, StudioState,
 )
 from .stack import (
@@ -152,10 +152,10 @@ __all__ = [
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
     "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
     "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
-    "CloseFailedRequest", "CloseReviewRequest", "CommandStatus", "CreateFollowUpTicketRequest",
+    "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
-    "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues",
+    "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues", "CreateBatchOptions",
     "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
     "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_MANAGER_ESCALATION_MODEL", "DEFAULT_MANAGER_MAX_AUTO", "DEFAULT_MANAGER_MODEL",
     "DEFAULT_MANAGER_STUCK_FACTOR", "DEFAULT_MANAGER_SWEEP_S", "ManagerLevel", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
@@ -207,7 +207,7 @@ __all__ = [
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
-    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "DecisionRequest", "FinishGate", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatMessage", "ChatState", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
+    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "DecisionRequest", "FinishGate", "FinishRequest", "FinishResult", "FinishTicket", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatMessage", "ChatState", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

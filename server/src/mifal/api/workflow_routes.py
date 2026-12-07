@@ -22,6 +22,7 @@ from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
 from ..hub import RepoContext
 from ..skill_runner import SkillRefused
+from ..runtime.design_state import design_marker
 from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
 from ..runtime.engine import ActivationFailed, WorkflowInactive
@@ -698,82 +699,103 @@ def _check_batch(tasks: list[NewTask]) -> None:
         raise HTTPException(422, "the blocked-by links form a cycle")
 
 
-def _umbrella_body(created: list[tuple[int, str]]) -> str:
-    return f"{UMBRELLA_MARKER}\n## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
+def _umbrella_body(created: list[tuple[int, str]], link_issues: list[int] | None = None) -> str:
+    links = "".join(f"Design: #{n}\n\n" for n in link_issues or [])
+    return f"{UMBRELLA_MARKER}\n{links}## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
 
 
 @router.post("/issues/batch")
 async def create_issues(body: CreateIssuesRequest, request: Request) -> CreatedIssues:
     """The "Create task" tabs: opens every task, links the blocked-by edges, starts them, and (two or more created)
     opens an umbrella issue that lists them. A task that fails keeps its error; the others are still created."""
-    ctx = ctx_of(request)
+    return await create_batch(ctx_of(request), body.tasks, body)
+
+
+async def create_batch(
+    ctx: RepoContext, tasks: list[NewTask], body: CreateIssuesRequest | CreateBatchOptions,
+    *, existing: list[tuple[int, str]] | None = None, umbrella: int | None = None,
+) -> CreatedIssues:
+    """The batch behind `POST /issues/batch` and the design finish (one ticket is fine here: no umbrella).
+
+    `existing`: tickets of an earlier try (number, title) that the umbrella lists too; `umbrella`: an umbrella of an
+    earlier try, which the new tickets join as sub-issues. Raises HTTPException when nothing could be created."""
     runtime = ctx.runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     remote = runtime.ports.github
     if remote is None:
         raise HTTPException(409, "GitHub is not configured for this repo")
-    _check_batch(body.tasks)
+    _check_batch(tasks)
     items: dict[str, BatchItem] = {}
     titles: dict[str, str] = {}
+    starts: dict[str, tuple[bool, str | None]] = {}
     workflow = body.workflow
-    for t in body.tasks:
+    for t in tasks:
+        task_start = body.start if t.start is None else t.start
+        task_body = t.body
+        if t.design:
+            task_body = f"{design_marker(t.design)}\n{task_body}"
         try:
-            issue, workflow = await _open_issue(ctx, t.title, t.body, workflow, body.start, body.toggle)
+            issue, wf = await _open_issue(ctx, t.title, task_body, t.workflow or workflow, task_start, body.toggle)
         except HTTPException as exc:
             if exc.status_code in (404, 409, 503) and not items:
                 raise  # nothing was created and every task would fail the same way
             items[t.key] = BatchItem(key=t.key, error=str(exc.detail))
             continue
+        if t.workflow is None:
+            workflow = wf
+        starts[t.key] = (task_start, wf)
         titles[t.key] = " ".join(t.title.split())
         items[t.key] = BatchItem(key=t.key, number=issue.number, url=issue.url)
-    for t in body.tasks:  # links first: the scheduler gates a run on the cached blockers
+    for t in tasks:  # links first: the scheduler gates a run on the cached blockers
         me = items[t.key]
         if me.number is None:
             continue
-        for k in t.blocked_by:
-            other = items[k]
-            if other.number is None:
-                continue
+        blockers = [items[k].number for k in t.blocked_by if items[k].number is not None]
+        for other in [*blockers, *t.blocked_by_issues]:
             try:
-                await asyncio.to_thread(remote.add_blocked_by, me.number, other.number)
+                await asyncio.to_thread(remote.add_blocked_by, me.number, other)
             except GitHubError as exc:
-                me.warning = f"Could not mark #{me.number} as blocked by #{other.number}: {exc}"
+                me.warning = f"Could not mark #{me.number} as blocked by #{other}: {exc}"
     await runtime.sync_now()
-    if body.start and workflow is not None:
-        for t in body.tasks:
-            me = items[t.key]
-            if me.number is None:
-                continue
-            try:
-                await _start_issue(ctx, me.number, workflow)
-                me.started = True
-            except HTTPException as exc:
-                me.warning = str(exc.detail)
-    created = [(items[t.key].number, titles[t.key]) for t in body.tasks if items[t.key].number is not None]
-    umbrella: CreatedIssue | None = None
+    for t in tasks:
+        me = items[t.key]
+        task_start, wf = starts.get(t.key, (False, None))
+        if me.number is None or not task_start or wf is None:
+            continue
+        try:
+            await _start_issue(ctx, me.number, wf)
+            me.started = True
+        except HTTPException as exc:
+            me.warning = str(exc.detail)
+    created = [(items[t.key].number, titles[t.key]) for t in tasks if items[t.key].number is not None]
+    made: CreatedIssue | None = None
     umbrella_error: str | None = None
-    if len(created) >= 2:
-        first = created[0][1]
-        title = " ".join((body.umbrella_title or "").split()) or f"Umbrella: {first} (+{len(created) - 1})"
+    everything = [*(existing or []), *created]
+    if umbrella is None and len(everything) >= 2 and created:
+        first = everything[0][1]
+        title = " ".join((body.umbrella_title or "").split()) or f"Umbrella: {first} (+{len(everything) - 1})"
         labels = list(ctx.workflows.meta(workflow).filter_labels) if workflow and ctx.workflows.exists(workflow) else []
         try:
-            u = await asyncio.to_thread(remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(created), labels)
-            umbrella = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
+            u = await asyncio.to_thread(
+                remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues), labels,
+            )
+            made = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"
-        if umbrella is not None:
-            failed: list[str] = []
-            for n, _title in created:  # link the tasks as sub-issues, in order; a failure only warns
-                try:
-                    await asyncio.to_thread(remote.add_sub_issue, umbrella.number, n)
-                except Exception as exc:  # noqa: BLE001 - sync backfills the links of a checklist umbrella
-                    log.warning("could not link #%s as a sub-issue of #%s: %s", n, umbrella.number, exc)
-                    failed.append(f"#{n}")
-            if failed:
-                umbrella_error = f"Could not link {', '.join(failed)} as sub-issues of the umbrella: they stay in its checklist"
-            await runtime.sync_now()
-    return CreatedIssues(items=[items[t.key] for t in body.tasks], umbrella=umbrella, umbrella_error=umbrella_error)
+    parent = made.number if made is not None else umbrella
+    if parent is not None:
+        failed: list[str] = []
+        for n, _title in everything if made is not None else created:  # link the tasks as sub-issues, in order; a failure only warns
+            try:
+                await asyncio.to_thread(remote.add_sub_issue, parent, n)
+            except Exception as exc:  # noqa: BLE001 - sync backfills the links of a checklist umbrella
+                log.warning("could not link #%s as a sub-issue of #%s: %s", n, parent, exc)
+                failed.append(f"#{n}")
+        if failed:
+            umbrella_error = f"Could not link {', '.join(failed)} as sub-issues of the umbrella: they stay in its checklist"
+        await runtime.sync_now()
+    return CreatedIssues(items=[items[t.key] for t in tasks], umbrella=made, umbrella_error=umbrella_error)
 
 
 @router.post("/issues")

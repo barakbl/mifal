@@ -195,3 +195,49 @@ export interface DesignProfileState {
   recognisable: boolean
   cost_usd: number
 }
+
+// -- finish: split editor, docs PR, tickets (design_finish.py) ------------------------------------------------
+
+export interface SplitScreen { screen: string; state: string }
+export interface SplitDraft {
+  key: string
+  title: string
+  body: string
+  blocked_by: string[]
+  screens: SplitScreen[]
+  workflow: string | null
+  start: boolean
+}
+export interface SplitProposal {
+  tickets: SplitDraft[]
+  umbrella_title: string
+  /** `docs/design/<issue>-<slug>/` */
+  design_path: string
+  has_ui: boolean
+  /** the files the docs PR would add, relative to `design_path` */
+  files: string[]
+  /** the one-ticket fallback: the agent failed or the budget is used up */
+  fallback: boolean
+  paused: boolean
+  workflows: string[]
+  default_workflow: string | null
+}
+export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean }
+export interface FinishRequest {
+  option: string
+  version?: string | null
+  tickets: FinishTicket[]
+  umbrella_title?: string | null
+  docs_pr: boolean
+}
+export interface FinishRef { number: number; url: string }
+export interface FinishResultItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }
+export interface FinishResult {
+  pr: FinishRef | null
+  items: FinishResultItem[]
+  umbrella: FinishRef | null
+  umbrella_error: string | null
+  notes_written: number
+  closed: boolean
+  errors: string[]
+}
