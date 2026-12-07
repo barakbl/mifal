@@ -340,7 +340,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
 
           <MergeSection repo={repo}>
-            <MergeTestsRow values={values} set={set} />
+            <MergeTestsRow values={values} set={set} defaultValue={view.merge_tests_default} reason={view.merge_tests_reason} />
           </MergeSection>
           <ProductionSection repo={repo} />
 

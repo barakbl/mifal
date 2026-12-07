@@ -203,6 +203,10 @@ export interface RepoSettingsView {
   effective: RuntimeSettings
   /** the manager's settings, global ⊕ overrides */
   manager: ManagerDefaults
+  /** "Tests after a rebase" when the repo sets none: ci for a repo with CI, else local */
+  merge_tests_default: 'local' | 'ci'
+  /** why: "this repo has CI", "the merge rules require checks", "this repo has no CI" */
+  merge_tests_reason: string
 }
 
 export type RepoState = 'ok' | 'missing' | 'not_git'

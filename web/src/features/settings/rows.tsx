@@ -391,18 +391,21 @@ export function LocalTestsRow({ values, set }: { values: FormValues; set: (k: st
 }
 
 const MERGE_TESTS_HELP =
-  'After the merge stage rebases a PR: run the targeted tests on this Mac, or push and let GitHub CI run the full suite. With CI only, a red run goes back to the Coder.'
+  'What the merge line does after it rebases a PR. In GitHub CI only: rebase, push, wait for GitHub CI, merge; the full suite runs once there, and a red run goes back to the Coder. On this Mac (targeted): run the tests of the PR’s files here first, then push and wait for CI. Use it for a repo without CI.'
 
-/** Per-repo "Tests after a rebase": Inherit (on this Mac) / On this Mac (targeted) / In GitHub CI only. */
-export function MergeTestsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+const MERGE_TESTS_LABELS = { ci: 'In GitHub CI only', local: 'On this Mac (targeted)' } as const
+
+/** Per-repo "Tests after a rebase": Default (computed from the repo's CI, with its reason) / On this Mac / In GitHub CI only. */
+export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string }) {
   const f = useFieldIds()
   const value = values.merge_tests ?? INHERIT
   const items = [
-    { value: INHERIT, label: 'Default (on this Mac)' },
-    { value: 'local', label: 'On this Mac (targeted)' },
-    { value: 'ci', label: 'In GitHub CI only' },
+    { value: INHERIT, label: `Default (${defaultValue === 'ci' ? 'in GitHub CI only' : 'on this Mac'})` },
+    { value: 'local', label: MERGE_TESTS_LABELS.local },
+    { value: 'ci', label: MERGE_TESTS_LABELS.ci },
   ]
   const overridden = value !== INHERIT
+  const effective = overridden ? (value as 'local' | 'ci') : defaultValue
   return (
     <SettingRow label="Tests after a rebase" htmlFor={f.id} descId={f.descId} testId="row-merge-tests" badge={<OverrideBadge overridden={overridden} />} help={MERGE_TESTS_HELP}>
       <div className="flex items-center gap-1.5">
@@ -418,6 +421,11 @@ export function MergeTestsRow({ values, set }: { values: FormValues; set: (k: st
         </div>
         {overridden && <ResetButton label="tests after a rebase" onClick={() => set('merge_tests', INHERIT)} />}
       </div>
+      <p data-testid="merge-tests-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
+        {overridden
+          ? `${MERGE_TESTS_LABELS[effective]} (set for this repo)`
+          : `${MERGE_TESTS_LABELS[effective]} (default${reason ? `: ${reason}` : ''})`}
+      </p>
     </SettingRow>
   )
 }

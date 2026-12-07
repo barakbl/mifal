@@ -273,7 +273,8 @@ merge of this change (Actions → CI → a push run). The map is built on the ni
 
 ## Tests after a rebase (`merge_tests`)
 
-The merge stage runs up to 40 targeted test files on the Mac after each rebase (`merge_tests: local`, the default). With
+The merge stage runs up to 40 targeted test files on the Mac after each rebase (`merge_tests: local`, the default for a
+repo without CI; a repo with CI that the merge waits for defaults to `ci`, see docs/merge-stage.md step 2). With
 `merge_tests: ci` the repo setting (Repo settings → Merge, "Tests after a rebase") makes GitHub CI the full gate: the
 stage skips the local Tests and Fix after rebase steps, pushes the rebased head and waits for the required checks on it.
 Red CI after such a rebase is rerun once (flakes) and then goes back to the Coder with the failing tests and the base

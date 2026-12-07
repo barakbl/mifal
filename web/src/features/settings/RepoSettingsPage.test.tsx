@@ -33,6 +33,8 @@ const overrides: RepoSettings = { manager: NO_MANAGER_OVERRIDES, repo: null, bas
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,
   manager: MANAGER_DEFAULTS,
+  merge_tests_default: 'ci',
+  merge_tests_reason: 'this repo has CI',
   effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, default_effort: o.default_effort ?? global.default_effort, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
 })
 
@@ -131,6 +133,23 @@ describe('RepoSettingsPage', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).default_effort).toBe('max')
+  })
+
+  it('shows the computed Merge default with its reason and can override it and go back', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-merge-tests')
+    expect(trigger).toHaveTextContent('Default (in GitHub CI only)')
+    const row = screen.getByTestId('row-merge-tests')
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'On this Mac (targeted)' }))
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('On this Mac (targeted) (set for this repo)')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).merge_tests).toBe('local')
+    await userEvent.click(within(row).getByTestId('override-reset'))
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
   })
 
   it('connects GitHub for a repo without a remote', async () => {
