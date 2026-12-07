@@ -1,4 +1,4 @@
-import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Play, Rocket, SearchCheck, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Palette, Play, Rocket, SearchCheck, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
 import type { CheckKind, NodeType, Outcome, StepNodeType } from '@/lib/api/types'
 
 export interface NodeMeta {
@@ -53,6 +53,12 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
   review: {
     label: 'User review', icon: MessageSquareMore,
     description: 'Pauses the run until someone answers in mifal or on GitHub.',
+    stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
+    selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
+  },
+  studio: {
+    label: 'Design studio', icon: Palette,
+    description: 'Parks the run in the design studio until the design is finished or closed.',
     stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },

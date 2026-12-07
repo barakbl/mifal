@@ -185,7 +185,7 @@ export function validateGraph(graph: WorkflowGraph, ctx: ValidationContext = {})
       }
     } else if (n.type === 'agent' || n.type === 'start' || n.type === 'research') {
       if (!outs.has('done')) push({ severity: 'error', code: 'missing-edge', nodeId: n.id, message: `"${label}" needs a "done" connection.` })
-    } else if (n.type === 'review') {
+    } else if (n.type === 'review' || n.type === 'studio') {
       if (!outs.has('answered')) push({ severity: 'error', code: 'missing-edge', nodeId: n.id, message: `"${label}" needs an "answered" connection.` })
     }
     if (n.type === 'research') {

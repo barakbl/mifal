@@ -14,6 +14,7 @@ from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
+from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
 from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_factory_name
 
 
@@ -432,6 +433,9 @@ class RunRecord(BaseModel):
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     waiting_step: str | None = None
+    #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
+    studio_jobs: list[StudioJob] = Field(default_factory=list)
+    studio_budget_usd: float = STUDIO_DEFAULT_BUDGET_USD
     #: #398: `usage_limit` = paused for the Claude limit until `wait_until`
     wait_reason: Literal["usage_limit"] | None = None
     wait_until: str | None = None

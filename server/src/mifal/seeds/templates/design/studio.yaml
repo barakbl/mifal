@@ -1,0 +1,14 @@
+# Template for workflow type `design` ("Feature design", docs/design-studio.md): the run parks at the Design studio and
+# waits for a person. Studio jobs (one-shot agents) and the run budget are driven from the studio page; "Close design"
+# ends the run creating nothing. Like `research`, the run never pushes code or opens a PR (End `deliver: false`).
+name: Feature design
+description: "A parked design studio for a feature - demos in a sandbox, a budget for studio jobs, no PR"
+order: 10
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready", feedback_target: null}
+  - {id: n_studio, type: studio, name: Design studio, position: {x: 448, y: 0}, instructions: null}
+  - {id: n_end, type: end, name: Done, position: {x: 896, y: 0}, final_label: "mifal:done", deliver: false}
+edges:
+  - {id: e_start_studio, source: n_start, target: n_studio, outcome: done, label: null, max_retries: null}
+  - {id: e_studio_end, source: n_studio, target: n_end, outcome: answered, label: null, max_retries: null}

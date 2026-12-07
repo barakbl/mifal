@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
-  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SendIcon, SquareIcon, StepForwardIcon, TimerIcon,
+  HourglassIcon, InfoIcon, MessageSquareReplyIcon, PaletteIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SendIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -173,6 +173,7 @@ export function RunHeader({
   const terminal = r.status === 'failed' || r.status === 'cancelled'
   const story = detail.story ?? []
   const outcome = outcomeLine(r, story.length > 0)
+  const inStudio = r.steps.some((s) => s.node_type === 'studio' && s.status === 'waiting')
   const waitingStep = r.status === 'waiting' ? (r.waiting_step ?? r.steps.find((s) => s.status === 'waiting')?.id ?? null) : null
 
   return (
@@ -309,7 +310,12 @@ export function RunHeader({
           <FolderIcon />Copy run folder path
         </Button>
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
-        {waitingStep && isIssue && (
+        {waitingStep && isIssue && inStudio && (
+          <Link to={repoPath(repo, `/design/${issueNo}`)} data-testid="run-studio" className={buttonVariants({ size: 'sm' })}>
+            <PaletteIcon />Open studio
+          </Link>
+        )}
+        {waitingStep && isIssue && !inStudio && (
           <Button size="sm" data-testid="run-answer" onClick={() => setAnswering(true)}>
             <MessageSquareReplyIcon />Answer
           </Button>

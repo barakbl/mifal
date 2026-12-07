@@ -1,0 +1,191 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { IssueCardView } from '@/features/board/IssueCard'
+import { BoardCtx, type BoardCtxValue } from '@/features/board/context'
+import { card, column, run } from '@/features/board/fixtures'
+import { api } from '@/lib/api/client'
+import type { StudioState } from '@/lib/api/types'
+import demoFrameSource from './DemoFrame.tsx?raw'
+import { DemoFrame } from './DemoFrame'
+import DesignStudioPage, { budgetMeter } from './DesignStudioPage'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
+})
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header data-testid="site-header" /> }))
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const state = (over: Partial<StudioState> = {}): StudioState => ({
+  ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 2.5, remaining_usd: 7.5,
+  paused: false, jobs: [], options: [], ...over,
+})
+
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>
+}
+
+function renderPage(path = '/r/test/design/9') {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} />
+          <Route path="/r/:repo" element={<Where />} />
+          <Route path="*" element={<div data-testid="not-found" />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => vi.resetAllMocks())
+
+describe('DemoFrame', () => {
+  it('is sandboxed with scripts only: no same-origin access, no referrer', () => {
+    render(
+      <MemoryRouter initialEntries={['/r/test']}>
+        <Routes><Route path="/r/:repo" element={<DemoFrame number={9} option="a" version="v2" />} /></Routes>
+      </MemoryRouter>,
+    )
+    const frame = screen.getByTestId('demo-frame')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame.getAttribute('sandbox')!.split(/\s+/)).toEqual(['allow-scripts'])
+    expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
+    expect(frame).toHaveAttribute('src', '/api/repos/test/issues/9/design/demo/a/v2/index.html')
+  })
+
+  it('never names the same-origin token anywhere in its source', () => {
+    expect(demoFrameSource).not.toContain('allow-same-origin')
+  })
+})
+
+describe('budgetMeter', () => {
+  it('turns warm near the cap and red when paused', () => {
+    expect(budgetMeter({ budget_usd: 10, spent_usd: 2, paused: false })).toEqual({ share: 0.2, tone: 'ok' })
+    expect(budgetMeter({ budget_usd: 10, spent_usd: 8, paused: false }).tone).toBe('warn')
+    expect(budgetMeter({ budget_usd: 10, spent_usd: 10, paused: true })).toEqual({ share: 1, tone: 'fail' })
+  })
+})
+
+describe('DesignStudioPage', () => {
+  it('shows the stage, the live budget and an empty canvas', async () => {
+    m.getDesign.mockResolvedValue(state())
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('design-stage')).toHaveTextContent('Stage: Design studio'))
+    expect(screen.getByTestId('budget-text')).toHaveTextContent('$2.50 of $10.00')
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2.5')
+    expect(screen.getByTestId('design-canvas-empty')).toBeInTheDocument()
+    expect(screen.queryByTestId('design-paused')).not.toBeInTheDocument()
+    expect(m.getDesign).toHaveBeenCalledWith('test', 9)
+  })
+
+  it('renders the latest version of an option in the sandboxed frame', async () => {
+    m.getDesign.mockResolvedValue(state({ options: [{ id: 'a', versions: ['v1', 'v2'] }] }))
+    renderPage()
+    const frame = await screen.findByTestId('demo-frame')
+    expect(frame).toHaveAttribute('src', '/api/repos/test/issues/9/design/demo/a/v2/index.html')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  })
+
+  it('pauses at the cap and raises the budget from the studio', async () => {
+    m.getDesign.mockResolvedValue(state({ spent_usd: 10, remaining_usd: 0, paused: true }))
+    m.raiseDesignBudget.mockResolvedValue(state({ budget_usd: 25, spent_usd: 10, remaining_usd: 15 }))
+    renderPage()
+    expect(await screen.findByTestId('design-paused')).toHaveTextContent('paused')
+    await userEvent.click(screen.getByTestId('raise-budget'))
+    const input = await screen.findByTestId('budget-input')
+    expect(input).toHaveValue(20)
+    await userEvent.clear(input)
+    await userEvent.type(input, '10')
+    expect(screen.getByTestId('budget-confirm')).toBeDisabled() // only up
+    await userEvent.clear(input)
+    await userEvent.type(input, '25')
+    await userEvent.click(screen.getByTestId('budget-confirm'))
+    await waitFor(() => expect(m.raiseDesignBudget).toHaveBeenCalledWith('test', 9, 25))
+    await waitFor(() => expect(screen.queryByTestId('design-paused')).not.toBeInTheDocument())
+    expect(screen.getByTestId('budget-text')).toHaveTextContent('$10.00 of $25.00')
+  })
+
+  it('Close design ends the run and goes back to the board', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.closeReview.mockResolvedValue({})
+    renderPage()
+    await userEvent.click(await screen.findByTestId('close-design'))
+    await userEvent.click(await screen.findByTestId('close-design-confirm'))
+    await waitFor(() => expect(m.closeReview).toHaveBeenCalledWith('test', 9, expect.objectContaining({ note: expect.any(String) })))
+    expect(await screen.findByTestId('where')).toHaveTextContent('/r/test')
+  })
+
+  it('a closed design has no Close or Raise buttons', async () => {
+    m.getDesign.mockResolvedValue(state({ status: 'succeeded' }))
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('design-stage')).toHaveTextContent('Run succeeded'))
+    expect(screen.queryByTestId('close-design')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('raise-budget')).not.toBeInTheDocument()
+  })
+
+  it('an issue without a design run is not found', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    m.getDesign.mockRejectedValue(new HttpError(404, 'no design run'))
+    renderPage()
+    expect(await screen.findByText(/not found|page/i)).toBeInTheDocument()
+  })
+
+  it('a failed load shows the error and a Retry that loads again', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    m.getDesign.mockRejectedValue(new HttpError(500, 'boom'))
+    renderPage()
+    const alert = await screen.findByTestId('design-error')
+    expect(alert).toHaveTextContent('boom')
+    expect(screen.getByTestId('design-stage')).toHaveTextContent('Could not load')
+    const calls = m.getDesign.mock.calls.length
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(m.getDesign.mock.calls.length).toBeGreaterThan(calls))
+  })
+})
+
+describe('the board card of a design run', () => {
+  function renderCard(kind: 'studio' | 'questions') {
+    const ctx = {
+      workflow: 'design', columns: new Map(), actions: {}, openCard: vi.fn(), openRun: vi.fn(), openReview: vi.fn(),
+      confirm: vi.fn(), dnd: false, runAction: vi.fn(),
+    } as unknown as BoardCtxValue
+    const c = card(9, 'review', {
+      run: run({
+        ticket: '9', status: 'waiting', current: [],
+        review: { step_id: '02-design-studio', node_name: 'Design studio', kind, since: null, questions: 0, answered: false, comment_url: null },
+      }),
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={['/r/test/w/design']}>
+            <Routes>
+              <Route path="/r/:repo/w/:workflow" element={
+                <BoardCtx.Provider value={ctx}><IssueCardView card={c} column={column('review', 'Review', 'review', 'review')} /></BoardCtx.Provider>
+              } />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('links a studio card to the studio instead of the answer panel', () => {
+    renderCard('studio')
+    expect(screen.getByTestId('studio-9')).toHaveAttribute('href', '/r/test/design/9')
+    expect(screen.queryByTestId('answer-9')).not.toBeInTheDocument()
+  })
+
+  it('leaves other review cards alone', () => {
+    renderCard('questions')
+    expect(screen.getByTestId('answer-9')).toBeInTheDocument()
+    expect(screen.queryByTestId('studio-9')).not.toBeInTheDocument()
+  })
+})

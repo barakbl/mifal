@@ -92,7 +92,7 @@ from .runs import (
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
     PrRef, RepairRecord, ResearchAgentRecord, RetroRecord, RetryRequest, ReviewDepth, RunDetail,
     RunError, RunEvent, RunRecord, RunRef, RunSummary, ServerEvent, SetupRecord,
-    ReusedTest, StepDetail, StepFiles, StepRecord, StepReview, StorySentence, VerifyInfo, Handoff, RoundNotes, TestChange, WhereToLook,
+    ReusedTest, StepDetail, StepFiles, StepRecord, StepReview, StorySentence,  VerifyInfo, Handoff, RoundNotes, TestChange, WhereToLook,
     _ISSUE_URL, pr_url_from_issue,
 )
 from .runtime import RuntimeStatus
@@ -112,6 +112,9 @@ from .skills import (
     SkillSourceKind, SkillUpdatePreview, SkillUpdateStatus, SkillUsageBucket, SkillUsageItem,
     SkillUsageReport, SkillVersionView, SkillView, UpdateSkillRequest,
 )
+from .studio import (
+    RaiseBudgetRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobStatus, StudioState,
+)
 from .stack import (
     ReplacedPr, RunStack, StackHold, StackRef, StackState, SubTicket,
 )
@@ -123,7 +126,7 @@ from .workflow import (
     ClaimIssueRequest, CreateWorkflowContent, CreateWorkflowCopy, CreateWorkflowEmpty,
     CreateWorkflowImport, CreateWorkflowRequest, CreateWorkflowTemplate, CreateWorkflowTypeRequest,
     EndNode, JoinNode, NODE_OUTCOMES, Outcome, Position, ProdVerifyNode, PublishRequest,
-    ROLE_OUTCOMES, ResearchNode, ReviewNode, SETUP_TARGET, SetActiveVersionRequest, StartNode,
+    ROLE_OUTCOMES, ResearchNode, ReviewNode, SETUP_TARGET, StudioNode, SetActiveVersionRequest, StartNode,
     StepNodeType, TypeUsage, UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WORKFLOW_COLORS,
     WORKFLOW_ICONS, WorkflowColor, WorkflowEdge, WorkflowGraph, WorkflowIcon, WorkflowMeta,
     WorkflowNode, WorkflowTemplateInfo, WorkflowType, WorkflowVersion, WorkflowVersionInfo,
@@ -187,7 +190,7 @@ __all__ = [
     "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
-    "ReviewDepth", "ReviewKind", "ReviewNode", "ReviewedRequest", "Risk", "RiskLevel",
+    "ReviewDepth", "ReviewKind", "ReviewNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
     "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
@@ -202,7 +205,7 @@ __all__ = [
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
-    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus",
+    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

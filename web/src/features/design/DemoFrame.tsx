@@ -1,0 +1,29 @@
+import { designUrl } from '@/lib/api/client'
+import { useRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+
+/** The only sandbox tokens a demo gets: it may run scripts and nothing else. */
+export const DEMO_SANDBOX = 'allow-scripts'
+
+/**
+ * One version of a demo, in a sandboxed frame. Demos are written by agents, so they are untrusted:
+ * the sandbox has NO origin token, which makes the demo an opaque origin that cannot read mifal's cookies, storage or
+ * API, or reach into this page (`parent.document` throws). Never add one. The server adds a CSP that also blocks
+ * the network (docs/design-studio.md); a test pins both.
+ */
+export function DemoFrame({
+  number, option, version, className,
+}: { number: number; option: string; version: string; className?: string }) {
+  const repo = useRepoId()
+  return (
+    <iframe
+      data-testid="demo-frame"
+      title={`Demo ${option} ${version}`}
+      src={designUrl(repo, number, option, version)}
+      sandbox={DEMO_SANDBOX}
+      referrerPolicy="no-referrer"
+      loading="lazy"
+      className={cn('block h-full min-h-[24rem] w-full border-0 bg-white', className)}
+    />
+  )
+}

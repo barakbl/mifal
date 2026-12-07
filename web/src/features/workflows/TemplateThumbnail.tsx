@@ -55,6 +55,7 @@ const FILL: Record<WorkflowNode['type'], string> = {
   join: 'fill-node-join/70 stroke-node-join',
   research: 'fill-node-research/70 stroke-node-research',
   review: 'fill-node-review/70 stroke-node-review',
+  studio: 'fill-node-review/70 stroke-node-review',
   prod_verify: 'fill-node-prod/70 stroke-node-prod',
 }
 

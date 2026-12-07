@@ -187,6 +187,7 @@ _REVIEW_HEADINGS = {
     "environment": "mifal hit an environment problem and needs your help",
     "ticket_changed": "the ticket changed while it ran",
     "overlap": "another ticket already does part of this one",
+    "studio": "mifal is designing this feature in the studio",
 }
 
 

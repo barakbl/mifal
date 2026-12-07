@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -254,6 +254,11 @@ export const api = {
   /** phase 5: "Close: nothing to do" — ends the waiting run without a PR and closes the GitHub issue */
   closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
+  /** Feature design: the studio's stage, budget, jobs and demo options (404 not_a_design_run) */
+  getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
+  /** raise the run budget (it only goes up; 409 otherwise) */
+  raiseDesignBudget: (repo: string, n: number, budget_usd: number) =>
+    req<StudioState>('POST', r(repo, `/issues/${n}/design/budget`), { budget_usd }),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
@@ -376,7 +381,11 @@ export const EVENTS_URL = '/api/events'
  * Query keys. Every repo-scoped key starts with `['repo', repo]` so one repo's data can be invalidated (or
  * dropped) as a prefix. Global keys never start with 'repo'.
  */
+export const designUrl = (repo: string, n: number, option: string, version: string, file = 'index.html') =>
+  r(repo, `/issues/${n}/design/demo/${enc(option)}/${enc(version)}/${file.split('/').map(enc).join('/')}`)
+
 export const qk = {
+  design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   // global
   repos: ['repos'] as const,
   attention: ['attention'] as const,

@@ -2,7 +2,7 @@ import type { ValidationIssue } from './agents'
 import type { CheckKind } from './knowledge'
 import type { AgentRole } from './runs'
 
-export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'prod_verify'
+export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'studio' | 'prod_verify'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
 export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered' | 'deep'
 
@@ -19,6 +19,8 @@ export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   end: [],
   research: ['done'],
   review: ['answered'],
+  /** Feature design (docs/design-studio.md): the run parks at the studio like a User review */
+  studio: ['answered'],
   /** the After merge section: settings only, no edges */
   prod_verify: [],
 }
@@ -113,6 +115,11 @@ export interface ReviewNode extends BaseNode {
   type: 'review'
   instructions: string | null
 }
+/** Feature design: the studio the run parks at; Finish / Close design continue it along `answered`. */
+export interface StudioNode extends BaseNode {
+  type: 'studio'
+  instructions: string | null
+}
 /** smoke suites a Prod verify node can run; an empty list runs all of them */
 export type SmokeSuite = 'api' | 'flows' | 'ticket'
 export const SMOKE_SUITES: SmokeSuite[] = ['api', 'flows', 'ticket']
@@ -128,7 +135,7 @@ export interface ProdVerifyNode extends BaseNode {
   /** what to do when the verify fails (reserved: the task goes to Failed) */
   on_failure?: string | null
 }
-export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode | ProdVerifyNode
+export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode | StudioNode | ProdVerifyNode
 
 export interface WorkflowEdge {
   id: string

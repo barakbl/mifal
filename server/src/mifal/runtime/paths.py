@@ -85,6 +85,10 @@ class RuntimePaths:
         old = self.run_dir(ticket, seq) / "factory.yaml"
         return old if not new.exists() and old.exists() else new
 
+    def design_dir(self, ticket: str, seq: int) -> Path:
+        """A design run's state on disk (docs/design-studio.md): brief, demo versions, pins, reviews, jobs."""
+        return self.run_dir(ticket, seq) / "design"
+
     def events(self, ticket: str, seq: int) -> Path:
         return self.run_dir(ticket, seq) / "events.jsonl"
 

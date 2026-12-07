@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-NodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "prod_verify"]
+NodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "studio", "prod_verify"]
 
 
 ENV_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
@@ -86,7 +86,7 @@ ProfileStatus = Literal["verified", "partial", "failed", "unverified"]
 RiskLevel = Literal["low", "medium", "high"]
 
 
-ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed", "overlap"]  # environment: phase 6 §6; ticket_changed: #205; overlap: #206
+ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed", "overlap", "studio"]  # environment: phase 6 §6; ticket_changed: #205; overlap: #206
 
 
 class BoardColumn(BaseModel):

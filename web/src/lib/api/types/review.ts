@@ -6,7 +6,7 @@ import type { Effort } from './workflow'
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 /** environment: phase 6 (docs/repo-knowledge.md §6); ticket_changed: the issue's acceptance criteria changed during the run (#205) */
-export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap'
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap' | 'studio'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
 /** the stricter of the Planner's level and the level from the diff, with the reason ("High: touches … The Planner said medium.") */

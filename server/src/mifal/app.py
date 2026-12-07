@@ -31,6 +31,8 @@ from .api.feature_routes import router as feature_router
 from .api.manager_routes import global_router as manager_global_router, router as manager_router
 from .api.toggle_routes import router as toggle_router
 from .api.repo_routes import router as repo_router
+from .api.design_routes import kit_router as design_kit_router
+from .api.design_routes import router as design_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
 from .api.workflow_routes import _Invalid
@@ -223,6 +225,8 @@ def create_app(
     app.include_router(repo_router)
     app.include_router(workflow_router)
     app.include_router(runtime_router)
+    app.include_router(design_router)
+    app.include_router(design_kit_router)
     app.include_router(knowledge_router)
     app.include_router(prod_router)
     app.include_router(brain_router)
