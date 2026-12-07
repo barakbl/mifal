@@ -71,6 +71,18 @@ def _transient(exc: RunFailure) -> bool:
     return exc.reason == "github_error" and exc.__cause__ is not None and is_transient(exc.__cause__)
 
 
+_NETWORK_PUSH_RE = re.compile(
+    r"timed out|could not resolve host|connection (reset|refused|timed)|unable to access|"
+    r"the remote end hung up|early eof|HTTP (code )?5\d\d|returned error: 5\d\d", re.IGNORECASE)
+_REJECTED_PUSH_RE = re.compile(r"rejected|non-fast-forward|stale info|denied|authentication", re.IGNORECASE)
+
+
+def _network_push_error(exc: RunFailure) -> bool:
+    """A push that failed on the network, not one GitHub rejected (non-fast-forward, stale lease, hooks)."""
+    text = str(exc)
+    return exc.reason == "git_error" and not _REJECTED_PUSH_RE.search(text) and bool(_NETWORK_PUSH_RE.search(text))
+
+
 async def _retry(fn: Callable[..., T], *args: Any) -> T:
     """`_call`, tried again after a timeout, a dropped connection or a 5xx from GitHub. Anything else fails at once."""
     for attempt in range(1, _TRIES + 1):
@@ -422,7 +434,15 @@ async def push_branch(env: DeliverEnv, worktree: Path, branch: str) -> tuple[str
         previous = await _call(git.rev_parse, f"origin/{branch}")
     except RunFailure:
         previous = None
-    await _call(git.push, worktree, branch, True)
+    for attempt in range(1, _TRIES + 1):
+        try:
+            await _call(git.push, worktree, branch, True)
+            break
+        except RunFailure as exc:
+            if attempt == _TRIES or not _network_push_error(exc):
+                raise
+            env.emit("info", f"The push did not reach GitHub: retrying ({exc})")
+            await _sleep(_RETRY_S * attempt)
     env.emit("git.push", f"Pushed {branch}", branch=branch)
     head = await _call(git.rev_parse, "HEAD", worktree)
     env.emit("info", f"Verified commit {head[:7]}", sha=head)

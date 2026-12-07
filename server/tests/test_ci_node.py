@@ -529,3 +529,43 @@ def test_a_resume_after_github_error_in_the_ci_step_continues_there_on_the_same_
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_branch_upload_that_failed_on_the_network_is_tried_again_but_a_rejected_one_is_not(no_sleeps):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from mifal.runtime import deliver
+    from mifal.runtime.deliver import RunFailure
+    from mifal.runtime.ports import GitError
+
+    class Git:
+        def __init__(self, errors):
+            self.errors, self.uploads = list(errors), 0
+
+        def fetch(self, branch): ...
+
+        def rev_parse(self, ref, cwd=None):
+            return "abc1234567"
+
+        def push(self, worktree, branch, force_with_lease=True):
+            self.uploads += 1
+            if self.errors:
+                raise GitError(self.errors.pop(0))
+
+    def go(git):
+        env = SimpleNamespace(git=git, emit=lambda *a, **k: None)
+        return asyncio.run(deliver.push_branch(env, Path("."), "b"))
+
+    flaky = Git(["Could not resolve host: github.com", "unable to access: Operation timed out"])
+    assert go(flaky)[1] == "abc1234567" and flaky.uploads == 3 and len(no_sleeps) == 2
+
+    rejected = Git(["! [rejected] b -> b (non-fast-forward)"])
+    with pytest.raises(RunFailure):
+        go(rejected)
+    assert rejected.uploads == 1
+
+    down = Git(["Connection reset by peer"] * 5)
+    with pytest.raises(RunFailure):
+        go(down)
+    assert down.uploads == 3

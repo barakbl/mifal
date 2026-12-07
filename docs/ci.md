@@ -297,7 +297,9 @@ One timeout, dropped connection or 5xx while the `ci` step waits is not a failur
 `info` event ("GitHub did not answer: retrying"), shows "GitHub did not answer (n of 5): retrying" in the step summary and
 tries again with a backoff. The step fails after 5 such errors in a row, or when the wait deadline passes. A rate limit
 waits for its reset. 401/403, 404 and 422 fail at once with GitHub's text. Opening the PR is tried up to 3 times; after a
-timeout the PR is looked up by branch first, so a PR that GitHub did create is never opened twice.
+timeout the PR is looked up by branch first, so a PR that GitHub did create is never opened twice. The branch upload is
+tried up to 3 times when it fails on the network (timeout, "Could not resolve host", connection reset, 5xx); a rejected
+upload (non-fast-forward, stale lease, denied) fails at once.
 
 A run that still fails with `github_error` keeps its PR and branch: a resume continues at the CI step on the same PR
 and head (`tests/test_ci_node.py`).
