@@ -11,6 +11,7 @@ AgentRunner and CheckRunner are async and must honour cancellation (asyncio.Canc
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -39,6 +40,17 @@ class GitHubRateLimited(GitHubError):
     def __init__(self, message: str, reset_at: datetime | None = None) -> None:
         super().__init__(message)
         self.reset_at = reset_at
+
+
+_TRANSIENT_RE = re.compile(r"timed out|GitHub request failed|HTTP 5\d\d\b", re.IGNORECASE)
+
+
+def is_transient(exc: BaseException) -> bool:
+    """A GitHub failure that may pass on its own: a timeout, a dropped connection or a 5xx. A rate limit, a missing login
+    (401), 403, 404 and 422 will not heal by asking again, so they are not transient."""
+    if isinstance(exc, GitHubRateLimited) or not isinstance(exc, GitHubError):
+        return False
+    return _TRANSIENT_RE.search(str(exc)) is not None
 
 
 class RepoInfo(BaseModel):

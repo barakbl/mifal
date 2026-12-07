@@ -11,14 +11,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from .. import flaky
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
-from .deliver import DeliverEnv, RunFailure, _call, note_replaced, open_pr, push_branch
-from .ports import GhCheck, GitError, GitHubError
+from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
+from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .paths import RESULT_JSON, issue_branch
 from .stack import move_onto_base, unstack_record
 
@@ -32,6 +34,9 @@ _SYNC_POLLS = 5
 _SYNC_S = 2.0
 #: after a re-run, the old (finished) state may still show for a moment: wait this long for a change before trusting it
 _RERUN_SETTLE_S = 120.0
+#: GitHub requests in a row that may fail (timeout, dropped connection, 5xx) before the step gives up, and the backoff cap
+_GITHUB_ERRORS_MAX = 5
+_BACKOFF_CAP_S = 60.0
 
 #: the clock and the sleep of the wait, so tests run it without real waits
 _clock = time.monotonic
@@ -86,7 +91,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
             raise RunFailure("no_changes", f"The branch has no changes compared to {r.base_branch}")
         previous, local_head = await push_branch(denv, worktree, branch)
         number = pr_number_of(r)
-        existing = await _call(gh.find_pr, branch) if number is None else None
+        existing = await _retry(gh.find_pr, branch) if number is None else None
         if existing is not None and existing.state == "open":
             number = existing.number
             r.pr = PrRef(number=existing.number, url=existing.url)
@@ -108,7 +113,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         raise RunFailure("github_error", "The GitHub CI step has no PR to wait on")
     ex._save()
 
-    head = await _pr_head(ex, number, local_head)
+    head = await _pr_head(ex, step, number, local_head, _clock() + minutes * 60.0)
     short = head[:7]
     step.ci_heads = list(dict.fromkeys([local_head, head]))
     ex._event("info", f"Waiting for CI on {short}", step=step.id, pr=number)
@@ -168,16 +173,58 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
     return "fail"
 
 
+@dataclass
+class _Flaky:
+    """GitHub requests in a row that got no answer."""
+
+    errors_in_row: int = 0
+
+
+async def _poll(ex: "RunExecutor", step: StepRecord, flaky_: _Flaky, deadline: float, fn: Any, *args: Any) -> Any:
+    """`_call` for a poll: a timeout, a dropped connection or a 5xx is "no answer this poll" and is tried again with a
+    backoff; after `_GITHUB_ERRORS_MAX` in a row, or past the wait deadline, the step fails. A rate limit waits for its
+    reset. Any other error (401, 403, 404, 422, ...) fails at once with GitHub's text."""
+    while True:
+        try:
+            out = await _call(fn, *args)
+        except RunFailure as exc:
+            cause = exc.__cause__
+            if isinstance(cause, GitHubRateLimited):
+                now = datetime.now(timezone.utc)
+                wait = (cause.reset_at - now).total_seconds() + 5 if cause.reset_at is not None else 60.0
+                wait = max(1.0, min(wait, max(deadline - _clock(), 1.0)))
+                if _clock() > deadline:
+                    raise RunFailure("github_error", str(exc), step.id) from cause
+                step.summary = f"GitHub's rate limit is used up: waiting {int(wait)}s"
+                ex._save(step)
+                await _sleep(wait)
+                continue
+            if not _transient(exc):
+                raise
+            flaky_.errors_in_row += 1
+            n = flaky_.errors_in_row
+            if n == 1:
+                ex._event("info", "GitHub did not answer: retrying", step=step.id)
+            if n >= _GITHUB_ERRORS_MAX or _clock() > deadline:
+                raise RunFailure("github_error", f"GitHub did not answer {n} times in a row: {exc}", step.id) from cause
+            step.summary = f"GitHub did not answer ({n} of {_GITHUB_ERRORS_MAX}): retrying"
+            ex._save(step)
+            await _sleep(min(mm._WAIT_INTERVAL_S * 2 ** (n - 1), _BACKOFF_CAP_S))
+            continue
+        flaky_.errors_in_row = 0
+        return out
+
+
 _UNREADABLE_POLLS = 3  # polls to wait for a readable CI report before judging a red run without it
 
 
-async def _pr_head(ex: "RunExecutor", number: int, local_head: str) -> str:
+async def _pr_head(ex: "RunExecutor", step: StepRecord, number: int, local_head: str, deadline: float) -> str:
     """The commit GitHub reports for the PR once the push shows (it can lag a moment); else the pushed commit."""
     gh = ex.env.ports.github
     assert gh is not None
     sha = ""
     for i in range(_SYNC_POLLS):
-        pr = await _call(gh.get_pr, number)
+        pr = await _poll(ex, step, _Flaky(), deadline, gh.get_pr, number)
         sha = pr.head_sha
         if not sha or sha == local_head:
             break
@@ -196,10 +243,11 @@ async def _wait(
     short = head[:7]
     deadline = _clock() + minutes * 60.0
     failed_before: dict[str, int] = {}  # tests that failed before the re-run of this head
+    flaky_ = _Flaky()
     unread = [0]  # polls in a row where the CI report could not be read
     settle: tuple[frozenset[tuple[str, str, str]], float] | None = None  # (state before the re-run, when it was asked)
     while True:
-        checks = await _call(gh.list_checks, head)
+        checks = await _poll(ex, step, flaky_, deadline, gh.list_checks, head)
         sel = counted_checks(checks, required)
         done = sum(1 for c in sel if c.state != "pending")
         step.ci_checks = [done, len(sel)]
@@ -209,7 +257,7 @@ async def _wait(
         if step.summary != waiting:
             step.summary = waiting
             ex._save(step)
-        pr = await _call(gh.get_pr, number)
+        pr = await _poll(ex, step, flaky_, deadline, gh.get_pr, number)
         if pr.head_sha and pr.head_sha != head and pr.head_sha == local_head:
             # GitHub was slow to show the pushed commit: it has caught up, so watch that one
             head, short = local_head, local_head[:7]
@@ -225,7 +273,7 @@ async def _wait(
             settle = None
             if all(c.state == "success" for c in sel):
                 return await _green(ex, step, number, head, local_head, failed_before)
-            outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread)
+            outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread, flaky_, deadline)
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
             elif outcome != "again":
@@ -282,7 +330,7 @@ async def _green(
 
 async def _red(
     ex: "RunExecutor", step: StepRecord, number: int, head: str, sel: list[GhCheck], rerun_flaky: bool,
-    failed_before: dict[str, int], unread: list[int],
+    failed_before: dict[str, int], unread: list[int], flaky_: _Flaky, deadline: float,
 ) -> str:
     """Every check ended and one failed. Returns `fail`, `wait` (the failed jobs were re-run) or `again` (look again next poll)."""
     r, env = ex.record, ex.env
@@ -301,8 +349,15 @@ async def _red(
     if rerun_flaky and only_flaky and run_id is not None and r.ci_reruns.get(head, 0) < merge_ci.RERUN_LIMIT:
         try:
             await asyncio.to_thread(gh.rerun_failed_jobs, run_id)
+            flaky_.errors_in_row = 0
         except GitHubError as exc:
             if merge_ci._already_running(exc):  # the run has not completed yet: not a failure, and not a used re-run
+                return "again"
+            if is_transient(exc):  # GitHub did not answer: look again next poll (the polls count the streak)
+                flaky_.errors_in_row += 1
+                if flaky_.errors_in_row >= _GITHUB_ERRORS_MAX or _clock() > deadline:
+                    raise RunFailure("github_error", f"GitHub did not answer {flaky_.errors_in_row} times in a row: {exc}", step.id) from exc
+                ex._event("info", "GitHub did not answer: retrying", step=step.id)
                 return "again"
             raise RunFailure("github_error", f"Could not re-run the failed jobs of {head[:7]}: {exc}", step.id) from exc
         r.ci_reruns[head] = r.ci_reruns.get(head, 0) + 1

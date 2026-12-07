@@ -322,3 +322,210 @@ def test_the_board_card_says_how_many_checks_are_done(tmp_path):
     assert _ci_line(step) == "Waiting for CI, 3 of 8"
     step.ci_reran = True
     assert _ci_line(step) == "Waiting for CI, 3 of 8 · re-ran the failed jobs"
+
+
+# ---- GitHub does not answer (#467) -------------------------------------------------------------------------------
+
+TIMEOUT = "GitHub request timed out after 60s (GET repos/acme/widgets/commits/abc/status)"
+
+
+@pytest.fixture
+def no_sleeps(monkeypatch):
+    """The retry waits of the CI step and of the PR opening cost no time; the waits are recorded."""
+    from mifal.runtime import deliver
+
+    waits: list[float] = []
+
+    async def sleep(s: float) -> None:
+        waits.append(s)
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(deliver, "_sleep", sleep)
+    return waits
+
+
+def test_is_transient_reads_the_message_of_the_error():
+    from mifal.runtime.ports import GitHubError, GitHubRateLimited, is_transient
+
+    for text in (TIMEOUT, "GitHub request failed (connection reset)", "GitHub returned HTTP 502 for GET x: Bad Gateway",
+                 "GitHub returned HTTP 503 for GET x: Service Unavailable"):
+        assert is_transient(GitHubError(text)), text
+    for text in ("GitHub returned HTTP 401: not logged in", "GitHub returned HTTP 403 for GET x: Forbidden",
+                 "GitHub returned HTTP 404 for pull request #3: Not Found", "GitHub returned HTTP 422 for POST pulls: no"):
+        assert not is_transient(GitHubError(text)), text
+    assert not is_transient(GitHubRateLimited("API rate limit exceeded"))
+    assert not is_transient(ValueError(TIMEOUT))
+
+
+def test_list_checks_that_times_out_twice_then_answers_passes_the_step(tmp_path):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="success")
+            h.gh.fail_next("list_checks", GitHubError(TIMEOUT), times=2)
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        (ci,) = ci_steps(h, n)
+        assert ci.outcome == "pass"
+        infos = [e for e in h.events(n) if e["message"] == "GitHub did not answer: retrying"]
+        assert len(infos) == 1 and infos[0]["type"] == "info"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_list_checks_that_keeps_timing_out_fails_the_step_with_the_count(tmp_path):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        h.gh.fail_next("list_checks", GitHubError(TIMEOUT), times=1000)
+        await h.run_to_idle(60)
+        rec = h.record(n)
+        assert rec.status == "failed" and rec.error.reason == "github_error"
+        assert "GitHub did not answer 5 times in a row" in rec.error.message and "timed out" in rec.error.message
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("text", [
+    "GitHub returned HTTP 403 for GET commits/x/status: Resource not accessible by integration",
+    "GitHub returned HTTP 422 for GET commits/x/status: Validation Failed",
+    "GitHub returned HTTP 404 for pull request #1: Not Found",
+])
+def test_an_error_that_will_not_heal_fails_at_once_with_githubs_text(tmp_path, text):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        h.gh.fail_next("list_checks", GitHubError(text), times=1)
+        await h.run_to_idle(60)
+        rec = h.record(n)
+        assert rec.status == "failed" and rec.error.reason == "github_error"
+        assert text in rec.error.message and "did not answer" not in rec.error.message
+        assert not [e for e in h.events(n) if e["message"] == "GitHub did not answer: retrying"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_rate_limit_waits_for_its_reset_and_does_not_count(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from mifal.runtime.ports import GitHubRateLimited
+
+    waits: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(s: float) -> None:
+        waits.append(s)
+        await real_sleep(0)
+
+    monkeypatch.setattr(ci_node, "_sleep", sleep)
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="success")
+            reset = datetime.now(timezone.utc) + timedelta(seconds=30)
+            h.gh.fail_next("list_checks", GitHubRateLimited("API rate limit exceeded", reset), times=8)
+
+        await finish(h, n, driver())
+        assert h.record(n).status == "succeeded"
+        assert any(25 <= w <= 40 for w in waits)  # waited for the reset, more than five times
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_create_pr_that_timed_out_after_github_made_the_pr_finds_it_again(tmp_path, no_sleeps):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        h.gh.fail_next("create_pr", GitHubError(TIMEOUT), times=1, after=True)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="success")
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert len(h.gh.state.prs) == 1 and rec.pr is not None and rec.pr.number == h.gh.state.prs[0].number
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_find_pr_that_times_out_once_is_tried_again(tmp_path, no_sleeps):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        h.gh.fail_next("find_pr", GitHubError("GitHub returned HTTP 502 for GET pulls: Bad Gateway"), times=1)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="success")
+
+        await finish(h, n, driver())
+        assert h.record(n).status == "succeeded" and len(h.gh.state.prs) == 1 and no_sleeps
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_resume_after_github_error_in_the_ci_step_continues_there_on_the_same_pr(tmp_path):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        h.gh.fail_next("list_checks", GitHubError(TIMEOUT), times=1000)
+        await h.run_to_idle(60)
+        first = h.record(n)
+        assert first.status == "failed" and first.error.reason == "github_error"
+        pr_before, head_before = first.pr, h.gh.state.prs[0].head_sha
+        steps_before = [s.id for s in first.steps if s.node_type == "agent"]
+
+        h.gh._faults.clear()
+        await h.rt.retry_issue(n, "resume")
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="success")
+
+        await finish(h, n, driver())
+        second = h.record(n)
+        assert second.status == "succeeded", second.error
+        assert second.resume_of is not None and second.resume_of.seq == first.seq
+        assert second.resume_of.from_step == first.error.step
+        assert second.pr == pr_before and len(h.gh.state.prs) == 1 and h.gh.state.prs[0].head_sha == head_before
+        assert [s.id for s in second.steps if s.node_type == "agent"][: len(steps_before)] == steps_before
+        assert len([s for s in second.steps if s.role == "planner"]) == len([s for s in first.steps if s.role == "planner"])
+        await h.rt.stop()
+
+    run(main())

@@ -290,3 +290,14 @@ actually stable (read the PR comments `mifal:stability`), add it to the `needs` 
 its `continue-on-error`; nothing else changes, because `test` is the required check (mifal still ignores the
 `stability` check itself, `merge_manager.OPTIONAL_CHECKS`, and waits for `test`). Keep its `if`: a skipped job passes
 the gate.
+
+## When GitHub does not answer
+
+One timeout, dropped connection or 5xx while the `ci` step waits is not a failure. The poll counts as "no answer", logs an
+`info` event ("GitHub did not answer: retrying"), shows "GitHub did not answer (n of 5): retrying" in the step summary and
+tries again with a backoff. The step fails after 5 such errors in a row, or when the wait deadline passes. A rate limit
+waits for its reset. 401/403, 404 and 422 fail at once with GitHub's text. Opening the PR is tried up to 3 times; after a
+timeout the PR is looked up by branch first, so a PR that GitHub did create is never opened twice.
+
+A run that still fails with `github_error` keeps its PR and branch: a resume continues at the CI step on the same PR
+and head (`tests/test_ci_node.py`).
