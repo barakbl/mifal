@@ -136,6 +136,18 @@ describe('DesignStudioPage', () => {
     renderPage()
     expect(await screen.findByText(/not found|page/i)).toBeInTheDocument()
   })
+
+  it('a failed load shows the error and a Retry that loads again', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    m.getDesign.mockRejectedValue(new HttpError(500, 'boom'))
+    renderPage()
+    const alert = await screen.findByTestId('design-error')
+    expect(alert).toHaveTextContent('boom')
+    expect(screen.getByTestId('design-stage')).toHaveTextContent('Could not load')
+    const calls = m.getDesign.mock.calls.length
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(m.getDesign.mock.calls.length).toBeGreaterThan(calls))
+  })
 })
 
 describe('the board card of a design run', () => {

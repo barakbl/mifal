@@ -163,7 +163,7 @@ export default function DesignStudioPage() {
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-lg font-semibold" data-testid="design-title">Design studio · #{number}</h1>
             <p className="text-sm text-muted-foreground" data-testid="design-stage">
-              {s ? (parked ? `Stage: ${s.stage}` : `Run ${s.status}`) : 'Loading…'}
+              {s ? (parked ? `Stage: ${s.stage}` : `Run ${s.status}`) : design.isError ? 'Could not load' : 'Loading…'}
             </p>
           </div>
           {parked && (
@@ -202,7 +202,13 @@ export default function DesignStudioPage() {
           </section>
         )}
 
-        {s ? <Canvas number={number} state={s} /> : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
+        {!s && design.isError ? (
+          <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
+            <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
+            <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
+          </div>
+        ) : s ? <Canvas number={number} state={s} /> : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
       </main>
       {s && <RaiseBudgetDialog open={raising} onOpenChange={setRaising} number={number} current={s.budget_usd} />}
       <CloseDesignDialog open={closing} onOpenChange={setClosing} number={number} onClosed={() => navigate(repoPath(repo))} />
