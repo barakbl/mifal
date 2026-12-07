@@ -24,6 +24,7 @@ from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, Mo
 from ...settings import load_repo_settings, save_repo_settings
 from ..engine import MoveRefused, NotWaiting, WorkflowInactive
 from ..states import ACTIVE as ACTIVE_STATUSES
+from ..states import FAILED_OR_CANCELLED, RUN_STATUSES
 from ..ports import GitError, GitHubError
 from ..runindex import append_event
 from . import store
@@ -124,6 +125,13 @@ class ManagerAction:
     undo: Undo | None = None
     #: the event's reason when the action has no undo
     no_undo: str = "it does not change anything that can be put back"
+    #: the states of the ticket's latest run the action accepts (None = any, with or without a run). A ticket with no run
+    #: has no state: only an action that accepts any state applies to it.
+    applies_to: tuple[str, ...] | None = None
+
+    def available(self, state: str | None) -> bool:
+        """Applying the action would not be refused for a ticket whose latest run is in `state` (None = no run)."""
+        return self.applies_to is None or state in self.applies_to
 
 
 def _runtime(ctx: RepoContext) -> Any:
@@ -416,8 +424,14 @@ async def _undo_line(ctx: RepoContext, data: dict[str, Any]) -> str:
 
 async def _close_issue(ctx: RepoContext, row: ManagerProblemRow, p: ReasonParams, label: str) -> Outcome:
     n = _ticket(row)
-    await _runtime(ctx).close_failed(n, CloseFailedRequest(reason=p.reason or label))
-    return Outcome(f"Closed #{n}.", {"kind": "reopen", "ticket": n})
+    rt = _runtime(ctx)
+    latest = rt.index.latest_for_issue(n)
+    cancelled = latest is not None and latest.status in ACTIVE_STATUSES
+    if cancelled:  # "Close" on a run that is still going means: stop it, then close
+        await rt.cancel_issue(n)
+    await rt.close_failed(n, CloseFailedRequest(reason=p.reason or label))
+    what = f"Cancelled the {latest.status} run and closed" if cancelled and latest is not None else "Closed"
+    return Outcome(f"{what} #{n}.", {"kind": "reopen", "ticket": n})
 
 
 async def _undo_close(ctx: RepoContext, data: dict[str, Any]) -> str:
@@ -501,23 +515,27 @@ async def _answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label
 
 def _a(
     name: str, params: type[BaseModel], description: str, run: Run, undo: Undo | None = None, no_undo: str = "",
+    applies: tuple[str, ...] | None = None,
 ) -> ManagerAction:
     if undo is None and not no_undo:
         raise ValueError(f"{name} needs an undo or a reason for none")
-    return ManagerAction(name, params, description, run, undo, no_undo)
+    return ManagerAction(name, params, description, run, undo, no_undo, applies)
 
+
+_SUCCEEDED = ("succeeded",)
+_WAITING = ("waiting",)
 
 _CATALOG = [
     _a("resume", NoParams, "continue the failed or interrupted run from where it stopped. Good for a flake, a timeout "
-       "or a crashed step.", _resume, _undo_new_run),
+       "or a crashed step.", _resume, _undo_new_run, applies=FAILED_OR_CANCELLED),
     _a("retry_scratch", NoParams, "start the ticket again from scratch. Good when the run is a mess a resume would "
-       "repeat.", _retry_scratch, _undo_new_run),
+       "repeat.", _retry_scratch, _undo_new_run, applies=FAILED_OR_CANCELLED),
     _a("send_back", NoteParams, 'send the finished run back to the Coder with a note (params: {"note": "..."}). Write a '
        "note that says what to change and why. Good when the PR is wrong or CI shows a real failure.",
-       _send_back, _undo_new_run),
+       _send_back, _undo_new_run, applies=_SUCCEEDED),
     _a("answer_environment_retry", NoParams, 'answer an environment problem with "Retry" after the cause is gone. Only '
        "for an environment problem that waits at the Environment step.", _answer_environment_retry,
-       no_undo="the run it continued cannot be taken back"),
+       no_undo="the run it continued cannot be taken back", applies=_WAITING),
     _a("rerun_failed_jobs", NoParams, "run the failed CI jobs again. Good when the failure looks like a flake or an "
        "infrastructure error. Only for red CI on an open PR.", _rerun_failed_jobs,
        no_undo="a CI run that started cannot be stopped from here"),
@@ -529,12 +547,12 @@ _CATALOG = [
        "for another ticket) and move the run's own commits onto the base branch, push with a lease, then resume. Good "
        "for a stale stack: CI never starts on a PR that conflicts with its base, or the PR shows another ticket's "
        "commits. Refused with the file list when the rebase conflicts.", _rebase_onto_base,
-       no_undo="the rebase has been pushed; the old head is kept at refs/mifal/replaced/"),
+       no_undo="the rebase has been pushed; the old head is kept at refs/mifal/replaced/", applies=RUN_STATUSES),
     _a("quarantine_test", QuarantineParams, 'open the PR that quarantines a flaky test (params: {"test_id": "..."}). Only for '
        "a test that failed and passed on a rerun of the same commit.", _quarantine_test,
        no_undo="it opens a pull request; close that PR by hand"),
-    _a("cancel_run", NoParams, "cancel the ticket's active or queued run.", _cancel_run,
-       no_undo="a cancelled run cannot be revived (retry it instead)"),
+    _a("cancel_run", NoParams, "cancel the ticket's active, queued or waiting run.", _cancel_run,
+       no_undo="a cancelled run cannot be revived (retry it instead)", applies=ACTIVE_STATUSES),
     _a("wait", WaitParams, 'say that nothing is wrong: the step waits for something that is progressing, such as the baseline '
        'of the base branch or a check slot (params: {"minutes": <re-check after, 1-180>, "for": "what it waits for"}). '
        "Prefer it to cancel or retry when the facts show a progressing wait or a loaded machine.", _wait,
@@ -547,8 +565,8 @@ _CATALOG = [
        "for the end>}).", _reorder_ready, _undo_reorder_ready),
     _a("reorder_merge_line", BeforeParams, 'move the PR in the merge line (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_merge_line, _undo_line),
-    _a("close_issue", ReasonParams, 'close the GitHub issue and delete its local run records (params: {"reason": '
-       '"..."}).', _close_issue, _undo_close),
+    _a("close_issue", ReasonParams, 'close the GitHub issue and delete its local run records; a queued, running or waiting '
+       'run is cancelled first (params: {"reason": "..."}). Say so in the option\'s why.', _close_issue, _undo_close, applies=FAILED_OR_CANCELLED + ACTIVE_STATUSES),
     _a("open_ticket", TicketParams, 'open a follow-up GitHub issue (params: {"title": "...", "body": "..."}).',
        _open_ticket, _undo_open_ticket),
     _a("change_setting", SettingParams, 'change a setting (params: {"key": "...", "value": ...}); only '
@@ -556,7 +574,7 @@ _CATALOG = [
     _a("draft_answer", TextParams, 'save a draft answer to a question for the owner to read (params: {"text": "..."}).',
        _draft_answer, no_undo="it only saves a draft"),
     _a("answer", TextParams, 'answer the ticket\'s question (params: {"text": "..."}).', _answer,
-       no_undo="the run it continued cannot be taken back"),
+       no_undo="the run it continued cannot be taken back", applies=_WAITING),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`
@@ -565,9 +583,26 @@ if tuple(ACTIONS) != tuple(ACTION_NAMES):
     raise RuntimeError("the action catalog and the ManagerAction schema differ")
 
 
+def _only_when(states: tuple[str, ...]) -> str:
+    if set(states) == set(RUN_STATUSES):
+        return " (only when the ticket has a run)"
+    return f" (only while the ticket's latest run is {' or '.join(states)})"
+
+
+def run_state(rt: Any, ticket: int | None) -> str | None:
+    """The status of the ticket's latest run (None = no ticket, or no run)."""
+    if ticket is None:
+        return None
+    record = rt.index.latest_for_issue(ticket)
+    return record.status if record is not None else None
+
+
 def prompt_lines(names: list[str] | None = None) -> list[str]:
     """One line per action for the agent's brief (`names` = the ones that are offered; default every action)."""
-    return [f"- `{a.name}`: {a.description}" for a in ACTIONS.values() if names is None or a.name in names]
+    return [
+        f"- `{a.name}`: {a.description}" + (_only_when(a.applies_to) if a.applies_to else "")
+        for a in ACTIONS.values() if names is None or a.name in names
+    ]
 
 
 def parse_params(action: ManagerAction, raw: Any) -> BaseModel:

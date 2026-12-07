@@ -41,7 +41,8 @@ def test_the_catalog_has_every_action_with_an_undo_or_a_reason_for_none():
     assert list(actions.ACTIONS) == list(ACTION_NAMES) and len(ACTION_NAMES) == 20
     for a in actions.ACTIONS.values():
         assert a.description and (a.undo is not None or a.no_undo), a.name
-    assert actions.prompt_lines(["resume"]) == [f"- `resume`: {actions.ACTIONS['resume'].description}"]
+    assert actions.prompt_lines(["resume"]) == [
+        f"- `resume`: {actions.ACTIONS['resume'].description} (only while the ticket's latest run is failed or cancelled)"]
 
 
 def test_parameters_are_checked_before_an_action_runs(ctx):

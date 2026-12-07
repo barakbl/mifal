@@ -16,8 +16,8 @@ def decision(**over: Any) -> dict[str, Any]:
         "analysis": "The run stopped on a timeout in the tests; it looks transient.",
         "options": [
             {"action": "resume", "params": {}, "label": "Resume the run", "why": "Continues at the failed step."},
-            {"action": "send_back", "params": {"note": "Look at the timeout."}, "label": "Send back",
-             "why": "Asks the Coder to look."},
+            {"action": "retry_scratch", "params": {}, "label": "Start again",
+             "why": "Runs the ticket again from the beginning."},
         ],
         "recommended": 0, "confidence": 0.9, "escalate": False,
     }

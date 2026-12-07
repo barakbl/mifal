@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ...db import ManagerProblemRow
 from ...settings import load_manager, load_repo_settings, save_repo_settings
 from . import learn, levels, store
-from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute
+from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute, run_state
 
 if TYPE_CHECKING:
     from ...hub import RepoContext
@@ -80,13 +80,41 @@ async def apply_action(ctx: RepoContext, key: str, name: str, params: Any, label
     return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"})
 
 
+def _run_state(ctx: RepoContext, row: ManagerProblemRow) -> str | None:
+    rt = _runtime(ctx)
+    try:
+        return run_state(rt, row.ticket)
+    except Exception:  # noqa: BLE001 - without the state the engine's own refusal decides
+        log.exception("manager: could not read the latest run of #%s", row.ticket)
+        return None
+
+
+def _refused(ctx: RepoContext, row: ManagerProblemRow, name: str, exc: ApplyError) -> ApplyError:
+    """The run's state changed after the options were shown: log why, and ask again (the problem goes back to `open`, so
+    the next sweep decides with the state as it is now). Returns the error to raise."""
+    state = _run_state(ctx, row)
+    message = f"{exc.message} ({name} no longer applies: the run of #{row.ticket} is {state or 'missing'} now; asking again.)"
+    store.add_event(
+        ctx.engine, "warning", message, at=_runtime(ctx).manager_clock(), problem_key=row.key, ticket=row.ticket,
+        link=row.link, data={"refused": name, "run_state": state, "decision": row.last_decision_id},
+    )
+    store.set_state(ctx.engine, row.key, "open")
+    ctx.bus.attention()
+    return ApplyError(409, message)
+
+
 async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: Any, label: str, extra: dict[str, Any]) -> str:
     action = ACTIONS.get(name)
     if action is None:
         raise ApplyError(409, f"Unknown action {name!r}")
     if levels.level_of(load_manager(ctx.project), name) == "off":
         raise ApplyError(409, f"The action {name} is turned off")
-    outcome = await execute(ctx, action, row, params, label)
+    try:
+        outcome = await execute(ctx, action, row, params, label)
+    except ApplyError as exc:
+        if exc.status in (404, 409) and row.ticket is not None and not action.available(_run_state(ctx, row)):
+            raise _refused(ctx, row, name, exc) from exc  # the state changed in between
+        raise
     undo = undo_data(action, outcome)
     now = _runtime(ctx).manager_clock()
     store.add_event(

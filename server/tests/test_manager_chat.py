@@ -31,8 +31,8 @@ def test_a_manager_item_is_pushed_with_its_options_and_dismiss(env, ctx, monkeyp
     key, _ = push_one(env, ctx, monkeypatch)
     (msg,) = env.fake.sent(ALLOWED)
     assert decision()["analysis"] in msg["text"]
-    assert "1. ⭐ Resume the run: Continues at the failed step." in msg["text"] and "2. Send back" in msg["text"]
-    assert [b["text"] for b in env.buttons(msg)] == ["⭐ Resume the run", "Send back", "🚫 Dismiss"]
+    assert "1. ⭐ Resume the run: Continues at the failed step." in msg["text"] and "2. Start again" in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["⭐ Resume the run", "Start again", "🚫 Dismiss"]
     assert all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
     assert key not in msg["text"]
 
@@ -61,7 +61,7 @@ def test_a_refused_option_says_why(env, ctx, monkeypatch):
     patch_action(monkeypatch, "resume", refuse)
     reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Resume"))
     assert "Not done: The run is active" in reply.text
-    assert state_of(ctx.engine, key) == "waiting_owner"
+    assert state_of(ctx.engine, key) == "open"  # the ticket has no run, which resume does not accept: it asks again (#495)
 
 
 def test_the_buttons_are_the_options_then_dismiss():

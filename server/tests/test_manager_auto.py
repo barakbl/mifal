@@ -237,10 +237,10 @@ def test_an_off_action_is_taken_out_of_the_decision_even_when_the_agent_returns_
         assert await agent.decide_pending(h.rt) == 1
         event = store.get_event(h.engine, store.get_problem(h.engine, key).last_decision_id)
         data = store.data_of(event)
-        assert [o["action"] for o in data["options"]] == ["send_back"]
+        assert [o["action"] for o in data["options"]] == ["retry_scratch"]
         assert data["recommended"] == 0 and data["recommended_dropped"] is True
         assert state_of(h.engine, key) == "waiting_owner" and not events(h.engine, "action", key)  # nothing applied
-        assert "`resume`" not in spy.calls[0].prompt and "`send_back`" in spy.calls[0].prompt
+        assert "`resume`" not in spy.calls[0].prompt and "`retry_scratch`" in spy.calls[0].prompt
         await h.rt.stop()
 
     go(main())
@@ -249,12 +249,12 @@ def test_an_off_action_is_taken_out_of_the_decision_even_when_the_agent_returns_
 def test_a_decision_with_nothing_left_keeps_the_plain_item(tmp_path):
     only_off = decision(options=[
         {"action": "resume", "params": {}, "label": "Resume", "why": "x"},
-        {"action": "send_back", "params": {}, "label": "Back", "why": "x"}])
+        {"action": "retry_scratch", "params": {}, "label": "Back", "why": "x"}])
 
     async def main():
         h, c, spy, _ = failing_harness(tmp_path, reply=lambda req: only_off)
         await failed_ticket(h)
-        switch_on(h.project, levels={"resume": "off", "send_back": "off"})
+        switch_on(h.project, levels={"resume": "off", "retry_scratch": "off"})
         sweep_once(h.rt)
         key = the_problem(h.engine, "open").key
         assert await agent.decide_pending(h.rt) == 0

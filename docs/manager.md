@@ -263,3 +263,7 @@ on Linux, `ps eww` on macOS; the current user's processes only).
   for 3 minutes (`ps` reports an average over the process's life). It adds a `warning` run event and a `runaway_process` problem.
 - The brief of a problem about a running step lists the step's marked processes (pid, parent, run time, CPU, command) next to the
   machine load, so "busy running tests", "waiting on a hung command" and "burning CPU" can be told apart.
+
+## Actions apply to run states (#495)
+
+Every action in the catalog says which states of the ticket's latest run it accepts (`applies_to`, next to the action in `runtime/manager/actions.py`). The brief names the run's state and lists only the actions that apply. After the model answers, options whose action does not apply are dropped, `recommended` moves to the next valid option, and a `warning` manager event (and run event) names what was dropped. When no option is left the problem stays a plain item. `close_issue` on a queued, running or waiting run cancels it first, then closes. If an apply is refused because the state changed in between, the event says why and the problem goes back to `open`, so the manager asks again with the state as it is now.
