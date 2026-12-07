@@ -145,6 +145,15 @@ def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_process_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step and runtime cleanup (#487) looks at the machine's processes; a test never does. Tests of the scan itself
+    call `leftovers.read_processes`, and the engine tests that need a table set `leftovers.list_processes`."""
+    from mifal.runtime import leftovers
+
+    monkeypatch.setattr(leftovers, "list_processes", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def reset_telegram_rate_limit() -> None:
     """`_BLOCKED_UNTIL` is module-level: a 429 provoked by one test would otherwise block the next test that uses the
     same bot token (order-dependent failure under xdist)."""

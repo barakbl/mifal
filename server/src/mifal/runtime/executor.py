@@ -86,6 +86,7 @@ from . import (
     finding_merge,
     finding_outcomes,
     junit,
+    leftovers,
     librarian,
     main_ci,
     local_tests,
@@ -1382,9 +1383,33 @@ class RunExecutor:
             return await self._execute_node(step)
         finally:
             self._steps_running -= 1
+            await self._reap(step)
             after = getattr(git, "count", None)
             if before is not None and isinstance(after, int):
                 step.git_calls = after - before
+
+    async def _reap(self, step: StepRecord | None = None) -> None:
+        """Stop what an agent left running (#487): the step's marked processes, or the whole run's. Runs in a thread, shielded,
+        so a cancelled step still stops them; says what it stopped in a `warning` event. Never raises."""
+        if step is not None and step.node_type in ("check", "join"):
+            return  # no agent ran there
+        run = f"{self.record.ticket}/{self.record.seq}"
+        role = (step.node_name if step is not None else "") or "agent"
+
+        def work() -> None:
+            stopped = leftovers.reap(run, step.id if step is not None else None, self.env.project.root)
+            if stopped:
+                self._event(
+                    "warning", leftovers.describe(stopped, role), step=step.id if step is not None else None,
+                    pids=[p.pid for p in stopped], commands=[leftovers.short(p.command) for p in stopped],
+                )
+
+        try:
+            await asyncio.shield(asyncio.to_thread(work))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - cleanup never fails a step
+            log.exception("could not stop the processes left by %s", step.id if step is not None else run)
 
     async def _execute_node(self, step: StepRecord) -> Outcome:
         if self.record.kind == "explore":
@@ -1615,7 +1640,7 @@ class RunExecutor:
             log.warning("could not load the repo profile: %s", exc)
             return None
 
-    def _agent_env(self, role: str | None = None) -> dict[str, str]:
+    def _agent_env(self, role: str | None = None, step: StepRecord | None = None) -> dict[str, str]:
         """Allow-listed env + the Bash timeouts that match this repo (§1, §5). The Coder and Repair also get the pytest
         plugin that records their test sessions with the tree they ran on (#395), when the check can reuse them."""
         limits = self.record.limits
@@ -1627,6 +1652,8 @@ class RunExecutor:
             **self._allowed, **worker_env(self._allowed),
             "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
         }
+        if step is not None:  # #487: every process the agent starts carries these, so what it leaves can be found
+            env.update(leftovers.marker_env(self.record.ticket, self.record.seq, step.id, self.env.project.root))
         if role in ("coder", "repairer") and self._reuses_agent_tests():
             env.update(agent_tests.plugin_env(env, self.run_dir / agent_tests.DIR_NAME, self.worktree))
         return env
@@ -2137,7 +2164,7 @@ class RunExecutor:
                 max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=min(self._remaining_budget(step), cap_budget),
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
-                env=self._agent_env(role), read_dirs=self._read_dirs(),
+                env=self._agent_env(role, step), read_dirs=self._read_dirs(),
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -4179,6 +4206,7 @@ class RunExecutor:
 
     async def _finish(self, status: str, failure: RunFailure | None = None) -> None:
         r = self.record
+        await self._reap()  # #487: anything a step's own cleanup missed
         for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
             if is_in_flight(s.status):
                 self._finish_step(s, "cancelled")

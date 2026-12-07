@@ -25,6 +25,7 @@ from ...settings import load_repo_settings, save_repo_settings
 from ..engine import MoveRefused, NotWaiting, WorkflowInactive
 from ..states import ACTIVE as ACTIVE_STATUSES
 from ..ports import GitError, GitHubError
+from ..runindex import append_event
 from . import store
 
 if TYPE_CHECKING:
@@ -286,6 +287,26 @@ async def _wait(ctx: RepoContext, row: ManagerProblemRow, p: WaitParams, label: 
     return Outcome(f"Waiting{what}; the manager looks again at {at.strftime('%H:%M UTC')} (in {p.minutes} min).")
 
 
+async def _stop_processes(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    """Stop the marked processes of the problem's step (#487): the ones the watcher flagged and any other the step left."""
+    from .. import leftovers
+
+    rt = _runtime(ctx)
+    detail = store.data_of(row)
+    ticket, seq, step = detail.get("ticket"), detail.get("seq"), detail.get("step")
+    if not isinstance(ticket, str) or not isinstance(seq, int) or not isinstance(step, str):
+        raise ApplyError(409, "This problem does not name a run step")
+    stopped = await asyncio.to_thread(leftovers.reap, f"{ticket}/{seq}", step, rt.project.root)
+    if not stopped:
+        return Outcome("Nothing to stop: the processes are gone already.")
+    text = leftovers.describe(stopped)
+    try:
+        append_event(rt.paths, ticket, seq, "warning", text, step=step, pids=[p.pid for p in stopped])
+    except Exception:  # noqa: BLE001 - the stop is done; a missing run event must not fail it
+        log.exception("could not log the stopped processes of %s/%s", ticket, seq)
+    return Outcome(text + ".")
+
+
 async def _cancel_run(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
     n = _ticket(row)
     run = await _runtime(ctx).cancel_issue(n)
@@ -518,6 +539,9 @@ _CATALOG = [
        'of the base branch or a check slot (params: {"minutes": <re-check after, 1-180>, "for": "what it waits for"}). '
        "Prefer it to cancel or retry when the facts show a progressing wait or a loaded machine.", _wait,
        no_undo="it changes nothing"),
+    _a("stop_processes", NoParams, "stop the processes the step left running on its own (re-parented, burning CPU). Only for "
+       "a runaway_process problem; the agent's own tool call is not touched.", _stop_processes,
+       no_undo="a stopped process cannot be started again"),
     _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_park),
     _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_ready, _undo_reorder_ready),

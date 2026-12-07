@@ -21,6 +21,7 @@ from ...db import IssueRow, MergeOutcomeRow, RunRow
 from ...schemas import AttentionItem
 from ..runindex import RunIndex, is_withdrawn_feedback
 from ..states import ACTIVE, is_failed_or_interrupted
+from ..leftovers import short as leftovers_short
 from . import facts
 
 ATTENTION_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review")
@@ -54,6 +55,8 @@ class DetectCtx:
     stuck_factor: int = STUCK_FACTOR
     #: (run, step) -> what the step waits for (a baseline or a check slot), or None; a progressing wait is not stuck
     wait_of: Callable[[Any, Any], Any] | None = None
+    #: the processes the leftover watcher flagged (`leftovers.Runaway`); None = no watcher (a standalone runtime)
+    runaways: Callable[[], list[Any]] | None = None
 
 
 def cause_key(kind: str, ticket: int | str | None, run: int | str | None, head: str | None, ids: list[str] | tuple[str, ...]) -> str:
@@ -202,6 +205,25 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
     return out
 
 
+# ---- runaway processes ---------------------------------------------------------------------------
+
+
+def detect_runaway_processes(ctx: DetectCtx) -> list[Problem]:
+    """A marked process of a running step, re-parented to pid 1, using a lot of CPU for minutes (`leftovers.Watcher`, #487)."""
+    out: list[Problem] = []
+    for r in (ctx.runaways() if ctx.runaways is not None else []):
+        minutes = max(int(r.elapsed_s // 60), 0)
+        command = leftovers_short(r.command)
+        out.append(Problem(
+            key=cause_key("runaway_process", _ticket(r.ticket), r.seq, "", [str(r.pid), r.step]), kind="runaway_process",
+            ticket=_ticket(r.ticket), run_seq=r.seq, link=_link(ctx, f"/runs/{r.ticket}/{r.seq}"),
+            summary=f"pid {r.pid}, {command}, CPU {r.cpu:.0f}%, running {minutes} min (left by {r.step})",
+            detail={"ticket": r.ticket, "seq": r.seq, "step": r.step, "pid": r.pid, "command": command,
+                    "cpu": r.cpu, "elapsed_s": r.elapsed_s},
+        ))
+    return out
+
+
 # ---- idle card -----------------------------------------------------------------------------------
 
 
@@ -301,4 +323,5 @@ DETECTORS: list[tuple[str, Callable[[DetectCtx], list[Problem]], tuple[str, ...]
     ("stuck_step", detect_stuck_steps, ("stuck_step",)),
     ("idle_card", detect_idle_cards, ("idle_card",)),
     ("loop", detect_loops, ("loop",)),
+    ("runaway_process", detect_runaway_processes, ("runaway_process",)),
 ]

@@ -414,6 +414,42 @@ def _tokens(result: AgentResult) -> dict[str, int]:
     return {"input": t.input, "output": t.output, "cache_read": t.cache_read, "cache_write": t.cache_write}
 
 
+def runaway_decision(row: ManagerProblemRow) -> dict[str, Any]:
+    """The decision for a runaway process, without a paid agent call: the processes are outside the agent's own call, so
+    stopping them is the answer (#487). Same stored shape as a model's decision."""
+    detail = store.data_of(row)
+    return {
+        "analysis": (f"A process the step {detail.get('step')} started runs on its own (pid {detail.get('pid')}, "
+                     f"`{detail.get('command')}`, CPU {float(detail.get('cpu') or 0):.0f}%) and nothing waits for it."),
+        "options": [
+            {"action": "stop_processes", "params": {}, "label": "Stop the processes",
+             "why": "They are outside the agent's call and slow every other run on the machine."},
+            {"action": "wait", "params": {"minutes": 15, "for": "the process to end"}, "label": "Leave them for now",
+             "why": "Only if the process is known to be doing needed work."},
+        ],
+        "recommended": 0, "confidence": 0.95, "escalate": False,
+    }
+
+
+async def decide_runaway(rt: Runtime, key: str) -> str:
+    """`decided` after recording the canned decision of a runaway process; `skipped` when the problem is gone or the
+    owner turned the action off. No model is called."""
+    row = store.get_problem(rt.engine, key)
+    if row is None or row.state not in ("open", "handling"):
+        return "skipped"
+    now = rt.manager_clock()
+    data = without_off_actions(rt, runaway_decision(row))
+    if not data.get("options"):
+        return "skipped"
+    data.update({"model": "none", "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": 0.0, "valid": True})
+    event_id = store.add_event(
+        rt.engine, "decision", str(data["analysis"]), at=now, problem_key=key, ticket=row.ticket, link=row.link, data=data,
+    )
+    store.set_state(rt.engine, key, "waiting_owner", last_decision_id=event_id)
+    rt.bus.attention()
+    return "decided"
+
+
 async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
     """One call and its `decision` event (the event also carries a failed call's cost, which counts toward the cap)."""
     prompt, meta = system_prompt(rt)
@@ -570,7 +606,8 @@ async def decide_pending(rt: Runtime) -> int:
         if row.state == "handling" and not _settled(rt, row.key, now):
             continue
         try:
-            if await decide(rt, row.key) == "decided":
+            decided_now = await (decide_runaway if row.kind == "runaway_process" else decide)(rt, row.key)
+            if decided_now == "decided":
                 decided += 1
                 await auto.maybe_auto(rt, row.key)  # the owner's `auto` actions; otherwise the owner sees a button
         except Exception as exc:  # noqa: BLE001 - one problem never stops the others

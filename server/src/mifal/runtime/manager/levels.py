@@ -15,7 +15,7 @@ class HasLevels(Protocol):
 
 
 #: automatic by default: each is safe to repeat and changes nothing the owner would not retry by hand
-DEFAULT_AUTO = frozenset({"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge"})
+DEFAULT_AUTO = frozenset({"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge", "stop_processes"})
 #: auto only when the owner sets it explicitly (the settings page warns about it)
 NEVER_AUTO_UNLESS_EXPLICIT = frozenset({"close_issue", "cancel_run", "change_setting"})
 #: automatic actions on one problem cause; the next decision is a suggestion

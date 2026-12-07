@@ -132,7 +132,7 @@ from .slots import RunSlots
 from .usage_limit import UsageLimit, clock_text
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
-from . import replace_facts
+from . import leftovers, replace_facts
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -146,6 +146,7 @@ LIGHT_RUNTIME_EVERY_S = 60.0
 IDLE_AFTER_S = 600.0  # a repo with nothing going on for this long syncs at `idle_poll_interval_s`
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
+LEFTOVER_POLL_S = 30.0  # how often the watcher looks for runaway processes of running steps (#487)
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
 REVERIFY_RETRY_S = 6 * 3600.0
@@ -298,6 +299,7 @@ class Runtime:
         #: #359: why nothing starts (low free disk), None when space is fine; `_disk_warned` = the 2x-limit warning was logged
         self._disk_wait: str | None = None
         self._disk_warned = False
+        self.leftover_watcher = leftovers.Watcher()  # #487: marked processes of a running step that burn CPU on their own
         self._sync_digest: str | None = None
         self._last_runtime_at = float('-inf')
         #: GitHub's API rate limit is used up: no sync pass (manual or polled) talks to GitHub before this time
@@ -445,6 +447,7 @@ class Runtime:
                     await asyncio.to_thread(self._abort_interrupted_rebases, interrupted)
                     self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
+                await self._reap_leftovers("the last server left")  # #487: before recovery resumes any run
                 recover_interrupted(self.paths, self.index)
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
                 if not self._loops_on:
@@ -460,6 +463,7 @@ class Runtime:
                     asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
                     asyncio.create_task(self._findings_backfill()),  # one-time, no agent calls
                     asyncio.create_task(self._disk_loop()),
+                    asyncio.create_task(self._leftover_loop(), name="mifal-leftovers"),
                     asyncio.create_task(self._manager_loop(), name="mifal-manager"),
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
@@ -508,6 +512,7 @@ class Runtime:
         if not self._started:
             return
         self._started = False
+        was_owner = self.is_owner
         if self._unsubscribe_slots is not None:
             self._unsubscribe_slots()
             self._unsubscribe_slots = None
@@ -527,6 +532,8 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
+        if was_owner:
+            await self._reap_leftovers("left running at the stop")
         with self._stages_guard:
             stages = [t for t in self._stages.values() if t is not None]
             self._stages.clear()
@@ -1094,6 +1101,62 @@ class Runtime:
                         pass
         finally:
             self.bus.unlisten(on_event)
+
+    async def _reap_leftovers(self, what: str) -> None:
+        """Stop every marked process of this repo that no live run owns (#487); one `warning` event per run it touched."""
+        keep = [f"{ex.record.ticket}/{ex.record.seq}" for ex in self._executors.values()]
+        try:
+            stopped = await asyncio.to_thread(leftovers.reap_root, self.project.root, keep)
+        except Exception:  # noqa: BLE001 - never blocks a start or a stop
+            log.exception("could not stop the leftover processes")
+            return
+        by_run: dict[str, list[leftovers.Proc]] = {}
+        for p in stopped:
+            by_run.setdefault(p.run, []).append(p)
+        for run, procs in by_run.items():
+            parsed = leftovers.split_run(run)
+            if parsed is None:
+                continue
+            try:
+                append_event(
+                    self.paths, parsed[0], parsed[1], "warning", leftovers.describe(procs) + f" ({what})",
+                    pids=[p.pid for p in procs],
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("could not log the stopped processes of %s", run)
+
+    async def _leftover_loop(self) -> None:
+        """Owner only (#487): every 30 s look for marked processes of a running step that were re-parented to pid 1 and burn
+        CPU (`leftovers.Watcher`); a new one is logged on its run and offered to the board manager as a problem."""
+        while True:
+            with repo_context(self.repo_key):
+                try:
+                    await self._leftover_tick(time.monotonic())
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a failing probe never stops the loop
+                    log.exception("leftover watch failed")
+            await asyncio.sleep(LEFTOVER_POLL_S)
+
+    async def _leftover_tick(self, now: float) -> None:
+        root = str(self.project.root)
+        running = {
+            (f"{ex.record.ticket}/{ex.record.seq}", s.id)
+            for ex in self._executors.values() for s in ex.record.steps if s.status == "running"
+        }
+        procs = await asyncio.to_thread(leftovers.scan, None, None, root)
+        fresh = self.leftover_watcher.tick(now, procs, running)
+        for r in fresh:
+            try:
+                append_event(
+                    self.paths, r.ticket, r.seq, "warning",
+                    f"A process of {r.step} runs on its own and uses {r.cpu:.0f}% CPU: pid {r.pid}, `{leftovers.short(r.command)}`",
+                    step=r.step, pid=r.pid,
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("could not log the runaway process %s", r.pid)
+        if fresh:
+            self._manager_kick.set()  # the board manager looks at once
 
     async def _disk_loop(self) -> None:
         """Owner only (#359): sweep old pytest temp at start and hourly; every minute check free space."""

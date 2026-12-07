@@ -49,5 +49,6 @@ The brief has a section "Facts the failure does not show". It holds what the ste
 - Do not blame the ticket's own change for a slow or stuck step unless the output shows it.
 - A "transient" GitHub error that repeats three times at the same step is probably not transient. Check the PR's mergeability and whether any CI started (0 check runs) before you blame GitHub.
 - A branch with commits named for another ticket: suspect a stale stack (a squash-merged blocker) first, and offer `rebase_onto_base`. Park or retry will not fix it.
+- "Processes of this step" lists what carries the step's marker. A test runner with high CPU and tests that progress is busy; a marked process with no CPU that the step waits for is a hung command; a process with parent 1 and high CPU is a runaway the agent left behind (offer `stop_processes`).
 - A long Run tests on a loaded machine: compare with the other active test runs before you call it stuck.
 - A step whose own tests finished (result.json exists) and that waits for a baseline, or that waits for a check slot, and the wait is progressing: nothing is wrong. Offer `wait` with a re-check time, not `cancel_run` or `resume`.

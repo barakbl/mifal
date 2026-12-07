@@ -179,14 +179,35 @@ def step_output_lines(rt: Runtime, record: RunRecord, step: StepRecord) -> list[
     return lines
 
 
+def marked_process_lines(rt: Runtime, record: RunRecord, step: StepRecord) -> list[str]:
+    """The processes that carry this step's marker (`MIFAL_RUN`/`MIFAL_STEP`, #487), the busiest first: pid, parent (1 means
+    it runs on its own, outside the agent's call), run time, CPU and command. Tells a busy test run from a hung command
+    from a loop that burns CPU."""
+    from .. import leftovers
+
+    procs = leftovers.scan(f"{record.ticket}/{record.seq}", step.id, rt.project.root)
+    if not procs:
+        return []
+    procs.sort(key=lambda p: -p.cpu)
+    lines = [f"Processes of this step ({len(procs)} carry its marker; the busiest {min(len(procs), MAX_PROCS)}):"]
+    for p in procs[:MAX_PROCS]:
+        lines.append(
+            f"- pid {p.pid}, parent {p.ppid}" + (" (re-parented to pid 1: it runs on its own)" if p.ppid == 1 else "")
+            + f", running {_minutes(p.elapsed_s)}, CPU {p.cpu:.0f}%: {_cut(p.command, 160)}")
+    return lines
+
+
 def process_lines(rt: Runtime, record: RunRecord, step: StepRecord) -> list[str]:
     """Is a process of this step alive? Matches commands that name the run's worktree or step directory; says how many
     test processes there are on the machine when none does (a test command rarely names its directory)."""
+    marked = marked_process_lines(rt, record, step)
     try:
         rows = ps()
     except Exception:  # noqa: BLE001
         log.exception("manager: could not list processes")
-        return []
+        return marked
+    if marked:
+        return marked
     marks = {str(rt.paths.worktree(record.ticket)), str(rt.paths.step_dir(record.ticket, record.seq, step.id))}
     mine = [r for r in rows if any(m in r[3] for m in marks)]
     if mine:

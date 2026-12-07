@@ -65,9 +65,9 @@ def actions_of(engine, key):
 # ---- the levels ----------------------------------------------------------------------------------
 
 
-def test_the_defaults_are_auto_for_five_actions_and_suggest_for_the_rest():
+def test_the_defaults_are_auto_for_six_actions_and_suggest_for_the_rest():
     s = ManagerSettings()
-    auto_names = {"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge"}
+    auto_names = {"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge", "stop_processes"}
     from mifal.schemas import ACTION_NAMES
 
     for name in ACTION_NAMES:
