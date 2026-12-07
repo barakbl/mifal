@@ -21,7 +21,7 @@ from .redact import project_redactor
 
 log = logging.getLogger("mifal.runtime")
 event_log = logging.getLogger("mifal.run")
-_WARN_EVENTS = frozenset({"error", "limit.hit"})
+_WARN_EVENTS = frozenset({"error", "warning", "limit.hit"})
 
 
 def now_iso() -> str:
