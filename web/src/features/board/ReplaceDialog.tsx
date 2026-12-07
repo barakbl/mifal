@@ -1,9 +1,12 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import type { ReplaceFacts } from '@/lib/api/types/issues'
 
-const mark = (ok: boolean) => (ok ? '✓' : '✗')
+/** Labels wrap on a narrow screen instead of clipping; the button stays at least 44 px tall. */
+const WRAP = 'max-md:h-auto max-md:min-h-11 max-md:w-full max-md:flex-wrap max-md:justify-center max-md:gap-1 max-md:whitespace-normal max-md:py-2'
+
+const mark =(ok: boolean) => (ok ? '✓' : '✗')
 
 const CI: Record<string, string> = { pending: 'CI running', success: 'CI passed', failure: 'CI failed' }
 
@@ -32,20 +35,23 @@ export function ReplaceDialog({
   facts, issue, onContinue, onStartOver, onCancel,
 }: { facts: ReplaceFacts | null; issue?: number; onContinue: () => void; onStartOver: () => void; onCancel: () => void }) {
   const continueRef = useRef<HTMLButtonElement>(null)
-  const f = facts
+  // Keep the last facts so the title does not read "PR #undefined" while the dialog fades out.
+  const [kept, setKept] = useState<ReplaceFacts | null>(facts)
+  if (facts && facts !== kept) setKept(facts)
+  const f = facts ?? kept
   const line = f ? factsLine(f) : ''
   const seq = f?.run?.seq
   const cost = f?.estimate
   const costText = cost ? [cost.duration_ms ? duration(cost.duration_ms) : null, cost.cost_usd ? `~$${cost.cost_usd.toFixed(2)}` : null].filter(Boolean).join(', ') : ''
   const why = (which: 'continue' | 'start_over') => f?.recommend === which && f.recommend_why
-  const badge = (which: 'continue' | 'start_over') =>
+  const badge = (which: 'continue' | 'start_over', tone: string) =>
     f?.recommend === which && (
-      <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-xs font-medium text-primary" data-testid={`replace-recommended-${which}`}>
+      <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 align-middle text-xs font-medium ${tone}`} data-testid={`replace-recommended-${which}`}>
         Recommended
       </span>
     )
   return (
-    <AlertDialog open={f !== null} onOpenChange={(o) => !o && onCancel()}>
+    <AlertDialog open={facts !== null} onOpenChange={(o) => !o && onCancel()}>
       <AlertDialogContent data-testid="replace-dialog" initialFocus={continueRef} className="data-[size=default]:sm:max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -55,9 +61,9 @@ export function ReplaceDialog({
         </AlertDialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Button ref={continueRef} className="max-md:h-11 max-md:w-full" data-testid="replace-continue" onClick={onContinue}>
+            <Button ref={continueRef} className={WRAP} data-testid="replace-continue" onClick={onContinue}>
               Continue on PR #{f?.pr}
-              {badge('continue')}
+              {badge('continue', 'bg-primary-foreground/20 text-primary-foreground')}
             </Button>
             <p className="text-sm text-muted-foreground">
               {seq ? `Picks up where run ${seq} stopped` : 'Picks up where the last run stopped'}, on the same branch. Nothing is thrown away.
@@ -65,9 +71,9 @@ export function ReplaceDialog({
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Button variant="destructive" className="max-md:h-11 max-md:w-full" data-testid="replace-confirm" onClick={onStartOver}>
+            <Button variant="destructive" className={WRAP} data-testid="replace-confirm" onClick={onStartOver}>
               Start over and replace PR #{f?.pr}
-              {badge('start_over')}
+              {badge('start_over', 'bg-destructive/20 text-destructive')}
             </Button>
             <p className="text-sm text-muted-foreground">
               Rebuilds from the base branch with a new plan and Coder{costText ? ` (${costText})` : ''}. The current head is saved as a ref and the PR gets a comment. Use this when the code on the PR is wrong.
