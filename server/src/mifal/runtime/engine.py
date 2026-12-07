@@ -376,6 +376,8 @@ class Runtime:
         """Tests that failed twice on the base commit (#383), or none (the commit passes): stored for the commit."""
         from .. import base_red
 
+        if base_red.is_stale_result(self.engine, self.ports.git, sha, ids):  # older than the fix of the closed ticket
+            return
         if base_red.store(self.engine, sha, ids) and ids:
             self.bus.board()
         if ids:
@@ -393,6 +395,8 @@ class Runtime:
     async def report_base_red(self, sha: str, ids: list[str]) -> None:
         from .. import base_red
 
+        if base_red.is_stale_result(self.engine, self.ports.git, sha, ids):
+            return
         base_red.store(self.engine, sha, ids)
         await base_red.report(self.engine, self.ports.github, self, sha, ids)
 

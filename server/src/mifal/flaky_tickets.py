@@ -28,6 +28,11 @@ def _mark_low_priority(engine: Engine, number: int) -> None:
         s.commit()
 
 
+def _same_test(issue: Any, test_id: str) -> bool:
+    """An open issue that is the fix ticket of `test_id`: it has the marker, or (a ticket from before the marker) the title."""
+    return flaky.marker_of(test_id) in (issue.body or "") or issue.title == flaky.FIX_TITLE.format(test_id)
+
+
 async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, excerpt: str = "") -> bool:
     """"Fix flaky test <id>" in Ready with low priority. The caller holds the claim (`flaky.claim_fix_ticket`); a failure
     releases it so the next flake tries again."""
@@ -35,6 +40,12 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
     try:
         if row is None or hub is None:
             await asyncio.to_thread(flaky.release_fix_ticket, engine, test_id)
+            return False
+        existing = next((i for i in await asyncio.to_thread(hub.list_open_issues) if _same_test(i, test_id)), None)
+        if existing is not None:  # the column lost its ticket (#496): reuse the open one, add the flakes as a comment
+            await asyncio.to_thread(flaky.set_fix_ticket, engine, test_id, existing.number)
+            lines = [f"More flakes of `{test_id}` ({row.count} recorded):", ""] + flaky.occurrence_lines(row)
+            await asyncio.to_thread(hub.create_comment, existing.number, "\n".join(lines))
             return False
         title = flaky.FIX_TITLE.format(test_id)
         body = flaky.fix_ticket_body(row, {test_id: excerpt} if excerpt else None)
@@ -51,10 +62,40 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         return False
 
 
+def claim_due(engine: Engine, git: Any, test_id: str) -> bool:
+    """`flaky.claim_fix_ticket` after dropping the flakes recorded on commits older than the merged fix (#496)."""
+    if git is not None:
+        flaky.drop_before_fix(engine, test_id, git.is_ancestor)
+    return flaky.claim_fix_ticket(engine, test_id)
+
+
+async def close_duplicates(engine: Engine, hub: Any, ticket: int, test_ids: list[str], sha: str) -> list[int]:
+    """The fix of `ticket` merged: every other open ticket of the same tests is a duplicate, closed with a link. Never raises."""
+    closed: list[int] = []
+    if hub is None or not test_ids:
+        return closed
+    try:
+        open_issues = await asyncio.to_thread(hub.list_open_issues)
+        for tid in dict.fromkeys(test_ids):
+            for issue in open_issues:
+                if issue.number == ticket or issue.number in closed or not _same_test(issue, tid):
+                    continue
+                try:
+                    note = f"Duplicate of #{ticket}: its fix is merged" + (f" (`{sha[:7]}`)" if sha else "") + "."
+                    await asyncio.to_thread(hub.close_issue, issue.number, note, "not_planned")
+                    closed.append(issue.number)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("could not close the duplicate #%s: %s", issue.number, exc)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not look for duplicate fix tickets of #%s: %s", ticket, exc)
+    return closed
+
+
 async def open_due(engine: Engine, hub: Any, runtime: Any, test_ids: list[str]) -> list[str]:
     """Open the fix ticket of every test of `test_ids` that is due one. Returns the tests a ticket was opened for."""
     opened: list[str] = []
     for tid in dict.fromkeys(test_ids):
-        if await asyncio.to_thread(flaky.claim_fix_ticket, engine, tid) and await open_fix_ticket(engine, hub, runtime, tid):
+        git = getattr(getattr(runtime, "ports", None), "git", None)
+        if await asyncio.to_thread(claim_due, engine, git, tid) and await open_fix_ticket(engine, hub, runtime, tid):
             opened.append(tid)
     return opened

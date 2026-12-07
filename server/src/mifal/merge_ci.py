@@ -308,7 +308,8 @@ class CiRecovery:
             return
         if rec.new:
             await asyncio.to_thread(self._brain_note, rec.row)
-        if await asyncio.to_thread(flaky.claim_fix_ticket, self.engine, test_id):
+        git = getattr(getattr(self.s.rt, "ports", None), "git", None)
+        if await asyncio.to_thread(flaky_tickets.claim_due, self.engine, git, test_id):
             await self._open_fix_ticket(test_id, excerpt)
         elif rec.row.fix_ticket and not rec.new:
             where = f"on PR #{self.s.req.pr}, " if self.s.req.pr else "on main, "

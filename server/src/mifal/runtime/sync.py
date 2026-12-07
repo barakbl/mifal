@@ -664,8 +664,10 @@ class Syncer:
                 s.merge(HandledReview(review_id=r.id, pr_number=pr_number, issue_number=number))
             s.commit()
 
-    def _record_pr_states(self, prs: list[GhPr]) -> None:
-        """Persist the state GitHub reports for each mifal PR on the runs that have it (no GitHub calls)."""
+    def _record_pr_states(self, prs: list[GhPr]) -> list[tuple[int, list[str], str]]:
+        """Persist the state GitHub reports for each mifal PR on the runs that have it (no GitHub calls). Returns
+        (ticket, tests, merge sha) of the flaky-test fixes that were newly seen merged."""
+        fixed: list[tuple[int, list[str], str]] = []
         for pr in prs:
             m = _BRANCH_RE.match(pr.head)
             if not m:
@@ -680,11 +682,21 @@ class Syncer:
             if pr.state == "merged":  # a flaky-test fix that was merged (here or by hand): the test is fixed
                 from .. import flaky
 
-                flaky.mark_fixed(self.rt.engine, int(m.group(1)))
+                from .. import base_red
+
+                ticket = int(m.group(1))
+                base_red.note_merged(self.rt.engine, ticket, pr.merge_commit_sha)
+                ids = flaky.mark_fixed(self.rt.engine, ticket, pr.merge_commit_sha)
+                if ids:
+                    fixed.append((ticket, ids, pr.merge_commit_sha))
+        return fixed
 
     async def _cleanup(self, gh: GitHub) -> None:
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "all")
-        self._record_pr_states(prs)
+        from .. import flaky_tickets
+
+        for ticket, ids, sha in self._record_pr_states(prs):
+            await flaky_tickets.close_duplicates(self.rt.engine, gh, ticket, ids, sha)
         git = self.rt.ports.git
         if git is None:
             return
