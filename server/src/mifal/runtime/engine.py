@@ -351,7 +351,7 @@ class Runtime:
             )
         return self._baseline
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn_side_job(self, coro: Any) -> None:
         """A side job of the baseline callbacks: owned by the runtime, which cancels it on stop."""
         try:
             task = asyncio.get_running_loop().create_task(coro)
@@ -368,7 +368,7 @@ class Runtime:
         clean = [flaky.clean_id(i) for i in dict.fromkeys(ids) if i.strip()]
         for tid in clean:
             flaky.record_flake(self.engine, tid, pr=None, head=sha, run_url="", source="base")
-        self._spawn(self.open_flake_tickets(clean))
+        self._spawn_side_job(self.open_flake_tickets(clean))
 
     def _base_red(self, sha: str, ids: list[str]) -> None:
         """Tests that failed twice on the base commit (#383), or none (the commit passes): stored for the commit."""
@@ -377,7 +377,7 @@ class Runtime:
         if base_red.store(self.engine, sha, ids) and ids:
             self.bus.board()
         if ids:
-            self._spawn(base_red.report(self.engine, self.ports.github, self, sha, ids))
+            self._spawn_side_job(base_red.report(self.engine, self.ports.github, self, sha, ids))
 
     async def open_flake_tickets(self, ids: list[str]) -> None:
         """Open the fix ticket of every test that is due one (3 flakes in 7 days, from any source). Never raises."""

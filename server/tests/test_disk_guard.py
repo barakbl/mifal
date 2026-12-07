@@ -46,6 +46,30 @@ def test_basetemp_is_gone_after_a_failure(tmp_path):
     assert not seen[0].exists()
 
 
+def test_the_temp_folder_is_outside_any_repository_even_inside_a_checkout(tmp_path):
+    """The step folder is under `.mifal/runtime/`, inside the repo's checkout: a test's temp project must still be
+    outside any repository (as in /tmp), or tests like `git rev-parse --is-inside-work-tree` see the checkout."""
+    import subprocess
+
+    checkout = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    step_dir = checkout / ".mifal" / "runtime" / "7" / "runs" / "1" / "steps" / "06-run-tests"
+    with disk.bounded_pytest_temp(step_dir, {"GIT_CEILING_DIRECTORIES": "/elsewhere"}) as env:
+        assert env["GIT_CEILING_DIRECTORIES"].split(os.pathsep)[0] == "/elsewhere"
+        project = Path(env["TMPDIR"]) / "base" / "test_x0" / "proj"
+        project.mkdir(parents=True)
+        run_env = {**os.environ, **env}
+
+        def inside() -> bool:
+            out = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=project, env=run_env,
+                                 capture_output=True, text=True)
+            return out.returncode == 0 and out.stdout.strip() == "true"
+
+        assert not inside()  # without the ceiling git would find `checkout`
+        subprocess.run(["git", "init", "-q"], cwd=project, env=run_env, check=True)
+        assert inside()  # a repository the test makes itself still works
+
+
 class RecordingChecks(ScriptedChecks):
     """Records the basetemp the script would get, and whether it existed while the check ran."""
 

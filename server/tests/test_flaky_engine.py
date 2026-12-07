@@ -432,3 +432,33 @@ def test_a_red_base_ticket_is_opened_again_when_it_was_closed(tmp_path):
     assert run(base_red.report(engine, hub, None, "abc1234", ids)) == 10 and len(opened) == 1  # still open: reused
     hub.open.clear()  # a person closed it, and the same tests fail on a newer commit
     assert run(base_red.report(engine, hub, None, "def5678", ids)) == 11 and len(opened) == 2
+
+
+def test_the_baseline_callbacks_start_their_side_jobs(tmp_path, monkeypatch):
+    """The baseline service calls `_base_red` and `_base_flakes` when a base run ends. Their side jobs (the "main is
+    red" report, the flake fix tickets) once crashed with a TypeError because `Runtime` had two `_spawn` methods."""
+    from mifal import base_red
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        reported: list[tuple[str, list[str]]] = []
+        flaked: list[list[str]] = []
+
+        async def report(engine, hub, runtime, sha, ids):
+            reported.append((sha, ids))
+
+        async def open_flake_tickets(ids):
+            flaked.append(ids)
+
+        monkeypatch.setattr(base_red, "report", report)
+        monkeypatch.setattr(h.rt, "open_flake_tickets", open_flake_tickets)
+        h.rt._base_red("abc1234", ["t.py::a"])
+        h.rt._base_flakes("abc1234", ["t.py::b"])
+        await asyncio.gather(*list(h.rt._background))
+        assert reported == [("abc1234", ["t.py::a"])]
+        assert flaked == [["t.py::b"]]
+        assert base_red.ids_for(h.engine, "abc1234") == ["t.py::a"]
+        await h.rt.stop()
+
+    run(main())
