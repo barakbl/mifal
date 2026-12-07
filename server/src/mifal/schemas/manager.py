@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 ProblemKind = Literal[
     "question", "environment", "run_failed", "merge_failed", "needs_review",
-    "red_ci", "stuck_step", "idle_card", "loop",
+    "red_ci", "stuck_step", "idle_card", "loop", "runaway_process",
 ]
 ProblemState = Literal["open", "handling", "waiting_owner", "resolved", "ignored"]
 ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft", "digest"]
@@ -43,7 +43,7 @@ class ManagerEvent(BaseModel):
 ManagerAction = Literal[
     "resume", "retry_scratch", "send_back", "answer_environment_retry",
     "rerun_failed_jobs", "retry_merge", "rebase", "rebase_onto_base", "quarantine_test",
-    "cancel_run", "wait", "park", "reorder_ready", "reorder_merge_line", "close_issue",
+    "cancel_run", "wait", "stop_processes", "park", "reorder_ready", "reorder_merge_line", "close_issue",
     "open_ticket", "change_setting", "draft_answer", "answer",
 ]
 ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))

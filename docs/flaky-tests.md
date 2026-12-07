@@ -152,6 +152,17 @@ every report with outcome `rerun` to `rerun-text.jsonl` next to the JUnit report
 `server-rerun-text`, and the merge stage (`merge_ci.scan`, `runtime/junit.py` `parse_rerun_text`) puts the text of each retried test on its
 registry occurrence (`excerpt`). The Flaky tests panel shows it under the test, in a collapsed "Failure text".
 
+### Do not make load by hand, do not wait with `pgrep -f`
+
+Hunting a flake, an agent once started six `while :; do :; done` subshells to load the CPU and waited with
+`until ! pgrep -f "pytest.*chaos-seed"; do sleep 5; done` (#478, #487). The loops outlived the tool call and burned the
+machine for 40 minutes, and the `pgrep -f` pattern matched the waiting shell's own command line, so the wait never ended.
+
+- Use `-p chaos --chaos-delay` or `scripts/stability.py` for load and timing pressure, never a CPU-burning loop.
+- Run the command in the foreground, or in the background and wait for the tool's completion notice. No `pgrep -f` loop.
+- Mifal marks every process of an agent step (`MIFAL_RUN`, `MIFAL_STEP`, `MIFAL_ROOT`) and stops what is left when the step
+  ends (see `docs/manager.md`), but that is the net, not the plan.
+
 ### Hunting a race: `-p chaos`
 
 `server/tests/chaos.py` is a pytest plugin that makes timing worse on purpose: with `--chaos-delay S` it sleeps a random

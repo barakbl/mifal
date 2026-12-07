@@ -31,6 +31,8 @@ def _ctx(rt: Runtime) -> Any:
 
 #: actions that answer a run waiting for the owner: that run is what they are for, so it does not block them
 ANSWERS_A_WAITING_RUN = ("answer_environment_retry", "answer")
+#: actions on something outside the run's own work (processes the agent left running), so an active run does not block them
+OUTSIDE_THE_RUN = ("stop_processes",)
 #: actions that, whatever their level, never run by themselves on anything but an environment problem: a product or
 #: design question (planner questions, ticket changed, overlap) is answered by the owner
 PRODUCT_NEVER_AUTO = ("answer", "draft_answer")
@@ -42,7 +44,7 @@ def mid_flight(rt: Runtime, ticket: int | None, action: str | None = None) -> st
         return "the Claude usage limit is in effect"
     if ticket is not None:
         run = rt._active_run(ticket)  # noqa: SLF001
-        if run is not None and not (action in ANSWERS_A_WAITING_RUN and run.status == "waiting"):
+        if run is not None and action not in OUTSIDE_THE_RUN and not (action in ANSWERS_A_WAITING_RUN and run.status == "waiting"):
             return f"#{ticket} has an active run"
         if rt.merge_stage_active(ticket):
             return f"#{ticket} has an active merge stage"

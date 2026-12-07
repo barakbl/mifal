@@ -27,6 +27,7 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
         repo_id=rt.repo_key, engine=rt.engine, index=rt.index, now=now, free_slots=rt.slots.free(),
         attention=rt.manager_attention, stuck_factor=manager.stuck_factor,
         wait_of=lambda record, step: facts.safe_wait(rt, record, step, now),
+        runaways=getattr(getattr(rt, "leftover_watcher", None), "flagged", None),
     )
     found: list[detect.Problem] = []
     skipped: set[str] = set()

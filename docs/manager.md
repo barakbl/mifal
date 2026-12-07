@@ -41,6 +41,7 @@ sweep is logged and the loop goes on. After a sweep the loop asks the agent abou
 |---|---|
 | `question`, `environment`, `run_failed`, `merge_failed`, `needs_review` | the repo's attention list |
 | `red_ci` | a mifal PR whose required checks failed, with no active run or merge stage ("Checks not passing") |
+| `runaway_process` | a process an agent step started (#487), re-parented to pid 1 (it runs on its own, outside the agent's tool call), using at least 50% CPU for 3 minutes while the step still runs. One problem per pid, with the ticket, step, pid, shortened command, CPU and run time. No model call: the decision is canned, `stop_processes` recommended. `stop_processes` is `auto` by default. |
 | `stuck_step` | a step running longer than 3x its usual duration (median of the last 5 finished runs of the step, the one number the summary and the brief both show) and at least 20 minutes. A step that waits for the **baseline** of the base branch (its own tests finished) or for a **check slot**, and whose wait is progressing, is not stuck. It is raised when the wait stopped moving (the baseline shows no new result for 20 minutes, a slot wait of 90 minutes) or passed its limit (the baseline: 75 minutes), and then carries `detail.waiting` |
 | `idle_card` | a card Ready for over 2 hours with free slots and no run, or a card waiting for the owner over 12 hours |
 | `loop` | the same check failing with the same test ids 3 times in one run, or the same failure reason on 2 consecutive runs of a ticket |
@@ -130,7 +131,7 @@ plain item shows again. Telegram pushes the item with one button per option (the
 `runtime/manager/actions.py` is the catalog. Each action has a name, a parameter schema (validated before it runs), a
 description for the prompt, an `undo` when one is possible, and a call to code that already exists. None has logic of its own.
 
-* Run: `resume`, `retry_scratch`, `send_back(note)`, `answer_environment_retry`.
+* Run: `resume`, `retry_scratch`, `send_back(note)`, `answer_environment_retry`, `stop_processes` (the processes a step left running, #487).
 * CI and merge: `rerun_failed_jobs`, `retry_merge`, `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.
@@ -155,7 +156,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
   `action` event has the option's reason (`why`).
 
 **Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
-`answer_environment_retry`, `rerun_failed_jobs` and `retry_merge` are `auto`; everything else (including `rebase_onto_base` and `wait`) is `suggest`. An `off`
+`answer_environment_retry`, `rerun_failed_jobs`, `retry_merge` and `stop_processes` are `auto`; everything else (including `rebase_onto_base` and `wait`) is `suggest`. An `off`
 action is never offered: it is left out of the brief, taken out of the stored decision even when the agent returns it,
 and refused when applied (if the recommended option goes, nothing else is applied for the owner). A `suggest` action is a
 button. When the recommendation is `auto` the manager applies it, logs an `action` event ("Manager did X", with the data
@@ -248,3 +249,17 @@ and the brain entry is written.
 * `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
   (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)
 * `GET /api/manager/catalog`: every action with `group`, `description`, `undo_note`, `default_level` and `risky` (the Settings page)
+
+## Processes an agent leaves running (#487)
+
+Every process of an agent step carries `MIFAL_RUN=<ticket>/<seq>`, `MIFAL_STEP=<step id>` and `MIFAL_ROOT=<project root>` in
+its environment, inherited by background and re-parented children. `runtime/leftovers.py` finds them again (`/proc/<pid>/environ`
+on Linux, `ps eww` on macOS; the current user's processes only).
+
+- When a step ends (succeeded, failed, timed out, cancelled), its marked processes get SIGTERM, then SIGKILL after 3 s; the run's
+  events get a `warning` ("Stopped 6 processes the Coder left running: `while :; do :; done` ×6"). The run end sweeps the whole run,
+  and the runtime start and stop sweep every marked process of the repo that no live run owns.
+- A watcher (every 30 s, owner only) flags marked processes of a running step that are re-parented to pid 1 and use at least 50% CPU
+  for 3 minutes (`ps` reports an average over the process's life). It adds a `warning` run event and a `runaway_process` problem.
+- The brief of a problem about a running step lists the step's marked processes (pid, parent, run time, CPU, command) next to the
+  machine load, so "busy running tests", "waiting on a hung command" and "burning CPU" can be told apart.

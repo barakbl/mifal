@@ -9,6 +9,10 @@
 - Leave no `asyncio` task or `mifal-*` / `run-*` thread running: the suite fails the test that does, with the name
   (`server/tests/flakeguard.py`; `@pytest.mark.leaks_ok` opts a test out).
 - A test that hangs fails after 120 s with its stack (`pytest-timeout`); `@pytest.mark.timeout(N)` for the rare longer one.
+- Never start CPU-burning loops (`while :; do :; done`) to create load: `-p chaos --chaos-delay` and `scripts/stability.py`
+  are for that. Mifal stops what a step leaves running when the step ends (#487), but the machine burns meanwhile.
+- Never wait with `pgrep -f <pattern>` loops: the pattern matches the waiting shell itself and never ends. Run the
+  command in the foreground, or in the background and wait for the tool's completion notice.
 
 To hunt a race: `cd server && PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
 (random delays before threads start and at event-loop turns; `--chaos-seed N` replays). The same file ten times

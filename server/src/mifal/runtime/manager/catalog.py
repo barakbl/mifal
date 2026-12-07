@@ -25,6 +25,9 @@ _META: dict[str, tuple[str, str, str]] = {
     "wait": (
         "Board", "Nothing is wrong: the step waits for a baseline or a slot. Check again later.",
         "Nothing to undo: it changes nothing."),
+    "stop_processes": (
+        "Run", "Stop the processes a step left running on its own (a runaway loop, a forgotten server).",
+        "Cannot be undone: a stopped process cannot be started again."),
     "park": ("Board", "Move the ticket to the Backlog.", "Undo moves the card back."),
     "reorder_ready": ("Board", "Move the ticket in the Ready column.", "Undo puts the card back."),
     "reorder_merge_line": ("Board", "Move the PR in the merge line.", "Undo puts the PR back before the one that followed it."),
