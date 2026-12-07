@@ -31,6 +31,9 @@ class StudioJob(BaseModel):
     prompt_file: str | None = None
     output_file: str | None = None
     error: str | None = None
+    #: a build / apply / chat job of a demo: which option, and the version it writes (or talks about)
+    option: str | None = None
+    version: str | None = None
 
 
 class StudioState(BaseModel):
@@ -87,3 +90,93 @@ class SaveBriefRequest(BaseModel):
 class ApproveBriefRequest(BaseModel):
     markdown: str = Field(max_length=40_000)
     has_ui: bool = True
+
+
+# -- demos: versions, pins, chat (docs/design-studio.md) -----------------------------------------------------
+
+PinStatus = Literal["open", "resolved", "applied", "lost"]
+VersionKind = Literal["build", "apply", "restore"]
+
+
+class DesignVersion(BaseModel):
+    id: str  # "v2"
+    kind: VersionKind
+    #: the version an apply / restore started from
+    from_version: str | None = None
+    job: str | None = None
+    cost_usd: float = 0.0
+    summary: str = ""
+    #: brief screens / states the demo does not mark (`data-screen` / `data-state`): shown, not a failure
+    warnings: list[str] = Field(default_factory=list)
+    created_at: str = ""
+
+
+class DesignOptionState(BaseModel):
+    """`GET /issues/{n}/design/options/{k}`."""
+
+    id: str
+    versions: list[DesignVersion] = Field(default_factory=list)
+    #: the build / apply job that is running now
+    building: StudioJob | None = None
+    #: the last build / apply job when it failed (the next one clears it)
+    failed: StudioJob | None = None
+    #: the approved brief changed since the latest version was made: "Apply brief edit"
+    brief_changed: bool = False
+    #: chat messages of the latest version that no version applied yet
+    pending_messages: int = 0
+
+
+class Pin(BaseModel):
+    id: str
+    #: a CSS selector of the tiny subset the pin script writes (`#id`, `tag.class`, `tag:nth-of-type(n)`, joined by ` > `)
+    selector: str
+    #: where inside the target's box (0..1)
+    rx: float = Field(0.5, ge=0, le=1)
+    ry: float = Field(0.5, ge=0, le=1)
+    text: str = ""
+    status: PinStatus = "open"
+    #: why it is applied / lost
+    reason: str = ""
+    carried_from: str | None = None  # "v1/p2"
+    created_at: str = ""
+
+
+class AddPinRequest(BaseModel):
+    selector: str = Field(min_length=1, max_length=300)
+    rx: float = Field(0.5, ge=0, le=1)
+    ry: float = Field(0.5, ge=0, le=1)
+    text: str = Field("", max_length=1000)
+
+
+class PatchPinRequest(BaseModel):
+    status: Literal["open", "resolved"] | None = None
+    text: str | None = Field(None, max_length=1000)
+
+
+class ChatMessage(BaseModel):
+    id: str
+    role: Literal["user", "assistant"]
+    text: str
+    at: str = ""
+    #: the version that applied this message
+    applied_in: str | None = None
+
+
+class SendChatRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class ChatState(BaseModel):
+    messages: list[ChatMessage] = Field(default_factory=list)
+    #: the budget ran out: the message is kept, the reply was skipped
+    paused: bool = False
+
+
+class ApplyRequest(BaseModel):
+    #: the version the changes are for: it must be the latest (otherwise the page is out of date)
+    version: str = Field(pattern=r"^v[1-9][0-9]{0,3}$")
+    note: str = Field("", max_length=2000)
+
+
+class RestoreRequest(BaseModel):
+    version: str = Field(pattern=r"^v[1-9][0-9]{0,3}$")

@@ -113,6 +113,7 @@ from .skills import (
     SkillUsageReport, SkillVersionView, SkillView, UpdateSkillRequest,
 )
 from .studio import (
+    AddPinRequest, ApplyRequest, ChatMessage, ChatState, DesignOptionState, DesignVersion, PatchPinRequest, Pin, PinStatus, RestoreRequest, SendChatRequest, VersionKind,
     ApproveBriefRequest, BriefState, RaiseBudgetRequest, SaveBriefRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobStatus, StudioState,
 )
 from .stack import (
@@ -205,7 +206,7 @@ __all__ = [
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
-    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest",
+    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "AddPinRequest", "ApplyRequest", "ChatMessage", "ChatState", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

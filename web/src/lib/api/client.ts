@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, BriefState, SaveBriefRequest, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -263,6 +263,27 @@ export const api = {
   /** raise the run budget (it only goes up; 409 otherwise) */
   raiseDesignBudget: (repo: string, n: number, budget_usd: number) =>
     req<StudioState>('POST', r(repo, `/issues/${n}/design/budget`), { budget_usd }),
+  /** a demo option: its versions, the running build / apply job, brief edits waiting to be applied */
+  getDesignOption: (repo: string, n: number, option: string) =>
+    req<DesignOptionState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}`)),
+  /** build the option from the approved brief (202: a background job; poll the option) */
+  buildDesignOption: (repo: string, n: number, option: string) =>
+    req<StudioJob>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/build`)),
+  /** open pins + chat messages (+ a brief edit) become one change request: the next version */
+  applyDesignChanges: (repo: string, n: number, option: string, body: ApplyRequest) =>
+    req<StudioJob>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/apply`), body),
+  restoreDesignVersion: (repo: string, n: number, option: string, version: string) =>
+    req<DesignVersion>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/restore`), { version }),
+  listPins: (repo: string, n: number, option: string, version: string) =>
+    req<Pin[]>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`)),
+  addPin: (repo: string, n: number, option: string, version: string, body: AddPinRequest) =>
+    req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`), body),
+  patchPin: (repo: string, n: number, option: string, version: string, id: string, body: PatchPinRequest) =>
+    req<Pin>('PATCH', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}`), body),
+  getDesignChat: (repo: string, n: number, option: string, version: string) =>
+    req<ChatState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`)),
+  sendDesignChat: (repo: string, n: number, option: string, version: string, text: string) =>
+    req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), { text }),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
@@ -391,6 +412,9 @@ export const designUrl = (repo: string, n: number, option: string, version: stri
 export const qk = {
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
+  designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,
+  pins: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'pins'] as const,
+  chat: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'chat'] as const,
   // global
   repos: ['repos'] as const,
   attention: ['attention'] as const,

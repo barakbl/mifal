@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { designUrl } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -12,11 +13,17 @@ export const DEMO_SANDBOX = 'allow-scripts'
  * the network (docs/design-studio.md); a test pins both.
  */
 export function DemoFrame({
-  number, option, version, className,
-}: { number: number; option: string; version: string; className?: string }) {
+  number, option, version, className, frameRef, onLoad,
+}: {
+  number: number; option: string; version: string; className?: string
+  /** the studio page talks to the demo with postMessage through this frame (pins.ts) */
+  frameRef?: Ref<HTMLIFrameElement>; onLoad?: () => void
+}) {
   const repo = useRepoId()
   return (
     <iframe
+      ref={frameRef}
+      onLoad={onLoad}
       data-testid="demo-frame"
       title={`Demo ${option} ${version}`}
       src={designUrl(repo, number, option, version)}

@@ -2,7 +2,11 @@
 
     <run>/design/brief.md
     <run>/design/options/<k>/v<n>/…      the files of one demo version
-    <run>/design/pins.json
+    <run>/design/options/<k>/.build-<job>/   a job's staging folder (never listed or served; renamed to v<n+1> on success)
+    <run>/design/pins.json               {option: {version: [pin, …]}}
+    <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, warnings, brief_sha, …}}}
+    <run>/design/briefs/<k>-<v>.md       the brief a version was made from (a later brief edit is a change request)
+    <run>/design/chat/<k>-<v>.json       the side chat about one version
     <run>/design/reviews/
     <run>/design/profile.json            reference to the repo profile
     <run>/design/jobs/<id>/              prompt and output of one studio job
@@ -10,13 +14,23 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
 from pathlib import Path
+from typing import Any
 
 BRIEF_MD = "brief.md"
 BRIEF_META_JSON = "brief.json"  # {has_ui, approved, comment_id, comment_url}
 PINS_JSON = "pins.json"
 PROFILE_JSON = "profile.json"
+VERSIONS_JSON = "versions.json"
+
+#: what a demo may hold (the same types the server serves) and how big it may get
+DEMO_EXTENSIONS = (".html", ".css", ".js", ".svg", ".png", ".json", ".woff2")
+MAX_DEMO_FILES = 200
+MAX_DEMO_BYTES = 5 * 1024 * 1024
 
 _OPTION_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _VERSION_RE = re.compile(r"^v[1-9][0-9]{0,3}$")
@@ -81,3 +95,102 @@ def demo_file(design: Path, option: str, version: str, rel: str) -> Path | None:
     except (ValueError, OSError):
         return None
     return cur
+
+
+def next_version(design: Path, option: str) -> str:
+    """The id after the highest version on disk (`v1` for an option with none)."""
+    versions = next((o["versions"] for o in list_options(design) if o["id"] == option), [])
+    return f"v{max((int(v[1:]) for v in versions), default=0) + 1}"  # type: ignore[union-attr]
+
+
+def staging_dir(design: Path, option: str, job_id: str) -> Path:
+    """Where a job writes its demo: inside the option folder but not a version, so it is never listed or served."""
+    if not _OPTION_RE.match(option) or not _JOB_RE.match(job_id):
+        raise ValueError(f"bad option or job id: {option!r} {job_id!r}")
+    return design / "options" / option / f".build-{job_id}"
+
+
+def copy_tree(src: Path, dst: Path) -> None:
+    """Copy a demo folder: regular files only (a symlink is never followed or copied)."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for path in sorted(src.rglob("*")):
+        if path.is_symlink():
+            continue
+        target = dst / path.relative_to(src)
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+
+_INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>", re.I | re.S)
+_ATTR_RE = {k: re.compile(rf'data-{k}\s*=\s*["\']([^"\']+)["\']', re.I) for k in ("screen", "state")}
+
+
+def marked_names(root: Path) -> tuple[set[str], set[str]]:
+    """The `data-screen` / `data-state` names (lower case) found in the demo's HTML."""
+    screens: set[str] = set()
+    states: set[str] = set()
+    for path in root.rglob("*.html"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        screens |= {m.lower().strip() for m in _ATTR_RE["screen"].findall(text)}
+        states |= {m.lower().strip() for m in _ATTR_RE["state"].findall(text)}
+    return screens, states
+
+
+def validate_demo(root: Path) -> str | None:
+    """Why a demo folder cannot become a version, or None when it can.
+
+    It needs an `index.html`, only types the server serves, no symlinks, a bounded size, and no inline `<script>`
+    (the demo CSP allows `script-src 'self'` only, so an inline script would silently not run)."""
+    if not root.is_dir():
+        return "the agent wrote no demo folder"
+    files = 0
+    total = 0
+    for path in root.rglob("*"):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            return f"{rel} is a symlink"
+        if path.is_dir():
+            continue
+        if path.suffix.lower() not in DEMO_EXTENSIONS:
+            return f"{rel}: this file type is not allowed in a demo"
+        files += 1
+        total += path.stat().st_size
+        if files > MAX_DEMO_FILES:
+            return f"more than {MAX_DEMO_FILES} files"
+        if total > MAX_DEMO_BYTES:
+            return f"more than {MAX_DEMO_BYTES // (1024 * 1024)} MB"
+    if not (root / "index.html").is_file():
+        return "there is no index.html"
+    for path in root.rglob("*.html"):
+        if _INLINE_SCRIPT_RE.search(path.read_text(encoding="utf-8", errors="replace")):
+            return f"{path.relative_to(root).as_posix()} has an inline <script>: put scripts in .js files"
+    return None
+
+
+def read_json(path: Path, default: Any) -> Any:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+    return data if isinstance(data, type(default)) else default
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Atomic: a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def chat_file(design: Path, option: str, version: str) -> Path | None:
+    base = version_dir(design, option, version)
+    return None if base is None else design / "chat" / f"{option}-{version}.json"
+
+
+def brief_snapshot_file(design: Path, option: str, version: str) -> Path | None:
+    base = version_dir(design, option, version)
+    return None if base is None else design / "briefs" / f"{option}-{version}.md"
