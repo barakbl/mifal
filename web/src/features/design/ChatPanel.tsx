@@ -7,7 +7,7 @@ import type { ChatMessage } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { BringSelect } from './BringSelect'
 
-export function ChatPanel({ messages, loading, error, editable, sending, paused, onSend, bringChoices = [] }: {
+export function ChatPanel({ messages, loading, error, editable, sending, paused, onSend, bringChoices = [], blocked }: {
   messages: ChatMessage[]; loading: boolean; error: string | null; editable: boolean
   sending: boolean
   /** the last message was kept but the budget is used up, so nobody answered */
@@ -16,6 +16,8 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   onSend: (text: string, done: () => void, bring?: string) => void
   /** the other built options of this round: a message can bring an idea over from one of them */
   bringChoices?: { id: string; label: string }[]
+  /** why nothing can be changed here, when it is not just an old version */
+  blocked?: 'needsPick' | 'archived'
 }) {
   const [text, setText] = useState('')
   const [bring, setBring] = useState('')
@@ -70,7 +72,9 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
         </div>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">Chat about the latest version to change it.</p>
+        <p data-testid="chat-blocked" className="text-xs text-muted-foreground">
+          {blocked === 'needsPick' ? 'Pick this option to chat and pin.' : blocked === 'archived' ? 'Earlier round: view only.' : 'Chat about the latest version to change it.'}
+        </p>
       )}
     </section>
   )

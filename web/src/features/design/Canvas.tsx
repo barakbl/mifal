@@ -127,6 +127,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const meta = detail.data?.versions.find((v) => v.id === version)
   const building = detail.data?.building ?? null
   const needsPick = !!info && info.multi && !info.picked && !info.archived
+  const blockedWhy = info?.archived ? 'archived' as const : needsPick ? 'needsPick' as const : undefined
   const editable = parked && version === latest && !building && !info?.archived && !needsPick
 
   const pinsQ = usePins(number, option, version)
@@ -305,7 +306,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
             pins={pins} loading={pinsQ.isPending} error={pinsQ.isError ? errorText(pinsQ.error, 'Could not load the pins') : null}
             editable={editable} draft={draft} saving={addPin.isPending} focused={focused}
             onFocus={(id) => setFocusOn({ version, id })}
-            bringChoices={bring}
+            bringChoices={bring} blocked={blockedWhy}
             onSaveDraft={(text, from) => draft && addPin.mutate({ selector: draft.selector, rx: draft.rx, ry: draft.ry, text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: () => setDraft(null) })}
             onCancelDraft={() => setDraft(null)}
             onToggle={(p) => patchPin.mutate({ id: p.id, body: { status: p.status === 'open' ? 'resolved' : 'open' } })}
@@ -314,7 +315,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
             messages={chatQ.data?.messages ?? []} loading={chatQ.isPending}
             error={chatQ.isError ? errorText(chatQ.error, 'Could not load the chat') : null}
             editable={editable} sending={send.isPending} paused={chatQ.data?.paused ?? false}
-            bringChoices={bring}
+            bringChoices={bring} blocked={blockedWhy}
             onSend={(text, done, from) => send.mutate({ text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: done })}
           />
         </div>

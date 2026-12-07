@@ -49,7 +49,7 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
   )
 }
 
-export function PinsPanel({ pins, loading, error, editable, draft, saving, focused, onFocus, onSaveDraft, onCancelDraft, onToggle, bringChoices = [] }: {
+export function PinsPanel({ pins, loading, error, editable, draft, saving, focused, onFocus, onSaveDraft, onCancelDraft, onToggle, bringChoices = [], blocked }: {
   pins: Pin[]; loading: boolean; error: string | null
   /** pins can be added and resolved only on the version you can still change (the latest one) */
   editable: boolean
@@ -58,6 +58,8 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
   onToggle: (pin: Pin) => void
   /** the other built options of this round: a pin can ask to bring an idea over from one of them */
   bringChoices?: { id: string; label: string }[]
+  /** why nothing can be changed here, when it is not just an old version */
+  blocked?: 'needsPick' | 'archived'
 }) {
   return (
     <section aria-label="Pins" data-testid="pins-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
@@ -72,7 +74,7 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
         <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
       ) : pins.length === 0 && !draft ? (
         <p data-testid="pins-empty" className="text-sm text-muted-foreground">
-          {editable ? 'No pins yet. Turn on “Add pins”, then click a spot in the demo.' : 'No pins on this version.'}
+          {editable ? 'No pins yet. Turn on “Add pins”, then click a spot in the demo.' : blocked === 'needsPick' ? 'No pins yet. Pick this option to add pins.' : blocked === 'archived' ? 'No pins. Earlier round: view only.' : 'No pins on this version.'}
         </p>
       ) : (
         <ol className="space-y-2">
