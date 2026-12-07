@@ -72,6 +72,27 @@ def merge_pages(values: list[Any]) -> list[Any]:
     return merged
 
 
+def error_details(payload: Any) -> str:
+    """GitHub's `errors` list of a failed request as text ("base invalid"): the part of a 422 that says what is wrong."""
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list):
+        return ""
+    parts: list[str] = []
+    for e in errors:
+        if isinstance(e, str):
+            parts.append(e)
+        elif isinstance(e, dict):
+            text = e.get("message") or " ".join(str(e[k]) for k in ("field", "code") if e.get(k))
+            if text:
+                parts.append(str(text))
+    return "; ".join(dict.fromkeys(parts))
+
+
+def with_details(message: str, payload: Any) -> str:
+    details = error_details(payload)
+    return f"{message}: {details}" if message and details else (message or details)
+
+
 def api_error(status: int, message: str, method: str, path: str) -> GitHubError:
     """The error for an HTTP status; the texts callers match on ("422", "already", the PATCH 404)."""
     text = message or "request failed"
@@ -89,7 +110,7 @@ def gh_error(method: str, path: str, stdout: str, stderr: str) -> GitHubError:
     try:
         payload = json.loads(stdout)
         if isinstance(payload, dict):
-            message = str(payload.get("message", ""))
+            message = with_details(str(payload.get("message", "")), payload)
     except ValueError:
         pass
     if _NOT_LOGGED_IN.search(detail):
@@ -350,7 +371,7 @@ class HttpTransport:
         try:
             payload = resp.json()
             if isinstance(payload, dict) and payload.get("message"):
-                return str(payload["message"])
+                return with_details(str(payload["message"]), payload)
         except ValueError:
             pass
         return _tail(resp.text)
