@@ -27,6 +27,7 @@ from ...settings import load_manager, manager_enabled
 from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
+from ..runindex import append_event
 from . import actions, auto, detect, facts, learn, levels, store
 
 if TYPE_CHECKING:
@@ -354,7 +355,13 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
     settings = load_manager(rt.project)
     offered = [n for n in actions.ACTIONS if levels.level_of(settings, n) != "off"]
-    lines += ["", "## Actions you may offer", "", "Use exactly these names:", *actions.prompt_lines(offered)]
+    heading = ["", "## Actions you may offer", ""]
+    if row.ticket is not None:
+        state = _state_of(rt, row.ticket)
+        offered = [n for n in offered if actions.ACTIONS[n].available(state)]
+        heading += [f"The ticket's latest run is **{state or 'missing (no run)'}**. Only the actions below can run in that "
+                    "state; offer nothing else.", ""]
+    lines += [*heading, "Use exactly these names:", *actions.prompt_lines(offered)]
     lines += ["", "Answer with your analysis and two to four options, as the structured decision."]
     return (redactor or default_redactor()).text("\n".join(lines))
 
@@ -366,6 +373,57 @@ def system_prompt(rt: Runtime) -> tuple[str, Any]:
         return meta.body, meta
     seed = (resources.files("mifal") / "seeds" / "agents" / AGENT_FILE).read_text(encoding="utf-8")
     return strip_frontmatter(seed).strip(), None
+
+
+def _state_of(rt: Runtime, ticket: int) -> str | None:
+    try:
+        return actions.run_state(rt, ticket)
+    except Exception:  # noqa: BLE001 - the brief is a best effort
+        log.exception("manager: could not read the latest run of #%s", ticket)
+        return None
+
+
+def without_inapplicable(rt: Runtime, row: ManagerProblemRow, decision: dict[str, Any]) -> dict[str, Any]:
+    """The decision without the options whose action the ticket's latest run state refuses (a close on a waiting run
+    used to answer 409). Like `without_off_actions`: `recommended` follows its option, or points at the first one left
+    with `recommended_dropped` set. A warning manager event (and a run event) names what was dropped."""
+    options = list(decision.get("options") or [])
+    if row.ticket is None or not options:
+        return decision
+    try:
+        state = actions.run_state(rt, row.ticket)
+    except Exception:  # noqa: BLE001 - without the state nothing is known to be refused
+        log.exception("manager: could not read the latest run of #%s", row.ticket)
+        return decision
+    keep = [
+        i for i, o in enumerate(options)
+        if (a := actions.ACTIONS.get(str(o.get("action")))) is None or a.available(state)
+    ]
+    if len(keep) == len(options):
+        return decision
+    dropped = [str(options[i].get("action")) for i in range(len(options)) if i not in keep]
+    text = f"Dropped {', '.join(dropped)} from the options of #{row.ticket}: its run is {state or 'missing'}, which they do not accept"
+    store.add_event(
+        rt.engine, "warning", text, at=rt.manager_clock(), problem_key=row.key, ticket=row.ticket, link=row.link,
+        data={"dropped": dropped, "run_state": state},
+    )
+    record = rt.index.latest_for_issue(row.ticket)
+    if record is not None:
+        try:
+            append_event(rt.paths, record.ticket, record.seq, "warning", text)
+        except Exception:  # noqa: BLE001 - the manager event has it; a missing run event must not fail the decision
+            log.exception("could not log the dropped options on %s/%s", record.ticket, record.seq)
+    recommended = decision.get("recommended")
+    out = dict(decision)
+    out["options"] = [options[i] for i in keep]
+    out["dropped_for_state"] = dropped
+    if recommended in keep:
+        out["recommended"] = keep.index(recommended)
+    else:  # the next valid option after it is recommended now; auto-apply still skips it (the model did not pick it)
+        later = [n for n, i in enumerate(keep) if isinstance(recommended, int) and i > recommended]
+        out["recommended"] = later[0] if later else 0
+        out["recommended_dropped"] = True
+    return out
 
 
 def without_off_actions(rt: Runtime, decision: dict[str, Any]) -> dict[str, Any]:
@@ -403,6 +461,8 @@ class Call:
     event_id: int
     #: options left after the owner's `off` actions were taken out
     options: int = 0
+    #: some options were taken out because the run's state refuses their action
+    dropped_for_state: bool = False
 
 
 class UsageLimited(Exception):
@@ -480,7 +540,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
     }
     if decision is not None:
-        data.update(without_off_actions(rt, decision.model_dump(mode="json")))
+        data.update(without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json"))))
         text = decision.analysis
     else:
         data["error"] = error
@@ -488,7 +548,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
     event_id = store.add_event(
         rt.engine, "decision", text, at=now, problem_key=row.key, ticket=row.ticket, link=row.link, data=data,
     )
-    return Call(model, decision, error, result.cost_usd, _tokens(result), event_id, len(data.get("options") or []))
+    return Call(model, decision, error, result.cost_usd, _tokens(result), event_id, len(data.get("options") or []), bool(data.get("dropped_for_state")))
 
 
 async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
@@ -560,9 +620,15 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"
-    if final.options < 1:  # every option is an action the owner turned off: the plain item stays
+    if final.options < 1 and final.dropped_for_state:
+        # every option is refused by the run's state: the analysis is shown with Discuss and Dismiss only
+        store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
+        rt.bus.attention()
+        return "decided"
+    if final.options < 1:  # every option is turned off: the plain item stays
+        why = "no option left that is turned on"
         store.add_event(
-            rt.engine, "error", "The manager had no option left that is turned on", at=now, problem_key=key,
+            rt.engine, "error", f"The manager had {why}", at=now, problem_key=key,
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"

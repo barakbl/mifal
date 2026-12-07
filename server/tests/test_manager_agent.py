@@ -95,7 +95,7 @@ def test_a_failed_run_gets_one_sonnet_call_and_resume_applies_it(tmp_path):
         item = items[0]
         assert item.kind == "manager" and item.action == "manager_apply" and item.issue_number == n
         assert item.summary == decision()["analysis"]
-        assert [(o.index, o.action, o.recommended) for o in item.options] == [(0, "resume", True), (1, "send_back", False)]
+        assert [(o.index, o.action, o.recommended) for o in item.options] == [(0, "resume", True), (1, "retry_scratch", False)]
         # the brief carries the ticket, the run and the failing step
         brief = spy.calls[0].prompt
         assert "Fix the thing" in brief and "boom" in brief.replace("error", "boom") and "Coder" in brief
@@ -449,7 +449,7 @@ def test_a_refusal_of_the_action_is_a_409_and_changes_nothing(client, ctx):
     key = waiting(ctx)  # `resume` on a ticket whose run is not failed: the engine refuses
     got = client.post(f"/api/repos/test/manager/problems/{key}/apply", json={"option": 0})
     assert got.status_code in (404, 409)
-    assert client.get("/api/repos/test/manager/problems").json()[0]["state"] == "waiting_owner"
+    assert client.get("/api/repos/test/manager/problems").json()[0]["state"] == "open"  # asks again (#495)
     assert not events(ctx.engine, "owner_choice", key)
 
 
@@ -484,8 +484,10 @@ def stubbed(ctx, github=None):
 
 def test_send_back_passes_the_managers_note(ctx):
     c, r = stubbed(ctx)
-    key = waiting(ctx, ticket=3)
-    assert "Sent #3 back" in go(apply.apply_option(c, key, 1))
+    key = waiting(ctx, ticket=3, options=[
+        {"action": "send_back", "params": {"note": "Look at the timeout."}, "label": "Send back", "why": "x"},
+        {"action": "resume", "params": {}, "label": "Resume", "why": "x"}])
+    assert "Sent #3 back" in go(apply.apply_option(c, key, 0))
     assert r.calls == [("send_back", 3, "Look at the timeout.")]
 
 
