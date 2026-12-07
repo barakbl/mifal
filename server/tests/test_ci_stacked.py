@@ -5,6 +5,7 @@ origin and the fake GitHub; the blocker's merge happens when the child's Coder s
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from typing import Any
 
 import pytest
@@ -28,10 +29,12 @@ class MergeWhenCoderStarts:
 
     def __init__(
         self, h: Harness, *, delete_branch: bool, main_edit: tuple[str, str] | None = None, pr_base: str | None = None,
+        resolve_by_merging: bool = False,
     ) -> None:
         self.h, self.inner, self.done = h, h.agents, False
         self.delete_branch, self.main_edit, self.pr_base = delete_branch, main_edit, pr_base
         self.prompts: list[str] = []
+        self.resolve_by_merging = resolve_by_merging
 
     async def run(self, req: Any, on_trace: Any) -> Any:
         if req.role == "coder" and req.ticket == str(B):
@@ -46,6 +49,10 @@ class MergeWhenCoderStarts:
                     remote(self.h, "branch", "-D", f"mifal/issue-{A}")
                 if self.pr_base:
                     self.h.gh.create_pr(f"mifal/issue-{B}", self.pr_base, "early PR", "body", True)
+        if self.resolve_by_merging and req.role == "coder" and req.ticket == str(B) and len(self.prompts) == 2:
+            wt = str(self.h.paths.worktree(str(B)))  # the Coder does what the task says: merge origin/main, resolve
+            for cmd in (["fetch", "origin"], ["merge", "-X", "theirs", "--no-edit", "origin/main"]):
+                subprocess.run(["git", *cmd], cwd=wt, check=True, capture_output=True)
         return await self.inner.run(req, on_trace)
 
 
@@ -133,6 +140,25 @@ def test_a_rebase_conflict_goes_back_to_the_coder_with_the_files_and_does_not_fa
         assert len(hook.prompts) >= 2  # the Coder ran again
         assert "shared.txt" in hook.prompts[1] and "resolve the conflicts" in hook.prompts[1]
         assert not [p for p in h.gh.state.prs if p.head == f"mifal/issue-{B}"]  # nothing was opened on the merged base
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_after_the_coder_resolved_the_conflict_the_next_ci_round_opens_the_pr_on_main(tmp_path):
+    async def main():
+        h = stacked_ci(tmp_path, responses=[coder(A, "shared.txt", "A\n"), coder(B, "shared.txt", "B\n")])
+        h.ports.agents = hook = MergeWhenCoderStarts(  # type: ignore[assignment]
+            h, delete_branch=True, main_edit=("shared.txt", "A2\n"), resolve_by_merging=True,
+        )
+        await h.rt.start()
+        await run_with_green_ci(h)
+        rb = h.record(B)
+        assert rb.status == "succeeded", rb.error
+        assert ci_outcomes(rb) == ["fail", "pass"] and len(hook.prompts) == 2
+        assert rb.stack_on is None and rb.base_branch == "main"
+        assert pr_of(h, B).base == "main"
+        assert len(stack_events(h, B, "stack.retargeted")) == 1
         await h.rt.stop()
 
     asyncio.run(main())

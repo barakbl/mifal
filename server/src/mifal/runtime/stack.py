@@ -126,15 +126,17 @@ class _Conflict(Exception):
     """The restack's rebase conflicts: leaves the git lock before the Coder run is queued."""
 
 
-async def move_onto_base(git: Any, wt: Any, base: str, old_sha: str | None, restore: str) -> tuple[str, list[str]]:
+async def move_onto_base(git: Any, wt: Any, base: str, old_sha: str | None, restore: str, in_run: bool = False) -> tuple[str, list[str]]:
     """The rebase of a stacked branch onto the repo's base branch (`origin/<base>`, already fetched), from the blocker's
     old head `old_sha`: shared by the Stacker (an idle run) and the GitHub CI step (inside the run). The caller holds the
     git lock. Returns `("moved", [])`, `("unchanged", [])` (a restart left it rebased already: it holds the base branch
-    and no longer the blocker's old head) or `("conflict", files)`; a conflict is aborted and the branch reset to `restore`."""
+    and no longer the blocker's old head) or `("conflict", files)`; a conflict is aborted and the branch reset to `restore`.
+    `in_run`: the CI step's call. A Coder that merged `origin/<base>` to resolve a conflict still has the old head
+    reachable, so holding the base branch is enough to be "unchanged"; the Stacker keeps the stricter check."""
     main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
     has_main = await asyncio.to_thread(git.merge_base, main_sha, "HEAD", wt) == main_sha
     has_old = bool(old_sha) and (await asyncio.to_thread(git.merge_base, old_sha, "HEAD", wt) == old_sha)
-    if has_main and not has_old:
+    if has_main and (in_run or not has_old):
         return "unchanged", []
     if not old_sha:
         raise GitError("the run has no recorded blocker head to rebase from")

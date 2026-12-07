@@ -130,7 +130,7 @@ async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: A
         base = env.settings.base_branch or (await _call(gh.repo)).default_branch
         await _call(git.fetch, base)
         head = await _call(git.rev_parse, "HEAD", worktree)
-        outcome, files = await move_onto_base(git, worktree, base, r.stack_base_sha, head)
+        outcome, files = await move_onto_base(git, worktree, base, r.stack_base_sha, head, in_run=True)
         if outcome == "conflict":
             return _conflict_to_coder(ex, step, base, files)
         new_base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
