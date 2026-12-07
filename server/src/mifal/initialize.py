@@ -104,8 +104,12 @@ def seed_repo(project: Project) -> list[str]:
             ensure_template_files(project, template)
             if not notes:
                 notes.append("Created the default workflow")
+        from .settings import get_setting
+
+        before = get_setting(engine, merge_tests_default.SETTING_KEY)
         default = merge_tests_default.refresh(project, engine)
-        notes.append(f"Tests after a rebase: {merge_tests_default.describe(default)}")
+        if before != default.model_dump():  # only say it when it was chosen or changed: a re-seed stays quiet
+            notes.append(f"Tests after a rebase: {merge_tests_default.describe(default)}")
     finally:
         engine.dispose()
     return notes
