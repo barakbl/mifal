@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 BRIEF_MD = "brief.md"
+BRIEF_META_JSON = "brief.json"  # {has_ui, approved, comment_id, comment_url}
 PINS_JSON = "pins.json"
 PROFILE_JSON = "profile.json"
 

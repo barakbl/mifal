@@ -181,19 +181,50 @@ GrillLevel = Literal["quick", "normal", "deep"]
 GRILL_QUESTIONS: dict[str, int] = {"quick": 3, "normal": 6, "deep": 10}
 
 
+class FeatureGrillInput(BaseModel):
+    """The feature a design grill is about."""
+
+    title: str = Field(max_length=300)
+    description: str = Field("", max_length=20_000)
+
+
+class BriefScreen(BaseModel):
+    name: str = Field(max_length=200)
+    purpose: str = Field("", max_length=1_000)
+    states: list[str] = Field(default_factory=list, max_length=20)
+
+
+class DesignBrief(BaseModel):
+    """What a design grill produces for a feature (docs/design-studio.md)."""
+
+    title: str = Field(max_length=300)
+    goals: list[str] = Field(default_factory=list, max_length=30)
+    users: list[str] = Field(default_factory=list, max_length=30)
+    screens: list[BriefScreen] = Field(default_factory=list, max_length=30)
+    data_shown: list[str] = Field(default_factory=list, max_length=40)
+    constraints: list[str] = Field(default_factory=list, max_length=30)
+    out_of_scope: list[str] = Field(default_factory=list, max_length=30)
+    open_questions: list[str] = Field(default_factory=list, max_length=30)
+    #: the planner's call; the person can override it
+    has_ui: bool = True
+
+
 class GrillContext(BaseModel):
     """What the chat is about: a ticket draft (`kind` ticket) or the workflow graph being edited (`kind` workflow)."""
 
-    kind: Literal["ticket", "workflow"]
+    kind: Literal["ticket", "workflow", "feature"]
     draft: DraftChatRequest | None = None
     graph: WorkflowGraph | None = None
+    feature: FeatureGrillInput | None = None
 
     @model_validator(mode="after")
     def _matches_kind(self) -> "GrillContext":
-        if self.kind == "ticket" and (self.draft is None or self.graph is not None):
+        if self.kind == "ticket" and (self.draft is None or self.graph is not None or self.feature is not None):
             raise ValueError("a ticket grill needs `draft` and no `graph`")
+        if self.kind == "feature" and (self.feature is None or self.draft is not None or self.graph is not None):
+            raise ValueError("a feature grill needs `feature` and no `draft` or `graph`")
         if self.kind == "workflow":
-            if self.graph is None or self.draft is not None:
+            if self.graph is None or self.draft is not None or self.feature is not None:
                 raise ValueError("a workflow grill needs `graph` and no `draft`")
             if len(self.graph.nodes) > 200 or len(self.graph.edges) > 600:
                 raise ValueError("the workflow is too large to grill (200 nodes, 600 connections at most)")
@@ -255,6 +286,8 @@ class GrillFinishResponse(BaseModel):
     #: nothing is applied: the person approves a proposal in the chat (ticket kind / workflow kind)
     proposal_draft: DraftProposal | None = None
     proposal_graph: WorkflowGraph | None = None
+    #: the feature kind: the Design brief (instead of a ticket draft)
+    brief: DesignBrief | None = None
 
 
 class RunChatMessage(BaseModel):

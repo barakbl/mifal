@@ -63,3 +63,25 @@ class StartStudioJobRequest(BaseModel):
     max_turns: int = Field(8, ge=1, le=40)
     timeout_s: int = Field(300, ge=10, le=1800)
     max_budget_usd: float = Field(1.0, gt=0, le=50)
+
+
+class BriefState(BaseModel):
+    """`GET/PUT /issues/{n}/design/brief` and the answer of approve."""
+
+    markdown: str = ""
+    has_ui: bool = True
+    #: the saved brief is the one posted on the issue
+    approved: bool = False
+    comment_url: str | None = None
+    #: demos exist: an edit is a change request for the editing stage (ticket 3)
+    demos_exist: bool = False
+
+
+class SaveBriefRequest(BaseModel):
+    markdown: str = Field(max_length=40_000)
+    has_ui: bool = True
+
+
+class ApproveBriefRequest(BaseModel):
+    markdown: str = Field(max_length=40_000)
+    has_ui: bool = True

@@ -15,7 +15,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..runtime import design_state
-from ..schemas import RaiseBudgetRequest, StartStudioJobRequest, StudioJob, StudioState
+from ..schemas import ApproveBriefRequest, BriefState, RaiseBudgetRequest, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -63,7 +63,7 @@ def _studio(request: Request) -> Studio:
     runtime = ctx_of(request).runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
-    return Studio(ctx_of(request).project, runtime.index, runtime.ports.agents, ctx_of(request).bus)  # type: ignore[arg-type]
+    return Studio(ctx_of(request).project, runtime.index, runtime.ports.agents, ctx_of(request).bus, runtime.ports.github)  # type: ignore[arg-type]
 
 
 def _api_error(exc: StudioError) -> ApiError:
@@ -78,6 +78,31 @@ def _file_response(path: Path, ext: str) -> Response:
 def get_design(number: IssueParam, request: Request) -> StudioState:
     try:
         return _studio(request).state(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/issues/{number}/design/brief")
+def get_brief(number: IssueParam, request: Request) -> BriefState:
+    try:
+        return _studio(request).get_brief(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.put("/issues/{number}/design/brief")
+def save_brief(number: IssueParam, body: SaveBriefRequest, request: Request) -> BriefState:
+    try:
+        return _studio(request).save_brief(number, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/brief/approve")
+def approve_brief(number: IssueParam, body: ApproveBriefRequest, request: Request) -> BriefState:
+    """Save the brief in the run and post it on the issue (a marked comment, updated in place later)."""
+    try:
+        return _studio(request).approve_brief(number, body)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

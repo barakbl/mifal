@@ -169,3 +169,53 @@ def test_lenient_question_output_is_cleaned_not_rejected(live):
     assert res.status_code == 200, res.text
     qs = res.json()["questions"]
     assert len(qs) == 1 and len(qs[0]["text"]) == 500 and len(qs[0]["options"]) == 5
+
+
+def _feature() -> dict:
+    return {"kind": "feature", "feature": {"title": "Saved searches", "description": "Users keep their filters."}}
+
+
+def test_feature_context_needs_the_feature_payload(live):
+    for ctx in ({"kind": "feature"}, {"kind": "feature", "feature": {"title": "x"}, "draft": {"title": "T"}}):
+        assert live.post(f"{R}/grill/questions", json={"context": ctx}).status_code == 422
+
+
+def test_feature_questions_follow_the_level_and_use_the_feature_prompt(live):
+    seen = _spy(live)
+    for level, n in (("quick", 3), ("normal", 6), ("deep", 10)):
+        res = live.post(f"{R}/grill/questions", json={"context": _feature(), "level": level})
+        assert res.status_code == 200, res.text
+        qs = res.json()["questions"]
+        assert len(qs) == n and all(2 <= len(q["options"]) <= 5 for q in qs)
+    assert "FEATURE" in seen[0].system_prompt and "Saved searches" in seen[0].prompt
+
+
+def test_feature_research_works(live):
+    seen = _spy(live)
+    question = {"id": "q1", "text": "Which?", "options": [{"id": "o1", "label": "A"}, {"id": "o2", "label": "B"}]}
+    res = live.post(f"{R}/grill/research", json={"context": _feature(), "question": question})
+    assert res.status_code == 200, res.text
+    assert "Saved searches" in seen[0].prompt
+
+
+def test_feature_finish_returns_a_brief_with_the_ui_flag(live):
+    body = {"context": _feature(), "answers": [{"question": "Q?", "answer": "A"}]}
+    res = live.post(f"{R}/grill/finish", json=body)
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["proposal_draft"] is None and data["proposal_graph"] is None
+    assert data["brief"]["has_ui"] is True and data["brief"]["title"] == "Saved searches"
+    assert data["brief"]["screens"][0]["states"]
+    no_ui = live.post(f"{R}/grill/finish", json={**body, "text": "[fake:no-ui]"}).json()
+    assert no_ui["brief"]["has_ui"] is False
+
+
+def test_feature_finish_without_a_brief_is_502(live):
+    _spy(live, {"summary": "ok"})
+    res = live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": []})
+    assert res.status_code == 502
+
+
+def test_ticket_finish_has_no_brief(live):
+    res = live.post(f"{R}/grill/finish", json={"context": _ticket(), "answers": []})
+    assert res.status_code == 200 and res.json()["brief"] is None

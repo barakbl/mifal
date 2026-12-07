@@ -347,7 +347,7 @@ export function GrillFlow({
           )}
           {canApply(result) ? (
             <div className="space-y-2 rounded-lg border bg-muted/30 p-2.5" data-testid="grill-proposal">
-              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Proposed change</p>
+              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{result.brief ? 'Design brief' : 'Proposed change'}</p>
               {preview(result)}
               {stale && (
                 <p className="text-xs text-status-fail-text" data-testid="grill-stale">

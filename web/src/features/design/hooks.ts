@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { StudioState } from '@/lib/api/types'
+import type { BriefState, SaveBriefRequest, StudioState } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** The studio of issue `number`: stage, budget, jobs and demo options. Polled while the run is parked (jobs end by themselves). */
@@ -41,5 +41,39 @@ export function useCloseDesign(number: number, onClosed: () => void) {
       onClosed()
     },
     onError: (e) => toast.error('Could not close the design', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+/** The Design brief of the parked run (markdown with fixed sections). */
+export function useBrief(number: number, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<BriefState>({
+    queryKey: qk.brief(repo, number),
+    queryFn: () => api.getBrief(repo, number),
+    enabled: enabled && Number.isInteger(number) && number > 0,
+  })
+}
+
+export function useSaveBrief(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SaveBriefRequest) => api.saveBrief(repo, number, body),
+    onSuccess: (state) => qc.setQueryData(qk.brief(repo, number), state),
+    onError: (e) => toast.error('Could not save the brief', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+/** "Approve brief": saves design/brief.md and posts (or updates) the comment on the issue. */
+export function useApproveBrief(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SaveBriefRequest) => api.approveBrief(repo, number, body),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.brief(repo, number), state)
+      toast.success('Brief approved and posted on the issue')
+    },
+    onError: (e) => toast.error('Could not approve the brief', { description: e instanceof Error ? e.message : undefined }),
   })
 }

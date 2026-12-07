@@ -64,3 +64,15 @@ Checked in Chromium: `script-src 'self'` works from the sandboxed frame, while `
 
 `seeds/design-kit/` ships with mifal and is served from `/api/design-kit/<file>`: `kit.js` (`window.kit`: `state`,
 `effect`, `html`, `esc`) and `icons.js` (`window.icons`). Plain classic scripts, no CDN, no per-demo npm.
+
+## The Design brief
+
+The first stage is a **feature grill** (`kind: "feature"`, quick / normal / deep, with per-question research). Its
+`finish` returns a structured brief instead of a ticket draft: goals, users, screens with their states, data shown,
+constraints, out of scope, open questions, and `has_ui` (the planner's call; the person can override it).
+
+The studio shows the brief as Markdown with fixed `##` sections (`design_brief.py`; `has_ui` is kept in a
+`<!-- has-ui: true|false -->` line). `GET/PUT /issues/<n>/design/brief` read and save it. **Approve brief**
+(`POST .../design/brief/approve`) writes `design/brief.md` in the run and posts it on the design issue as a comment
+starting with `<!-- mifal:design-brief -->`; later approvals update that comment in place (a deleted comment is
+replaced by a new one). `demos_exist` tells the UI that an edit is a change request for the editing stage.

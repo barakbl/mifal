@@ -12,20 +12,23 @@ files are the truth and the event loop is the only writer."""
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
 from typing import Any
 
 from .config import Project
+from .design_brief import BRIEF_MARKER, parse_brief_markdown, with_has_ui
 from .runtime import design_state
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
+from .runtime.status_comment import review_comment_url
 from .runtime.runindex import RunIndex, append_event, now_iso, save_record
 from .runtime.trace import TraceWriter
-from .schemas import RunRecord, StartStudioJobRequest, StudioJob, StudioState
+from .schemas import ApproveBriefRequest, BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
 from .settings import load_settings
 
 log = logging.getLogger("mifal.studio")
@@ -97,12 +100,13 @@ def _parked_step(record: RunRecord) -> Any:
 class Studio:
     """The studio of one repo: jobs and budget of its parked design runs."""
 
-    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any) -> None:
+    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any, github: Any = None) -> None:
         self.project = project
         self.paths = RuntimePaths(project)
         self.index = index
         self.agents = agents
         self.bus = bus
+        self.github = github
 
     # -- reads ---------------------------------------------------------------------------------
 
@@ -114,6 +118,75 @@ class Studio:
 
     def state(self, number: int) -> StudioState:
         return state_of(self.latest(number), self.paths)
+
+    def _meta(self, design: Path) -> dict[str, Any]:
+        try:
+            data = json.loads((design / design_state.BRIEF_META_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _brief_state(self, record: RunRecord) -> BriefState:
+        design = self.paths.design_dir(record.ticket, record.seq)
+        meta = self._meta(design)
+        try:
+            markdown = (design / design_state.BRIEF_MD).read_text(encoding="utf-8")
+        except OSError:
+            markdown = ""
+        return BriefState(
+            markdown=markdown, has_ui=bool(meta.get("has_ui", True)), approved=bool(meta.get("approved")),
+            comment_url=meta.get("comment_url"), demos_exist=any(o["versions"] for o in design_state.list_options(design)),  # type: ignore[union-attr]
+        )
+
+    def get_brief(self, number: int) -> BriefState:
+        return self._brief_state(self.latest(number))
+
+    def _write_brief(self, record: RunRecord, markdown: str, has_ui: bool, approved: bool, extra: dict[str, Any]) -> str:
+        design = self.paths.design_dir(record.ticket, record.seq)
+        design.mkdir(parents=True, exist_ok=True)
+        text = project_redactor(self.project).text(with_has_ui(markdown, has_ui))
+        (design / design_state.BRIEF_MD).write_text(text, encoding="utf-8")
+        meta = {**self._meta(design), "has_ui": has_ui, "approved": approved, **extra}
+        (design / design_state.BRIEF_META_JSON).write_text(json.dumps(meta), encoding="utf-8")
+        return text
+
+    def save_brief(self, number: int, req: SaveBriefRequest) -> BriefState:
+        """Save an edit of the brief. An approved brief that changes is no longer the one on the issue."""
+        record = self.latest(number)
+        _parked_step(record)
+        prior = self._brief_state(record)
+        parse_brief_markdown(req.markdown)  # lenient: only proves it is text we can read
+        changed = prior.markdown != with_has_ui(req.markdown, req.has_ui)
+        self._write_brief(record, req.markdown, req.has_ui, prior.approved and not changed, {})
+        append_event(self.paths, record.ticket, record.seq, "info", "Design brief saved", studio="studio.brief.saved")
+        self.bus.run(record.ticket, record.seq)
+        return self._brief_state(record)
+
+    def approve_brief(self, number: int, req: ApproveBriefRequest) -> BriefState:
+        """Save `design/brief.md` and post it on the design issue: a marked comment, updated in place on later approvals."""
+        record = self.latest(number)
+        _parked_step(record)
+        if self.github is None:
+            raise StudioError("GitHub is not available")
+        design = self.paths.design_dir(record.ticket, record.seq)
+        text = self._write_brief(record, req.markdown, req.has_ui, True, {})
+        body = f"{BRIEF_MARKER}\n{text}"
+        meta = self._meta(design)
+        comment_id = meta.get("comment_id")
+        if isinstance(comment_id, int):
+            try:
+                self.github.update_comment(comment_id, body)
+            except Exception as exc:  # noqa: BLE001 - a deleted comment: post a new one
+                log.info("studio: cannot update brief comment %s: %s", comment_id, exc)
+                comment_id = None
+        if not isinstance(comment_id, int):
+            comment_id = self.github.create_comment(int(record.ticket), body)
+        url = review_comment_url(record.issue.url if record.issue else None, comment_id)
+        meta.update(comment_id=comment_id, comment_url=url, has_ui=req.has_ui, approved=True)
+        (design / design_state.BRIEF_META_JSON).write_text(json.dumps(meta), encoding="utf-8")
+        append_event(self.paths, record.ticket, record.seq, "info", "Design brief approved", studio="studio.brief.approved")
+        self.bus.run(record.ticket, record.seq)
+        return self._brief_state(record)
 
     # -- writes --------------------------------------------------------------------------------
 
