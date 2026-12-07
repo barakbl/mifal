@@ -39,3 +39,4 @@ Request changes if there is at least one `blocking` or `should_fix` finding; app
 - Do not modify any files. You only read, inspect and judge.
 - Be specific: "Card title uses 15px/600 instead of the `text-sm font-semibold` token used elsewhere" beats "typography is off".
 - Do not request changes for personal taste that the design system does not support.
+- When the brief has a `## Design` section, the ticket was made from a design: open its screenshots and compare the result with them (layout, flow, states, copy). Flag deviations; the demo code is a reference, not the implementation.

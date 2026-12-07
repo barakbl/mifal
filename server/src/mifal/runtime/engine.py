@@ -43,11 +43,13 @@ from ..schemas import (
     AnswerReviewRequest,
     CloseFailedRequest,
     CloseReviewRequest,
+    FinishDesignRequest,
     FeedbackRef,
     IssueRef,
     MoveIssueRequest,
     PlannerOutput,
     PrRef,
+    Risk,
     RunError,
     RunKind,
     RunRecord,
@@ -1899,6 +1901,8 @@ class Runtime:
             )
         elif req.action == "close_review" and req.number is not None:
             await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
+        elif req.action == "finish_design" and req.number is not None:
+            await self.finish_design(req.number, FinishDesignRequest.model_validate(req.payload or {}))
         elif req.action == "close_failed" and req.number is not None:
             await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
         elif req.action == "approve_deploy" and req.number is not None:
@@ -2594,16 +2598,38 @@ class Runtime:
         if self._external is not None:
             write_request(self.paths, "close_review", number=number, payload=req.model_dump())
             return summarize(record.model_copy(update={"status": "succeeded"}))
+        return await self._end_waiting_run(number, req.note.strip() or "Closed from mifal: nothing to do", None)
+
+    async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary:
+        """"Finish design" (docs/design-studio.md): end the parked design run as succeeded. With a docs PR the issue
+        stays open (the PR's `Closes #N` closes it on merge, and the merge stage merges it like any finished run);
+        without one the issue is closed with the note."""
+        record, step = self._waiting_run(number)
+        if self._external is not None:
+            write_request(self.paths, "finish_design", number=number, payload=req.model_dump())
+            return summarize(record.model_copy(update={"status": "succeeded"}))
+        pr = PrRef(number=req.pr_number, url=req.pr_url) if req.pr_number is not None else None
+        return await self._end_waiting_run(number, req.note.strip() or "Design finished from mifal", pr, req)
+
+    async def _end_waiting_run(
+        self, number: int, note: str, pr: PrRef | None, design: FinishDesignRequest | None = None,
+    ) -> RunSummary:
         gh = self.ports.github
         if gh is None:
             raise GitHubNotConfigured()
-        note = req.note.strip() or "Closed from mifal: nothing to do"
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)
-            await asyncio.to_thread(gh.close_issue, number, note)  # first: a failure leaves the run waiting
+            if pr is None:
+                await asyncio.to_thread(gh.close_issue, number, note)  # first: a failure leaves the run waiting
+            elif design is not None:
+                record.pr = pr
+                record.branch = design.branch or record.branch
+                record.base_branch = design.base_branch or record.base_branch
+                record.risk = Risk(level="low", note="docs only")
             now = now_iso()
             step.review.closed = True
-            step.status, step.outcome, step.summary, step.finished_at = "succeeded", None, "Closed: nothing to do", now
+            step.status, step.outcome, step.finished_at = "succeeded", None, now
+            step.summary = "Closed: nothing to do" if pr is None else "Design finished"
             started = datetime.fromisoformat(step.started_at) if step.started_at else None
             if started is not None:
                 step.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
@@ -2634,15 +2660,17 @@ class Runtime:
             record.duration_ms = run_duration_ms(record)
             record.active = []
             self._set_claim(number, None, remove=remove, add=add, ready=False)
-            with Session(self.engine) as s:
-                row = s.get(IssueRow, number)
-                if row is not None:
-                    row.state = "closed"
-                    s.add(row)
-                    s.commit()
+            if pr is None:
+                with Session(self.engine) as s:
+                    row = s.get(IssueRow, number)
+                    if row is not None:
+                        row.state = "closed"
+                        s.add(row)
+                        s.commit()
             save_record(self.paths, record)
             append_event(self.paths, record.ticket, record.seq, "step.finished", f"Finished {step.id}: {step.summary}", step=step.id, status="succeeded")
-            append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} succeeded: closed, nothing to do", status="succeeded")
+            done = "closed, nothing to do" if pr is None else f"design finished, docs PR #{pr.number}"
+            append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} succeeded: {done}", status="succeeded")
             self.index.upsert(record)
             self.bus.run(record.ticket, record.seq)
             self.bus.step(record.ticket, record.seq, step.id)

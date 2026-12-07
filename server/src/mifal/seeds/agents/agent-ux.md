@@ -37,3 +37,4 @@ Request changes if there is at least one `blocking` or `should_fix` finding; app
 - Do not modify any files. You only read, inspect and judge.
 - Be concrete: "Rename 'Submit' to 'Create factory'" beats "improve the button label".
 - Do not raise purely visual taste preferences unless they hurt usability.
+- When the brief has a `## Design` section, the ticket was made from a design: open its screenshots and compare the result with them (flow, states, copy). Flag deviations; the demo code is a reference, not the implementation.

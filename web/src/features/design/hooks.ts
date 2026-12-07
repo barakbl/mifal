@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate,
-  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, StudioState, BringFrom, DirectionDraft, OptionsPlan,
+  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, FinishRequest, FinishResult,
+  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -367,5 +367,28 @@ export function usePickOption(number: number) {
     mutationFn: (option: string) => api.pickOption(repo, number, option),
     onSuccess: () => void refresh(),
     onError: (e) => toast.error('Could not pick the option', { description: errText(e) }),
+  })
+}
+
+// -- finish: the split editor and the hand-off -------------------------------------------------------------------
+
+/** Ask for the proposed split (an agent job: it costs a little and takes a moment). */
+export function useProposeSplit(number: number, option: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation<SplitProposal, Error>({
+    mutationFn: () => api.proposeDesignSplit(repo, number, option),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.design(repo, number) }), // the job cost something
+    onError: (e) => toast.error('Could not draft the tickets', { description: errText(e) }),
+  })
+}
+
+/** Create the docs PR and the tickets; the run ends when everything exists (the answer says what is missing otherwise). */
+export function useFinishDesign(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation<FinishResult, Error, FinishRequest>({
+    mutationFn: (body) => api.finishDesign(repo, number, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repo', repo] }),
   })
 }

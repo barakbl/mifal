@@ -148,3 +148,51 @@ def test_fake_planner_splits_only_when_asked(live):
     msg = [{"role": "user", "content": "please split this"}]
     body = live.post(f"{R}/issues/draft/chat", json={"title": "Big", "messages": msg}).json()
     assert len(body["split"]) == 2 and body["split"][1]["blocked_by"] == [0]
+
+
+def test_batch_ties_tickets_to_existing_issues_marks_designs_and_names_them_in_the_umbrella(live):
+    fake = _fake(live)
+    design = fake.create_issue("The design", "", [])
+    res = _batch(live, [
+        _task("a", blocked_by_issues=[design.number], design="12-saved-filters"),
+        _task("b", blocked_by=["a"], blocked_by_issues=[design.number], design="12-saved-filters"),
+    ], link_issues=[design.number])
+    assert res.status_code == 200, res.text
+    out = res.json()
+    a, b = (i["number"] for i in out["items"])
+    assert [x.number for x in fake.list_blocked_by(a)] == [design.number]
+    assert sorted(x.number for x in fake.list_blocked_by(b)) == sorted([a, design.number])
+    assert fake.get_issue(a).body.startswith("<!-- mifal:design 12-saved-filters -->\n")
+    assert f"Design: #{design.number}" in fake.get_issue(out["umbrella"]["number"]).body
+
+
+def test_a_failed_design_link_is_reported_and_the_ticket_is_not_started(live, monkeypatch):
+    fake = _fake(live)
+    design = fake.create_issue("The design", "", [])
+    remote = ctx_of(live).runtime.ports.github
+    real = remote.add_blocked_by
+
+    def flaky(issue, blocker):
+        if blocker == design.number:
+            raise GitHubError("boom")
+        return real(issue, blocker)
+
+    monkeypatch.setattr(remote, "add_blocked_by", flaky)
+    out = _batch(live, [_task("a", start=True, blocked_by_issues=[design.number]), _task("b")]).json()
+    a = out["items"][0]
+    assert a["unlinked"] == [design.number] and a["started"] is False and "blocked by" in a["warning"]
+
+
+def test_batch_tasks_can_override_start_and_workflow_and_a_bad_design_ref_is_422(live):
+    out = _batch(live, [_task("a", start=True), _task("b")]).json()
+    a, b = (i["number"] for i in out["items"])
+    board = _board(live)
+    assert board[a] != "backlog" and board[b] == "backlog"
+    assert _batch(live, [_task("a", design="Bad Ref!"), _task("b")]).status_code == 422
+
+
+def test_the_design_routes_answer_404_for_an_issue_without_a_design_run(live):
+    assert live.post(f"{R}/issues/9/design/split/propose").status_code == 404
+    body = {"tickets": [{"key": "a", "title": "A"}]}
+    r = live.post(f"{R}/issues/9/design/finish", json=body)
+    assert r.status_code == 404 and r.json()["reason"] == "not_a_design_run"

@@ -6,6 +6,8 @@ directive, so a demo opened in its own tab is still an opaque origin without mif
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from importlib import resources
 from pathlib import Path
 from typing import Annotated
@@ -15,18 +17,21 @@ from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..design_build import DesignBuilder
+from ..design_finish import DesignFinisher, GithubFailed
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
 from ..runtime import design_state
 from ..schemas import (
-    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, DecisionRequest, DesignOptionState,
-    DesignProfileState, DesignVersion, FinishGate, PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest,
-    RestoreRequest, ReviewInfo, ReviewState, SaveBriefRequest, SendChatRequest, ShotsState, StartStudioJobRequest,
-    StudioJob, StudioState,
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, CreateBatchOptions, DecisionRequest,
+    DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
+    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ReviewState,
+    SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 kit_router = APIRouter(prefix="/api/design-kit")
@@ -471,3 +476,75 @@ async def delete_screenshot(shot: ShotParam, request: Request) -> Response:
     except ProfileError as exc:
         raise _profile_error(exc) from exc
     return Response(status_code=204)
+
+
+# -- finish: split proposal, docs PR, tickets (design_finish.py) ---------------------------------------------------
+
+
+def _finisher(request: Request) -> DesignFinisher:
+    runtime = ctx_of(request).runtime
+    assert runtime is not None  # _studio already refused a disabled runtime
+    metas = runtime.active_workflows()
+    default = next((m.id for m in metas if m.type == "dev"), metas[0].id if metas else None)
+    return DesignFinisher(_reviewer(request), git=runtime.ports.git, workflows=[m.id for m in metas], default_workflow=default)
+
+
+@router.post("/issues/{number}/design/split/propose")
+async def propose_split(number: IssueParam, request: Request, option: str = "a", version: str | None = None) -> SplitProposal:
+    """One ticket or several, drafted from the brief and the demo. A failed or paused draft is the one-ticket fallback."""
+    try:
+        return await _finisher(request).propose(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/finish")
+async def finish_design(number: IssueParam, body: FinishRequest, request: Request) -> FinishResult:
+    """Docs PR, tickets (blocked by the design issue; two or more under an umbrella), brain notes, then the run ends.
+    A part that fails is reported and the run stays parked: send the same request again to do what is missing."""
+    from ..runtime import librarian
+    from ..runtime.redact import project_redactor
+    from .workflow_routes import create_batch
+
+    ctx = ctx_of(request)
+    runtime = ctx.runtime
+    assert runtime is not None
+
+    async def create(tasks: list[NewTask], opts: CreateBatchOptions, existing: list[tuple[int, str]], umbrella: int | None):
+        try:
+            return await create_batch(ctx, tasks, opts, existing=existing, umbrella=umbrella)
+        except HTTPException as exc:
+            raise GithubFailed(str(exc.detail)) from exc
+
+    async def relink(ticket: int, blockers: list[int]) -> list[int]:
+        remote = runtime.ports.github
+        if remote is None:
+            return blockers
+        left: list[int] = []
+        for other in blockers:
+            try:
+                await asyncio.to_thread(remote.add_blocked_by, ticket, other)
+            except Exception as exc:  # noqa: BLE001 - reported as still unlinked, the run stays parked
+                log.warning("could not mark #%s as blocked by #%s: %s", ticket, other, exc)
+                left.append(other)
+        await runtime.sync_now()
+        return left
+
+    def notes(items: list[tuple[str, str]]) -> int:
+        env = runtime._exec_env()  # type: ignore[attr-defined]  # noqa: SLF001
+        repo = librarian.repo_name(env)
+        if repo is None:
+            return 0
+        vault, red = librarian.vault_of(env), project_redactor(ctx.project)
+        for title, text in items:
+            vault.write_raw("inbox", title[:120], text, repo=repo, redactor=red)
+        env.bus.brain()
+        librarian.schedule(env, repo)
+        return len(items)
+
+    try:
+        return await _finisher(request).finish(
+            number, body, create_tickets=create, end_run=runtime.finish_design, write_notes=notes, relink=relink,  # type: ignore[arg-type]
+        )
+    except StudioError as exc:
+        raise _api_error(exc) from exc

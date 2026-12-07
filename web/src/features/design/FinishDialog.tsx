@@ -1,0 +1,259 @@
+// "Finish design": the split editor. mifal proposes one ticket or several from the brief and the demo; the person edits
+// titles, bodies, order, links, workflow and "start now", and decides on the docs PR. Creating hands off to the dev workflow.
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Trash2Icon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import type { FinishRequest, FinishResult, SplitDraft, SplitProposal } from '@/lib/api/types'
+import { useFinishDesign, useProposeSplit } from './hooks'
+
+/** Would "`key` is blocked by `blocker`" close a loop (`blocker` already waits, directly or not, for `key`)? */
+export function wouldCycle(tickets: SplitDraft[], key: string, blocker: string): boolean {
+  if (key === blocker) return true
+  const by = new Map(tickets.map((t) => [t.key, t.blocked_by]))
+  const seen = new Set<string>()
+  const todo = [blocker]
+  while (todo.length) {
+    const k = todo.pop() as string
+    if (k === key) return true
+    if (seen.has(k)) continue
+    seen.add(k)
+    todo.push(...(by.get(k) ?? []))
+  }
+  return false
+}
+
+/** Move the ticket at `index` by `delta` places. */
+export function moved<T>(items: T[], index: number, delta: number): T[] {
+  const to = index + delta
+  if (to < 0 || to >= items.length) return items
+  const out = [...items]
+  out.splice(to, 0, ...out.splice(index, 1))
+  return out
+}
+
+export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string): FinishRequest {
+  return {
+    option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
+    tickets: tickets.map((t) => ({
+      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start,
+    })),
+  }
+}
+
+const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
+
+function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemove }: {
+  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean
+  onChange: (patch: Partial<SplitDraft>) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
+}) {
+  const others = all.filter((o) => o.key !== t.key)
+  return (
+    <section aria-label={`Ticket ${index + 1}`} data-testid={`split-ticket-${t.key}`} className="space-y-3 rounded-xl border bg-card p-3.5">
+      <div className="flex items-center gap-2">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium tabular-nums">{index + 1}</span>
+        <Input
+          aria-label={`Title of ticket ${index + 1}`} data-testid={`split-title-${t.key}`} value={t.title} maxLength={200}
+          onChange={(e) => onChange({ title: e.target.value })} className="max-md:h-11"
+        />
+        <Button type="button" variant="ghost" size="icon" aria-label="Move up" disabled={index === 0} onClick={() => onMove(-1)} className="max-md:size-11"><ArrowUpIcon /></Button>
+        <Button type="button" variant="ghost" size="icon" aria-label="Move down" disabled={index === all.length - 1} onClick={() => onMove(1)} className="max-md:size-11"><ArrowDownIcon /></Button>
+        {onRemove && (
+          <Button type="button" variant="ghost" size="icon" aria-label="Remove ticket" data-testid={`split-remove-${t.key}`} onClick={onRemove} className="max-md:size-11"><Trash2Icon /></Button>
+        )}
+      </div>
+      <Textarea
+        aria-label={`Body of ticket ${index + 1}`} data-testid={`split-body-${t.key}`} value={t.body} rows={8}
+        onChange={(e) => onChange({ body: e.target.value })} className="font-mono text-xs"
+      />
+      {others.length > 0 && (
+        <fieldset className="space-y-1.5">
+          <legend className="text-xs font-medium text-muted-foreground">Blocked by</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {others.map((o) => {
+              const on = t.blocked_by.includes(o.key)
+              const n = all.findIndex((x) => x.key === o.key) + 1
+              return (
+                <label key={o.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+                  <input
+                    type="checkbox" checked={on} disabled={!on && wouldCycle(all, t.key, o.key)} data-testid={`split-block-${t.key}-${o.key}`}
+                    onChange={(e) => onChange({ blocked_by: e.target.checked ? [...t.blocked_by, o.key] : t.blocked_by.filter((k) => k !== o.key) })}
+                  />
+                  <span>#{n} {o.title || 'Untitled'}</span>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      )}
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        {workflows.length > 0 && (
+          <label className="flex min-w-40 flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
+            Workflow
+            <select
+              className={selectClass} value={t.workflow ?? ''} data-testid={`split-workflow-${t.key}`}
+              onChange={(e) => onChange({ workflow: e.target.value || null })}
+            >
+              {workflows.map((w) => <option key={w} value={w}>{w}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="flex min-h-9 items-center gap-2 text-sm max-md:min-h-11">
+          <Switch checked={t.start} onCheckedChange={(v) => onChange({ start: v })} aria-label="Start now" data-testid={`split-start-${t.key}`} />
+          {waits ? 'Start when the docs are merged' : 'Start now'}
+        </label>
+        {waits && t.start && (
+          <p className="text-xs text-muted-foreground" data-testid={`split-start-hint-${t.key}`}>
+            Waits for the docs PR to merge, then starts.
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Result({ result }: { result: FinishResult }) {
+  return (
+    <div className="space-y-3 text-sm" data-testid="finish-result">
+      <p className={result.closed ? 'font-medium text-status-ok-text' : 'font-medium text-status-warn-text'}>
+        {result.closed ? 'The design is finished.' : 'Not everything was created. Try again to make what is missing.'}
+      </p>
+      <ul className="space-y-1.5">
+        {result.pr && <li><a className="inline-flex items-center gap-1 underline" href={result.pr.url} target="_blank" rel="noreferrer">Docs PR #{result.pr.number}<ExternalLinkIcon className="size-3" aria-hidden /></a> <span className="text-muted-foreground">merges like any pull request and closes the design issue; the tickets wait for it.</span></li>}
+        {result.umbrella && <li><a className="inline-flex items-center gap-1 underline" href={result.umbrella.url} target="_blank" rel="noreferrer">Umbrella #{result.umbrella.number}<ExternalLinkIcon className="size-3" aria-hidden /></a></li>}
+        {result.items.map((i) => (
+          <li key={i.key}>
+            {i.number != null
+              ? <a className="inline-flex items-center gap-1 underline" href={i.url} target="_blank" rel="noreferrer">Ticket #{i.number}<ExternalLinkIcon className="size-3" aria-hidden /></a>
+              : <span className="text-status-fail-text">A ticket was not created</span>}
+          </li>
+        ))}
+      </ul>
+      {result.errors.length > 0 && (
+        <ul role="alert" className="space-y-1 rounded-lg border border-status-fail-text/30 p-2.5 text-status-fail-text">
+          {result.errors.map((e) => <li key={e}>{e}</li>)}
+        </ul>
+      )}
+      {result.umbrella_error && <p role="alert" className="text-status-fail-text">{result.umbrella_error}</p>}
+    </div>
+  )
+}
+
+export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
+  open: boolean; onOpenChange: (o: boolean) => void; number: number; option: string; onDone: () => void
+}) {
+  const propose = useProposeSplit(number, option)
+  const finish = useFinishDesign(number)
+  const [proposal, setProposal] = useState<SplitProposal | null>(null)
+  const [tickets, setTickets] = useState<SplitDraft[]>([])
+  const [docsPr, setDocsPr] = useState(true)
+  const [umbrella, setUmbrella] = useState('')
+  const [result, setResult] = useState<FinishResult | null>(null)
+  const { mutate: ask, isPending: asking, isError: askFailed } = propose
+
+  useEffect(() => {
+    if (!open || proposal || asking || askFailed) return
+    ask(undefined, {
+      onSuccess: (p) => {
+        setProposal(p)
+        setTickets(p.tickets)
+        setDocsPr(p.has_ui)
+        setUmbrella(p.umbrella_title)
+      },
+    })
+  }, [open, proposal, asking, askFailed, ask])
+
+  const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0)
+  const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
+  const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
+  const remove = (key: string) => setTickets((all) => all.filter((t) => t.key !== key).map((t) => ({ ...t, blocked_by: t.blocked_by.filter((k) => k !== key) })))
+  const submit = () => finish.mutate(request, { onSuccess: (r) => setResult(r) })
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!finish.isPending) onOpenChange(o) }}>
+      <DialogContent data-testid="finish-dialog" className="max-h-[92dvh] gap-3 overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{proposal?.has_ui === false ? 'Split into tickets' : 'Finish design'}</DialogTitle>
+          <DialogDescription>
+            {result ? 'What was made.' : 'Edit the tickets that build this design. Each one waits for the design issue, so nothing starts before the docs are on main.'}
+          </DialogDescription>
+        </DialogHeader>
+
+        {result ? <Result result={result} /> : asking || (!proposal && !askFailed) ? (
+          <div data-testid="finish-loading" aria-busy="true" className="space-y-2">
+            <p className="text-sm text-muted-foreground">Drafting the tickets from the brief and the demo…</p>
+            <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
+          </div>
+        ) : askFailed || !proposal ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-3 text-sm text-status-fail-text">
+            <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">{propose.error?.message ?? 'Could not draft the tickets.'}</span>
+            <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => propose.reset()}>Retry</Button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {proposal.fallback && (
+              <p role="status" data-testid="split-fallback" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
+                {proposal.paused ? 'The run budget is used up, so this is one ticket made from the brief. Edit it, or raise the budget and try again.' : 'The draft failed, so this is one ticket made from the brief. Edit it as you like.'}
+              </p>
+            )}
+            {tickets.map((t, i) => (
+              <TicketCard
+                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} onChange={(p) => patch(t.key, p)}
+                onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
+              />
+            ))}
+            {tickets.length > 1 && (
+              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                Umbrella title
+                <Input value={umbrella} maxLength={200} onChange={(e) => setUmbrella(e.target.value)} data-testid="split-umbrella" className="max-md:h-11" />
+              </label>
+            )}
+            <div className="rounded-xl border p-3.5">
+              <label className="flex items-start gap-3 text-sm">
+                <Switch checked={docsPr} onCheckedChange={setDocsPr} aria-label={proposal.has_ui ? 'Docs PR' : 'Keep the brief in the repo'} data-testid="split-docs-pr" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">{proposal.has_ui ? 'Add the design to the repo (docs PR)' : 'Keep the brief in the repo (docs PR)'}</span>
+                  <span className="block text-muted-foreground">
+                    A pull request adds <code className="text-xs">{proposal.design_path}</code>{proposal.has_ui ? ': the demo, its screenshots and the brief' : ': the brief'}. It closes the design issue when it merges.
+                    {!docsPr && ' Without it the design issue is closed now with a note.'}
+                  </span>
+                </span>
+              </label>
+              {docsPr && proposal.files.length > 0 && (
+                <details className="mt-2 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{proposal.files.length} files</summary>
+                  <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono">{proposal.files.map((f) => <li key={f}>{f}</li>)}</ul>
+                </details>
+              )}
+            </div>
+            {finish.isError && (
+              <p role="alert" data-testid="finish-error" className="flex items-start gap-2 text-sm text-status-fail-text">
+                <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />{finish.error.message}
+              </p>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          {result ? (
+            <>
+              {!result.closed && <Button variant="outline" className="max-md:h-11" onClick={() => { setResult(null); submit() }} disabled={finish.isPending}>Try again</Button>}
+              <Button className="max-md:h-11" data-testid="finish-done" onClick={result.closed ? onDone : () => onOpenChange(false)}>{result.closed ? 'Back to the board' : 'Close'}</Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)} disabled={finish.isPending}>Cancel</Button>
+              <Button className="max-md:h-11" data-testid="finish-create" disabled={!proposal || !valid || finish.isPending} onClick={submit}>
+                {finish.isPending ? 'Creating…' : tickets.length > 1 ? `Create ${tickets.length} tickets` : 'Create ticket'}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

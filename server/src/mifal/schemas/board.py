@@ -291,16 +291,30 @@ class NewTask(BaseModel):
     title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
     body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
     blocked_by: list[str] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    #: existing issues that block it (a design's tickets are blocked by the design issue)
+    blocked_by_issues: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    #: per-task overrides of the request's `workflow` / `start`
+    workflow: WorkflowId | None = None
+    start: bool | None = None
+    #: `<issue>-<slug>` of the design it is made from: the server puts the marker the dev reviewers look for in the body
+    design: str | None = Field(default=None, max_length=80, pattern=r"^\d+-[a-z0-9-]+$")
 
 
-class CreateIssuesRequest(BaseModel):
-    """`POST /issues/batch` body: several tasks from the "Create task" tabs; two or more get an umbrella issue."""
+class CreateBatchOptions(BaseModel):
+    """What a batch shares: start, workflow, toggle and the umbrella (the tasks may override start and workflow)."""
 
-    tasks: list[NewTask] = Field(min_length=2, max_length=MAX_BATCH_TASKS)
     start: bool = False
     workflow: WorkflowId | None = None
     toggle: ToggleMode = "auto"
     umbrella_title: str | None = Field(default=None, max_length=MAX_NEW_ISSUE_TITLE)
+    #: issues the umbrella names in its body (a design issue): `Design: #N`
+    link_issues: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+
+
+class CreateIssuesRequest(CreateBatchOptions):
+    """`POST /issues/batch` body: several tasks from the "Create task" tabs; two or more get an umbrella issue."""
+
+    tasks: list[NewTask] = Field(min_length=2, max_length=MAX_BATCH_TASKS)
 
 
 class BatchItem(BaseModel):
@@ -310,6 +324,8 @@ class BatchItem(BaseModel):
     started: bool = False
     error: str | None = None  # the task was not created (number is None) or could not be started/linked
     warning: str | None = None
+    #: existing issues (the design issue) this ticket could not be marked as blocked by: it is not started
+    unlinked: list[int] = Field(default_factory=list)
 
 
 class UpdateIssueRequest(BaseModel):
