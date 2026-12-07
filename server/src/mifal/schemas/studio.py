@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .common import FindingSeverity
+
 #: a studio job's lifecycle (docs/design-studio.md)
 StudioJobStatus = Literal["running", "succeeded", "failed"]
 
@@ -97,7 +99,6 @@ class ApproveBriefRequest(BaseModel):
 #: `proposed`: a review finding nobody decided on yet; `dismissed`: the person turned it down (with a reason)
 PinStatus = Literal["open", "resolved", "applied", "lost", "proposed", "dismissed"]
 PinSource = Literal["user", "ui", "ux"]
-FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
 VersionKind = Literal["build", "apply", "restore"]
 
 
