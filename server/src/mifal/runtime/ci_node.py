@@ -22,7 +22,7 @@ from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .paths import RESULT_JSON, issue_branch
-from .stack import move_onto_base, unstack_record
+from .stack import carried_upstream, move_onto_base, unstack_record
 
 if TYPE_CHECKING:
     from .executor import RunExecutor
@@ -87,6 +87,9 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
             if outcome == "fail":
                 return "fail"
             moved = outcome == "moved"
+        elif r.stack_on is None and r.kind in ("issue", "feedback"):
+            if await _drop_carried_commits(ex, step, worktree) == "fail":
+                return "fail"
         if not await _call(git.has_diff, worktree, r.base_sha):
             raise RunFailure("no_changes", f"The branch has no changes compared to {r.base_branch}")
         previous, local_head = await push_branch(denv, worktree, branch)
@@ -117,7 +120,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     short = head[:7]
     step.ci_heads = list(dict.fromkeys([local_head, head]))
     ex._event("info", f"Waiting for CI on {short}", step=step.id, pr=number)
-    return await _wait(ex, step, number, head, local_head, minutes, rerun_flaky, rules.required_checks)
+    return await _wait(ex, step, number, head, local_head, minutes, rerun_flaky, rules.required_checks, rules.ci_no_checks_min)
 
 
 async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: Any) -> str | None:
@@ -137,7 +140,7 @@ async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: A
         head = await _call(git.rev_parse, "HEAD", worktree)
         outcome, files = await move_onto_base(git, worktree, base, r.stack_base_sha, head, in_run=True)
         if outcome == "conflict":
-            return _conflict_to_coder(ex, step, base, files)
+            return _conflict_to_coder(ex, step, base, files, _MOVE_LEAD, f"Moving onto {base} conflicts in {', '.join(files[:5])}")
         new_base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
         new_head = await _call(git.rev_parse, "HEAD", worktree)
     except (RunFailure, GitError) as exc:
@@ -153,20 +156,70 @@ async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: A
     return "moved"
 
 
-def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: list[str]) -> str:
-    """The rebase onto the base branch conflicts: back to the Coder on the step's `fail` edge, with the files."""
+_MOVE_LEAD = (
+    "**Move the branch onto `{base}` and resolve the conflicts.** The base PR merged while this run worked, so the "
+    "branch must leave the stacked base. mifal tried `git rebase --onto origin/{base}` and it conflicts in:"
+)
+
+
+async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: Any) -> str | None:
+    """A run that was stacked and went on with the base branch (the stack was dropped, #471, see #466) can still carry
+    the commits of its blocker. When that blocker has merged (its branch is gone, or its PR merged), they are dropped the
+    way the Stacker's bottom-up move does: `git rebase --onto origin/<base> <last carried commit>`; the old head is kept at
+    `refs/mifal/replaced/<ticket>-<sha>`. Call under the git lock. Returns `moved`, None (nothing to drop, or it could not
+    be read: go on) or `fail` (the rebase conflicts: the Coder resolves it)."""
+    env, r = ex.env, ex.record
+    git, hub = env.ports.git, env.ports.github
+    assert git is not None and hub is not None
+    try:
+        base = r.base_branch or env.settings.base_branch or (await _call(hub.repo)).default_branch
+        await _call(git.fetch, base)
+        ahead = await _call(git.commits_ahead, f"origin/{base}", "HEAD", worktree)
+        upstream, carried, other = await asyncio.to_thread(carried_upstream, git, worktree, base, r, ahead)
+        if not carried or other is None:
+            return None
+        if await _call(git.remote_branch_exists, issue_branch(other)):
+            blocker = await _call(hub.find_pr, issue_branch(other))
+            if blocker is None or blocker.state != "merged":
+                return None  # the blocker is still open: its commits belong here
+        old = await _call(git.rev_parse, "HEAD", worktree)
+        conflicted = await _call(git.rebase_onto, worktree, f"origin/{base}", upstream)
+        if conflicted:
+            await _call(git.rebase_abort, worktree)
+            await _call(git.reset_hard, worktree, old)
+            return _conflict_to_coder(
+                ex, step, base, list(conflicted), _MOVE_LEAD, f"Dropping #{other}'s commits conflicts in {', '.join(conflicted[:5])}",
+            )
+        new_head = await _call(git.rev_parse, "HEAD", worktree)
+        await _call(git.keep_ref, f"refs/mifal/replaced/{r.ticket}-{old[:7]}", old)
+        r.base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
+    except (RunFailure, GitError) as exc:
+        if isinstance(exc, RunFailure) and exc.reason not in ("git_error", "github_error"):
+            raise
+        ex._event("warning", f"Could not check the branch for commits carried from another ticket: {exc}", step=step.id)
+        return None
+    ex._diff_snap = None
+    ex._event(
+        "stack.retargeted", f"Dropped {len(carried)} commit(s) carried from merged #{other}; the old head {old[:7]} is kept",
+        base=base, sha=new_head,
+    )
+    ex._save()
+    return "moved"
+
+
+def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: list[str], lead: str, why: str) -> str:
+    """The branch conflicts with the base: back to the Coder on the step's `fail` edge, with the files. `lead` is the
+    task's first paragraph (`{base}` is filled in), `why` the step's summary. No Coder after the step: the run fails."""
     found = ex._fail_coder(step.node_id)
     if found is None:
-        raise RunFailure("git_error", f"Moving onto {base} conflicts in {', '.join(files[:10])} and no Coder follows {step.node_name}")
+        raise RunFailure("git_error", f"{why} and no Coder follows {step.node_name}")
     coder = found[0]
     names = "\n".join(f"- `{f}`" for f in files)
     ex._conflict_files = list(files)
     ex._node_change[coder.id] = (
-        f"**Move the branch onto `{base}` and resolve the conflicts.** The base PR merged while this run worked, so the "
-        f"branch must leave the stacked base. mifal tried `git rebase --onto origin/{base}` and it conflicts in:\n{names}\n\n"
+        f"{lead.format(base=base)}\n{names}\n\n"
         f"Merge `origin/{base}` into the branch, resolve these files, and commit."
     )
-    why = f"Moving onto {base} conflicts in {', '.join(files[:5])}"
     step.summary = why
     _write(ex, step, CheckRunResult(status="fail", summary=why, details={"conflicts": files}))
     ex._event("error", f"{why}: the Coder resolves it", step=step.id)
@@ -235,13 +288,16 @@ async def _pr_head(ex: "RunExecutor", step: StepRecord, number: int, local_head:
 
 async def _wait(
     ex: "RunExecutor", step: StepRecord, number: int, head: str, local_head: str, minutes: int, rerun_flaky: bool,
-    required: list[str],
+    required: list[str], no_checks_min: int = 10,
 ) -> str:
     r, env = ex.record, ex.env
     gh = env.ports.github
     assert gh is not None
     short = head[:7]
-    deadline = _clock() + minutes * 60.0
+    started = _clock()
+    deadline = started + minutes * 60.0
+    silent = False  # said that no CI started on this head
+    conflict_checked = False  # git found no conflict although GitHub reports one (stale): not asked again for this head
     failed_before: dict[str, int] = {}  # tests that failed before the re-run of this head
     flaky_ = _Flaky()
     unread = [0]  # polls in a row where the CI report could not be read
@@ -254,10 +310,14 @@ async def _wait(
         waiting = f"Waiting for CI on {short}: {done} of {len(sel)} done" if sel else f"Waiting for CI to start on {short}"
         if r.ci_reruns.get(head):
             waiting += " (failed jobs re-run)"
+        pr = await _poll(ex, step, flaky_, deadline, gh.get_pr, number)
+        if silent and not sel:
+            waiting = step.summary or waiting  # keep the "No CI started" text while still empty
+        elif silent:
+            silent = False
         if step.summary != waiting:
             step.summary = waiting
             ex._save(step)
-        pr = await _poll(ex, step, flaky_, deadline, gh.get_pr, number)
         if pr.head_sha and pr.head_sha != head and pr.head_sha == local_head:
             # GitHub was slow to show the pushed commit: it has caught up, so watch that one
             head, short = local_head, local_head[:7]
@@ -266,6 +326,21 @@ async def _wait(
             continue
         if pr.head_sha and pr.head_sha != head:
             return _fail(ex, step, f"A new commit {pr.head_sha[:7]} arrived on the PR while CI ran on {short}", head, [], {})
+        if (pr.mergeable is False or pr.mergeable_state == "dirty") and not checks and not conflict_checked:
+            # GitHub runs no pull_request workflow for a PR it cannot merge: waiting would never end well (#471)
+            files = await _pr_conflicts(ex, pr.base or r.base_branch or "main")
+            if files:
+                return _conflict_to_coder(
+                    ex, step, pr.base or r.base_branch or "main", files, _PR_LEAD.format(number=number, base="{base}"),
+                    f"PR #{number} conflicts with {pr.base or r.base_branch or 'main'} in: {', '.join(files[:10])}",
+                )
+            conflict_checked = True
+        if not sel and not silent and _clock() - started >= no_checks_min * 60.0:
+            silent = True
+            why = f"No CI started on {short} after {no_checks_min} min" + _no_ci_reasons(pr, checks)
+            step.summary = why
+            ex._event("warning", why, step=step.id, pr=number)
+            ex._save(step)
         settled = sel and all(c.state != "pending" for c in sel)
         if settled and settle is not None and _snapshot(sel) == settle[0] and _clock() - settle[1] < _RERUN_SETTLE_S:
             settled = False  # the re-run has not shown up in the checks yet
@@ -283,11 +358,40 @@ async def _wait(
                 why = f"No CI check started on {short} within {minutes} minutes"
                 if not merge_ci.run_id_of(checks)[0]:
                     step.failure_category = "environment"
-                    why += ": the repo has no CI that runs on pull requests"
+                    why += _no_ci_reasons(pr, checks) or ": the repo has no CI that runs on pull requests"
             else:
                 why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
             return _fail(ex, step, why, head, [], {})
         await _sleep(mm._WAIT_INTERVAL_S)
+
+
+_PR_LEAD = (
+    "**PR #{number} conflicts with `{{base}}` and GitHub starts no CI for it.** Resolve the conflicts so the PR can be "
+    "merged. mifal merged `origin/{{base}}` into the branch and found conflicts in:"
+)
+
+
+async def _pr_conflicts(ex: "RunExecutor", base: str) -> list[str]:
+    """The files the PR branch conflicts with `origin/<base>` in (`git merge-tree`); [] when git finds none."""
+    env, r = ex.env, ex.record
+    git = env.ports.git
+    assert git is not None and r.worktree is not None
+    branch = r.branch or f"mifal/issue-{r.issue.number if r.issue else r.ticket}"
+    async with env.git_lock:
+        await _call(git.fetch, base)
+        return list(await _call(git.merge_conflicts, f"origin/{base}", f"origin/{branch}", env.project.root / r.worktree))
+
+
+def _no_ci_reasons(pr: Any, checks: list[GhCheck]) -> str:
+    """The usual reasons that no check starts, as a suffix for the "no CI" messages."""
+    reasons = []
+    if pr.mergeable is False or pr.mergeable_state == "dirty":
+        reasons.append("the PR conflicts with its base")
+    if pr.draft:
+        reasons.append("the PR is a draft and the workflows may skip drafts")
+    if not merge_ci.run_id_of(checks)[0]:
+        reasons.append("the repo may have no workflow for pull requests, or its workflows filter these paths")
+    return ": " + "; ".join(reasons) if reasons else ""
 
 
 async def _read(ex: "RunExecutor", head: str, prior: dict[str, int]) -> merge_ci.ReportRead:

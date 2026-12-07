@@ -361,6 +361,8 @@ class FakeGitHubState(BaseModel):
     pr_file_stats: dict[str, list[list[Any]]] = Field(default_factory=dict)
     pr_comments: dict[str, list[GhComment]] = Field(default_factory=dict)  # str(pr number) -> conversation comments
     conflicts: list[int] = Field(default_factory=list)  # PR numbers with merge conflicts
+    #: str(PR number) -> `get_pr` polls that still answer "not computed yet" (`mergeable` None, state `unknown`)
+    mergeable_unknown: dict[str, int] = Field(default_factory=dict)
     pr_checks: dict[str, str] = Field(default_factory=dict)  # str(pr number) -> mergeable_state (default clean)
     checks: dict[str, list[GhCheck]] = Field(default_factory=dict)  # head sha -> CI checks
     run_reports: dict[str, str] = Field(default_factory=dict)  # "<run id>/<artifact>" -> report text

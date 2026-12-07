@@ -148,6 +148,28 @@ async def move_onto_base(git: Any, wt: Any, base: str, old_sha: str | None, rest
     return "moved", []
 
 
+def carried_upstream(git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[tuple[str, str]]) -> tuple[str, list[str], int | None]:
+    """What a bottom-up move drops: `(upstream, carried shas, ticket they were carried from)`. The carried commits are
+    the leading ones (oldest first) named for another ticket; `upstream` is the blocker's recorded head when it is still
+    in the branch, else the last carried commit, else the merge-base with `origin/<base>`. Blocking git calls."""
+    from .manager.facts import carried_subjects  # local: the manager imports the runtime
+
+    carried: list[str] = []
+    other_ticket: int | None = None
+    for sha, _subject, other in carried_subjects(ahead, rec.ticket):
+        if other is None:
+            break
+        carried.append(sha)
+        other_ticket = other_ticket or other
+    if rec.stack_base_sha and git.is_ancestor(rec.stack_base_sha, "HEAD", wt):
+        upstream = rec.stack_base_sha
+    elif carried:
+        upstream = carried[-1]
+    else:
+        upstream = git.merge_base(f"origin/{base}", "HEAD", wt)
+    return upstream, carried, other_ticket
+
+
 def unstack_record(rec: RunRecord, base: str, base_sha: str | None) -> None:
     """The run is on the repo's base branch now: no blocker, its diff starts at `base_sha`."""
     rec.stack_on = rec.stack_base_sha = rec.stack_pr = None
@@ -662,8 +684,6 @@ class Stacker:
         head at `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the record and retargets the PR. A conflict
         pushes nothing and returns the files. Raises ValueError when it cannot be done now (the run is busy, no PR, the
         local branch differs from GitHub); GitError / GitHubError on a failed command."""
-        from .manager.facts import carried_subjects  # local: the manager imports the runtime
-
         rt = self.rt
         git, gh = rt.ports.git, rt.ports.github
         if git is None or gh is None:
@@ -684,17 +704,7 @@ class Stacker:
                     raise ValueError(f"{rec.branch} differs from the PR on GitHub; resolve by hand")
                 stepped = True
                 ahead = await asyncio.to_thread(git.commits_ahead, f"origin/{base}", "HEAD", wt)
-                carried: list[str] = []
-                for sha, _subject, other in carried_subjects(ahead, rec.ticket):
-                    if other is None:
-                        break
-                    carried.append(sha)
-                if rec.stack_base_sha and await asyncio.to_thread(git.is_ancestor, rec.stack_base_sha, "HEAD", wt):
-                    upstream = rec.stack_base_sha
-                elif carried:
-                    upstream = carried[-1]
-                else:
-                    upstream = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+                upstream, carried, _other = await asyncio.to_thread(carried_upstream, git, wt, base, rec, ahead)
                 conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", upstream)
                 if conflicted:
                     await asyncio.to_thread(git.rebase_abort, wt)

@@ -304,3 +304,19 @@ upload (non-fast-forward, stale lease, denied) fails at once.
 
 A run that still fails with `github_error` keeps its PR and branch: a resume continues at the CI step on the same PR
 and head (`tests/test_ci_node.py`).
+
+## Conflicts, no checks, carried commits (#471)
+
+GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflicting PR never gets a check.
+
+- **Conflicts.** On every poll the CI step reads the PR's `mergeable` / `mergeStateStatus`. `CONFLICTING` / `DIRTY` with no
+  check on the head stops the wait: the step fails back to the Coder with the files from `git merge-tree` ("PR #N conflicts
+  with main in: ..."). With no Coder after the step the run fails with `git_error`, never `github_error`. `mergeable: null`
+  (GitHub is still computing) is waited out like any other poll.
+- **No checks.** When the head still has no checks `ci_no_checks_min` minutes after the push (board merge rules, default
+  10), the step summary and a `warning` event say "No CI started on <sha> after N min" with the usual reasons (conflicts, a
+  draft, workflows that filter the paths). The wait goes on to its limit.
+- **Carried commits.** A run that was stacked and continues on the base branch (the stack was dropped, see #466) can still
+  carry its blocker's commits. Before the PR opens, when the blocker has merged (its branch is gone or its PR merged),
+  the CI step drops them with `git rebase --onto origin/<base> <last carried commit>`, as the Stacker's bottom-up move does,
+  and keeps the old head at `refs/mifal/replaced/<ticket>-<sha>`. A conflict goes to the Coder.
