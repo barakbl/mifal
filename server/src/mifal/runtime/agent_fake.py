@@ -738,11 +738,21 @@ def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
 
 
 _ASK_RE = re.compile(r"Ask exactly (\d+) questions")
+_FEATURE_RE = re.compile(r"^# The feature to design$", re.MULTILINE)
 
 
 def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
     m = _ASK_RE.search(req.prompt)
     n = int(m.group(1)) if m else 3
+    if _FEATURE_RE.search(req.prompt):
+        topics = ["Who uses it and what do they want", "What is the main flow", "Which screens it needs",
+                  "What the empty, loading and error states show", "What data is shown", "Who may use it",
+                  "How it works on a phone", "What is out of scope"]
+        return {"questions": [
+            {"id": f"fq{i}", "text": f"Fake feature question {i}: {topics[(i - 1) % len(topics)]}?", "why": "It shapes the design.",
+             "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Cover every state"}]}
+            for i in range(1, n + 1)
+        ]}
     return {"questions": [
         {"id": f"fq{i}", "text": f"Fake question {i}: what should happen here?", "why": "It closes a gap.",
          "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Handle every edge case"}]}
@@ -765,7 +775,18 @@ def _skill_summary_default(req: AgentRequest) -> dict[str, Any]:
 def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
     m = _DRAFT_TITLE_RE.search(req.prompt)
-    if m:  # a ticket
+    if _FEATURE_RE.search(req.prompt):  # a feature: the Design brief ("[fake:no-ui]" in the text makes it a no-UI one)
+        no_ui = "[fake:no-ui]" in req.prompt
+        out["proposal_brief"] = {
+            "summary": "A fake feature, designed from the answers.", "goals": ["Let people do the thing quickly"],
+            "users": ["Signed-in members"],
+            "screens": [] if no_ui else [{"name": "Main screen", "purpose": "Shows the items.",
+                                          "states": ["Empty", "Loading", "Error", "Many items"]}],
+            "data_shown": ["Item name", "Item status"], "constraints": ["Works on a phone"],
+            "out_of_scope": ["Admin tools"], "open_questions": ["Should it be shareable?"],
+            "has_ui": not no_ui, "has_ui_reason": "It is a backend change only." if no_ui else "People look at the screens.",
+        }
+    elif m:  # a ticket
         title = m.group(1).strip()
         title = "Untitled ticket" if title in ("", "(empty)") else title
         out["proposal_draft"] = {"title": f"{title} (grilled)", "summary": "Fake summary after the grill.",

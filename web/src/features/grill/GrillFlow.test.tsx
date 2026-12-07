@@ -23,6 +23,14 @@ const QUESTIONS = {
 const FINISH: GrillFinishResponse = {
   summary: 'You chose small.', suggestions: ['Add a test'], proposal_draft: { title: 'New', summary: '', acceptance: [], context: '' }, proposal_graph: null,
 }
+const FEATURE_CTX: GrillContext = { kind: 'feature', feature: { title: 'Saved searches', body: 'Let people save a search.' } }
+const BRIEF_FINISH: GrillFinishResponse = {
+  summary: 'Decided.', suggestions: [], proposal_draft: null, proposal_graph: null, brief_markdown: '# Design brief\n',
+  brief: {
+    summary: 'A saved search list.', goals: ['Find fast'], users: ['Members'], screens: [{ name: 'List', purpose: 'Shows them', states: ['Empty'] }],
+    data_shown: [], constraints: [], out_of_scope: [], open_questions: [], has_ui: true, has_ui_reason: 'People look at it.',
+  },
+}
 
 function setup(over: Partial<React.ComponentProps<typeof GrillFlow>> = {}) {
   const onApply = vi.fn()
@@ -181,5 +189,28 @@ describe('GrillFlow', () => {
     await user.click(screen.getByTestId('grill-next'))
     await waitFor(() => expect(screen.getByTestId('grill-stale')).toBeInTheDocument())
     expect(screen.getByTestId('grill-approve')).toHaveTextContent('Approve anyway')
+  })
+
+  it('a feature grill sends the feature context at the chosen level and applies the brief', async () => {
+    m.grillQuestions.mockResolvedValue(QUESTIONS)
+    m.grillFinish.mockResolvedValue(BRIEF_FINISH)
+    const user = userEvent.setup()
+    const { onApply } = setup({
+      getContext: () => FEATURE_CTX, canApply: (r) => r.brief != null,
+      preview: (r) => <p data-testid="preview">{r.brief?.summary}</p>, applyLabel: 'Use this brief',
+    })
+    await user.click(screen.getByTestId('grill-level-quick'))
+    await user.click(screen.getByTestId('grill-start'))
+    await user.click(await screen.findByTestId('grill-option-o1'))
+    await user.click(screen.getByTestId('grill-next'))
+    await user.click(await screen.findByTestId('grill-option-o2'))
+    await user.click(screen.getByTestId('grill-next'))
+    expect(await screen.findByTestId('preview')).toHaveTextContent('A saved search list.')
+    expect(m.grillQuestions.mock.calls[0][1]).toMatchObject({ context: FEATURE_CTX, level: 'quick' })
+    expect(m.grillFinish.mock.calls[0][1].context).toEqual(FEATURE_CTX)
+    expect(onApply).not.toHaveBeenCalled()
+    expect(screen.getByTestId('grill-approve')).toHaveTextContent('Use this brief')
+    await user.click(screen.getByTestId('grill-approve'))
+    expect(onApply).toHaveBeenCalledWith(BRIEF_FINISH)
   })
 })

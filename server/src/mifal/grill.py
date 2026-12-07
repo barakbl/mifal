@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import agents as agents_mod
 from .config import Project
+from .design_brief import render_brief
 from .draft_chat import _WS_RE, _clean, _prune, _redactor
 from .draft_chat import build_prompt as build_draft_prompt
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
@@ -24,6 +25,8 @@ from .runtime.roles import DENIED_TOOLS, _schema_of
 from .runtime.trace import TraceWriter
 from .schemas import (
     GRILL_QUESTIONS,
+    DesignBrief,
+    DesignScreen,
     DraftProposal,
     GrillContext,
     GrillFinishRequest,
@@ -67,6 +70,14 @@ QUESTIONS_PROMPT = (
     "UI adds one), and a one-line `why` it matters. Probe scope, expected behaviour, edge cases, failure paths, risks "
     "and how to verify the result. Ground every question in the context; do not ask what the context already answers."
 )
+FEATURE_QUESTIONS_PROMPT = (
+    _STYLE + "\n\nThe person wants to design a FEATURE (a UI to be mocked up as demos before it is built). Ask exactly "
+    "the requested number of probing questions about the feature below, most important first. Each question has 2 to 5 "
+    "concrete, mutually exclusive options the person can pick (no 'other' option: the UI adds one), and a one-line "
+    "`why` it matters. Cover, as far as the count allows: the users and their goals, the main flows, the screens, "
+    "their states (empty, loading, error, many items), the data shown, permissions, mobile use, and what is out of "
+    "scope. Ground every question in the context; do not ask what the context already answers."
+)
 RESEARCH_PROMPT = (
     _STYLE + "\n\nYou are the researcher. Investigate the ONE question below, using the web for primary "
     "sources. Pick the best option by its `id` as `suggested_option_id` (null "
@@ -81,6 +92,15 @@ FINISH_PROMPT = (
     "`proposal_draft` (title, summary, acceptance items, context); for a workflow, `proposal_graph` (all nodes and "
     "edges, same shape as the input YAML as JSON, keeping existing ids and positions, never inventing agents or "
     "checks that are not listed). Set the proposal that does not match the kind to null."
+)
+FEATURE_FINISH_PROMPT = (
+    _STYLE + "\n\nThe person answered your questions about a feature to design. Write `summary` (a few lines on what was "
+    "decided) and `suggestions` (short, concrete improvements, one per item). Then set `proposal_brief` to the COMPLETE "
+    "Design brief that the answers support, and nothing the person did not decide: `summary`, `goals`, `users`, "
+    "`screens` (each with a `name`, a `purpose` and its `states`: empty, loading, error, many items where they apply), "
+    "`data_shown`, `constraints`, `out_of_scope`, `open_questions` (what is still unknown), and `has_ui` (true when the "
+    "feature needs screens a person looks at; false for a backend-only or CLI change) with a one-line `has_ui_reason`. "
+    "Set `proposal_draft` and `proposal_graph` to null."
 )
 
 
@@ -115,6 +135,7 @@ class _FinishOut(BaseModel):
     suggestions: list[str] = Field(default_factory=list)
     proposal_draft: DraftProposal | None = None
     proposal_graph: dict[str, Any] | None = None
+    proposal_brief: DesignBrief | None = None
 
 
 QUESTIONS_SCHEMA = _schema_of(_QuestionsOut)
@@ -134,6 +155,10 @@ def einstein_model(project: Project) -> str:
 
 def context_prompt(ctx: GrillContext, agent_names: list[str] | None = None, check_names: list[str] | None = None) -> str:
     """The ticket draft or workflow YAML as a prompt section (the chat-opening line of the chats is dropped)."""
+    if ctx.kind == "feature":
+        assert ctx.feature is not None
+        f = ctx.feature
+        return f"# The feature to design\nTitle: {f.title.strip() or '(empty)'}\n\n{f.body.strip() or '(no description)'}"
     if ctx.kind == "ticket":
         assert ctx.draft is not None
         text = build_draft_prompt(ctx.draft.model_copy(update={"messages": []}))
@@ -204,7 +229,7 @@ async def run_questions(project: Project, settings: RuntimeSettings, agents: Age
     names = _names(project, engine, req.context)
     prompt = "\n\n".join([context_prompt(req.context, *names), _text_section(req.text), f"Ask exactly {n} questions."])
     raw, red, run_dir = await _call(
-        project, agents, area="questions", ticket=TICKET_QUESTIONS, node_name="Grill me", role="planner", system=QUESTIONS_PROMPT,
+        project, agents, area="questions", ticket=TICKET_QUESTIONS, node_name="Grill me", role="planner", system=FEATURE_QUESTIONS_PROMPT if req.context.kind == "feature" else QUESTIONS_PROMPT,
         prompt=prompt, schema=QUESTIONS_SCHEMA, model=settings.default_model, tools=[], max_turns=QUESTIONS_MAX_TURNS,
         timeout_s=QUESTIONS_TIMEOUT_S, budget=QUESTIONS_BUDGET_USD, effort="low",
     )
@@ -255,6 +280,31 @@ def _names(project: Project, engine: Any, ctx: GrillContext) -> tuple[list[str] 
     return sorted(agent_files or []), sorted(c.path for c in checks or [])
 
 
+def _clean_brief(raw: DesignBrief | None, red: Redactor) -> DesignBrief | None:
+    """Redact every string and cap the lists; None when the planner gave no usable brief (no summary)."""
+    if raw is None:
+        return None
+
+    def one(x: str, cap: int = 500) -> str:
+        return _WS_RE.sub(" ", red.text(x)).strip()[:cap]
+
+    def many(xs: list[str], n: int = 20) -> list[str]:
+        return [t for t in (one(x) for x in xs) if t][:n]
+
+    summary = one(raw.summary, 2000)
+    if not summary:
+        return None
+    screens = [
+        DesignScreen(name=one(s.name, 120), purpose=one(s.purpose), states=many(s.states, 12))
+        for s in raw.screens[:20] if one(s.name, 120)
+    ]
+    return DesignBrief(
+        summary=summary, goals=many(raw.goals, 15), users=many(raw.users, 15), screens=screens,
+        data_shown=many(raw.data_shown), constraints=many(raw.constraints), out_of_scope=many(raw.out_of_scope),
+        open_questions=many(raw.open_questions, 15), has_ui=raw.has_ui, has_ui_reason=one(raw.has_ui_reason),
+    )
+
+
 async def run_finish(project: Project, settings: RuntimeSettings, agents: AgentRunner, req: GrillFinishRequest,
                      engine: Any = None) -> GrillFinishResponse:
     """Summary, suggestions and a proposal. Nothing is applied: the person approves the proposal in the UI."""
@@ -265,7 +315,7 @@ async def run_finish(project: Project, settings: RuntimeSettings, agents: AgentR
     ) or "(no answers)"
     prompt = "\n\n".join([context_prompt(req.context, *names), _text_section(req.text), "# Answers\n" + qa])
     raw, red, run_dir = await _call(
-        project, agents, area="finish", ticket=TICKET_FINISH, node_name="Grill me: summary", role="planner", system=FINISH_PROMPT,
+        project, agents, area="finish", ticket=TICKET_FINISH, node_name="Grill me: summary", role="planner", system=FEATURE_FINISH_PROMPT if req.context.kind == "feature" else FINISH_PROMPT,
         prompt=prompt, schema=FINISH_SCHEMA, model=settings.default_model, tools=[], max_turns=FINISH_MAX_TURNS,
         timeout_s=FINISH_TIMEOUT_S, budget=FINISH_BUDGET_USD, effort="low",
     )
@@ -278,8 +328,12 @@ async def run_finish(project: Project, settings: RuntimeSettings, agents: AgentR
         raise GrillError("The planner returned an empty summary")
     red.write_text(run_dir / OUTPUT_MD, summary)
     suggestions = [s for s in (red.text(x).strip() for x in out.suggestions) if s][:20]
-    draft = graph = None
-    if req.context.kind == "ticket" and out.proposal_draft is not None:
+    draft = graph = brief = None
+    if req.context.kind == "feature":
+        brief = _clean_brief(out.proposal_brief, red)
+        if brief is None:
+            summary += "\n\n(I could not produce a design brief for this.)"
+    elif req.context.kind == "ticket" and out.proposal_draft is not None:
         draft = _clean(out.proposal_draft)
         draft = DraftProposal.model_validate_json(red.text(draft.model_dump_json())) if draft.title else None
     elif req.context.kind == "workflow":
@@ -287,4 +341,6 @@ async def run_finish(project: Project, settings: RuntimeSettings, agents: AgentR
         graph = _usable_proposal(out.proposal_graph, checks, agent_files, roles)
         if out.proposal_graph is not None and graph is None:
             summary += "\n\n(I could not produce a valid edit of the workflow for this.)"
-    return GrillFinishResponse(summary=summary, suggestions=suggestions, proposal_draft=draft, proposal_graph=graph)
+    return GrillFinishResponse(summary=summary, suggestions=suggestions, proposal_draft=draft, proposal_graph=graph, brief=brief,
+        brief_markdown=render_brief(brief) if brief else None,
+    )

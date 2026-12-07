@@ -16,6 +16,7 @@ import type { StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { BriefPanel } from './BriefPanel'
 import { DemoFrame } from './DemoFrame'
 import { useCloseDesign, useDesign, useRaiseBudget } from './hooks'
 
@@ -208,7 +209,12 @@ export default function DesignStudioPage() {
             <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
             <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
           </div>
-        ) : s ? <Canvas number={number} state={s} /> : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
+        ) : s ? (
+          <>
+            <BriefPanel number={number} parked={parked} hasDemos={s.options.length > 0} />
+            <Canvas number={number} state={s} />
+          </>
+        ) : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
       </main>
       {s && <RaiseBudgetDialog open={raising} onOpenChange={setRaising} number={number} current={s.budget_usd} />}
       <CloseDesignDialog open={closing} onOpenChange={setClosing} number={number} onClosed={() => navigate(repoPath(repo))} />

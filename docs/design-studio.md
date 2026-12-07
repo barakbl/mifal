@@ -64,3 +64,23 @@ Checked in Chromium: `script-src 'self'` works from the sandboxed frame, while `
 
 `seeds/design-kit/` ships with mifal and is served from `/api/design-kit/<file>`: `kit.js` (`window.kit`: `state`,
 `effect`, `html`, `esc`) and `icons.js` (`window.icons`). Plain classic scripts, no CDN, no per-demo npm.
+
+## The Design brief
+
+The grill runs first in the studio, with the `feature` kind (`GrillContext.kind = "feature"`, carrying the design issue's
+title and body). Questions cover users and goals, the main flows, screens, their states (empty, loading, error, many
+items), the data shown, permissions, mobile and what is out of scope; quick / normal / deep and per-question research
+work as in the other kinds. `finish` returns a `brief` (and `brief_markdown`, the same with the fixed `## ` sections:
+Summary, Goals, Users, Screens, Data shown, Constraints, Out of scope, Open questions, UI) instead of a ticket draft. The
+planner sets `has_ui`; the person can override it.
+
+The brief is edited as Markdown. **Approve brief** (`PUT /issues/{n}/design/brief`) needs every fixed heading (422
+`brief_invalid` otherwise) and a parked run (409 `studio_closed` otherwise), then:
+
+- writes `design/brief.md` (secrets redacted) and `design/brief.meta.json` (`has_ui`, `updated_at`; the machine-readable
+  copy, which wins over the `## UI` text);
+- posts one comment on the design issue, marked `<!-- mifal:design-brief <ticket>/<seq> -->` (so it is never read as an
+  answer). Its id is `RunRecord.brief_comment_id`; later edits update the same comment in place, and a deleted comment is
+  posted again;
+- after demos exist, an edit is also appended to `design/brief.changes.json` (`[{at, markdown}]`) and logged as
+  `studio.brief.changed`: the change request for the editing stage (not consumed yet).

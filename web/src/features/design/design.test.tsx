@@ -8,14 +8,17 @@ import { IssueCardView } from '@/features/board/IssueCard'
 import { BoardCtx, type BoardCtxValue } from '@/features/board/context'
 import { card, column, run } from '@/features/board/fixtures'
 import { api } from '@/lib/api/client'
-import type { StudioState } from '@/lib/api/types'
+import type { BriefState, GrillFinishResponse, StudioState } from '@/lib/api/types'
 import demoFrameSource from './DemoFrame.tsx?raw'
 import { DemoFrame } from './DemoFrame'
 import DesignStudioPage, { budgetMeter } from './DesignStudioPage'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: {
+    getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn(), getDesignBrief: vi.fn(),
+    saveDesignBrief: vi.fn(), getIssue: vi.fn(), grillQuestions: vi.fn(), grillResearch: vi.fn(), grillFinish: vi.fn(),
+  } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header data-testid="site-header" /> }))
@@ -23,7 +26,11 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const state = (over: Partial<StudioState> = {}): StudioState => ({
   ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 2.5, remaining_usd: 7.5,
-  paused: false, jobs: [], options: [], ...over,
+  paused: false, jobs: [], options: [], has_brief: false, ...over,
+})
+const noBrief: BriefState = { markdown: '', has_ui: true, comment_url: null, has_demos: false, updated_at: null }
+const savedBrief = (over: Partial<BriefState> = {}): BriefState => ({
+  ...noBrief, markdown: '# Design brief\n\n## Summary\n\nx\n', comment_url: 'https://github.com/a/b/issues/9#issuecomment-5', updated_at: 'now', ...over,
 })
 
 function Where() {
@@ -44,7 +51,11 @@ function renderPage(path = '/r/test/design/9') {
   )
 }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.getDesignBrief.mockResolvedValue(noBrief)
+  m.getIssue.mockResolvedValue({ number: 9, title: 'Saved searches', body: 'Let people save searches.' })
+})
 
 describe('DemoFrame', () => {
   it('is sandboxed with scripts only: no same-origin access, no referrer', () => {
@@ -147,6 +158,95 @@ describe('DesignStudioPage', () => {
     const calls = m.getDesign.mock.calls.length
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(m.getDesign.mock.calls.length).toBeGreaterThan(calls))
+  })
+})
+
+describe('the Design brief', () => {
+  const FINISH: GrillFinishResponse = {
+    summary: 'Decided.', suggestions: [], proposal_draft: null, proposal_graph: null,
+    brief_markdown: '# Design brief\n\n## Summary\n\nA list.\n\n## UI\n\nHas UI: no\n',
+    brief: {
+      summary: 'A list.', goals: [], users: [], screens: [], data_shown: [], constraints: [], out_of_scope: [], open_questions: [],
+      has_ui: false, has_ui_reason: 'Backend only.',
+    },
+  }
+
+  it('starts with the grill when there is no brief, then makes the brief editable and approves it with the UI override', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.grillQuestions.mockResolvedValue({ questions: [{ id: 'q1', text: 'Who?', why: '', options: [{ id: 'o1', label: 'Members' }, { id: 'o2', label: 'Admins' }] }] })
+    m.grillFinish.mockResolvedValue(FINISH)
+    m.saveDesignBrief.mockImplementation(async (_r: string, _n: number, b: { markdown: string; has_ui: boolean }) => {
+      const saved = savedBrief({ markdown: b.markdown, has_ui: b.has_ui })
+      m.getDesignBrief.mockResolvedValue(saved) // the server keeps it: a refetch returns it
+      return saved
+    })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('brief-start')).toBeInTheDocument()
+    expect(screen.queryByTestId('brief-editor')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('brief-grill-start')).toBeEnabled())
+    await user.click(screen.getByTestId('brief-grill-start'))
+    await user.click(await screen.findByTestId('grill-start'))
+    await user.click(await screen.findByTestId('grill-option-o1'))
+    await user.click(screen.getByTestId('grill-next'))
+    expect(await screen.findByTestId('brief-preview')).toHaveTextContent('No UI')
+    expect(m.grillQuestions.mock.calls[0][1].context).toEqual({ kind: 'feature', feature: { title: 'Saved searches', body: 'Let people save searches.', number: 9 } })
+    await user.click(screen.getByTestId('grill-approve'))
+    const text = await screen.findByTestId('brief-text')
+    expect(text).toHaveValue(FINISH.brief_markdown)
+    expect(screen.getByTestId('brief-has-ui')).not.toBeChecked() // the planner's call
+    expect(m.saveDesignBrief).not.toHaveBeenCalled() // nothing is posted until approved
+    await user.click(screen.getByTestId('brief-has-ui')) // the override
+    await user.click(screen.getByTestId('brief-approve'))
+    await waitFor(() => expect(m.saveDesignBrief).toHaveBeenCalledWith('test', 9, { markdown: FINISH.brief_markdown, has_ui: true }))
+    expect(await screen.findByTestId('brief-comment')).toHaveAttribute('href', 'https://github.com/a/b/issues/9#issuecomment-5')
+    expect(screen.getByTestId('brief-saved')).toBeInTheDocument()
+  })
+
+  it('shows a saved brief, edits it, and tells that demos make the edit a change request', async () => {
+    m.getDesign.mockResolvedValue(state({ has_brief: true, options: [{ id: 'a', versions: ['v1'] }] }))
+    m.getDesignBrief.mockResolvedValue(savedBrief({ has_demos: true }))
+    m.saveDesignBrief.mockImplementation(async (_r: string, _n: number, b: { markdown: string; has_ui: boolean }) => savedBrief({ markdown: b.markdown }))
+    const user = userEvent.setup()
+    renderPage()
+    const text = await screen.findByTestId('brief-text')
+    expect(screen.queryByTestId('brief-start')).not.toBeInTheDocument()
+    expect(screen.getByTestId('brief-approve')).toBeDisabled() // nothing changed
+    expect(screen.queryByTestId('brief-change-note')).not.toBeInTheDocument()
+    await user.type(text, ' more')
+    expect(screen.getByTestId('brief-change-note')).toHaveTextContent('change request')
+    await user.click(screen.getByTestId('brief-approve'))
+    await waitFor(() => expect(m.saveDesignBrief).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('brief-approve')).toBeDisabled())
+  })
+
+  it('shows a save error and keeps the edits', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    m.getDesign.mockResolvedValue(state({ has_brief: true }))
+    m.getDesignBrief.mockResolvedValue(savedBrief())
+    m.saveDesignBrief.mockRejectedValue(new HttpError(422, 'the brief is missing the sections: Goals'))
+    const user = userEvent.setup()
+    renderPage()
+    const text = await screen.findByTestId('brief-text')
+    await user.type(text, 'x')
+    await user.click(screen.getByTestId('brief-approve'))
+    expect(await screen.findByTestId('brief-save-error')).toHaveTextContent('missing the sections')
+    expect(screen.getByTestId('brief-text')).toHaveValue(savedBrief().markdown + 'x')
+  })
+
+  it('a closed design shows the brief read-only', async () => {
+    m.getDesign.mockResolvedValue(state({ status: 'succeeded', has_brief: true }))
+    m.getDesignBrief.mockResolvedValue(savedBrief())
+    renderPage()
+    expect(await screen.findByTestId('brief-text')).toHaveAttribute('readonly')
+    expect(screen.getByTestId('brief-approve')).toBeDisabled()
+  })
+
+  it('shows a load error with a Retry', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getDesignBrief.mockRejectedValue(new Error('nope'))
+    renderPage()
+    expect(await screen.findByTestId('brief-error')).toHaveTextContent('nope')
   })
 })
 

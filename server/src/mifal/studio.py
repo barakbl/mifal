@@ -12,11 +12,14 @@ files are the truth and the event loop is the only writer."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
 
+from . import design_brief
 from .config import Project
 from .runtime import design_state
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
@@ -25,7 +28,8 @@ from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import RunIndex, append_event, now_iso, save_record
 from .runtime.trace import TraceWriter
-from .schemas import RunRecord, StartStudioJobRequest, StudioJob, StudioState
+from .runtime.status_comment import review_comment_url
+from .schemas import BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
 from .settings import load_settings
 
 log = logging.getLogger("mifal.studio")
@@ -82,6 +86,7 @@ def state_of(record: RunRecord, paths: RuntimePaths) -> StudioState:
         budget_usd=record.studio_budget_usd, spent_usd=spent, remaining_usd=remaining_usd(record),
         paused=remaining_usd(record) <= _EPS, jobs=list(record.studio_jobs),
         options=design_state.list_options(paths.design_dir(record.ticket, record.seq)),
+        has_brief=(paths.design_dir(record.ticket, record.seq) / design_state.BRIEF_MD).is_file(),
     )
 
 
@@ -94,15 +99,27 @@ def _parked_step(record: RunRecord) -> Any:
     return step
 
 
+class BriefInvalid(StudioError):
+    status = 422
+    reason = "brief_invalid"
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class Studio:
     """The studio of one repo: jobs and budget of its parked design runs."""
 
-    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any) -> None:
+    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any, github: Any = None) -> None:
         self.project = project
         self.paths = RuntimePaths(project)
         self.index = index
         self.agents = agents
         self.bus = bus
+        self.github = github  # None: the brief is saved but no comment is posted
 
     # -- reads ---------------------------------------------------------------------------------
 
@@ -115,7 +132,82 @@ class Studio:
     def state(self, number: int) -> StudioState:
         return state_of(self.latest(number), self.paths)
 
+    def get_brief(self, number: int) -> BriefState:
+        record = self.latest(number)
+        design = self.paths.design_dir(record.ticket, record.seq)
+        md = design / design_state.BRIEF_MD
+        if not md.is_file():
+            return BriefState(has_demos=bool(design_state.list_options(design)))
+        meta = self._meta(design)
+        text = md.read_text(encoding="utf-8")
+        has_ui = meta.get("has_ui")
+        return BriefState(
+            markdown=text, has_ui=has_ui if isinstance(has_ui, bool) else design_brief.parse_brief(text)[1] is not False,
+            comment_url=review_comment_url(record.issue.url if record.issue else None, record.brief_comment_id),
+            has_demos=bool(design_state.list_options(design)), updated_at=meta.get("updated_at"),
+        )
+
+    @staticmethod
+    def _meta(design: Path) -> dict[str, Any]:
+        try:
+            data = json.loads((design / design_state.BRIEF_META_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
     # -- writes --------------------------------------------------------------------------------
+
+    def save_brief(self, number: int, req: SaveBriefRequest) -> BriefState:
+        """Approve the brief: write `design/brief.md`, then post it on the issue (or update that comment in place).
+
+        After demos exist the edit is also appended to `brief.changes.json`: a change request for the editing stage."""
+        record = self.latest(number)
+        _parked_step(record)
+        missing = design_brief.missing_sections(req.markdown)
+        if missing:
+            raise BriefInvalid("the brief is missing the sections: " + ", ".join(missing))
+        red = project_redactor(self.project)
+        text = red.text(req.markdown).strip() + "\n"
+        design = self.paths.design_dir(record.ticket, record.seq)
+        design_state.ensure_design_dirs(design)
+        had_brief = (design / design_state.BRIEF_MD).is_file()
+        at = now_iso()
+        _write_atomic(design / design_state.BRIEF_MD, text)
+        _write_atomic(design / design_state.BRIEF_META_JSON, json.dumps({"has_ui": req.has_ui, "updated_at": at}) + "\n")
+        has_demos = bool(design_state.list_options(design))
+        if has_demos and had_brief:
+            changes_file = design / design_state.BRIEF_CHANGES_JSON
+            try:
+                changes = json.loads(changes_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                changes = []
+            if not isinstance(changes, list):
+                changes = []
+            changes.append({"at": at, "markdown": text})
+            _write_atomic(changes_file, json.dumps(changes, indent=2) + "\n")
+        self._post_comment(record, design_brief.comment_body(record.ticket, record.seq, text))
+        self._save(
+            record, "Design brief approved" if not (has_demos and had_brief) else "Design brief changed after demos exist",
+            "studio.brief.changed" if has_demos and had_brief else "studio.brief.saved", has_ui=req.has_ui,
+        )
+        return self.get_brief(number)
+
+    def _post_comment(self, record: RunRecord, body: str) -> None:
+        """Create the brief comment, or update it in place; a deleted one is created again. Without a GitHub port: nothing."""
+        if self.github is None:
+            return
+        number = int(record.ticket)
+        if record.brief_comment_id is not None:
+            try:
+                self.github.update_comment(record.brief_comment_id, body)
+                return
+            except Exception as exc:  # noqa: BLE001  gone (404) or a hiccup: post a fresh one instead
+                log.info("studio: cannot update brief comment %s: %s", record.brief_comment_id, exc)
+        try:
+            record.brief_comment_id = self.github.create_comment(number, body)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("studio: cannot post the design brief on #%s: %s", number, exc)
+            raise StudioError(f"The brief is saved, but posting it on the issue failed: {exc}") from exc
 
     def raise_budget(self, number: int, budget_usd: float) -> StudioState:
         record = self.latest(number)

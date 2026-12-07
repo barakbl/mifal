@@ -181,15 +181,31 @@ GrillLevel = Literal["quick", "normal", "deep"]
 GRILL_QUESTIONS: dict[str, int] = {"quick": 3, "normal": 6, "deep": 10}
 
 
-class GrillContext(BaseModel):
-    """What the chat is about: a ticket draft (`kind` ticket) or the workflow graph being edited (`kind` workflow)."""
+class FeatureGrillInput(BaseModel):
+    """The feature being designed: the design issue's title and body."""
 
-    kind: Literal["ticket", "workflow"]
+    title: str = Field("", max_length=200)
+    body: str = Field("", max_length=20_000)
+    number: int | None = Field(None, ge=1)
+
+
+class GrillContext(BaseModel):
+    """What the chat is about: a ticket draft (`kind` ticket), the workflow graph being edited (`kind` workflow) or a
+    feature to design (`kind` feature: the design issue's title and body)."""
+
+    kind: Literal["ticket", "workflow", "feature"]
     draft: DraftChatRequest | None = None
     graph: WorkflowGraph | None = None
+    feature: FeatureGrillInput | None = None
 
     @model_validator(mode="after")
     def _matches_kind(self) -> "GrillContext":
+        if self.kind == "feature":
+            if self.feature is None or self.draft is not None or self.graph is not None:
+                raise ValueError("a feature grill needs `feature` and no `draft` or `graph`")
+            return self
+        if self.feature is not None:
+            raise ValueError("`feature` is only for a feature grill")
         if self.kind == "ticket" and (self.draft is None or self.graph is not None):
             raise ValueError("a ticket grill needs `draft` and no `graph`")
         if self.kind == "workflow":
@@ -249,12 +265,55 @@ class GrillFinishRequest(BaseModel):
     answers: list[GrillAnswer] = Field(max_length=20)
 
 
+class DesignScreen(BaseModel):
+    name: str = Field("", max_length=120)
+    purpose: str = Field("", max_length=500)
+    #: empty, loading, error, many items, ...
+    states: list[str] = Field(default_factory=list, max_length=12)
+
+
+class DesignBrief(BaseModel):
+    """What a feature grill produces (kind `feature`): the Design brief, before it is rendered as Markdown."""
+
+    summary: str = Field("", max_length=2_000)
+    goals: list[str] = Field(default_factory=list, max_length=15)
+    users: list[str] = Field(default_factory=list, max_length=15)
+    screens: list[DesignScreen] = Field(default_factory=list, max_length=20)
+    data_shown: list[str] = Field(default_factory=list, max_length=20)
+    constraints: list[str] = Field(default_factory=list, max_length=20)
+    out_of_scope: list[str] = Field(default_factory=list, max_length=20)
+    open_questions: list[str] = Field(default_factory=list, max_length=15)
+    #: the planner's call; the person can override it
+    has_ui: bool = True
+    has_ui_reason: str = Field("", max_length=500)
+
+
+class SaveBriefRequest(BaseModel):
+    markdown: str = Field(max_length=60_000)
+    has_ui: bool = True
+
+
+class BriefState(BaseModel):
+    """`GET/PUT /issues/{n}/design/brief`."""
+
+    markdown: str = ""
+    has_ui: bool = True
+    comment_url: str | None = None
+    #: demos exist: an edit is a change request to the editing stage
+    has_demos: bool = False
+    updated_at: str | None = None
+
+
 class GrillFinishResponse(BaseModel):
     summary: str
     suggestions: list[str] = Field(default_factory=list)
     #: nothing is applied: the person approves a proposal in the chat (ticket kind / workflow kind)
     proposal_draft: DraftProposal | None = None
     proposal_graph: WorkflowGraph | None = None
+    #: the feature kind: the Design brief instead of a ticket draft
+    brief: DesignBrief | None = None
+    #: the brief rendered with the fixed sections, ready for the editor
+    brief_markdown: str | None = None
 
 
 class RunChatMessage(BaseModel):

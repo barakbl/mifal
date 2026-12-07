@@ -169,3 +169,72 @@ def test_lenient_question_output_is_cleaned_not_rejected(live):
     assert res.status_code == 200, res.text
     qs = res.json()["questions"]
     assert len(qs) == 1 and len(qs[0]["text"]) == 500 and len(qs[0]["options"]) == 5
+
+
+def _feature(text: str = "") -> dict:
+    return {"kind": "feature", "feature": {"title": "Saved searches", "body": f"Let people save a search. {text}"}}
+
+
+def test_feature_question_count_follows_the_level_and_the_prompt_is_about_a_feature(live):
+    seen = _spy(live)
+    for level, n in (("quick", 3), ("normal", 6), ("deep", 10)):
+        res = live.post(f"{R}/grill/questions", json={"context": _feature(), "level": level})
+        assert res.status_code == 200, res.text
+        qs = res.json()["questions"]
+        assert len(qs) == n and all(2 <= len(q["options"]) <= 5 for q in qs)
+    req = seen[0]
+    assert "FEATURE" in req.system_prompt and "empty, loading, error, many items" in req.system_prompt
+    assert "Saved searches" in req.prompt
+
+
+def test_feature_research_works(live):
+    seen = _spy(live)
+    question = {"id": "q1", "text": "Which?", "options": [{"id": "o1", "label": "A"}, {"id": "o2", "label": "B"}]}
+    res = live.post(f"{R}/grill/research", json={"context": _feature(), "question": question})
+    assert res.status_code == 200, res.text
+    assert seen[0].role == "researcher" and "Saved searches" in seen[0].prompt
+
+
+def _answers() -> list[dict]:
+    return [{"question": "Who?", "answer": "Members", "source": "option"}]
+
+
+def test_feature_finish_returns_a_brief_with_the_ui_flag_and_no_ticket_draft(live):
+    res = live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": _answers()})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert out["proposal_draft"] is None and out["proposal_graph"] is None
+    brief = out["brief"]
+    assert brief["has_ui"] is True and brief["summary"] and brief["goals"] and brief["screens"][0]["states"]
+    assert out["brief_markdown"].startswith("# Design brief") and "## Out of scope" in out["brief_markdown"]
+    assert brief["out_of_scope"] and brief["open_questions"] and brief["data_shown"] and brief["constraints"]
+
+
+def test_feature_finish_can_say_there_is_no_ui(live):
+    res = live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": [], "text": "[fake:no-ui]"})
+    assert res.status_code == 200, res.text
+    assert res.json()["brief"]["has_ui"] is False
+
+
+def test_feature_finish_without_a_usable_brief_says_so(live):
+    _spy(live, {"summary": "Decided.", "proposal_brief": {"summary": "  "}})
+    out = live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": []}).json()
+    assert out["brief"] is None and "could not produce a design brief" in out["summary"]
+    _spy(live, {"summary": "Decided."})
+    assert live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": []}).json()["brief"] is None
+
+
+def test_feature_finish_redacts_the_brief(live):
+    secret = "ghp_" + "b" * 36
+    _spy(live, {"summary": "ok", "proposal_brief": {"summary": f"Use {secret}", "goals": [f"g {secret}", ""]}})
+    brief = live.post(f"{R}/grill/finish", json={"context": _feature(), "answers": []}).json()["brief"]
+    assert secret not in str(brief) and brief["goals"] != []
+
+
+def test_a_feature_context_needs_its_field_and_no_other(live):
+    for ctx in (
+        {"kind": "feature"},
+        {**_feature(), "draft": {"title": "x"}},
+        {"kind": "ticket", "draft": {"title": "x"}, "feature": {"title": "x"}},
+    ):
+        assert live.post(f"{R}/grill/questions", json={"context": ctx}).status_code == 422

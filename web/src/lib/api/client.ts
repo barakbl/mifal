@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, BriefState, SaveBriefRequest, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -256,6 +256,11 @@ export const api = {
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
   /** Feature design: the studio's stage, budget, jobs and demo options (404 not_a_design_run) */
   getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
+  /** the approved Design brief (empty markdown before the first approval) */
+  getDesignBrief: (repo: string, n: number) => req<BriefState>('GET', r(repo, `/issues/${n}/design/brief`)),
+  /** Approve brief: saved in the run and posted on the issue (422 brief_invalid without the fixed sections) */
+  saveDesignBrief: (repo: string, n: number, body: SaveBriefRequest) =>
+    req<BriefState>('PUT', r(repo, `/issues/${n}/design/brief`), body),
   /** raise the run budget (it only goes up; 409 otherwise) */
   raiseDesignBudget: (repo: string, n: number, budget_usd: number) =>
     req<StudioState>('POST', r(repo, `/issues/${n}/design/budget`), { budget_usd }),
@@ -386,6 +391,7 @@ export const designUrl = (repo: string, n: number, option: string, version: stri
 
 export const qk = {
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
+  designBrief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
   // global
   repos: ['repos'] as const,
   attention: ['attention'] as const,

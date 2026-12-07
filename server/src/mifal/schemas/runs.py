@@ -436,6 +436,8 @@ class RunRecord(BaseModel):
     #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
     studio_jobs: list[StudioJob] = Field(default_factory=list)
     studio_budget_usd: float = STUDIO_DEFAULT_BUDGET_USD
+    #: the GitHub comment that carries the Design brief (updated in place on later edits)
+    brief_comment_id: int | None = None
     #: #398: `usage_limit` = paused for the Claude limit until `wait_until`
     wait_reason: Literal["usage_limit"] | None = None
     wait_until: str | None = None

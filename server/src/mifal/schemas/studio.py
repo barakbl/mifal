@@ -47,6 +47,8 @@ class StudioState(BaseModel):
     paused: bool
     jobs: list[StudioJob] = Field(default_factory=list)
     options: list[dict[str, object]] = Field(default_factory=list)
+    #: a Design brief was approved (saved in `design/brief.md`)
+    has_brief: bool = False
 
 
 class RaiseBudgetRequest(BaseModel):

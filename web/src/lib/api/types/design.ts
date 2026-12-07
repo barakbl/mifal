@@ -34,6 +34,19 @@ export interface StudioState {
   paused: boolean
   jobs: StudioJob[]
   options: DemoOption[]
+  /** a Design brief was approved */
+  has_brief: boolean
 }
 
 export interface RaiseBudgetRequest { budget_usd: number }
+
+/** `GET/PUT /issues/{n}/design/brief` */
+export interface BriefState {
+  markdown: string
+  has_ui: boolean
+  comment_url: string | null
+  /** demos exist: an edit is sent to the editing stage as a change request */
+  has_demos: boolean
+  updated_at: string | null
+}
+export interface SaveBriefRequest { markdown: string; has_ui: boolean }

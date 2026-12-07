@@ -1,6 +1,8 @@
 """A design run's state on disk (docs/design-studio.md). The files are the truth; build paths only through here.
 
     <run>/design/brief.md
+    <run>/design/brief.meta.json         has_ui, updated_at
+    <run>/design/brief.changes.json      brief edits made after demos exist
     <run>/design/options/<k>/v<n>/…      the files of one demo version
     <run>/design/pins.json
     <run>/design/reviews/
@@ -14,6 +16,8 @@ import re
 from pathlib import Path
 
 BRIEF_MD = "brief.md"
+BRIEF_META_JSON = "brief.meta.json"  # {has_ui, updated_at}: the machine-readable copy
+BRIEF_CHANGES_JSON = "brief.changes.json"  # edits after demos exist: [{at, markdown}] for the editing stage
 PINS_JSON = "pins.json"
 PROFILE_JSON = "profile.json"
 
