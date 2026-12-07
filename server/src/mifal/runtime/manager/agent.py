@@ -419,8 +419,9 @@ def without_inapplicable(rt: Runtime, row: ManagerProblemRow, decision: dict[str
     out["dropped_for_state"] = dropped
     if recommended in keep:
         out["recommended"] = keep.index(recommended)
-    else:
-        out["recommended"] = 0
+    else:  # the next valid option after it is recommended now; auto-apply still skips it (the model did not pick it)
+        later = [n for n, i in enumerate(keep) if isinstance(recommended, int) and i > recommended]
+        out["recommended"] = later[0] if later else 0
         out["recommended_dropped"] = True
     return out
 
@@ -619,8 +620,13 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"
-    if final.options < 1:  # every option is turned off or refused by the run's state: the plain item stays
-        why = "no option left that the run's state accepts" if final.dropped_for_state else "no option left that is turned on"
+    if final.options < 1 and final.dropped_for_state:
+        # every option is refused by the run's state: the analysis is shown with Discuss and Dismiss only
+        store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
+        rt.bus.attention()
+        return "decided"
+    if final.options < 1:  # every option is turned off: the plain item stays
+        why = "no option left that is turned on"
         store.add_event(
             rt.engine, "error", f"The manager had {why}", at=now, problem_key=key,
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},

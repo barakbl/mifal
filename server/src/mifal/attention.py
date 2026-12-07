@@ -381,8 +381,8 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
                 link=repo_link(ctx.id, "/manager"), problem_key=row.key,
             ))
             continue
-        if not isinstance(options, list) or not options:
-            continue
+        if not isinstance(options, list) or (not options and not data.get("dropped_for_state")):
+            continue  # (no options left because the run's state refuses them all: the analysis is shown, Discuss only)
         issue = issues.get(row.ticket) if row.ticket is not None else None
         recommended = data.get("recommended")
         keys.add(row.key)

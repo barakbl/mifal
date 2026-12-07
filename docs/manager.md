@@ -160,7 +160,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 action is never offered: it is left out of the brief, taken out of the stored decision even when the agent returns it,
 and refused when applied (if the recommended option goes, nothing else is applied for the owner). A `suggest` action is a
 button. When the recommendation is `auto` the manager applies it, logs an `action` event ("Manager did X", with the data
-of its Undo) and the problem is `handling`. A decision with no option left leaves the plain item.
+of its Undo) and the problem is `handling`. A decision with no option left because the owner turned them off leaves the plain item. When the run's state refuses every option, the analysis is shown with Discuss and Dismiss only. When the state refuses the recommended option, the next option that applies is recommended (the manager never auto-applies it).
 
 **Safety:** at most 2 automatic actions per problem cause (`auto_actions`; the third decision is a suggestion); **Pause**
 (`runtime.manager.paused`, a toggle in the board toolbar) makes the manager suggest-only; an automatic action never runs

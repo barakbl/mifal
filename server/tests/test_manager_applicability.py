@@ -122,7 +122,7 @@ def test_the_brief_names_the_run_state_and_only_the_actions_that_apply(tmp_path)
     go(main())
 
 
-def test_every_option_refused_leaves_the_plain_item(tmp_path):
+def test_every_option_refused_shows_the_analysis_without_options(tmp_path):
     async def main():
         h, c, spy, _ = failing_harness(tmp_path, reply=lambda r: decision(
             options=[{"action": "resume", "params": {}, "label": "Resume", "why": "x"},
@@ -133,8 +133,10 @@ def test_every_option_refused_leaves_the_plain_item(tmp_path):
         sweep_once(h.rt)
         key = the_problem(h.engine, "open").key
         await agent.decide_pending(h.rt)
-        assert state_of(h.engine, key) != "waiting_owner"
-        assert any("run's state" in e.text for e in events(h.engine, "error", key))
+        assert state_of(h.engine, key) == "waiting_owner"
+        items, _ = attention_mod._manager_items(c, "test")  # noqa: SLF001
+        assert len(items) == 1 and items[0].options == []
+        assert events(h.engine, "warning", key)
         await h.rt.stop()
 
     go(main())
