@@ -63,13 +63,19 @@ def is_enospc(value: object) -> bool:
 @contextmanager
 def bounded_pytest_temp(parent: Path, base_env: dict[str, str] | None = None) -> Iterator[dict[str, str]]:
     """A temp folder inside `parent` for one test step, removed when the step ends (pass or fail). Yields the env that
-    points pytest's `--basetemp` and `TMPDIR` at it; `PYTEST_ADDOPTS` keeps what the caller already had."""
+    points pytest's `--basetemp` and `TMPDIR` at it; `PYTEST_ADDOPTS` keeps what the caller already had.
+
+    `parent` is under `.mifal/runtime/`, inside the repository's checkout, so `GIT_CEILING_DIRECTORIES` stops git at the
+    folder: a test's temp project is outside any repository, as in `/tmp` (a git lookup there would find the checkout)."""
     folder = Path(parent) / TEMP_DIR_NAME
     folder.mkdir(parents=True, exist_ok=True)
-    existing = (base_env or {}).get("PYTEST_ADDOPTS", os.environ.get("PYTEST_ADDOPTS", ""))
+    env = base_env or {}
+    existing = env.get("PYTEST_ADDOPTS", os.environ.get("PYTEST_ADDOPTS", ""))
     addopts = f"{existing} --basetemp={shlex.quote(str(folder / 'base'))}".strip()
+    ceilings = env.get("GIT_CEILING_DIRECTORIES", os.environ.get("GIT_CEILING_DIRECTORIES", ""))
+    ceiling = os.pathsep.join(p for p in (ceilings, str(folder.resolve())) if p)
     try:
-        yield {"PYTEST_ADDOPTS": addopts, "TMPDIR": str(folder)}
+        yield {"PYTEST_ADDOPTS": addopts, "TMPDIR": str(folder), "GIT_CEILING_DIRECTORIES": ceiling}
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
