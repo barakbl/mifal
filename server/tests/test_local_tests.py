@@ -313,7 +313,7 @@ def test_an_explicit_test_command_in_the_repo_env_wins(tmp_path, monkeypatch):
     asyncio.run(main())
 
 
-def test_the_tests_that_failed_last_time_run_again_and_the_baseline_gets_the_same_command(tmp_path):
+def test_the_tests_that_failed_last_time_run_again_and_the_baseline_gets_only_them(tmp_path):
     async def main() -> None:
         base = CapturingBaseline()
         out = "FAILED tests/test_x.py::test_t - assert 0\n1 failed"
@@ -338,7 +338,9 @@ def test_the_tests_that_failed_last_time_run_again_and_the_baseline_gets_the_sam
         first, second = check_calls(h)[:2]
         assert "test_x.py" not in first.env["MIFAL_TEST_CMD"]
         assert "tests/test_mod.py" in second.env["MIFAL_TEST_CMD"] and "tests/test_x.py" in second.env["MIFAL_TEST_CMD"]
-        assert base.envs and base.envs[0]["MIFAL_TEST_CMD"] == first.env["MIFAL_TEST_CMD"]
+        # #472: the baseline runs only the tests that failed, not the whole selection
+        assert base.envs and "tests/test_x.py::test_t" in base.envs[0]["MIFAL_TEST_CMD"]
+        assert "test_mod.py" not in base.envs[0]["MIFAL_TEST_CMD"]
         assert ":" in base.calls[0][2]  # the cache key carries the command
 
     asyncio.run(main())
