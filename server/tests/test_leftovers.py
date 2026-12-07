@@ -89,12 +89,24 @@ def test_a_step_leaves_nothing_running_once_it_ends(real_scan, tmp_path: Path) -
 
 
 def test_scan_skips_processes_without_a_marker(real_scan, tmp_path: Path) -> None:
-    plain = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1000)"], env={k: v for k, v in os.environ.items() if not k.startswith("MIFAL_RUN")})
+    # The child is detached (own session, re-parented to init): a child of this test would be inferred as marked when the
+    # suite itself runs inside a marked step (as it does under mifal), by its parent or its process group.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MIFAL_RUN")}
+    code = (
+        "import subprocess, sys; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1000)'], start_new_session=True, "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        "print(p.pid)"
+    )
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30, check=True)
+    plain = int(out.stdout.strip())
     try:
-        assert plain.pid not in {p.pid for p in leftovers.scan()}
+        assert plain not in {p.pid for p in leftovers.scan()}
     finally:
-        plain.kill()
-        plain.wait()
+        try:
+            os.kill(plain, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def test_scan_never_returns_our_own_pid(monkeypatch: pytest.MonkeyPatch) -> None:
