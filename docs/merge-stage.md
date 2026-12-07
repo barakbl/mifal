@@ -60,7 +60,8 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    the repo: `ci` when the repo has GitHub CI the merge waits for (the merge rules have saved required checks, or a
    workflow in `.github/workflows` is triggered by `pull_request`), otherwise `local`, so a repo without CI still tests
    after a rebase before it merges. It is computed once per repo (at setup, when the settings load and when merge rules
-   are saved, cached in `.mifal/runtime/`), never with a GitHub call per merge, and Repo settings → Merge shows it with
+   are saved, cached in the repo database; a repo that adds CI later keeps the cached default until Repo settings load
+   or merge rules are saved), never with a GitHub call per merge, and Repo settings → Merge shows it with
    its reason ("In GitHub CI only (default: this repo has CI)"). An explicit value always wins and is never migrated;
    `doctor` warns when a repo has CI but `local` is set explicitly. With
    `merge_tests: ci` ("Tests after a rebase: in GitHub CI only", Repo settings → Merge) the stage skips this step and
