@@ -1,0 +1,218 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api/client'
+import type {
+  BriefState, DesignOptionState, DesignVersion, FinishGate, Pin, ReviewState, Shot, ShotsState, StudioState,
+} from '@/lib/api/types'
+import DesignStudioPage from './DesignStudioPage'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(),
+      getFinishGate: vi.fn(),
+    },
+  }
+})
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header /> }))
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const studio = (over: Partial<StudioState> = {}): StudioState => ({
+  ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 1, remaining_usd: 9, paused: false,
+  jobs: [], options: [{ id: 'a', versions: ['v1'] }], ...over,
+})
+const version = (): DesignVersion => ({
+  id: 'v1', kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', warnings: [], created_at: '',
+})
+const option = (): DesignOptionState => ({ id: 'a', versions: [version()], building: null, failed: null, brief_changed: false, pending_messages: 0 })
+const brief = (): BriefState => ({ markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: true })
+const finding = (id: string, over: Partial<Pin> = {}): Pin => ({
+  id, selector: '#main', rx: 0.5, ry: 0.5, text: `finding ${id}`, status: 'proposed', reason: '', carried_from: null, created_at: '',
+  source: 'ui', severity: 'should_fix', review: 'r1', fix: 'do this', ...over,
+})
+const shot = (over: Partial<Shot> = {}): Shot => ({
+  screen: 'Main screen', state: 'Empty', viewport: '360', theme: 'light', file: 'main-screen--empty.png', reached: true, ...over,
+})
+const shots = (over: Partial<ShotsState> = {}): ShotsState => ({ status: 'ok', error: '', shots: [], made_at: '', ...over })
+const gate = (over: Partial<FinishGate> = {}): FinishGate => ({ can_finish: false, review_version: null, blockers: ['No review yet: press Review.'], ...over })
+const review = (over: Partial<ReviewState> = {}): ReviewState => ({ review: null, findings: [], gate: gate(), shots: shots({ status: 'none' }), ...over })
+const done = (findings: Pin[], g = gate({ review_version: 'v1', blockers: ['2 findings not decided yet: accept or dismiss each.'] })): ReviewState => review({
+  review: { id: 'r1', version: 'v1', status: 'done', reviewers: [], started_at: '', error: '', summaries: { ui: 'Looks tidy.' } },
+  findings, gate: g, shots: shots(),
+})
+
+function renderPage() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/r/test/design/9']}>
+        <Routes><Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} /></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.getDesign.mockResolvedValue(studio())
+  m.getDesignOption.mockResolvedValue(option())
+  m.getBrief.mockResolvedValue(brief())
+  m.listPins.mockResolvedValue([])
+  m.getDesignChat.mockResolvedValue({ messages: [], paused: false })
+  m.getDesignShots.mockResolvedValue(shots({ status: 'none' }))
+  m.getDesignReview.mockResolvedValue(review())
+  m.getFinishGate.mockResolvedValue(gate())
+})
+
+describe('screenshots', () => {
+  const all = [
+    shot(), shot({ theme: 'dark' }), shot({ viewport: 'desktop' }), shot({ viewport: 'desktop', theme: 'dark' }),
+    shot({ screen: 'Detail', state: '', file: 'detail--default.png', reached: false }),
+  ]
+
+  it('offers to take them when there are none', async () => {
+    m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    await userEvent.click(await screen.findByTestId('shots-take'))
+    await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalledWith('test', 9, 'a', 'v1'))
+  })
+
+  it('shows the grid for one viewport and theme at a time and flags what the demo did not show', async () => {
+    m.getDesignShots.mockResolvedValue(shots({ shots: all }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    expect(await screen.findAllByTestId('shot')).toHaveLength(2) // 360 light: the main screen and the detail
+    expect(screen.getByTestId('shots-count')).toHaveTextContent('2 shots')
+    expect(screen.getAllByTestId('shot')[0].querySelector('img')).toHaveAttribute('src', expect.stringContaining('/versions/v1/screenshots/360/light/main-screen--empty.png'))
+    expect(screen.getByTestId('shot-unreached')).toBeInTheDocument()
+    expect(screen.getByTestId('shots-unreached-note')).toHaveTextContent('1 screen or state was not shown')
+    await userEvent.click(screen.getByTestId('shots-viewport-desktop'))
+    await userEvent.click(screen.getByTestId('shots-theme-dark'))
+    const imgs = screen.getAllByTestId('shot').map((li) => li.querySelector('img')?.getAttribute('src') ?? '')
+    expect(imgs).toHaveLength(1)
+    expect(imgs[0]).toContain('/desktop/dark/main-screen--empty.png')
+    expect(screen.getByTestId('shots-viewport-desktop')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('opens a shot in a lightbox and retakes them', async () => {
+    m.getDesignShots.mockResolvedValue(shots({ shots: all }))
+    m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    await userEvent.click((await screen.findAllByRole('button', { name: /Open Main screen · Empty/ }))[0])
+    const box = await screen.findByTestId('shot-lightbox')
+    expect(within(box).getByText('Main screen · Empty')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByTestId('shots-retake'))
+    await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
+  })
+
+  it('says why there are no shots when Chromium is missing', async () => {
+    m.getDesignShots.mockResolvedValue(shots({ status: 'unavailable', error: 'Chromium is not installed (install the browser with `python -m playwright install chromium`)' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    expect(await screen.findByTestId('shots-unavailable')).toHaveTextContent('playwright install chromium')
+  })
+})
+
+describe('the review', () => {
+  it('starts on the Review button and shows progress', async () => {
+    m.startDesignReview.mockResolvedValue({ id: 'r1', version: 'v1', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} })
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('review-none')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('start-review'))
+    await waitFor(() => expect(m.startDesignReview).toHaveBeenCalledWith('test', 9, 'a', 'v1'))
+  })
+
+  it('disables Review while one runs and at the budget cap', async () => {
+    m.getDesignReview.mockResolvedValue(review({ review: { id: 'r1', version: 'v1', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} } }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('review-running')).toBeInTheDocument()
+    expect(screen.getByTestId('start-review')).toBeDisabled()
+  })
+
+  it('shows a failed review with its reason', async () => {
+    m.getDesignReview.mockResolvedValue(review({ review: { id: 'r1', version: 'v1', status: 'failed', reviewers: [], started_at: '', error: 'ux: the reviewer failed', summaries: {} } }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('review-failed')).toHaveTextContent('the reviewer failed')
+    expect(screen.getByTestId('start-review')).toHaveTextContent('Review again')
+  })
+
+  it('groups findings by severity; accept sends the decision', async () => {
+    m.getDesignReview.mockResolvedValue(done([finding('p1', { severity: 'nice_to_have' }), finding('p2', { severity: 'blocking', source: 'ux' })]))
+    m.decideFinding.mockResolvedValue(finding('p2', { status: 'open' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('findings-blocking')).toHaveTextContent('finding p2')
+    expect(screen.getByTestId('findings-nice_to_have')).toHaveTextContent('finding p1')
+    expect(screen.getByTestId('review-gate-blocked')).toHaveTextContent('2 findings not decided yet')
+    expect(screen.getByTestId('view-review-count')).toHaveTextContent('2')
+    await userEvent.click(screen.getByTestId('accept-p2'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'accept' }))
+  })
+
+  it('dismissing needs a one-line reason', async () => {
+    m.getDesignReview.mockResolvedValue(done([finding('p1')]))
+    m.decideFinding.mockResolvedValue(finding('p1', { status: 'dismissed' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    await userEvent.click(await screen.findByTestId('dismiss-p1'))
+    expect(screen.getByTestId('dismiss-confirm-p1')).toBeDisabled()
+    await userEvent.type(screen.getByTestId('dismiss-reason-p1'), 'The spacing is on purpose')
+    await userEvent.click(screen.getByTestId('dismiss-confirm-p1'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'dismiss', reason: 'The spacing is on purpose' }))
+  })
+
+  it('shows decided findings without buttons, with the reason', async () => {
+    m.getDesignReview.mockResolvedValue(done([finding('p1', { status: 'dismissed', reason: 'on purpose' }), finding('p2', { status: 'open' })]))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('finding-status-p1')).toHaveTextContent('Dismissed')
+    expect(screen.getByTestId('finding-reason-p1')).toHaveTextContent('on purpose')
+    expect(screen.getByTestId('finding-status-p2')).toHaveTextContent('Accepted')
+    expect(screen.queryByTestId('accept-p1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('accept-p2')).not.toBeInTheDocument()
+  })
+
+  it('lists findings in the pins panel with their source and severity', async () => {
+    m.listPins.mockResolvedValue([finding('p1', { source: 'ux', severity: 'blocking' })])
+    renderPage()
+    expect(await screen.findByTestId('pin-source-p1')).toHaveTextContent('UX review')
+    expect(screen.getByTestId('pin-source-p1')).toHaveTextContent('Blocking')
+    expect(screen.getByTestId('pin-status-p1')).toHaveTextContent('To decide')
+    expect(screen.queryByTestId('pin-toggle-p1')).not.toBeInTheDocument() // a finding is decided, not resolved by hand
+  })
+})
+
+describe('Finish design', () => {
+  it('is disabled and says what blocks it', async () => {
+    renderPage()
+    const btn = await screen.findByTestId('finish-design')
+    await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('No review yet'))
+    expect(btn).toBeDisabled()
+  })
+
+  it('is enabled when the gate is open', async () => {
+    m.getFinishGate.mockResolvedValue(gate({ can_finish: true, review_version: 'v1', blockers: [] }))
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('finish-design')).toBeEnabled())
+    expect(screen.getByTestId('finish-blockers')).toBeEmptyDOMElement()
+  })
+
+  it('is not there before a demo is built', async () => {
+    m.getDesign.mockResolvedValue(studio({ options: [] }))
+    renderPage()
+    await screen.findByTestId('close-design')
+    expect(screen.queryByTestId('finish-design')).not.toBeInTheDocument()
+  })
+})

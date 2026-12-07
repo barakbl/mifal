@@ -151,3 +151,18 @@ def test_a_run_that_is_not_parked_or_not_a_design_is_refused(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_add_decision_makes_a_decided_section_and_adds_lines_once():
+    from mifal.design_brief import add_decision
+
+    text = "# T\n<!-- has-ui: true -->\n\n## Goals\n- Fast\n\n## Screens\n- **Main**\n"
+    once = add_decision(text, "Decided: spacing - dismissed: on purpose")
+    assert once.endswith("\n## Decided\n- Decided: spacing - dismissed: on purpose\n")
+    assert add_decision(once, "Decided: spacing - dismissed: on purpose") == once
+    twice = add_decision(once, "Decided: colour\n - dismissed: later")
+    assert twice.count("## Decided") == 1 and twice.endswith("- Decided: colour - dismissed: later\n")
+    parsed = parse_brief_markdown(twice)  # the other sections read back the same
+    assert parsed.goals == ["Fast"] and [s.name for s in parsed.screens] == ["Main"]
+    mid = add_decision("# T\n\n## Decided\n- a\n\n## Goals\n- Fast\n", "b")
+    assert mid == "# T\n\n## Decided\n- a\n- b\n\n## Goals\n- Fast\n"

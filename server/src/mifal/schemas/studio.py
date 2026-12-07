@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .common import FindingSeverity
+
 #: a studio job's lifecycle (docs/design-studio.md)
 StudioJobStatus = Literal["running", "succeeded", "failed"]
 
@@ -94,7 +96,9 @@ class ApproveBriefRequest(BaseModel):
 
 # -- demos: versions, pins, chat (docs/design-studio.md) -----------------------------------------------------
 
-PinStatus = Literal["open", "resolved", "applied", "lost"]
+#: `proposed`: a review finding nobody decided on yet; `dismissed`: the person turned it down (with a reason)
+PinStatus = Literal["open", "resolved", "applied", "lost", "proposed", "dismissed"]
+PinSource = Literal["user", "ui", "ux"]
 VersionKind = Literal["build", "apply", "restore"]
 
 
@@ -139,6 +143,12 @@ class Pin(BaseModel):
     reason: str = ""
     carried_from: str | None = None  # "v1/p2"
     created_at: str = ""
+    #: who made it: the person, or a review (`ui` / `ux`) whose findings are pins on the reviewed version
+    source: PinSource = "user"
+    severity: FindingSeverity | None = None
+    #: the review (`r1`) a finding came from, and what the reviewer suggested
+    review: str | None = None
+    fix: str = ""
 
 
 class AddPinRequest(BaseModel):
@@ -180,3 +190,70 @@ class ApplyRequest(BaseModel):
 
 class RestoreRequest(BaseModel):
     version: str = Field(pattern=r"^v[1-9][0-9]{0,3}$")
+
+
+# -- screenshots, review and the finish gate (docs/design-studio.md) ------------------------------------------
+
+ShotsStatus = Literal["none", "running", "ok", "unavailable", "failed"]
+ReviewStatus = Literal["running", "done", "failed"]
+
+
+class Shot(BaseModel):
+    screen: str  # the brief's name
+    state: str = ""
+    viewport: str  # "360" | "desktop"
+    theme: str  # "light" | "dark"
+    #: `<screen>--<state>.png` under `shots/<option>/<version>/<viewport>-<theme>/`
+    file: str
+    #: the demo showed that screen and state (the hash convention); false: the shot is the page as it opened
+    reached: bool = True
+
+
+class ShotsState(BaseModel):
+    """`GET .../versions/{v}/screenshots`."""
+
+    status: ShotsStatus = "none"
+    error: str = ""
+    shots: list[Shot] = Field(default_factory=list)
+    made_at: str = ""
+
+
+class ReviewerRef(BaseModel):
+    agent: str  # "ui" | "ux"
+    job: str | None = None
+    status: Literal["running", "succeeded", "failed"] = "running"
+    error: str = ""
+
+
+class ReviewInfo(BaseModel):
+    id: str  # "r1"
+    version: str
+    status: ReviewStatus = "running"
+    reviewers: list[ReviewerRef] = Field(default_factory=list)
+    started_at: str = ""
+    error: str = ""
+    #: what each reviewer said about the demo as a whole ({"ui": "..."})
+    summaries: dict[str, str] = Field(default_factory=dict)
+
+
+class FinishGate(BaseModel):
+    """Whether the design may be finished: a complete review of the latest version, every finding decided."""
+
+    can_finish: bool = False
+    review_version: str | None = None
+    blockers: list[str] = Field(default_factory=list)
+
+
+class ReviewState(BaseModel):
+    """`GET .../versions/{v}/review`: the newest review of that version, its findings and the gate."""
+
+    review: ReviewInfo | None = None
+    findings: list[Pin] = Field(default_factory=list)
+    gate: FinishGate = Field(default_factory=FinishGate)
+    shots: ShotsState = Field(default_factory=ShotsState)
+
+
+class DecisionRequest(BaseModel):
+    action: Literal["accept", "dismiss"]
+    #: dismiss only: one line; it is written into the brief as "Decided: ..."
+    reason: str = Field("", max_length=200)

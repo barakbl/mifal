@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -284,6 +284,18 @@ export const api = {
     req<ChatState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`)),
   sendDesignChat: (repo: string, n: number, option: string, version: string, text: string) =>
     req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), { text }),
+  getDesignShots: (repo: string, n: number, option: string, version: string) =>
+    req<ShotsState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots`)),
+  takeDesignShots: (repo: string, n: number, option: string, version: string) =>
+    req<ShotsState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots`)),
+  getDesignReview: (repo: string, n: number, option: string, version: string) =>
+    req<ReviewState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/review`)),
+  startDesignReview: (repo: string, n: number, option: string, version: string) =>
+    req<ReviewInfo>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/review`)),
+  decideFinding: (repo: string, n: number, option: string, version: string, id: string, body: DecisionRequest) =>
+    req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}/decision`), body),
+  getFinishGate: (repo: string, n: number, option: string) =>
+    req<FinishGate>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/finish-gate`)),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
@@ -409,7 +421,14 @@ export const EVENTS_URL = '/api/events'
 export const designUrl = (repo: string, n: number, option: string, version: string, file = 'index.html') =>
   r(repo, `/issues/${n}/design/demo/${enc(option)}/${enc(version)}/${file.split('/').map(enc).join('/')}`)
 
+/** One screenshot of a version (PNG). `file` is the name from the shots list. */
+export const shotUrl = (repo: string, n: number, option: string, version: string, viewport: string, theme: string, file: string) =>
+  r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots/${enc(viewport)}/${enc(theme)}/${enc(file)}`)
+
 export const qk = {
+  shots: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'shots'] as const,
+  review: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'review'] as const,
+  finishGate: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option, 'finish-gate'] as const,
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
   designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,

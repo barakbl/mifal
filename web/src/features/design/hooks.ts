@@ -1,8 +1,10 @@
+import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, ChatState, DesignOptionState, PatchPinRequest, Pin, SaveBriefRequest, StudioState,
+  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, FinishGate, PatchPinRequest, Pin, ReviewState,
+  SaveBriefRequest, ShotsState, StudioState,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -186,5 +188,91 @@ export function useSendChat(number: number, option: string, version: string) {
       void qc.invalidateQueries({ queryKey: qk.design(repo, number) }) // the reply cost something
     },
     onError: (e) => toast.error('Could not send the message', { description: errText(e) }),
+  })
+}
+
+// -- screenshots, review and the finish gate --------------------------------------------------------------------------
+
+/** The screenshots of one version; polled (3 s) while they are being taken. */
+export function useShots(number: number, option: string, version: string, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<ShotsState>({
+    queryKey: qk.shots(repo, number, option, version),
+    queryFn: () => api.getDesignShots(repo, number, option, version),
+    enabled,
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 3_000 : false),
+    retry: false,
+  })
+}
+
+export function useTakeShots(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.takeDesignShots(repo, number, option, version),
+    onSuccess: (state) => qc.setQueryData(qk.shots(repo, number, option, version), state),
+    onError: (e) => toast.error('Could not take the screenshots', { description: errText(e) }),
+  })
+}
+
+/** The newest review of one version with its findings and the finish gate; polled (3 s) while it runs. When it ends, the
+ * pins, the gate and the costs are stale. */
+export function useReview(number: number, option: string, version: string, enabled = true) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  const q = useQuery<ReviewState>({
+    queryKey: qk.review(repo, number, option, version),
+    queryFn: () => api.getDesignReview(repo, number, option, version),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.review?.status === 'running' || query.state.data?.shots.status === 'running' ? 3_000 : false),
+    retry: false,
+  })
+  const status = q.data?.review?.status
+  const was = useRef(status)
+  useEffect(() => {
+    if (was.current === 'running' && status !== 'running') {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+    }
+    was.current = status
+  }, [status, qc, repo, number, option, version])
+  return q
+}
+
+export function useStartReview(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.startDesignReview(repo, number, option, version),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) }),
+    onError: (e) => toast.error('Could not start the review', { description: errText(e) }),
+  })
+}
+
+/** Accept (the finding joins the next change request) or dismiss with a reason (written into the brief). */
+export function useDecideFinding(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: DecisionRequest }) => api.decideFinding(repo, number, option, version, id, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.brief(repo, number) })
+    },
+    onError: (e) => toast.error('Could not save the decision', { description: errText(e) }),
+  })
+}
+
+/** Whether "Finish design" is enabled and what blocks it. */
+export function useFinishGate(number: number, option: string, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<FinishGate>({
+    queryKey: qk.finishGate(repo, number, option),
+    queryFn: () => api.getFinishGate(repo, number, option),
+    enabled: enabled && Number.isInteger(number) && number > 0,
+    refetchInterval: 5_000,
+    retry: false,
   })
 }

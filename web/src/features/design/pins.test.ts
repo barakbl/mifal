@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, Pin } from '@/lib/api/types'
-import { applyLabel, applyPreview, framePins, groupPins, isFromFrame, parsePinMessage } from './pins'
+import { applyLabel, applyPreview, framePins, groupFindings, groupPins, isFromFrame, parsePinMessage, validReason } from './pins'
+
+describe('findings', () => {
+  const f = (id: string, severity: Pin['severity']): Pin => ({ ...pin(id, 'proposed'), source: 'ui', severity })
+
+  it('groups by severity, most severe first, and leaves out empty groups', () => {
+    const groups = groupFindings([f('a', 'nice_to_have'), f('b', 'blocking'), f('c', 'nice_to_have'), f('d', null)])
+    expect(groups.map((g) => [g.severity, g.items.map((p) => p.id)])).toEqual([
+      ['blocking', ['b']], ['should_fix', ['d']], ['nice_to_have', ['a', 'c']],
+    ])
+    expect(groupFindings([])).toEqual([])
+  })
+
+  it('wants a one-line reason of at most 200 characters', () => {
+    expect(validReason('on purpose')).toBe(true)
+    expect(validReason('   ')).toBe(false)
+    expect(validReason('two\nlines')).toBe(false)
+    expect(validReason('x'.repeat(201))).toBe(false)
+  })
+})
 
 const pin = (id: string, status: Pin['status'] = 'open'): Pin => ({
   id, selector: '#main', rx: 0.5, ry: 0.5, text: id, status, reason: '', carried_from: null, created_at: '',
@@ -53,8 +72,14 @@ describe('pin lists', () => {
   it('groups by status', () => {
     const g = groupPins(pins)
     expect(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((p) => p.id)]))).toEqual({
-      open: ['p1', 'p3'], resolved: ['p2'], applied: ['p4'], lost: ['p5'],
+      open: ['p1', 'p3'], resolved: ['p2'], applied: ['p4'], lost: ['p5'], proposed: [], dismissed: [],
     })
+  })
+
+  it('draws findings that wait for a decision in the frame, but not dismissed ones', () => {
+    const all = [pin('p1'), pin('p2', 'proposed'), pin('p3', 'dismissed'), pin('p4', 'proposed')]
+    expect(framePins(all).map((p) => [p.id, p.n])).toEqual([['p1', 1], ['p2', 2], ['p4', 4]])
+    expect(applyPreview(all, [])).toEqual({ pins: 1, messages: 0 }) // only an accepted finding (open) is sent
   })
 
   it('counts what Apply changes would send: open pins and unapplied user messages', () => {

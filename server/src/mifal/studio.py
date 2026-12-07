@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Project
-from .design_brief import BRIEF_MARKER, parse_brief_markdown, with_has_ui
+from .design_brief import BRIEF_MARKER, add_decision, parse_brief_markdown, with_has_ui
 from .runtime import design_state
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
@@ -163,6 +163,35 @@ class Studio:
         self.bus.run(record.ticket, record.seq)
         return self._brief_state(record)
 
+    def add_decision(self, number: int, line: str) -> None:
+        """Write a "Decided: ..." bullet into the brief (and into every version's brief snapshot, so it is no brief
+        change and asks for no "Apply brief edit"). The approved flag stays; the issue comment is updated best effort."""
+        record = self.latest(number)
+        _parked_step(record)
+        design = self.paths.design_dir(record.ticket, record.seq)
+        red = project_redactor(self.project)
+        line = red.text(line)
+        brief = design / design_state.BRIEF_MD
+        try:
+            old = brief.read_text(encoding="utf-8")
+        except OSError:
+            old = ""
+        new = add_decision(old, line)
+        if new != old:
+            brief.write_text(new, encoding="utf-8")
+        for snap in sorted((design / "briefs").glob("*.md")):
+            text = snap.read_text(encoding="utf-8")
+            updated = add_decision(text, line)
+            if updated != text:
+                snap.write_text(updated, encoding="utf-8")
+        meta = self._meta(design)
+        comment_id = meta.get("comment_id")
+        if new != old and meta.get("approved") and isinstance(comment_id, int) and self.github is not None:
+            try:
+                self.github.update_comment(comment_id, f"{BRIEF_MARKER}\n{new}")
+            except Exception as exc:  # noqa: BLE001 - the decision is saved; the comment catches up on the next approval
+                log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
+
     def approve_brief(self, number: int, req: ApproveBriefRequest) -> BriefState:
         """Save `design/brief.md` and post it on the design issue: a marked comment, updated in place on later approvals."""
         record = self.latest(number)
@@ -251,7 +280,7 @@ class Studio:
     async def execute_job(
         self, number: int, seq: int, job: StudioJob, jdir: Path, *, role: Any, agent_file: str | None, cwd: Path,
         tools: list[str], system_prompt: str, prompt: str, max_turns: int, timeout_s: int, effort: str | None,
-        output_schema: dict[str, Any] | None = None,
+        output_schema: dict[str, Any] | None = None, read_dirs: list[Path] | None = None,
     ) -> tuple[StudioJob, AgentResult | None]:
         """Run the agent of a begun job and record its end (cost replaces the hold). Returns the entry and the result."""
         writer = TraceWriter(jdir, project_redactor(self.project))
@@ -261,7 +290,7 @@ class Studio:
                 step_dir=jdir, cwd=cwd, role=role, agent_file=agent_file, node_name=f"Studio: {job.kind}",
                 system_prompt=system_prompt, prompt=prompt, model=job.model or load_settings(self.project).default_model,
                 tools=tools, max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=job.cap_usd, effort=effort,
-                output_schema=output_schema, ticket=str(number),
+                output_schema=output_schema, ticket=str(number), read_dirs=list(read_dirs or []),
             ), writer.sink)
         except BaseException as exc:  # incl. a cancelled request: the held back budget must not stay held
             error = f"{type(exc).__name__}: {exc}"

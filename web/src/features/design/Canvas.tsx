@@ -2,7 +2,8 @@
 // pins, a side chat, "Apply changes" (pins + chat + brief edit → the next version), versions and compare.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CircleAlertIcon, GitCompareIcon, HammerIcon, Loader2Icon, MapPinIcon, PaletteIcon, RotateCcwIcon, SparklesIcon,
+  CameraIcon, CircleAlertIcon, GitCompareIcon, HammerIcon, Loader2Icon, MapPinIcon, MonitorIcon, PaletteIcon, RotateCcwIcon,
+  ScanEyeIcon, SparklesIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
@@ -12,12 +13,16 @@ import { ChatPanel } from './ChatPanel'
 import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
-  useAddPin, useApplyChanges, useBrief, useBuildOption, useDesignChat, useDesignOption, usePatchPin, usePins,
-  useRestoreVersion, useSendChat,
+  useAddPin, useApplyChanges, useBrief, useBuildOption, useDecideFinding, useDesignChat, useDesignOption, usePatchPin, usePins,
+  useRestoreVersion, useReview, useSendChat, useShots, useStartReview, useTakeShots,
 } from './hooks'
 import { PinsPanel } from './PinsPanel'
+import { ReviewPanel } from './ReviewPanel'
+import { ShotsGallery } from './ShotsGallery'
 import { applyLabel, applyPreview, framePins, isFromFrame, parsePinMessage, type PinClick } from './pins'
 import { APPLY_CAP_USD, compareDefault, latestVersion, versionLabel } from './versions'
+
+type View = 'demo' | 'shots' | 'review'
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
@@ -116,6 +121,7 @@ function OptionView({ number, state, option, parked, versions }: {
   const [focusOn, setFocusOn] = useState<{ version: string; id: string } | null>(null)
   const [pair, setPair] = useState<[string, string] | null>(null)
   const [loaded, setLoaded] = useState(0)
+  const [view, setView] = useState<View>('demo')
   const frameRef = useRef<HTMLIFrameElement>(null)
 
   const latest = latestVersion(versions) ?? versions[0]
@@ -135,6 +141,13 @@ function OptionView({ number, state, option, parked, versions }: {
   const send = useSendChat(number, option, version)
   const apply = useApplyChanges(number, option)
   const restore = useRestoreVersion(number, option, setPicked)
+  const shotsQ = useShots(number, option, version, view === 'shots')
+  const takeShots = useTakeShots(number, option, version)
+  const reviewQ = useReview(number, option, version, parked)
+  const startReview = useStartReview(number, option, version)
+  const decide = useDecideFinding(number, option, version)
+  const reviewRunning = reviewQ.data?.review?.status === 'running'
+  const toDecide = (reviewQ.data?.findings ?? []).filter((f) => f.status === 'proposed').length
 
   const preview = applyPreview(pins, chatQ.data?.messages ?? [])
   const briefChanged = detail.data?.brief_changed ?? false
@@ -224,13 +237,42 @@ function OptionView({ number, state, option, parked, versions }: {
 
       <div className={comparing ? 'grid gap-4 md:hidden lg:grid-cols-[minmax(0,1fr)_22rem]' : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]'}>
         <div className="min-w-0 space-y-2">
-          <div className={`overflow-hidden rounded-xl border ${pinMode && editable ? 'ring-2 ring-brand/50' : ''}`}>
+          <div role="tablist" aria-label="Demo views" className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['demo', 'Demo', <MonitorIcon key="i" />, 0], ['shots', 'Screenshots', <CameraIcon key="i" />, 0],
+              ['review', 'Review', <ScanEyeIcon key="i" />, toDecide],
+            ] as const).map(([id, label, icon, count]) => (
+              <Button
+                key={id} role="tab" size="sm" variant={view === id ? 'secondary' : 'ghost'} aria-selected={view === id}
+                data-testid={`view-${id}`} className="max-md:h-11" onClick={() => setView(id)}
+              >
+                {icon} {label}
+                {count > 0 && <span data-testid="view-review-count" className="rounded-full bg-brand px-1.5 text-xs text-brand-foreground tabular-nums">{count}</span>}
+              </Button>
+            ))}
+          </div>
+          {view === 'shots' && (
+            <ShotsGallery
+              number={number} option={option} version={version} state={shotsQ.data} loading={shotsQ.isPending}
+              canTake={parked && !reviewRunning} taking={takeShots.isPending} onTake={() => takeShots.mutate()}
+            />
+          )}
+          {view === 'review' && (
+            <ReviewPanel
+              state={reviewQ.data} loading={reviewQ.isPending} error={reviewQ.isError ? errorText(reviewQ.error, 'Could not load the review') : null}
+              editable={editable} paused={state.paused} starting={startReview.isPending} deciding={decide.isPending}
+              onReview={() => startReview.mutate()}
+              onAccept={(p) => decide.mutate({ id: p.id, body: { action: 'accept' } })}
+              onDismiss={(p, reason) => decide.mutate({ id: p.id, body: { action: 'dismiss', reason } })}
+            />
+          )}
+          <div className={`overflow-hidden rounded-xl border ${pinMode && editable ? 'ring-2 ring-brand/50' : ''} ${view === 'demo' ? '' : 'hidden'}`}>
             <DemoFrame
               number={number} option={option} version={version} className="h-[60dvh]" frameRef={frameRef}
               onLoad={() => setLoaded((n) => n + 1)}
             />
           </div>
-          {pinMode && editable && <p className="text-xs text-muted-foreground" data-testid="pin-mode-hint">Click a spot in the demo to drop a pin.</p>}
+          {view === 'demo' && pinMode && editable && <p className="text-xs text-muted-foreground" data-testid="pin-mode-hint">Click a spot in the demo to drop a pin.</p>}
         </div>
         <div className="space-y-3">
           <div className="space-y-1.5 rounded-xl border bg-card p-3.5">

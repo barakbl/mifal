@@ -316,6 +316,38 @@ class _Base:
         self.tool_calls = self.tool_calls or []
 
 
+#: the fake demo's script: it shows the screen and state of `#screen=<slug>&state=<slug>` (the hash convention)
+_FAKE_APP_JS = """function slug(s){return String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');}
+function show(){
+  var h={};location.hash.replace(/^#/,'').split('&').forEach(function(p){var kv=p.split('=');if(kv[0])h[kv[0]]=kv[1]||'';});
+  if(!h.screen)return;
+  document.querySelectorAll('[data-screen]').forEach(function(e){e.style.display=slug(e.getAttribute('data-screen'))===h.screen?'':'none';});
+  document.querySelectorAll('[data-state]').forEach(function(e){e.style.display=(!h.state||slug(e.getAttribute('data-state'))===h.state)?'':'none';});
+}
+document.querySelectorAll('[data-go]').forEach(function(b){b.addEventListener('click',function(){});});
+window.addEventListener('hashchange',show);show();
+"""
+
+
+def _review_default(prompt: str) -> _Base:
+    """The review jobs (design_review.py): the prompt says which reviewer it is. Flags in the prompt (the brief's open
+    questions): `[fake:no-findings]` (a clean review), `[fake:review-fail]` (the UX reviewer's job fails)."""
+    agent = "ux" if "Reviewer: ux" in prompt else "ui"
+    if agent == "ux" and "[fake:review-fail]" in prompt:
+        return _Base(text="", error="Fake review failure")
+    m = re.search(r"^### (.+?)(?: · (.+))?$", prompt, re.M)
+    screen, state = (m.group(1), m.group(2) or "") if m else ("", "")
+    findings: list[dict[str, Any]] = []
+    if "[fake:no-findings]" not in prompt:
+        findings = [
+            {"severity": "should_fix", "summary": f"Fake {agent} finding: spacing is uneven", "fix": "Use the spacing scale",
+             "screen": screen, "state": state, "viewport": "360", "selector": "#main"},
+            {"severity": "nice_to_have", "summary": f"Fake {agent} finding with a bad selector", "fix": "", "screen": screen,
+             "state": state, "viewport": "desktop", "selector": "div > > ["},
+        ]
+    return _Base(text=f"Fake {agent} review.", structured={"summary": f"Fake {agent} review.", "findings": findings})
+
+
 def _design_default(req: AgentRequest) -> _Base | None:
     """The design studio's demo jobs (design_build.py): they key on the header of the prompt. Flags in the prompt:
     `[fake:bad-demo]` (writes a file type a demo may not have), `[fake:inline-script]` (an inline script),
@@ -323,6 +355,8 @@ def _design_default(req: AgentRequest) -> _Base | None:
     from mifal.design_brief import parse_brief_markdown
 
     prompt = req.prompt.lstrip()
+    if prompt.startswith("# Design review"):
+        return _review_default(prompt)
     if prompt.startswith("# Design chat"):
         m = re.search(r"version (v\d+)", prompt)
         return _Base(text=f"Fake chat reply about {m.group(1) if m else 'this version'}.")
@@ -348,7 +382,7 @@ def _design_default(req: AgentRequest) -> _Base | None:
         edits = [] if "[fake:no-index]" in prompt else [{"path": "index.html", "content": html}]
         edits += [
             {"path": "style.css", "content": "body{font-family:system-ui}"},
-            {"path": "app.js", "content": "document.querySelectorAll('[data-go]').forEach(function(b){b.addEventListener('click',function(){});});"},
+            {"path": "app.js", "content": _FAKE_APP_JS},
             *flags,
         ]
         return _Base(text="Built the demo.", edits=edits)
