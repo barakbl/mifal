@@ -16,7 +16,7 @@ from .. import board as board_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
-from .. import base_health, merge_manager, prod_verify, risk_preview
+from .. import base_health, merge_manager, merge_tests_default, prod_verify, risk_preview
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
@@ -427,6 +427,7 @@ def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Reque
     ctx = ctx_of(request)
     ctx.workflows.meta(workflow_id)  # 404
     merge_manager.set_rules(ctx.engine, workflow_id, body)
+    merge_tests_default.refresh(ctx.project, ctx.engine)  # required checks make the default "In GitHub CI only"
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
     return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
 

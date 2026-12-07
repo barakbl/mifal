@@ -7,16 +7,16 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 
 from mifal import yamlio
 from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session
 
-from . import features
+from . import features, merge_tests_default
 from .config import Project, load_project
-from .db import SettingRow
+from .db import SettingRow, make_engine
 from .home import load_global_settings
 from .schemas import (
     DEFAULT_REPO_MAX_CONCURRENT,
@@ -70,8 +70,11 @@ def manager_enabled(project: Project) -> bool:
     return load_manager(project).enabled
 
 
-def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False) -> RuntimeSettings:
-    """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses."""
+def effective_settings(
+    global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False, merge_tests_default: Literal["local", "ci"] = "local",
+) -> RuntimeSettings:
+    """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses. `merge_tests_default` is what a
+    repo without a `merge_tests` value gets (computed per repo, `merge_tests_default.py`)."""
     limits = global_.limits.model_copy(
         update={k: v for k, v in repo.limits.model_dump().items() if v is not None}
     )
@@ -96,7 +99,7 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
         stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
         labels_locked=bool(repo.labels_locked),
         local_tests=repo.local_tests or "everything",
-        merge_tests=repo.merge_tests or "local",
+        merge_tests=repo.merge_tests or merge_tests_default,
         reuse_agent_tests=repo.reuse_agent_tests if repo.reuse_agent_tests is not None else True,
         brain_approval=repo.brain_approval or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
@@ -110,9 +113,12 @@ def effective_settings(global_: GlobalSettings, repo: RepoSettings, *, umbrellas
 def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSettings:
     """Effective settings (global ⊕ repo), fresh from disk/DB. The engine applies env overrides; the settings API
     does not (`apply_env=False`)."""
+    repo = load_repo_settings(project)
     s = effective_settings(
-        load_global_settings(project.home), load_repo_settings(project),
+        load_global_settings(project.home), repo,
         umbrellas=features.is_on("mifal-167-umbrellas", project.home),  # the toggle, not a setting
+        # the cached default, only read when the repo sets no value (never a GitHub call or a rescan per merge)
+        merge_tests_default=merge_tests_default.cached(project).value if repo.merge_tests is None else "local",
     )
     override = poll_interval_override() if apply_env else None
     if override is not None:
@@ -152,9 +158,15 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
 
 def repo_settings_view(project: Project) -> RepoSettingsView:
     repo = load_repo_settings(project)
+    engine = make_engine(project.db_path)
+    try:
+        default = merge_tests_default.refresh(project, engine)  # the settings load recomputes the default
+    finally:
+        engine.dispose()
     return RepoSettingsView(
         overrides=repo, effective=load_settings(project, apply_env=False),
         manager=effective_manager(load_global_settings(project.home), repo),
+        merge_tests_default=default.value, merge_tests_reason=default.reason,
     )
 
 

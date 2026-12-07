@@ -55,6 +55,7 @@ class RuntimeSettings(BaseModel):
     #: what a local test check runs (docs/repo-knowledge.md, "Local tests"): everything, or the tests near the change
     local_tests: Literal["everything", "near_change"] = "everything"
     #: the merge stage's Tests step after a rebase (docs/merge-stage.md): targeted tests on this Mac, or only GitHub CI
+    #: "Tests after a rebase" in the merge stage; the repo's computed default when it sets none (merge_tests_default.py)
     merge_tests: Literal["local", "ci"] = "local"
     #: the Run tests check skips the test files the Coder already ran cleanly on exactly this code (#395,
     #: docs/repo-knowledge.md); only in effect when CI runs the full suite
@@ -312,6 +313,7 @@ class RepoSettings(BaseModel):
     labels_locked: bool | None = None
     #: "Local tests" (docs/repo-knowledge.md); None = the default, everything
     local_tests: Literal["everything", "near_change"] | None = None
+    #: "Tests after a rebase" (docs/merge-stage.md); None = the computed default: ci for a repo with CI, else local
     merge_tests: Literal["local", "ci"] | None = None
     #: "Reusing the Coder's tests" (docs/repo-knowledge.md); None = the default, on
     reuse_agent_tests: bool | None = None
@@ -340,3 +342,6 @@ class RepoSettingsView(BaseModel):
     effective: RuntimeSettings
     #: the manager's settings, global ⊕ overrides
     manager: EffectiveManager = Field(default_factory=EffectiveManager)
+    #: what `merge_tests` is when the repo sets none, and why ("this repo has CI")
+    merge_tests_default: Literal["local", "ci"] = "local"
+    merge_tests_reason: str = ""

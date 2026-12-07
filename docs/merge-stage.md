@@ -56,7 +56,14 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    about 30 seconds says so and names the holder: "Waiting for the git lock (restack of #333), 35s." Its step reads
    "Rebasing ..." only once the rebase can start. While a restack or retarget of this very PR runs its tests in the
    PR's worktree, the stage waits for it: "Waiting for the restack of this PR's tests (#333)."
-2. **Targeted tests**, only after a rebase, and only with the repo setting `merge_tests: local` (the default). With
+2. **Targeted tests**, only after a rebase, and only with the repo setting `merge_tests: local`. The default follows
+   the repo: `ci` when the repo has GitHub CI the merge waits for (the merge rules have saved required checks, or a
+   workflow in `.github/workflows` is triggered by `pull_request`), otherwise `local`, so a repo without CI still tests
+   after a rebase before it merges. It is computed once per repo (at setup, when the settings load and when merge rules
+   are saved, cached in the repo database; a repo that adds CI later keeps the cached default until Repo settings load
+   or merge rules are saved), never with a GitHub call per merge, and Repo settings → Merge shows it with
+   its reason ("In GitHub CI only (default: this repo has CI)"). An explicit value always wins and is never migrated;
+   `doctor` warns when a repo has CI but `local` is set explicitly. With
    `merge_tests: ci` ("Tests after a rebase: in GitHub CI only", Repo settings → Merge) the stage skips this step and
    the **Fix after rebase** rounds: the steps row shows Tests as skipped ("Not run here: the full suite runs in GitHub
    (`merge_tests: ci`)") and the stage goes rebase → resolve conflict → push → checks → merge. The merge still only

@@ -23,7 +23,8 @@ from .github.gh import gh_auth_login, gh_version
 from .github.transport import TRANSPORT_ENV
 from .graph import validate_for_activation
 from .schemas import DoctorCheck, DoctorReport
-from .settings import load_settings
+from . import merge_tests_default
+from .settings import load_repo_settings, load_settings
 from .vcs.git import GitCli, git_version
 from .workflows import WorkflowInvalid, WorkflowNotFound, WorkflowStore
 
@@ -275,6 +276,21 @@ def _check_disk(project: Project, runtime: DoctorRuntime | None) -> DoctorCheck:
     return _check("disk", "Disk", "ok", detail)
 
 
+def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
+    """Warn when the repo has CI but sets `merge_tests: local`: the merge line then tests after a rebase and CI runs the
+    full suite again on the same commit. Silent otherwise (the effective value is shown in Repo settings)."""
+    if load_repo_settings(project).merge_tests != "local":
+        return []
+    default = merge_tests_default.compute(project, engine)
+    if default.value != "ci":
+        return []
+    return [_check(
+        "merge_tests", "Tests after a rebase", "warn",
+        f"merge tests run locally and in CI ({default.reason}).",
+        "Set Repo settings → Merge → Tests after a rebase to 'In GitHub CI only', or remove the override.",
+    )]
+
+
 def run_machine() -> DoctorReport:
     """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
     sdk, cli = _check_sdk()
@@ -298,6 +314,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             _check_claude_auth(cli),
             _check_workflows(project, db, [m.id for m in WorkflowStore(project).list() if m.active_version is not None]),
             _check_disk(project, runtime),
+            *_check_merge_tests(project, db),
         ]
     finally:
         if own_engine:
