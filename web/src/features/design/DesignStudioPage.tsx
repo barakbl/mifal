@@ -16,6 +16,7 @@ import type { StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { BriefPanel } from './BriefPanel'
 import { DemoFrame } from './DemoFrame'
 import { useCloseDesign, useDesign, useRaiseBudget } from './hooks'
 
@@ -201,6 +202,8 @@ export default function DesignStudioPage() {
             )}
           </section>
         )}
+
+        {parked && <BriefPanel number={number} title={s?.title ?? ''} />}
 
         {!s && design.isError ? (
           <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">

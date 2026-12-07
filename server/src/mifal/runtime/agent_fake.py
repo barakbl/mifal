@@ -743,8 +743,9 @@ _ASK_RE = re.compile(r"Ask exactly (\d+) questions")
 def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
     m = _ASK_RE.search(req.prompt)
     n = int(m.group(1)) if m else 3
+    feature = "# Feature to design" in req.prompt
     return {"questions": [
-        {"id": f"fq{i}", "text": f"Fake question {i}: what should happen here?", "why": "It closes a gap.",
+        {"id": f"fq{i}", "text": f"Fake question {i}: " + ("which screen states matter?" if feature else "what should happen here?"), "why": "It closes a gap.",
          "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Handle every edge case"}]}
         for i in range(1, n + 1)
     ]}
@@ -765,7 +766,15 @@ def _skill_summary_default(req: AgentRequest) -> dict[str, Any]:
 def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
     m = _DRAFT_TITLE_RE.search(req.prompt)
-    if m:  # a ticket
+    if "# Feature to design" in req.prompt:
+        t = re.search(r"^Title: (.+)$", req.prompt, re.M)
+        out["brief"] = {
+            "title": t.group(1).strip() if t else "Feature", "goals": ["Fake goal"], "users": ["Fake user"],
+            "screens": [{"name": "Main screen", "purpose": "Shows the list", "states": ["Empty", "Loading", "Error"]}],
+            "data_shown": ["Name", "Status"], "constraints": ["Works on mobile"], "out_of_scope": ["Admin tools"],
+            "open_questions": ["Who may edit?"], "has_ui": "[fake:no-ui]" not in req.prompt,
+        }
+    elif m:  # a ticket
         title = m.group(1).strip()
         title = "Untitled ticket" if title in ("", "(empty)") else title
         out["proposal_draft"] = {"title": f"{title} (grilled)", "summary": "Fake summary after the grill.",

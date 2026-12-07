@@ -183,3 +183,26 @@ describe('GrillFlow', () => {
     expect(screen.getByTestId('grill-approve')).toHaveTextContent('Approve anyway')
   })
 })
+
+describe('GrillFlow for a feature', () => {
+  it('shows the brief preview and approves it', async () => {
+    const brief = { title: 'Feat', goals: ['g'], users: [], screens: [], data_shown: [], constraints: [], out_of_scope: [], open_questions: [], has_ui: false }
+    m.grillQuestions.mockResolvedValue(QUESTIONS)
+    m.grillFinish.mockResolvedValue({ summary: 's', suggestions: [], proposal_draft: null, proposal_graph: null, brief })
+    const { onApply } = setup({
+      getContext: () => ({ kind: 'feature', feature: { title: 'Feat', description: '' } }),
+      canApply: (r) => !!r.brief,
+      preview: (r) => <p data-testid="preview">{r.brief?.title}</p>,
+      applyLabel: 'Use this brief',
+    })
+    await userEvent.click(screen.getByTestId('grill-start'))
+    await userEvent.click(await screen.findByTestId('grill-option-o1'))
+    await userEvent.click(screen.getByTestId('grill-next'))
+    await userEvent.click(await screen.findByTestId('grill-option-o1'))
+    await userEvent.click(screen.getByTestId('grill-next'))
+    expect(await screen.findByTestId('preview')).toHaveTextContent('Feat')
+    expect(m.grillQuestions.mock.calls[0][1].context.kind).toBe('feature')
+    await userEvent.click(screen.getByTestId('grill-approve'))
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ brief }))
+  })
+})

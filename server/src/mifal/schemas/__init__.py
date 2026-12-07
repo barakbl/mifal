@@ -31,7 +31,7 @@ from .chat import (
     BoardElement, BoardOp, BoardPayload, ChatQuestion, ChatQuestionOption, ChatSkillRef,
     DraftChatMessage, DraftChatRequest, DraftChatResponse, DraftProposal, FollowUpDraft,
     FollowUpFixed, FollowUpPick, FollowUpsChatRequest, FollowUpsChatResponse, GRILL_QUESTIONS,
-    GrillAnswer, GrillContext, GrillFinishRequest, GrillFinishResponse, GrillLevel, GrillOption,
+    BriefScreen, DesignBrief, FeatureGrillInput, GrillAnswer, GrillContext, GrillFinishRequest, GrillFinishResponse, GrillLevel, GrillOption,
     GrillQuestion, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest,
     GrillResearchResponse, ManagerChatAction, OpenTicketAction, RetryAction, RunChatAction, RunChatMessage,
     RunChatRequest, RunChatResponse, SplitTask, WorkflowChatRequest, WorkflowChatResponse,
@@ -113,7 +113,7 @@ from .skills import (
     SkillUsageReport, SkillVersionView, SkillView, UpdateSkillRequest,
 )
 from .studio import (
-    RaiseBudgetRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobStatus, StudioState,
+    ApproveBriefRequest, BriefState, RaiseBudgetRequest, SaveBriefRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobStatus, StudioState,
 )
 from .stack import (
     ReplacedPr, RunStack, StackHold, StackRef, StackState, SubTicket,
@@ -168,7 +168,7 @@ __all__ = [
     "FollowUpFixed", "FollowUpIds", "FollowUpImpact", "FollowUpPick", "FollowUpStatus",
     "FollowUpView", "TriageSummary", "FollowUpsChatRequest", "FollowUpsChatResponse", "FollowUpsTicketRequest",
     "GITHUB_SLUG_PATTERN", "GRILL_QUESTIONS", "GitHubLogin", "GlobalSettings", "GrillAnswer",
-    "GrillContext", "GrillFinishRequest", "GrillFinishResponse", "GrillLevel", "GrillOption",
+    "BriefScreen", "DesignBrief", "FeatureGrillInput", "GrillContext", "GrillFinishRequest", "GrillFinishResponse", "GrillLevel", "GrillOption",
     "GrillQuestion", "GrillQuestionsRequest", "GrillQuestionsResponse", "GrillResearchRequest",
     "GrillResearchResponse", "Health", "IssueComment", "IssueDetail", "IssueRef", "JoinNode",
     "JoinState", "KnowledgeDestination", "KnowledgePrResult", "LastRepoRequest", "LearningDraft",
@@ -205,7 +205,7 @@ __all__ = [
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
-    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest",
+    "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest",
     "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

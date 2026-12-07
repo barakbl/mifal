@@ -1,0 +1,153 @@
+"""Feature design: the Design brief (markdown with fixed sections) saved in the run and posted on the issue."""
+
+from __future__ import annotations
+
+import asyncio
+
+from engine_stubs import Harness
+from test_design_run import setup_design
+
+from mifal.design_brief import SECTIONS, brief_markdown, parse_brief_markdown
+from mifal.runtime.design_state import BRIEF_MD
+from mifal.schemas import ApproveBriefRequest, BriefScreen, DesignBrief, SaveBriefRequest
+from mifal.studio import NotAStudioRun, Studio, StudioClosed
+
+BRIEF = DesignBrief(
+    title="Saved searches", goals=["Keep filters"], users=["Analysts"],
+    screens=[BriefScreen(name="List", purpose="Shows searches", states=["Empty", "Error"]), BriefScreen(name="Edit")],
+    data_shown=["Name"], constraints=["Mobile"], out_of_scope=["Sharing"], open_questions=["Limits?"], has_ui=False,
+)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_markdown_has_the_fixed_sections_and_round_trips():
+    md = brief_markdown(BRIEF)
+    for name in SECTIONS:
+        assert f"## {name}\n" in md
+    assert parse_brief_markdown(md) == BRIEF
+
+
+def test_parse_is_lenient_and_the_marker_wins_over_the_default():
+    brief = parse_brief_markdown("# T\n\n## Goals\n- a\n\n## Whatever\n- x\n")
+    assert brief.goals == ["a"] and brief.has_ui is True and brief.screens == []
+    assert parse_brief_markdown("# T\n<!-- has-ui: false -->\n").has_ui is False
+
+
+async def _parked(tmp_path):
+    h = Harness(tmp_path, workflow=None)
+    setup_design(h)
+    await h.rt.start()
+    n = h.issue("Design saved searches")
+    await h.run_to_idle()
+    return h, n, Studio(h.project, h.rt.index, h.agents, h.bus, h.gh)
+
+
+def test_approve_saves_the_brief_and_posts_a_marked_comment_then_updates_it_in_place(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        md = brief_markdown(BRIEF)
+        state = studio.approve_brief(n, ApproveBriefRequest(markdown=md, has_ui=True))
+        rec = h.record(n)
+        saved = h.paths.design_dir(str(n), rec.seq) / BRIEF_MD
+        assert saved.read_text().startswith("# Saved searches") and "<!-- has-ui: true -->" in saved.read_text()
+        assert state.approved and state.has_ui and not state.demos_exist
+        posted = [c for c in h.gh.comment_bodies(n) if "mifal:design-brief" in c]
+        assert len(posted) == 1 and posted[0].startswith("<!-- mifal:design-brief -->")
+        again = studio.approve_brief(n, ApproveBriefRequest(markdown=md.replace("Keep filters", "Save filters"), has_ui=True))
+        posted = [c for c in h.gh.comment_bodies(n) if "mifal:design-brief" in c]
+        assert len(posted) == 1 and "Save filters" in posted[0] and again.approved
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_stale_comment_id_falls_back_to_a_new_comment(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        md = brief_markdown(BRIEF)
+        studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+
+        def boom(comment_id, body):
+            raise RuntimeError("404 deleted")
+
+        h.gh.update_comment = boom  # type: ignore[method-assign]
+        studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+        assert len([c for c in h.gh.comment_bodies(n) if "mifal:design-brief" in c]) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failed_post_leaves_the_brief_unapproved_and_a_transient_update_error_does_not_duplicate(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        md = brief_markdown(BRIEF)
+
+        def boom(*_a, **_k):
+            raise RuntimeError("GitHub returned HTTP 500")
+
+        real_create = h.gh.create_comment
+        h.gh.create_comment = boom  # type: ignore[method-assign]
+        try:
+            studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("approve should fail when the post fails")
+        assert not studio.get_brief(n).approved
+
+        h.gh.create_comment = real_create  # type: ignore[method-assign]
+        assert studio.approve_brief(n, ApproveBriefRequest(markdown=md)).approved
+        h.gh.update_comment = boom  # type: ignore[method-assign]
+        try:
+            studio.approve_brief(n, ApproveBriefRequest(markdown=md))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("a 500 on update must not fall back to a new comment")
+        assert len([c for c in h.gh.comment_bodies(n) if "mifal:design-brief" in c]) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_edit_after_approval_marks_the_brief_changed_and_the_flag_is_overridable(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        md = brief_markdown(BRIEF)
+        studio.approve_brief(n, ApproveBriefRequest(markdown=md, has_ui=False))
+        same = studio.save_brief(n, SaveBriefRequest(markdown=md, has_ui=False))
+        assert same.approved and same.has_ui is False
+        edited = studio.save_brief(n, SaveBriefRequest(markdown=md + "\n- extra\n", has_ui=True))
+        assert not edited.approved and edited.has_ui is True and "<!-- has-ui: true -->" in edited.markdown
+        assert studio.get_brief(n).markdown == edited.markdown
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_run_that_is_not_parked_or_not_a_design_is_refused(tmp_path):
+    async def main():
+        h, n, studio = await _parked(tmp_path)
+        rec = h.record(n)
+        rec.status = "failed"
+        h.rt.index.upsert(rec)
+        from mifal.runtime.runindex import save_record
+
+        save_record(h.paths, rec)
+        try:
+            studio.approve_brief(n, ApproveBriefRequest(markdown="# T"))
+            raise AssertionError("expected StudioClosed")
+        except StudioClosed:
+            pass
+        try:
+            studio.get_brief(n + 99)
+            raise AssertionError("expected NotAStudioRun")
+        except NotAStudioRun:
+            pass
+        await h.rt.stop()
+
+    run(main())

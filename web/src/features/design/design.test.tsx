@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,14 +8,14 @@ import { IssueCardView } from '@/features/board/IssueCard'
 import { BoardCtx, type BoardCtxValue } from '@/features/board/context'
 import { card, column, run } from '@/features/board/fixtures'
 import { api } from '@/lib/api/client'
-import type { StudioState } from '@/lib/api/types'
+import type { BriefState, StudioState } from '@/lib/api/types'
 import demoFrameSource from './DemoFrame.tsx?raw'
 import { DemoFrame } from './DemoFrame'
 import DesignStudioPage, { budgetMeter } from './DesignStudioPage'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header data-testid="site-header" /> }))
@@ -187,5 +187,63 @@ describe('the board card of a design run', () => {
     renderCard('questions')
     expect(screen.getByTestId('answer-9')).toBeInTheDocument()
     expect(screen.queryByTestId('studio-9')).not.toBeInTheDocument()
+  })
+})
+
+describe('BriefPanel', () => {
+  const brief = (over: Partial<BriefState> = {}): BriefState => ({
+    markdown: '# T\n<!-- has-ui: true -->\n\n## Goals\n- a\n', has_ui: true, approved: false, comment_url: null, demos_exist: false, ...over,
+  })
+
+  it('edits, overrides has-UI and approves with the edited text', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief())
+    m.approveBrief.mockResolvedValue(brief({ approved: true, has_ui: false, comment_url: 'https://github.com/o/r/issues/9#issuecomment-1' }))
+    renderPage()
+    const text = await screen.findByTestId('brief-text')
+    await userEvent.type(text, 'more')
+    await userEvent.click(screen.getByTestId('brief-has-ui'))
+    await userEvent.click(screen.getByTestId('brief-approve'))
+    await waitFor(() => expect(m.approveBrief).toHaveBeenCalled())
+    expect(m.approveBrief.mock.calls[0][2]).toEqual({ markdown: expect.stringContaining('more'), has_ui: false })
+    expect(await screen.findByTestId('brief-comment-link')).toHaveAttribute('href', expect.stringContaining('issuecomment-1'))
+  })
+
+  it('offers the grill when there is no brief yet', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief({ markdown: '' }))
+    renderPage()
+    expect(await screen.findByTestId('brief-start')).toBeInTheDocument()
+    expect(screen.getByTestId('brief-grill')).toBeDisabled()
+  })
+
+  it('shows a failed approve in an alert and keeps Approve available for a retry', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief())
+    m.approveBrief.mockRejectedValue(new Error('GitHub is down'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('brief-approve'))
+    expect(await screen.findByTestId('brief-error-line')).toHaveTextContent('GitHub is down')
+    expect(screen.getByTestId('brief-approve')).toBeEnabled()
+  })
+
+  it('shows a failed brief load with a Retry that loads again', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
+    renderPage()
+    expect(await screen.findByTestId('brief-error')).toHaveTextContent('boom')
+    await userEvent.click(within(screen.getByTestId('brief-error')).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('brief-text')).toBeInTheDocument()
+  })
+
+  it('keeps the has-UI marker line in the text in step with the checkbox, and Grill again asks for the feature first', async () => {
+    m.getDesign.mockResolvedValue(state({ title: 'Saved searches' }))
+    m.getBrief.mockResolvedValue(brief())
+    renderPage()
+    await userEvent.click(await screen.findByTestId('brief-has-ui'))
+    expect((screen.getByTestId('brief-text') as HTMLTextAreaElement).value).toContain('<!-- has-ui: false -->')
+    await userEvent.click(screen.getByTestId('brief-regrill'))
+    expect(screen.getByTestId('brief-title')).toHaveValue('T')
+    expect((screen.getByTestId('brief-description') as HTMLTextAreaElement).value).toContain('## Goals')
   })
 })

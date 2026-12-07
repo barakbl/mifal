@@ -1,0 +1,86 @@
+"""The Design brief as Markdown with fixed sections (docs/design-studio.md): written from the grill's structured brief,
+edited by the person, and read back. `has_ui` is kept in a marker line so the file stays the one source."""
+
+from __future__ import annotations
+
+import re
+
+from .schemas import BriefScreen, DesignBrief
+
+SECTIONS = ("Goals", "Users", "Screens", "Data shown", "Constraints", "Out of scope", "Open questions")
+BRIEF_MARKER = "<!-- mifal:design-brief -->"
+_UI_RE = re.compile(r"<!--\s*has-ui:\s*(true|false)\s*-->", re.I)
+_H2_RE = re.compile(r"^##\s+(.+?)\s*$", re.M)
+_BULLET_RE = re.compile(r"^\s*[-*]\s+(.*\S)\s*$")
+
+
+def _bullets(items: list[str]) -> str:
+    return "\n".join(f"- {i}" for i in items if i.strip()) or "- (none)"
+
+
+def brief_markdown(brief: DesignBrief) -> str:
+    screens = []
+    for s in brief.screens:
+        line = f"- **{s.name}**" + (f": {s.purpose}" if s.purpose.strip() else "")
+        screens.append("\n".join([line] + [f"  - {st}" for st in s.states if st.strip()]))
+    parts = [f"# {brief.title.strip() or 'Design brief'}", f"<!-- has-ui: {'true' if brief.has_ui else 'false'} -->"]
+    for name, body in (
+        ("Goals", _bullets(brief.goals)), ("Users", _bullets(brief.users)),
+        ("Screens", "\n".join(screens) or "- (none)"), ("Data shown", _bullets(brief.data_shown)),
+        ("Constraints", _bullets(brief.constraints)), ("Out of scope", _bullets(brief.out_of_scope)),
+        ("Open questions", _bullets(brief.open_questions)),
+    ):
+        parts.append(f"## {name}\n{body}")
+    return "\n\n".join(parts) + "\n"
+
+
+def _items(body: str) -> list[str]:
+    out = []
+    for line in body.splitlines():
+        m = _BULLET_RE.match(line)
+        if m and m.group(1).strip().lower() != "(none)":
+            out.append(m.group(1).strip())
+    return out
+
+
+def parse_brief_markdown(text: str, default_has_ui: bool = True) -> DesignBrief:
+    """The inverse of `brief_markdown`; lenient about what the person edited (unknown sections are ignored)."""
+    ui = _UI_RE.search(text)
+    title_m = re.search(r"^#\s+(.+?)\s*$", text, re.M)
+    heads = list(_H2_RE.finditer(text))
+    sections: dict[str, str] = {}
+    for i, h in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        sections[h.group(1).strip().lower()] = text[h.end():end]
+    screens: list[BriefScreen] = []
+    for line in sections.get("screens", "").splitlines():
+        if not line.strip():
+            continue
+        m = _BULLET_RE.match(line)
+        if m is None:
+            continue
+        if line[: len(line) - len(line.lstrip())] and screens:  # an indented bullet is a state of the last screen
+            screens[-1].states.append(m.group(1).strip())
+            continue
+        head = re.sub(r"^\*\*(.+?)\*\*:?\s*", lambda x: x.group(1) + "\u0000", m.group(1).strip(), count=1)
+        name, _, purpose = head.partition("\u0000")
+        if name.strip().lower() != "(none)":
+            screens.append(BriefScreen(name=name.strip()[:200], purpose=purpose.strip()[:1000]))
+    return DesignBrief(
+        title=(title_m.group(1).strip() if title_m else "")[:300],
+        goals=_items(sections.get("goals", "")), users=_items(sections.get("users", "")), screens=screens[:30],
+        data_shown=_items(sections.get("data shown", "")), constraints=_items(sections.get("constraints", "")),
+        out_of_scope=_items(sections.get("out of scope", "")), open_questions=_items(sections.get("open questions", "")),
+        has_ui=(ui.group(1).lower() == "true") if ui else default_has_ui,
+    )
+
+
+def with_has_ui(markdown: str, has_ui: bool) -> str:
+    """Make the marker line agree with the switch (the person's override)."""
+    line = f"<!-- has-ui: {'true' if has_ui else 'false'} -->"
+    if _UI_RE.search(markdown):
+        return _UI_RE.sub(line, markdown, count=1)
+    lines = markdown.split("\n")
+    at = 1 if lines and lines[0].startswith("# ") else 0
+    lines.insert(at, line)
+    return "\n".join(lines)
