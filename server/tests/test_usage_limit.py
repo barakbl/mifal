@@ -182,6 +182,7 @@ def test_the_runs_resume_by_themselves_after_the_reset(tmp_path):
         assert h.record(a).status == "waiting"
         clock.at = datetime(2026, 12, 4, 19, 21, 1, tzinfo=JLM)
         await h.rt.tick()
+        await wait_for(lambda: h.record(a).seq == 2)
         await h.rt.run_until_idle(30)
         assert h.record(a).status != "waiting" and h.record(a).seq == 2
         assert h.record(a, 1).status == "cancelled"
@@ -227,9 +228,12 @@ def test_no_time_in_the_message_waits_30_minutes_then_backs_off(tmp_path):
         assert first == clock.at + timedelta(minutes=30)
         clock.at = first + timedelta(seconds=1)
         await h.rt.tick()
-        await h.rt.run_until_idle(30)
+        # wait for the state, not for idleness: between the tick and the second pause the record is
+        # the cancelled seq 1 or a seq 2 without a wait_until yet
+        await wait_for(lambda: h.record(a).seq == 2 and h.record(a).status == "waiting" and h.record(a).wait_until)
         second = datetime.fromisoformat(h.record(a).wait_until)
         assert second == clock.at + timedelta(minutes=60)
+        await h.run_to_idle()
         await h.rt.stop()
 
     run(main())
