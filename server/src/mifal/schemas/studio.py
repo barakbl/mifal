@@ -115,10 +115,70 @@ class DesignVersion(BaseModel):
     created_at: str = ""
 
 
+class BringFrom(BaseModel):
+    """Bring an idea over from another option: its files are shown to the agent as a read-only reference."""
+
+    option: str = Field(min_length=1, max_length=32)
+    #: default: its latest version
+    version: str | None = Field(None, pattern=r"^v[1-9][0-9]{0,3}$")
+
+
+class DirectionDraft(BaseModel):
+    """One option's distinct direction (a name and a sentence); editable before building."""
+
+    name: str = Field(min_length=1, max_length=60)
+    direction: str = Field("", max_length=600)
+
+
+class DirectionsRequest(BaseModel):
+    count: int = Field(2, ge=1, le=3)
+
+
+class DirectionsProposal(BaseModel):
+    options: list[DirectionDraft] = Field(default_factory=list)
+
+
+class StartOptionsRequest(BaseModel):
+    options: list[DirectionDraft] = Field(min_length=1, max_length=3)
+
+
+class PlannedOption(BaseModel):
+    id: str
+    name: str = ""
+    direction: str = ""
+    #: 1 = the first round; a rebuild starts the next
+    round: int = 1
+
+
+class OptionsRound(BaseModel):
+    n: int
+    options: list[PlannedOption] = Field(default_factory=list)
+    brief_sha: str = ""
+
+
+class OptionsPlan(BaseModel):
+    """`GET /issues/{n}/design/options`: the rounds of options (the last one is active) and the picked option."""
+
+    rounds: list[OptionsRound] = Field(default_factory=list)
+    #: the active round's number (0 when nothing was planned yet)
+    current: int = 0
+    picked: str | None = None
+    #: the approved brief is not the one the active round was built from
+    brief_changed: bool = False
+    #: the most one option's build may cost (mirrors design_build.BUILD_LIMITS)
+    build_cap_usd: float = 5.0
+
+
 class DesignOptionState(BaseModel):
     """`GET /issues/{n}/design/options/{k}`."""
 
     id: str
+    name: str = ""
+    direction: str = ""
+    round: int = 1
+    #: the option belongs to an earlier round: viewable, not editable
+    archived: bool = False
+    picked: bool = False
     versions: list[DesignVersion] = Field(default_factory=list)
     #: the build / apply job that is running now
     building: StudioJob | None = None
@@ -149,6 +209,7 @@ class Pin(BaseModel):
     #: the review (`r1`) a finding came from, and what the reviewer suggested
     review: str | None = None
     fix: str = ""
+    bring_from: BringFrom | None = None
 
 
 class AddPinRequest(BaseModel):
@@ -156,6 +217,7 @@ class AddPinRequest(BaseModel):
     rx: float = Field(0.5, ge=0, le=1)
     ry: float = Field(0.5, ge=0, le=1)
     text: str = Field("", max_length=1000)
+    bring_from: BringFrom | None = None
 
 
 class PatchPinRequest(BaseModel):
@@ -170,10 +232,12 @@ class ChatMessage(BaseModel):
     at: str = ""
     #: the version that applied this message
     applied_in: str | None = None
+    bring_from: BringFrom | None = None
 
 
 class SendChatRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    bring_from: BringFrom | None = None
 
 
 class ChatState(BaseModel):

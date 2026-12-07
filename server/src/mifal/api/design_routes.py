@@ -23,6 +23,7 @@ from ..schemas import (
     DesignProfileState, DesignVersion, FinishGate, PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest,
     RestoreRequest, ReviewInfo, ReviewState, SaveBriefRequest, SendChatRequest, ShotsState, StartStudioJobRequest,
     StudioJob, StudioState,
+    DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -194,6 +195,57 @@ def _paused(exc: StudioBudgetExceeded) -> ApiError:
     return ApiError(exc.status, str(exc), exc.reason, paused=True)
 
 
+@router.get("/issues/{number}/design/options")
+async def get_options_plan(number: IssueParam, request: Request) -> OptionsPlan:
+    """The rounds of options (the last is active) and the picked option."""
+    try:
+        return _builder(request).plan_state(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/directions")
+async def propose_directions(number: IssueParam, body: DirectionsRequest, request: Request) -> DirectionsProposal:
+    """A short job proposes a distinct direction for each of the options the person wants (editable before building)."""
+    try:
+        return await _builder(request).propose_directions(number, body.count)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/options", status_code=202)
+async def start_options(number: IssueParam, body: StartOptionsRequest, request: Request) -> list[StudioJob]:
+    """Build 1 to 3 options in parallel, one job each, with the direction of each in its brief."""
+    try:
+        return _builder(request).start_options(number, body.options, rebuild=False)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/options/rebuild", status_code=202)
+async def rebuild_options(number: IssueParam, body: StartOptionsRequest, request: Request) -> list[StudioJob]:
+    """A fresh round of options from the (changed) brief. Earlier options and versions stay in history."""
+    try:
+        return _builder(request).start_options(number, body.options, rebuild=True)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/pick")
+async def pick_option(number: IssueParam, option: OptionParam, request: Request) -> OptionsPlan:
+    """Choose the option the changes (apply, pins, restore) go to."""
+    try:
+        return _builder(request).pick(number, option)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
 @router.get(_OPT)
 async def get_option(number: IssueParam, option: OptionParam, request: Request) -> DesignOptionState:
     try:
@@ -347,7 +399,7 @@ async def send_chat(
 ) -> ChatState:
     """Store the message and answer it. At the budget cap the message is kept and `paused` is true."""
     try:
-        return await _builder(request).send_chat(number, option, version, body.text)
+        return await _builder(request).send_chat(number, option, version, body.text, body.bring_from)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

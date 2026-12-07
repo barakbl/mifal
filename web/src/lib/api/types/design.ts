@@ -76,9 +76,36 @@ export interface DesignVersion {
   created_at: string
 }
 
+/** Bring an idea over from another option: its files are a read-only reference for the change request. */
+export interface BringFrom { option: string; version?: string | null }
+
+/** One option's direction: a name and a sentence, editable before building. */
+export interface DirectionDraft { name: string; direction: string }
+export interface DirectionsProposal { options: DirectionDraft[] }
+export interface StartOptionsRequest { options: DirectionDraft[] }
+
+export interface PlannedOption { id: string; name: string; direction: string; round: number }
+export interface OptionsRound { n: number; options: PlannedOption[]; brief_sha: string }
+/** `GET /issues/{n}/design/options`: the rounds of options (the last is active) and the picked one. */
+export interface OptionsPlan {
+  rounds: OptionsRound[]
+  current: number
+  picked: string | null
+  /** the approved brief is not the one the active round was built from */
+  brief_changed: boolean
+  /** the most one option's build may cost (server design_build.BUILD_LIMITS) */
+  build_cap_usd: number
+}
+
 /** `GET /issues/{n}/design/options/{k}` */
 export interface DesignOptionState {
   id: string
+  name?: string
+  direction?: string
+  round?: number
+  /** from an earlier round: viewable, not editable */
+  archived?: boolean
+  picked?: boolean
   versions: DesignVersion[]
   /** the build / apply job that is running now */
   building: StudioJob | null
@@ -106,11 +133,12 @@ export interface Pin {
   /** the review (`r1`) a finding came from, and what the reviewer suggested */
   review?: string | null
   fix?: string
+  bring_from?: BringFrom | null
 }
-export interface AddPinRequest { selector: string; rx: number; ry: number; text: string }
+export interface AddPinRequest { selector: string; rx: number; ry: number; text: string; bring_from?: BringFrom }
 export interface PatchPinRequest { status?: 'open' | 'resolved'; text?: string }
 
-export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null }
+export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null; bring_from?: BringFrom | null }
 export interface ChatState { messages: ChatMessage[]; /** the budget ran out: the message was kept, not answered */ paused: boolean }
 export interface ApplyRequest { version: string; note?: string }
 

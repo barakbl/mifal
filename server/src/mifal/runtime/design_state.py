@@ -7,6 +7,8 @@
     <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, warnings, brief_sha, …}}}
     <run>/design/briefs/<k>-<v>.md       the brief a version was made from (a later brief edit is a change request)
     <run>/design/chat/<k>-<v>.json       the side chat about one version
+    <run>/design/options.json            the options plan: {rounds: [{n, brief_sha, options: [{id, name, direction}]}], picked}
+    <run>/design/options/<k>/_ref/…      never on disk for long: a change request's read-only copy of another option
     <run>/design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   screenshots of one version
     <run>/design/reviews/<k>-<v>.json    the reviews of one version: [{id, status, reviewers, …}]
     <run>/design/profile.json            reference to the repo profile
@@ -24,6 +26,7 @@ from typing import Any
 
 BRIEF_MD = "brief.md"
 BRIEF_META_JSON = "brief.json"  # {has_ui, approved, comment_id, comment_url}
+OPTIONS_JSON = "options.json"
 PINS_JSON = "pins.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
@@ -109,6 +112,22 @@ def staging_dir(design: Path, option: str, job_id: str) -> Path:
     if not _OPTION_RE.match(option) or not _JOB_RE.match(job_id):
         raise ValueError(f"bad option or job id: {option!r} {job_id!r}")
     return design / "options" / option / f".build-{job_id}"
+
+
+def ref_dir(stage: Path, option: str) -> Path:
+    """Where a change request's staging folder holds a read-only copy of another option (removed before validation)."""
+    if not _OPTION_RE.match(option):
+        raise ValueError(f"bad option id: {option!r}")
+    return stage / "_ref" / option
+
+
+def next_option_ids(design: Path, n: int, planned: list[str] | None = None) -> list[str]:
+    """The next `n` unused option letters (not on disk and not in the plan): `a b c`, then `d e f` after a rebuild."""
+    used = {str(o["id"]) for o in list_options(design)} | set(planned or [])
+    free = [c for c in "abcdefghijklmnopqrstuvwxyz" if c not in used]
+    if len(free) < n:
+        raise ValueError("there are no option letters left")
+    return free[:n]
 
 
 def copy_tree(src: Path, dst: Path) -> None:

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { BriefState, ChatState, DesignOptionState, DesignVersion, Pin, StudioJob, StudioState } from '@/lib/api/types'
+import type { BriefState, ChatState, DesignOptionState, DesignVersion, OptionsPlan, Pin, StudioJob, StudioState } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -15,6 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
       getDesign: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(),
       getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(),
       listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), listRepos: vi.fn(),
+      getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn(),
     },
   }
 })
@@ -26,7 +27,8 @@ const job = (over: Partial<StudioJob> = {}): StudioJob => ({
   id: 'j1', kind: 'build', status: 'running', model: 'claude-opus-5-5', started_at: '', ended_at: null, duration_ms: null, cost_usd: 0,
   cap_usd: 5, num_turns: null, prompt_file: null, output_file: null, error: null, option: 'a', version: 'v1', ...over,
 })
-const studio = (versions: string[], over: Partial<StudioState> = {}): StudioState => ({
+let lastOptions: string[] = [] // the option ids of the latest `studio()`: the default plan lists the same ones
+const studio = (versions: string[], over: Partial<StudioState> = {}): StudioState => (lastOptions = versions.length ? ['a'] : [], {
   ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 1, remaining_usd: 9, paused: false,
   jobs: [], options: versions.length ? [{ id: 'a', versions }] : [], ...over,
 })
@@ -43,6 +45,11 @@ const pin = (id: string, over: Partial<Pin> = {}): Pin => ({
   id, selector: '#main', rx: 0.5, ry: 0.5, text: `comment ${id}`, status: 'open', reason: '', carried_from: null, created_at: '', ...over,
 })
 const chat = (over: Partial<ChatState> = {}): ChatState => ({ messages: [], paused: false, ...over })
+
+const plan = (ids: string[], over: Partial<OptionsPlan> = {}): OptionsPlan => ({
+  rounds: ids.length ? [{ n: 1, brief_sha: 'x', options: ids.map((id) => ({ id, name: '', direction: '', round: 1 })) }] : [],
+  current: ids.length ? 1 : 0, picked: ids.length === 1 ? ids[0] : null, brief_changed: false, build_cap_usd: 5, ...over,
+})
 
 function renderPage() {
   render(
@@ -66,63 +73,68 @@ beforeEach(() => {
   m.getBrief.mockResolvedValue(brief())
   m.listPins.mockResolvedValue([])
   m.getDesignChat.mockResolvedValue(chat())
+  m.getOptionsPlan.mockImplementation(async () => plan(lastOptions))
 })
 
-describe('building option A', () => {
-  it('offers Build when the brief is approved and starts the job', async () => {
+describe('building the first options', () => {
+  it('offers the setup when the brief is approved: 2 options by default', async () => {
     m.getDesign.mockResolvedValue(studio([]))
-    m.getDesignOption.mockResolvedValue(option([]))
-    m.buildDesignOption.mockResolvedValue(job())
+    m.proposeDirections.mockResolvedValue({ options: [{ name: 'Dense table', direction: 'One table' }, { name: 'Cards', direction: 'Cards and a drawer' }] })
+    m.startOptions.mockResolvedValue([job(), job({ id: 'j2', option: 'b' })])
     renderPage()
-    await userEvent.click(await screen.findByTestId('build-option'))
-    await waitFor(() => expect(m.buildDesignOption).toHaveBeenCalledWith('test', 9, 'a'))
+    expect(await screen.findByTestId('count-2')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('build-options')).toBeDisabled() // no names yet
+    await userEvent.click(screen.getByTestId('propose-directions'))
+    await waitFor(() => expect(m.proposeDirections).toHaveBeenCalledWith('test', 9, 2))
+    expect(await screen.findByLabelText('Option 1 name')).toHaveValue('Dense table')
+    await userEvent.click(screen.getByTestId('build-options'))
+    await waitFor(() => expect(m.startOptions).toHaveBeenCalledWith('test', 9, [
+      { name: 'Dense table', direction: 'One table' }, { name: 'Cards', direction: 'Cards and a drawer' },
+    ]))
   })
 
   it('asks for the approval first, and has nothing to build for a brief without a UI', async () => {
     m.getDesign.mockResolvedValue(studio([]))
-    m.getDesignOption.mockResolvedValue(option([]))
     m.getBrief.mockResolvedValue(brief({ approved: false }))
     renderPage()
     expect(await screen.findByText(/Approve the brief to build/)).toBeInTheDocument()
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })
 
   it('no UI: nothing to build', async () => {
     m.getDesign.mockResolvedValue(studio([]))
-    m.getDesignOption.mockResolvedValue(option([]))
     m.getBrief.mockResolvedValue(brief({ has_ui: false }))
     renderPage()
     expect(await screen.findByText(/no UI/)).toBeInTheDocument()
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })
 
   it('shows the running job with its cap instead of the button', async () => {
-    m.getDesign.mockResolvedValue(studio([]))
-    m.getDesignOption.mockResolvedValue(option([], { building: job() }))
+    m.getDesign.mockResolvedValue(studio([], { jobs: [job()] }))
+    m.getOptionsPlan.mockResolvedValue(plan(['a']))
     renderPage()
-    expect(await screen.findByTestId('design-working')).toHaveTextContent('Building option A')
+    expect(await screen.findByTestId('design-working')).toHaveTextContent('Building Option A')
     expect(screen.getByTestId('design-working')).toHaveTextContent('up to $5.00')
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })
 
   it('shows why a build failed and retries it', async () => {
-    m.getDesign.mockResolvedValue(studio([]))
-    m.getDesignOption.mockResolvedValue(option([], { failed: job({ status: 'failed', error: 'there is no index.html', cost_usd: 0.4 }) }))
+    m.getDesign.mockResolvedValue(studio([], { jobs: [job({ status: 'failed', error: 'there is no index.html', cost_usd: 0.4 })] }))
+    m.getOptionsPlan.mockResolvedValue(plan(['a']))
     m.buildDesignOption.mockResolvedValue(job({ id: 'j2' }))
     renderPage()
     const alert = await screen.findByTestId('design-job-failed')
     expect(alert).toHaveTextContent('there is no index.html')
     expect(alert).toHaveTextContent('$0.40')
     await userEvent.click(within(alert).getByTestId('design-job-retry'))
-    await waitFor(() => expect(m.buildDesignOption).toHaveBeenCalled())
+    await waitFor(() => expect(m.buildDesignOption).toHaveBeenCalledWith('test', 9, 'a'))
   })
 
   it('cannot build when the budget is used up', async () => {
     m.getDesign.mockResolvedValue(studio([], { paused: true, spent_usd: 10, remaining_usd: 0 }))
-    m.getDesignOption.mockResolvedValue(option([]))
     renderPage()
     expect(await screen.findByText(/Raise it to build/)).toBeInTheDocument()
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('build-options')).toBeDisabled()
   })
 })
 

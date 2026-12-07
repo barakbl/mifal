@@ -351,7 +351,9 @@ def _review_default(prompt: str) -> _Base:
 def _design_default(req: AgentRequest) -> _Base | None:
     """The design studio's demo jobs (design_build.py): they key on the header of the prompt. Flags in the prompt:
     `[fake:bad-demo]` (writes a file type a demo may not have), `[fake:inline-script]` (an inline script),
-    `[fake:skip-pins]` (a change request leaves its pins alone), `[fake:no-index]` (writes no index.html)."""
+    `[fake:skip-pins]` (a change request leaves its pins alone), `[fake:no-index]` (writes no index.html).
+    A `# Design directions` prompt gets the requested number of fixed directions; a build renders its `## Direction`
+    (name) in `index.html`, so options differ; a change request with a bring-over leaves a marker comment."""
     from mifal.design_brief import parse_brief_markdown
 
     prompt = req.prompt.lstrip()
@@ -369,6 +371,18 @@ def _design_default(req: AgentRequest) -> _Base | None:
             text="Made the profile.",
             structured={"profile_md": "# Design profile\n\n" + "\n".join(f"- {k}: {v}" for k, v in tokens), "css": css},
         )
+    if prompt.startswith("# Design directions"):
+        m = re.search(r"Propose (\d+) directions", prompt)
+        count = min(max(int(m.group(1)) if m else 2, 1), 3)
+        pool = [
+            ("Dense table", "Everything in one compact sortable table with inline filters."),
+            ("Cards and drawer", "Browsable cards; the details open in a side drawer."),
+            ("Step wizard", "A guided step-by-step flow, one decision per screen."),
+        ]
+        return _Base(
+            text="Proposed directions.",
+            structured={"options": [{"name": n, "direction": d} for n, d in pool[:count]]},
+        )
     flags: list[dict[str, Any]] = []
     if "[fake:bad-demo]" in prompt:
         flags.append({"path": "run.exe", "content": "MZ"})
@@ -382,9 +396,12 @@ def _design_default(req: AgentRequest) -> _Base | None:
             + "".join(f'<div data-state="{st}" class="state">{st}</div>' for st in sc.states) + "</section>"
             for i, sc in enumerate(brief.screens)
         )
+        dm = re.search(r"^Option (\w+) of \d+: (.*?)\. Direction:", prompt, re.M)
+        direction = f'<h1 class="direction">{dm.group(2)}</h1>' if dm else ""
+        data_dir = f' data-direction="{dm.group(2)}"' if dm else ""
         html = (
             '<!doctype html><html><head><meta charset="utf-8"><title>Demo</title>'
-            '<link rel="stylesheet" href="style.css"></head><body>'
+            f'<link rel="stylesheet" href="style.css"></head><body{data_dir}>{direction}'
             f'<nav id="switcher">{switcher}</nav><main id="main">{screens}</main>'
             '<script src="/api/design-kit/kit.js"></script><script src="app.js"></script></body></html>'
         )
@@ -398,12 +415,14 @@ def _design_default(req: AgentRequest) -> _Base | None:
     if prompt.startswith("# Design change request"):
         ids = re.findall(r"^- id: (p\d+)", prompt, re.M)
         outcome = "skipped" if "[fake:skip-pins]" in prompt else "applied"
+        brought = re.findall(r"bring over an idea from option (\w+)", prompt)
+        marks = "".join(f"\n<!-- brought over from {o} -->\n" for o in dict.fromkeys(brought))
         return _Base(
             text="Applied the change request.",
             structured={"summary": "Applied the change request.", "pins": [
                 {"id": i, "outcome": outcome, "reason": "left as it was" if outcome == "skipped" else "done"} for i in ids
             ]},
-            edits=[{"path": "index.html", "append": "\n<!-- changed by the change request -->\n"}, *flags],
+            edits=[{"path": "index.html", "append": "\n<!-- changed by the change request -->\n" + marks}, *flags],
         )
     return None
 

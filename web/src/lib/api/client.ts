@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -304,8 +304,8 @@ export const api = {
     req<Pin>('PATCH', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}`), body),
   getDesignChat: (repo: string, n: number, option: string, version: string) =>
     req<ChatState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`)),
-  sendDesignChat: (repo: string, n: number, option: string, version: string, text: string) =>
-    req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), { text }),
+  sendDesignChat: (repo: string, n: number, option: string, version: string, text: string, bring_from?: BringFrom) =>
+    req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), bring_from ? { text, bring_from } : { text }),
   getDesignShots: (repo: string, n: number, option: string, version: string) =>
     req<ShotsState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots`)),
   takeDesignShots: (repo: string, n: number, option: string, version: string) =>
@@ -318,6 +318,16 @@ export const api = {
     req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}/decision`), body),
   getFinishGate: (repo: string, n: number, option: string) =>
     req<FinishGate>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/finish-gate`)),
+  /** Several options: the plan, directions proposed by a job, parallel builds, pick, and a fresh round */
+  getOptionsPlan: (repo: string, n: number) => req<OptionsPlan>('GET', r(repo, `/issues/${n}/design/options`)),
+  proposeDirections: (repo: string, n: number, count: number) =>
+    req<DirectionsProposal>('POST', r(repo, `/issues/${n}/design/directions`), { count }),
+  startOptions: (repo: string, n: number, options: DirectionDraft[]) =>
+    req<StudioJob[]>('POST', r(repo, `/issues/${n}/design/options`), { options }),
+  rebuildOptions: (repo: string, n: number, options: DirectionDraft[]) =>
+    req<StudioJob[]>('POST', r(repo, `/issues/${n}/design/options/rebuild`), { options }),
+  pickOption: (repo: string, n: number, option: string) =>
+    req<OptionsPlan>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/pick`)),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
@@ -454,6 +464,7 @@ export const qk = {
   designProfile: (repo: string) => ['repo', repo, 'design-profile'] as const,
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
+  optionsPlan: (repo: string, n: number) => ['repo', repo, 'design', n, 'plan'] as const,
   designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,
   pins: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'pins'] as const,
   chat: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'chat'] as const,

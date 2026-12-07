@@ -2,23 +2,28 @@
 // pins, a side chat, "Apply changes" (pins + chat + brief edit → the next version), versions and compare.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CameraIcon, CircleAlertIcon, GitCompareIcon, HammerIcon, Loader2Icon, MapPinIcon, MonitorIcon, PaletteIcon, RotateCcwIcon,
-  ScanEyeIcon, SparklesIcon,
+  CameraIcon, CircleAlertIcon, GitCompareIcon, Loader2Icon, MapPinIcon, MonitorIcon, PaletteIcon,
+  RotateCcwIcon, ScanEyeIcon, SparklesIcon, CheckCircle2Icon, Columns2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Toggle } from '@/components/ui/toggle'
-import type { Pin, StudioJob, StudioState } from '@/lib/api/types'
+import type { Pin, PlannedOption, StudioJob, StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { ChatPanel } from './ChatPanel'
 import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
-  useAddPin, useApplyChanges, useBrief, useBuildOption, useDecideFinding, useDesignChat, useDesignOption, usePatchPin, usePins,
-  useRestoreVersion, useReview, useSendChat, useShots, useStartReview, useTakeShots,
+  useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDesignChat, useDesignOption, usePatchPin,
+  usePins, useRestoreVersion, useReview, useSendChat, useShots, useStartReview, useTakeShots, useOptionsPlan,
+  usePickOption,
 } from './hooks'
+import { activeOptions, bringChoices, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
+import { OptionsSetup } from './OptionsSetup'
 import { PinsPanel } from './PinsPanel'
 import { ReviewPanel } from './ReviewPanel'
 import { ShotsGallery } from './ShotsGallery'
+import { SideBySide } from './SideBySide'
 import { applyLabel, applyPreview, framePins, isFromFrame, parsePinMessage, type PinClick } from './pins'
 import { APPLY_CAP_USD, compareDefault, latestVersion, versionLabel } from './versions'
 
@@ -57,35 +62,25 @@ function Failed({ job, onRetry, retrying, retryLabel }: { job: StudioJob; onRetr
   )
 }
 
-function BuildCard({ number, option, parked, paused }: { number: number; option: string; parked: boolean; paused: boolean }) {
-  const detail = useDesignOption(number, option, parked)
-  const brief = useBrief(number, parked)
-  const build = useBuildOption(number, option)
-  const name = `option ${option.toUpperCase()}`
-  const b = brief.data
-  if (detail.data?.building) {
-    return <Working job={detail.data.building} what={`Building ${name} from the brief…`} />
-  }
-  const failed = detail.data?.failed
-  const canBuild = parked && b?.approved && b.has_ui && !paused
+/** An option of the active round that has no demo yet: it is building, it failed (retry), or nothing ran. */
+function OptionPending({ number, state, option, parked }: { number: number; state: StudioState; option: PlannedOption; parked: boolean }) {
+  const build = useBuildOption(number, option.id)
+  const running = state.jobs.find((j) => j.option === option.id && j.kind === 'build' && j.status === 'running')
+  const failed = failedJob(state.jobs, option.id)
+  if (running) return <Working job={running} what={`Building ${optionLabel(option)} from the brief…`} />
   return (
     <div className="space-y-3">
       {failed && <Failed job={failed} onRetry={() => build.mutate()} retrying={build.isPending} retryLabel="Retry build" />}
-      <EmptyCard>
-        <p className="text-sm font-medium">No demos yet</p>
-        <p className="text-sm text-muted-foreground">
-          {!parked ? 'This design is closed.'
-            : b && !b.has_ui ? 'The brief says this feature has no UI, so there is nothing to build.'
-            : b?.approved ? `Build ${name} from the approved brief: a clickable demo with every screen and state.`
-            : 'Approve the brief to build a demo from it.'}
-        </p>
-        {canBuild && (
-          <Button className="max-md:h-11" data-testid="build-option" disabled={build.isPending} onClick={() => build.mutate()}>
-            <HammerIcon /> Build {name}
-          </Button>
-        )}
-        {parked && paused && b?.approved && <p className="text-xs text-status-fail-text">The run budget is used up. Raise it to build.</p>}
-      </EmptyCard>
+      {!failed && (
+        <EmptyCard>
+          <p className="text-sm font-medium">{optionLabel(option)} has no demo yet</p>
+          {parked && !state.paused && (
+            <Button className="max-md:h-11" data-testid="build-option" disabled={build.isPending} onClick={() => build.mutate()}>
+              Build {optionLabel(option)}
+            </Button>
+          )}
+        </EmptyCard>
+      )}
     </div>
   )
 }
@@ -110,8 +105,11 @@ function JobsList({ jobs }: { jobs: StudioJob[] }) {
   )
 }
 
-function OptionView({ number, state, option, parked, versions }: {
+type OptionInfo = { name: string; direction: string; picked: boolean; archived: boolean; multi: boolean }
+
+function OptionView({ number, state, option, parked, versions, info, bring = [], picking = false, onPick }: {
   number: number; state: StudioState; option: string; parked: boolean; versions: string[]
+  info?: OptionInfo; bring?: { id: string; label: string }[]; picking?: boolean; onPick?: () => void
 }) {
   const detail = useDesignOption(number, option, parked)
   const [picked, setPicked] = useState<string | null>(null)
@@ -128,7 +126,8 @@ function OptionView({ number, state, option, parked, versions }: {
   const version = picked && versions.includes(picked) ? picked : latest
   const meta = detail.data?.versions.find((v) => v.id === version)
   const building = detail.data?.building ?? null
-  const editable = parked && version === latest && !building
+  const needsPick = !!info && info.multi && !info.picked && !info.archived
+  const editable = parked && version === latest && !building && !info?.archived && !needsPick
 
   const pinsQ = usePins(number, option, version)
   const chatQ = useDesignChat(number, option, version)
@@ -179,7 +178,13 @@ function OptionView({ number, state, option, parked, versions }: {
   return (
     <div className="space-y-3" data-testid="design-canvas">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium">Option {option.toUpperCase()}</span>
+        <span className="text-sm font-medium" data-testid="option-title">{optionLabel({ id: option, name: info?.name ?? '' })}</span>
+        {info?.picked && info.multi && (
+          <span data-testid="picked-badge" className="inline-flex items-center gap-1 rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">
+            <CheckCircle2Icon className="size-3.5" aria-hidden /> Picked
+          </span>
+        )}
+        {info?.archived && <span data-testid="archived-badge" className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Earlier round</span>}
         <select
           aria-label="Version" data-testid="version-select" value={version} onChange={(e) => setPicked(e.target.value)}
           className="h-8 rounded-lg border bg-background px-2 text-sm max-md:h-11"
@@ -208,6 +213,11 @@ function OptionView({ number, state, option, parked, versions }: {
               <GitCompareIcon /> Compare
             </Button>
           )}
+          {needsPick && onPick && (
+            <Button size="sm" className="max-md:h-11" data-testid={`pick-${option}`} disabled={picking} onClick={onPick}>
+              <CheckCircle2Icon /> Pick this option
+            </Button>
+          )}
           {editable && (
             <Toggle
               pressed={pinMode} onPressedChange={setPinMode} variant="outline" size="sm" className="max-md:h-11" data-testid="pin-mode"
@@ -219,6 +229,7 @@ function OptionView({ number, state, option, parked, versions }: {
         </div>
       </div>
 
+      {info?.direction && <p data-testid="option-direction" className="text-sm text-muted-foreground">{info.direction}</p>}
       {building && <Working job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />}
       {!building && detail.data?.failed && detail.data.failed.kind === 'apply' && (
         <Failed job={detail.data.failed} onRetry={startApply} retrying={apply.isPending} retryLabel="Try again" />
@@ -283,6 +294,8 @@ function OptionView({ number, state, option, parked, versions }: {
             </Button>
             <p className="text-xs text-muted-foreground" data-testid="apply-hint">
               {state.paused ? 'The run budget is used up. Raise it to go on.'
+                : info?.archived ? 'This option is from an earlier round: you can view it, not change it.'
+                : needsPick ? 'Pick this option to change it.'
                 : !editable ? (version === latest ? 'A job is running.' : `Only ${latest} can be changed. Restore ${version} to start from it.`)
                 : !hasWork ? 'Add pins or chat about the demo, then apply them together.'
                 : `Writes ${briefChanged && !preview.pins && !preview.messages ? 'the brief edit' : 'the changes'} into a new version. Up to ${formatCost(APPLY_CAP_USD)}.`}
@@ -292,7 +305,8 @@ function OptionView({ number, state, option, parked, versions }: {
             pins={pins} loading={pinsQ.isPending} error={pinsQ.isError ? errorText(pinsQ.error, 'Could not load the pins') : null}
             editable={editable} draft={draft} saving={addPin.isPending} focused={focused}
             onFocus={(id) => setFocusOn({ version, id })}
-            onSaveDraft={(text) => draft && addPin.mutate({ selector: draft.selector, rx: draft.rx, ry: draft.ry, text }, { onSuccess: () => setDraft(null) })}
+            bringChoices={bring}
+            onSaveDraft={(text, from) => draft && addPin.mutate({ selector: draft.selector, rx: draft.rx, ry: draft.ry, text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: () => setDraft(null) })}
             onCancelDraft={() => setDraft(null)}
             onToggle={(p) => patchPin.mutate({ id: p.id, body: { status: p.status === 'open' ? 'resolved' : 'open' } })}
           />
@@ -300,7 +314,8 @@ function OptionView({ number, state, option, parked, versions }: {
             messages={chatQ.data?.messages ?? []} loading={chatQ.isPending}
             error={chatQ.isError ? errorText(chatQ.error, 'Could not load the chat') : null}
             editable={editable} sending={send.isPending} paused={chatQ.data?.paused ?? false}
-            onSend={(text, done) => send.mutate(text, { onSuccess: done })}
+            bringChoices={bring}
+            onSend={(text, done, from) => send.mutate({ text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: done })}
           />
         </div>
       </div>
@@ -310,28 +325,112 @@ function OptionView({ number, state, option, parked, versions }: {
 }
 
 export function Canvas({ number, state }: { number: number; state: StudioState }) {
-  const [picked, setPicked] = useState<string | null>(null)
   const parked = state.status === 'waiting'
-  const option = state.options.find((o) => o.id === picked) ?? state.options[0]
-  const optionId = option?.id ?? 'a'
-  if (!option || option.versions.length === 0) {
-    return <BuildCard number={number} option={optionId} parked={parked} paused={state.paused} />
+  const busy = state.jobs.some((j) => j.status === 'running' && j.option)
+  const planQ = useOptionsPlan(number, parked || state.options.length > 0, busy)
+  const pick = usePickOption(number)
+  const [sel, setSel] = useState<string | null>(null)
+  const [side, setSide] = useState(false)
+  const [rebuilding, setRebuilding] = useState(false)
+
+  const plan = planQ.data ?? planFromState(state.options)
+  if (!plan || plan.rounds.length === 0) {
+    if (planQ.isPending && parked) return <div className="h-40 animate-pulse rounded-xl bg-muted/50" aria-busy="true" data-testid="options-loading" />
+    return <OptionsSetup number={number} state={state} />
   }
+
+  const active = activeOptions(plan)
+  const earlier = earlierOptions(plan)
+  const versionsOf = (id: string) => state.options.find((o) => o.id === id)?.versions ?? []
+  const current = [...active, ...earlier].find((o) => o.id === sel) ?? active.find((o) => o.id === plan.picked) ?? active[0] ?? earlier[0]
+  const archived = !active.some((o) => o.id === current.id)
+  const multi = active.length > 1
+  const builtActive = active.filter((o) => versionsOf(o.id).length > 0)
+  const built = new Set(builtActive.map((o) => o.id))
+  const picked = active.some((o) => o.id === plan.picked) ? plan.picked : null
+  const versions = versionsOf(current.id)
+  const doPick = (id: string) => pick.mutate(id, { onSuccess: () => { setSel(id); setSide(false) } })
+  const canRebuild = parked && !busy
+
+  const tab = (o: PlannedOption) => {
+    const js = optionJobState(state.jobs, o.id)
+    const dot = js === 'building' ? 'bg-brand animate-pulse' : js === 'failed' ? 'bg-status-fail-text' : plan.picked === o.id && !archived ? 'bg-status-ok-text' : 'bg-muted-foreground/40'
+    return (
+      <Button
+        key={o.id} role="tab" aria-selected={o.id === current.id} size="sm" className="max-md:h-11" data-testid={`tab-${o.id}`}
+        variant={o.id === current.id ? 'secondary' : 'ghost'} onClick={() => setSel(o.id)}
+      >
+        <span className={`size-2 rounded-full ${dot}`} aria-hidden />
+        {optionLabel(o)}
+        <span className="sr-only">{js === 'building' ? ' (building)' : js === 'failed' ? ' (failed)' : o.id === picked ? ' (picked)' : ''}</span>
+      </Button>
+    )
+  }
+
+  const body = versions.length === 0 ? (
+    <div className="space-y-2">
+      <OptionPending number={number} state={state} option={current} parked={parked} />
+      <JobsList jobs={state.jobs} />
+    </div>
+  ) : (
+    <OptionView
+      key={current.id} number={number} state={state} option={current.id} parked={parked} versions={versions}
+      info={{ name: current.name, direction: current.direction, picked: picked === current.id, archived, multi }}
+      bring={archived ? [] : bringChoices(plan, current.id, built)} picking={pick.isPending} onPick={() => doPick(current.id)}
+    />
+  )
+
   return (
     <div className="space-y-2">
-      {state.options.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options">
-          {state.options.map((o) => (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(active.length > 1 || earlier.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options">{active.map(tab)}</div>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {multi && builtActive.length > 1 && (
             <Button
-              key={o.id} role="tab" aria-selected={o.id === option.id} size="sm" className="max-md:h-11"
-              variant={o.id === option.id ? 'secondary' : 'ghost'} onClick={() => setPicked(o.id)}
+              variant={side ? 'secondary' : 'outline'} size="sm" className="hidden md:inline-flex" aria-pressed={side}
+              data-testid="side-toggle" onClick={() => setSide((v) => !v)}
             >
-              Option {o.id}
+              <Columns2Icon /> Side by side
             </Button>
-          ))}
+          )}
+          {canRebuild && (
+            <Button
+              variant={plan.brief_changed ? 'default' : 'outline'} size="sm" className="max-md:h-11" data-testid="rebuild-options"
+              onClick={() => setRebuilding(true)}
+            >
+              <RotateCcwIcon /> Rebuild options from brief
+            </Button>
+          )}
         </div>
+      </div>
+      {plan.brief_changed && canRebuild && (
+        <p data-testid="brief-changed-note" className="text-xs text-muted-foreground">The brief changed since these options were built. Rebuild them, or ask for the change in one option.</p>
       )}
-      <OptionView key={option.id} number={number} state={state} option={option.id} parked={parked} versions={option.versions} />
+      {earlier.length > 0 && (
+        <details data-testid="earlier-rounds" className="rounded-xl border bg-card p-2 text-sm" open={archived}>
+          <summary className="cursor-pointer font-medium max-md:py-2">Earlier rounds ({earlier.length})</summary>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Earlier options">{earlier.map(tab)}</div>
+        </details>
+      )}
+      {side && multi ? (
+        <>
+          <div className="hidden md:block">
+            <SideBySide number={number} options={builtActive} versionsOf={versionsOf} picked={picked} picking={pick.isPending} onPick={doPick} />
+          </div>
+          <div className="md:hidden">{body}</div>
+        </>
+      ) : body}
+      <Dialog open={rebuilding} onOpenChange={setRebuilding}>
+        <DialogContent className="max-h-[92dvh] w-full max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-3xl" data-testid="rebuild-dialog">
+          <DialogHeader>
+            <DialogTitle>Rebuild options from brief</DialogTitle>
+            <DialogDescription>Earlier options and versions stay in history.</DialogDescription>
+          </DialogHeader>
+          <OptionsSetup number={number} state={state} rebuild onStarted={() => { setRebuilding(false); setSel(null) }} />
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
