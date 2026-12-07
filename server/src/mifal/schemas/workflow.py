@@ -21,6 +21,7 @@ NODE_OUTCOMES: dict[str, list[str]] = {
     "end": [],
     "research": ["done"],
     "review": ["answered"],
+    "studio": ["answered"],  # design studio (docs/design-studio.md): parks like review
     "prod_verify": [],  # a settings-only node of the "After merge" section: it has no edges
 }
 
@@ -47,7 +48,7 @@ CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 
 
 #: run-record node types: workflow node types + phase-6 synthetic steps (repair). Setup is `RunRecord.setup`.
-StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "repair", "prod_verify", "findings_check"]
+StepNodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "studio", "repair", "prod_verify", "findings_check"]
 
 
 #: synthetic target of setup (install) problems: `RunRecord.repairs`, `StepReview.target`, repair step node_id
@@ -133,6 +134,14 @@ class ReviewNode(_BaseNode):
     instructions: str | None = None  # shown above the questions / report in the review panel
 
 
+class StudioNode(_BaseNode):
+    """Design studio (docs/design-studio.md): the run parks here for the whole design; studio actions and a final
+    Finish / Close design continue it along `answered`."""
+
+    type: Literal["studio"]
+    instructions: str | None = None  # shown on the studio page
+
+
 class ProdVerifyNode(_BaseNode):
     """Prod verify (docs/prod.md): the "After merge" section of the workflow. It carries settings only and has no
     edges: after the merge stage merges a PR, a `verify` run deploys the merged commit and smoke-tests prod."""
@@ -148,7 +157,7 @@ class ProdVerifyNode(_BaseNode):
 
 
 WorkflowNode = Annotated[
-    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode, ResearchNode, ReviewNode, ProdVerifyNode],
+    Union[StartNode, AgentNode, CheckNode, JoinNode, EndNode, ResearchNode, ReviewNode, StudioNode, ProdVerifyNode],
     Field(discriminator="type"),
 ]
 
@@ -317,6 +326,7 @@ BUILTIN_TYPES: tuple[WorkflowType, ...] = (
     WorkflowType(id="input", name="Input", icon="gauge", color="amber", builtin=True, has_template=True),
     WorkflowType(id="research", name="Research", icon="search", color="violet", builtin=True, has_template=True),
     WorkflowType(id="release", name="Release", icon="rocket", color="green", builtin=True, has_template=True),
+    WorkflowType(id="design", name="Feature design", icon="palette", color="pink", builtin=True, has_template=True),
 )
 
 

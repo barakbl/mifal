@@ -60,6 +60,7 @@ from ..schemas import (
     ResearchNode,
     ReviewDepth,
     ReviewNode,
+    StudioNode,
     RunError,
     ReplacedPr,
     RunRecord,
@@ -129,6 +130,7 @@ from .labels import (
     on_wait,
     trigger_label,
 )
+from .design_state import ensure_design_dirs
 from .paths import (
     BRAIN_JSON,
     DIFF_PATCH,
@@ -1373,6 +1375,8 @@ class RunExecutor:
             return await self._run_research(step, node)
         if isinstance(node, ReviewNode):
             return await self._run_review(step, node)
+        if isinstance(node, StudioNode):
+            return await self._run_studio(step, node)
         if isinstance(node, CheckNode):
             return await self._run_check(step)
         if isinstance(node, JoinNode):
@@ -2719,6 +2723,18 @@ class RunExecutor:
         await self._wait_for_answer(step, review, render_review_md(review, source_text))
         return "answered"
 
+    async def _run_studio(self, step: StepRecord, node: StudioNode) -> Outcome:
+        """Design studio (docs/design-studio.md): lay out `design/` and park, like a User review. The studio page acts
+        on the parked run (jobs, budget); "Close design" ends it through `close_review`."""
+        r = self.record
+        ensure_design_dirs(self.paths.design_dir(r.ticket, r.seq))
+        review = StepReview(kind="studio", instructions=node.instructions)
+        content = "# Design studio\n\nThis run is parked in the design studio.\n"
+        if node.instructions:
+            content += f"\n{node.instructions}\n"
+        await self._wait_for_answer(step, review, content)
+        return "answered"
+
     async def _wait_for_answer(self, step: StepRecord, review: StepReview, content: str) -> None:
         """Park `step` as a waiting User review: output.md, the GitHub comment, review.json, the needs-input label."""
         r, env = self.record, self.env
@@ -2729,7 +2745,7 @@ class RunExecutor:
         step.review = review
         step.summary = "Waiting for your answer"
         gh = env.ports.github
-        if gh is not None and r.issue is not None and r.kind != "explore":
+        if gh is not None and r.issue is not None and r.kind != "explore" and review.kind != "studio":  # no reply thread
             posted_at = now_iso()
             try:
                 review.comment_id = await asyncio.to_thread(

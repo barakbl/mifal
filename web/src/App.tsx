@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 
 // The editor (React Flow, elkjs, …) is the bulk of the bundle: load it on demand.
 const EditorPage = lazy(() => import('@/features/editor/EditorPage'))
+const DesignStudioPage = lazy(() => import('@/features/design/DesignStudioPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
@@ -115,6 +116,10 @@ const router = createBrowserRouter([
           {
             path: 'runs/:ticket/:seq',
             element: <Suspense fallback={<PageFallback label="Loading run" />}><RunPage /></Suspense>,
+          },
+          {
+            path: 'design/:issue',
+            element: <Suspense fallback={<PageFallback label="Loading design studio" />}><DesignStudioPage /></Suspense>,
           },
           {
             path: 'knowledge',

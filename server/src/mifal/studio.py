@@ -1,0 +1,207 @@
+"""Studio jobs of a parked design run (docs/design-studio.md).
+
+A job is one short one-shot agent call for a parked run: it starts at once, outside the run queue and the run's slot.
+It is recorded in `RunRecord.studio_jobs` (a step-like entry with model, cost and prompt/output files under
+`design/jobs/<id>/`) and counted against the run budget (`RunRecord.studio_budget_usd`, default $10).
+
+The budget is held back when a job starts (its cap), so jobs started in parallel cannot go over it together; the real
+cost replaces the hold when the job ends. At the cap the studio pauses and asks to raise the budget.
+
+Every change of the record happens without an `await` between the load and the save, so no lock is needed: the run
+files are the truth and the event loop is the only writer."""
+
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+from .config import Project
+from .runtime import design_state
+from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
+from .runtime.ports import AgentRequest, AgentResult, AgentRunner
+from .runtime.redact import project_redactor
+from .runtime.roles import READ_ONLY_TOOLS
+from .runtime.runindex import RunIndex, append_event, now_iso, save_record
+from .runtime.trace import TraceWriter
+from .schemas import RunRecord, StartStudioJobRequest, StudioJob, StudioState
+from .settings import load_settings
+
+log = logging.getLogger("mifal.studio")
+
+#: a budget below this is used up (float dust)
+_EPS = 0.0005
+
+
+class StudioError(Exception):
+    """A studio request that cannot be served. `reason` is a stable code for the web."""
+
+    status = 409
+    reason = "studio_error"
+
+
+class NotAStudioRun(StudioError):
+    status = 404
+    reason = "not_a_design_run"
+
+
+class StudioClosed(StudioError):
+    reason = "studio_closed"
+
+
+class StudioBudgetExceeded(StudioError):
+    status = 402
+    reason = "budget_exhausted"
+
+
+def spent_usd(record: RunRecord) -> float:
+    """What the jobs cost: the real cost of finished ones plus the held back cap of running ones."""
+    return round(sum(j.cap_usd if j.status == "running" else j.cost_usd for j in record.studio_jobs), 6)
+
+
+def remaining_usd(record: RunRecord) -> float:
+    return max(0.0, round(record.studio_budget_usd - spent_usd(record), 6))
+
+
+def is_design_run(record: RunRecord) -> bool:
+    return any(s.node_type == "studio" for s in record.steps)
+
+
+def studio_step(record: RunRecord) -> Any:
+    return next((s for s in record.steps if s.node_type == "studio"), None)
+
+
+def state_of(record: RunRecord, paths: RuntimePaths) -> StudioState:
+    step = studio_step(record)
+    if step is None:
+        raise NotAStudioRun("this run has no design studio")
+    spent = spent_usd(record)
+    return StudioState(
+        ticket=record.ticket, seq=record.seq, status=record.status, stage=step.node_name,
+        budget_usd=record.studio_budget_usd, spent_usd=spent, remaining_usd=remaining_usd(record),
+        paused=remaining_usd(record) <= _EPS, jobs=list(record.studio_jobs),
+        options=design_state.list_options(paths.design_dir(record.ticket, record.seq)),
+    )
+
+
+def _parked_step(record: RunRecord) -> Any:
+    step = studio_step(record)
+    if step is None:
+        raise NotAStudioRun("this run has no design studio")
+    if record.status != "waiting" or step.status != "waiting":
+        raise StudioClosed("the design is closed")
+    return step
+
+
+class Studio:
+    """The studio of one repo: jobs and budget of its parked design runs."""
+
+    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any) -> None:
+        self.project = project
+        self.paths = RuntimePaths(project)
+        self.index = index
+        self.agents = agents
+        self.bus = bus
+
+    # -- reads ---------------------------------------------------------------------------------
+
+    def latest(self, number: int) -> RunRecord:
+        record = self.index.latest_for_issue(number)
+        if record is None or not is_design_run(record):
+            raise NotAStudioRun(f"#{number} has no design run")
+        return record
+
+    def state(self, number: int) -> StudioState:
+        return state_of(self.latest(number), self.paths)
+
+    # -- writes --------------------------------------------------------------------------------
+
+    def raise_budget(self, number: int, budget_usd: float) -> StudioState:
+        record = self.latest(number)
+        if budget_usd <= record.studio_budget_usd:
+            raise StudioError(f"the budget is ${record.studio_budget_usd:.2f}; it can only be raised")
+        record.studio_budget_usd = round(budget_usd, 2)
+        self._save(record, f"Studio budget raised to ${record.studio_budget_usd:.2f}", "studio.budget")
+        return state_of(record, self.paths)
+
+    async def start_job(self, number: int, req: StartStudioJobRequest) -> StudioJob:
+        """Run one job to its end and return its entry. Raises `StudioBudgetExceeded` at the cap."""
+        record = self.latest(number)
+        _parked_step(record)
+        remaining = remaining_usd(record)
+        if remaining <= _EPS:
+            raise StudioBudgetExceeded(
+                f"the run budget of ${record.studio_budget_usd:.2f} is used up: the studio is paused; raise it to go on"
+            )
+        settings = load_settings(self.project)
+        job = StudioJob(
+            id=f"j{len(record.studio_jobs) + 1}", kind=req.kind, model=req.model or settings.default_model,
+            started_at=now_iso(), cap_usd=round(min(req.max_budget_usd, remaining), 6),
+        )
+        design = self.paths.design_dir(record.ticket, record.seq)
+        jdir = design_state.job_dir(design, job.id)
+        jdir.mkdir(parents=True, exist_ok=True)
+        red = project_redactor(self.project)
+        red.write_text(jdir / PROMPT_MD, (req.system_prompt + "\n\n---\n\n" if req.system_prompt else "") + req.prompt)
+        job.prompt_file = f"jobs/{job.id}/{PROMPT_MD}"
+        record.studio_jobs.append(job)
+        self._save(record, f"Studio job {job.id} ({job.kind}) started", "studio.job.started", job=job.id)
+
+        worktree = self.paths.worktree(record.ticket)
+        cwd = worktree if worktree.is_dir() else self.paths.run_dir(record.ticket, record.seq)
+        writer = TraceWriter(jdir, red)
+        t0 = time.monotonic()
+        result: AgentResult | None = None
+        error: str | None = None
+        try:
+            result = await self.agents.run(AgentRequest(
+                step_dir=jdir, cwd=cwd, role="researcher", agent_file=None, node_name=f"Studio: {job.kind}",
+                system_prompt=req.system_prompt, prompt=req.prompt, model=job.model or settings.default_model,
+                tools=list(READ_ONLY_TOOLS), max_turns=req.max_turns, timeout_s=req.timeout_s,
+                max_budget_usd=job.cap_usd, effort="low", ticket=record.ticket,
+            ), writer.sink)
+        except BaseException as exc:  # incl. a cancelled request: the held back budget must not stay held
+            error = f"{type(exc).__name__}: {exc}"
+            self._finish(number, record.seq, job.id, None, error, int((time.monotonic() - t0) * 1000), jdir)
+            raise
+        finally:
+            writer.close()
+        return self._finish(number, record.seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir)
+
+    # -- internals -----------------------------------------------------------------------------
+
+    def _finish(
+        self, number: int, seq: int, job_id: str, result: AgentResult | None, error: str | None, duration_ms: int,
+        jdir: Path,
+    ) -> StudioJob:
+        record = self.index.load(str(number), seq)  # fresh: the budget may have been raised meanwhile
+        job = next(j for j in record.studio_jobs if j.id == job_id)
+        job.ended_at = now_iso()
+        job.duration_ms = duration_ms
+        if result is not None:
+            job.cost_usd = round(result.cost_usd, 6)
+            job.num_turns = result.num_turns
+            job.model = result.model or job.model
+            red = project_redactor(self.project)
+            red.write_text(jdir / OUTPUT_MD, result.text or "")
+            job.output_file = f"jobs/{job.id}/{OUTPUT_MD}"
+            job.status = "succeeded" if result.status == "ok" else "failed"
+            if result.status != "ok":
+                job.error = result.error or result.limit or result.status
+        else:
+            job.cost_usd = 0.0
+            job.status, job.error = "failed", error
+        job.error = project_redactor(self.project).text(job.error) if job.error else None
+        record.cost_usd = round(record.cost_usd + job.cost_usd, 6)
+        self._save(
+            record, f"Studio job {job.id} {job.status} (${job.cost_usd:.2f})", "studio.job.finished", job=job.id,
+            status=job.status, cost_usd=job.cost_usd,
+        )
+        return job
+
+    def _save(self, record: RunRecord, message: str, type_: str, **data: Any) -> None:
+        save_record(self.paths, record)
+        append_event(self.paths, record.ticket, record.seq, "info", message, studio=type_, **data)
+        self.index.upsert(record)
+        self.bus.run(record.ticket, record.seq)

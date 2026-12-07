@@ -51,6 +51,8 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
     }
     case 'review':
       return { text: 'Waits for you' }
+    case 'studio':
+      return { text: 'Parks the run in the studio' }
     case 'prod_verify': {
       const suites = node.suites.length ? node.suites.join(' + ') : 'all suites'
       return { text: `${suites}${node.wait_s ? ` · wait ${node.wait_s}s` : ''}` }

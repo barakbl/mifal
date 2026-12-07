@@ -169,10 +169,10 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     group_of = {nid: (join_id, members) for join_id, members in groups for nid in members}
     columns: list[BoardColumn] = []
     emitted: set[str] = set()
-    review_ids = [n.id for n in graph.nodes if n.type == "review"]
+    review_ids = [n.id for n in graph.nodes if n.type in ("review", "studio")]
     for nid in flow_order(graph):
         node = nodes[nid]
-        if node.type == "review":  # phase 5: every User review node shares one column at the first one's position
+        if node.type in ("review", "studio"):  # phase 5: every User review node shares one column at the first one's position
             if "review" not in emitted:
                 emitted.add("review")
                 columns.append(_review_column(review_ids))

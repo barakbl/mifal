@@ -1,5 +1,7 @@
 import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
-import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Link } from 'react-router'
+import { repoPath, useOptionalRepoId } from '@/lib/repo'
+import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -178,6 +180,7 @@ function CardProgress({ run }: { run: NonNullable<BoardCard['run']> }) {
 
 export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
   const ctx = useBoardCtx()
+  const repo = useOptionalRepoId()
   const run = card.run
   const running = run?.status === 'running'
   const isFailed = column?.kind === 'failed'
@@ -484,7 +487,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <CircleCheckBigIcon /> Mark reviewed
             </Button>
           )}
-          {isReview && review && !review.answered && (
+          {isReview && review && !review.answered && review.kind === 'studio' && repo && (
+            <Link
+              to={repoPath(repo, `/design/${card.number}`)} data-testid={`studio-${card.number}`}
+              className={cn(buttonVariants({ size: 'sm' }), 'max-md:h-11 max-md:flex-1')}
+            >
+              <PaletteIcon /> Open studio
+            </Link>
+          )}
+          {isReview && review && !review.answered && !(review.kind === 'studio' && repo) && (
             <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
               {review.kind === 'environment' ? <><RotateCcwIcon /> Retry check…</> : <><MessageSquareReplyIcon /> Answer</>}
             </Button>

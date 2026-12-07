@@ -308,7 +308,7 @@ def test_templates_folder_layout(project: Project) -> None:
     assert template_count("dev") == 1 and template_count("custom") == 0
     infos = list_templates()
     assert [(i.type, i.id, i.name) for i in infos] == [
-        ("dev", "standard", "Development"), ("input", "single-agent", "Single agent"),
+        ("design", "studio", "Feature design"), ("dev", "standard", "Development"), ("input", "single-agent", "Single agent"),
         ("release", "changelog-release", "Release"), ("research", "deep-research", "Deep research")]
     assert list_templates("dev")[0].node_count == 18 and list_templates("nope") == []
     assert all(n.check_id is None for i in infos for n in i.graph.nodes if n.type == "check")

@@ -194,7 +194,7 @@ def validate_graph(
                     push("error", "missing-edge", f'"{label}" needs a "{o}" connection.', n.id)
         elif n.type in ("agent", "start", "research") and "done" not in outs:
             push("error", "missing-edge", f'"{label}" needs a "done" connection.', n.id)
-        elif n.type == "review" and "answered" not in outs:
+        elif n.type in ("review", "studio") and "answered" not in outs:
             push("error", "missing-edge", f'"{label}" needs an "answered" connection.', n.id)
 
     return issues
