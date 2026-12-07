@@ -98,7 +98,9 @@ def test_brief_has_repo_facts(proj):
     for needle in ("vitest", "eslint .", "targets: build, test", "ruff", "requires-python", "CI",
                    "run: npm test", "# Widgets", "src/", "ExplorerOutput"):
         assert needle in b.prompt, needle
-    assert "node_modules" not in b.prompt and ".mifal" not in b.prompt.split("## Your task")[0]
+    # The absolute `path:` line may itself contain ".mifal" when the temp dir lives under a mifal runtime.
+    facts = b.prompt.split("## Your task")[0].replace(str(root), "<root>")
+    assert "node_modules" not in b.prompt and ".mifal" not in facts
 
 
 def test_brief_falls_back_to_seed_when_agent_deleted(proj):
