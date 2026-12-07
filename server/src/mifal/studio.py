@@ -207,46 +207,81 @@ class Studio:
     async def start_job(self, number: int, req: StartStudioJobRequest) -> StudioJob:
         """Run one job to its end and return its entry. Raises `StudioBudgetExceeded` at the cap."""
         record = self.latest(number)
+        settings = load_settings(self.project)
+        job, jdir = self.begin_job(
+            number, kind=req.kind, prompt=req.prompt, system_prompt=req.system_prompt,
+            model=req.model or settings.default_model, max_budget_usd=req.max_budget_usd,
+        )
+        worktree = self.paths.worktree(record.ticket)
+        cwd = worktree if worktree.is_dir() else self.paths.run_dir(record.ticket, record.seq)
+        done, _ = await self.execute_job(
+            number, record.seq, job, jdir, role="researcher", agent_file=None, cwd=cwd, tools=list(READ_ONLY_TOOLS),
+            system_prompt=req.system_prompt, prompt=req.prompt, max_turns=req.max_turns, timeout_s=req.timeout_s,
+            effort="low",
+        )
+        return done
+
+    def begin_job(
+        self, number: int, *, kind: str, prompt: str, system_prompt: str, model: str | None, max_budget_usd: float,
+        option: str | None = None, version: str | None = None,
+    ) -> tuple[StudioJob, Path]:
+        """Record a running job and hold its cap back from the budget (synchronously, so a request can refuse at once)."""
+        record = self.latest(number)
         _parked_step(record)
         remaining = remaining_usd(record)
         if remaining <= _EPS:
             raise StudioBudgetExceeded(
                 f"the run budget of ${record.studio_budget_usd:.2f} is used up: the studio is paused; raise it to go on"
             )
-        settings = load_settings(self.project)
         job = StudioJob(
-            id=f"j{len(record.studio_jobs) + 1}", kind=req.kind, model=req.model or settings.default_model,
-            started_at=now_iso(), cap_usd=round(min(req.max_budget_usd, remaining), 6),
+            id=f"j{len(record.studio_jobs) + 1}", kind=kind, model=model or load_settings(self.project).default_model,
+            started_at=now_iso(), cap_usd=round(min(max_budget_usd, remaining), 6), option=option, version=version,
         )
         design = self.paths.design_dir(record.ticket, record.seq)
         jdir = design_state.job_dir(design, job.id)
         jdir.mkdir(parents=True, exist_ok=True)
-        red = project_redactor(self.project)
-        red.write_text(jdir / PROMPT_MD, (req.system_prompt + "\n\n---\n\n" if req.system_prompt else "") + req.prompt)
+        project_redactor(self.project).write_text(
+            jdir / PROMPT_MD, (system_prompt + "\n\n---\n\n" if system_prompt else "") + prompt,
+        )
         job.prompt_file = f"jobs/{job.id}/{PROMPT_MD}"
         record.studio_jobs.append(job)
         self._save(record, f"Studio job {job.id} ({job.kind}) started", "studio.job.started", job=job.id)
+        return job, jdir
 
-        worktree = self.paths.worktree(record.ticket)
-        cwd = worktree if worktree.is_dir() else self.paths.run_dir(record.ticket, record.seq)
-        writer = TraceWriter(jdir, red)
+    async def execute_job(
+        self, number: int, seq: int, job: StudioJob, jdir: Path, *, role: Any, agent_file: str | None, cwd: Path,
+        tools: list[str], system_prompt: str, prompt: str, max_turns: int, timeout_s: int, effort: str | None,
+        output_schema: dict[str, Any] | None = None,
+    ) -> tuple[StudioJob, AgentResult | None]:
+        """Run the agent of a begun job and record its end (cost replaces the hold). Returns the entry and the result."""
+        writer = TraceWriter(jdir, project_redactor(self.project))
         t0 = time.monotonic()
-        result: AgentResult | None = None
-        error: str | None = None
         try:
             result = await self.agents.run(AgentRequest(
-                step_dir=jdir, cwd=cwd, role="researcher", agent_file=None, node_name=f"Studio: {job.kind}",
-                system_prompt=req.system_prompt, prompt=req.prompt, model=job.model or settings.default_model,
-                tools=list(READ_ONLY_TOOLS), max_turns=req.max_turns, timeout_s=req.timeout_s,
-                max_budget_usd=job.cap_usd, effort="low", ticket=record.ticket,
+                step_dir=jdir, cwd=cwd, role=role, agent_file=agent_file, node_name=f"Studio: {job.kind}",
+                system_prompt=system_prompt, prompt=prompt, model=job.model or load_settings(self.project).default_model,
+                tools=tools, max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=job.cap_usd, effort=effort,
+                output_schema=output_schema, ticket=str(number),
             ), writer.sink)
         except BaseException as exc:  # incl. a cancelled request: the held back budget must not stay held
             error = f"{type(exc).__name__}: {exc}"
-            self._finish(number, record.seq, job.id, None, error, int((time.monotonic() - t0) * 1000), jdir)
+            self._finish(number, seq, job.id, None, error, int((time.monotonic() - t0) * 1000), jdir)
             raise
         finally:
             writer.close()
-        return self._finish(number, record.seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir)
+        return self._finish(number, seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir), result
+
+    def fail_job(self, number: int, seq: int, job_id: str, reason: str) -> StudioJob:
+        """A job whose agent run ended but whose result could not be used: the cost stays, the entry says failed."""
+        record = self.index.load(str(number), seq)
+        job = next(j for j in record.studio_jobs if j.id == job_id)
+        if job.status == "running":  # interrupted: nothing was recorded yet
+            job.ended_at = now_iso()
+            job.cost_usd = 0.0
+        job.status = "failed"
+        job.error = project_redactor(self.project).text(reason)[:2000]
+        self._save(record, f"Studio job {job.id} failed: {job.error}", "studio.job.finished", job=job.id, status="failed", cost_usd=job.cost_usd)
+        return job
 
     # -- internals -----------------------------------------------------------------------------
 

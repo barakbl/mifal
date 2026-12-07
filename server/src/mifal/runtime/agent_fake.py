@@ -316,7 +316,59 @@ class _Base:
         self.tool_calls = self.tool_calls or []
 
 
+def _design_default(req: AgentRequest) -> _Base | None:
+    """The design studio's demo jobs (design_build.py): they key on the header of the prompt. Flags in the prompt:
+    `[fake:bad-demo]` (writes a file type a demo may not have), `[fake:inline-script]` (an inline script),
+    `[fake:skip-pins]` (a change request leaves its pins alone), `[fake:no-index]` (writes no index.html)."""
+    from mifal.design_brief import parse_brief_markdown
+
+    prompt = req.prompt.lstrip()
+    if prompt.startswith("# Design chat"):
+        m = re.search(r"version (v\d+)", prompt)
+        return _Base(text=f"Fake chat reply about {m.group(1) if m else 'this version'}.")
+    flags: list[dict[str, Any]] = []
+    if "[fake:bad-demo]" in prompt:
+        flags.append({"path": "run.exe", "content": "MZ"})
+    if "[fake:inline-script]" in prompt:
+        flags.append({"path": "inline.html", "content": "<!doctype html><script>alert(1)</script>"})
+    if prompt.startswith("# Design build"):
+        brief = parse_brief_markdown(prompt.split("## Brief (approved)", 1)[-1].split("## Rules", 1)[0])
+        switcher = "".join(f'<button data-go="{i}">{sc.name}</button>' for i, sc in enumerate(brief.screens))
+        screens = "".join(
+            f'<section data-screen="{sc.name}" id="screen-{i}"><h2>{sc.name}</h2><p>{sc.purpose}</p>'
+            + "".join(f'<div data-state="{st}" class="state">{st}</div>' for st in sc.states) + "</section>"
+            for i, sc in enumerate(brief.screens)
+        )
+        html = (
+            '<!doctype html><html><head><meta charset="utf-8"><title>Demo</title>'
+            '<link rel="stylesheet" href="style.css"></head><body>'
+            f'<nav id="switcher">{switcher}</nav><main id="main">{screens}</main>'
+            '<script src="/api/design-kit/kit.js"></script><script src="app.js"></script></body></html>'
+        )
+        edits = [] if "[fake:no-index]" in prompt else [{"path": "index.html", "content": html}]
+        edits += [
+            {"path": "style.css", "content": "body{font-family:system-ui}"},
+            {"path": "app.js", "content": "document.querySelectorAll('[data-go]').forEach(function(b){b.addEventListener('click',function(){});});"},
+            *flags,
+        ]
+        return _Base(text="Built the demo.", edits=edits)
+    if prompt.startswith("# Design change request"):
+        ids = re.findall(r"^- id: (p\d+)", prompt, re.M)
+        outcome = "skipped" if "[fake:skip-pins]" in prompt else "applied"
+        return _Base(
+            text="Applied the change request.",
+            structured={"summary": "Applied the change request.", "pins": [
+                {"id": i, "outcome": outcome, "reason": "left as it was" if outcome == "skipped" else "done"} for i in ids
+            ]},
+            edits=[{"path": "index.html", "append": "\n<!-- changed by the change request -->\n"}, *flags],
+        )
+    return None
+
+
 def _role_default(req: AgentRequest) -> _Base:
+    design = _design_default(req)
+    if design is not None:
+        return design
     m = _ISSUE_RE.search(req.prompt)
     title = m.group(1).strip() if m else "the requested change"
     if req.role == "planner":

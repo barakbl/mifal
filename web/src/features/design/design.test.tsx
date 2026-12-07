@@ -15,7 +15,9 @@ import DesignStudioPage, { budgetMeter } from './DesignStudioPage'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: {
+    getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(), listPins: vi.fn(),
+    addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header data-testid="site-header" /> }))

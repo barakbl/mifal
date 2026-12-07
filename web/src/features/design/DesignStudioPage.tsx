@@ -17,7 +17,7 @@ import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
-import { DemoFrame } from './DemoFrame'
+import { Canvas } from './Canvas'
 import { useCloseDesign, useDesign, useRaiseBudget } from './hooks'
 
 /** What the budget meter shows: share used (0..1), and the tone it is drawn in. */
@@ -91,44 +91,6 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function Canvas({ number, state }: { number: number; state: StudioState }) {
-  const [picked, setPicked] = useState<string | null>(null)
-  const option = state.options.find((o) => o.id === picked) ?? state.options[0]
-  if (!option || option.versions.length === 0) {
-    return (
-      <div
-        data-testid="design-canvas-empty"
-        className="grid min-h-[22rem] place-items-center rounded-xl border border-dashed bg-muted/30 p-6 text-center"
-      >
-        <div className="max-w-sm space-y-1.5">
-          <PaletteIcon className="mx-auto size-6 text-muted-foreground" aria-hidden />
-          <p className="text-sm font-medium">No demos yet</p>
-          <p className="text-sm text-muted-foreground">Design options appear here as the studio makes them.</p>
-        </div>
-      </div>
-    )
-  }
-  const version = option.versions[option.versions.length - 1]
-  return (
-    <div className="space-y-2" data-testid="design-canvas">
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options">
-        {state.options.map((o) => (
-          <Button
-            key={o.id} role="tab" aria-selected={o.id === option.id} size="sm" className="max-md:h-11"
-            variant={o.id === option.id ? 'secondary' : 'ghost'} onClick={() => setPicked(o.id)}
-          >
-            Option {o.id}
-          </Button>
-        ))}
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{version}</span>
-      </div>
-      <div className="overflow-hidden rounded-xl border">
-        <DemoFrame number={number} option={option.id} version={version} className="h-[60dvh]" />
-      </div>
-    </div>
   )
 }
 

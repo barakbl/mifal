@@ -112,7 +112,7 @@ def test_demo_of_an_issue_without_a_design_run_is_404(api):
 
 
 def test_the_kit_is_served_from_one_path(api):
-    assert KIT_FILES == ("kit.js", "icons.js")
+    assert KIT_FILES == ("kit.js", "icons.js", "pin.js")
     for name in KIT_FILES:
         r = api.get(f"/api/design-kit/{name}")
         assert r.status_code == 200 and "javascript" in r.headers["content-type"] and r.text.strip()
@@ -160,3 +160,18 @@ def test_jobs_over_http_stop_at_the_budget_and_resume_when_raised(parked, stub, 
     raised = parked.post(f"{R}/issues/5/design/budget", json={"budget_usd": spent + 5})
     assert raised.status_code == 200 and raised.json()["paused"] is False
     assert parked.post(f"{R}/issues/5/design/jobs", json=body).status_code == 200
+
+
+def test_every_served_page_gets_the_pin_script_and_nothing_else_does(parked):
+    page = parked.get(f"{DEMO}/index.html")
+    assert page.text.count('<script src="/api/design-kit/pin.js"></script>') == 1
+    assert page.headers["content-security-policy"] == DEMO_CSP  # the policy is not loosened for it
+    assert 'pin.js' not in parked.get(f"{DEMO}/app.js").text
+    assert "mifal-pin" in parked.get("/api/design-kit/pin.js").text
+
+
+def test_the_pin_script_is_a_message_channel_only():
+    text = (resources.files("mifal") / "seeds" / "design-kit" / "pin.js").read_text(encoding="utf-8")
+    for bad in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "import(", "localStorage", "eval(", "document.cookie"):
+        assert bad not in text, bad
+    assert "e.source !== parent" in text  # it only listens to the page that frames it

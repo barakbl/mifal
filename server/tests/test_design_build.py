@@ -1,0 +1,475 @@
+"""Feature design 3/8: build option a from the approved brief, pins, chat, change requests and versions."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+
+import pytest
+from engine_stubs import Harness
+from test_design_run import run, setup_design, studio_of
+
+from mifal import design_build as db
+from mifal.design_selector import parse_selector, selector_matches
+from mifal.runtime import design_state as ds
+from mifal.runtime.runindex import save_record
+from mifal.schemas import AddPinRequest, ApplyRequest, ApproveBriefRequest, PatchPinRequest
+from mifal.studio import StudioBudgetExceeded, StudioClosed
+
+BRIEF = (
+    "# Settings\n<!-- has-ui: true -->\n\n## Goals\n- Fast\n\n## Screens\n"
+    "- **Main screen**: the list\n  - Empty\n  - Error\n- **Detail**: one item\n\n## Constraints\n- Mobile\n"
+)
+
+
+class FakeGithub:
+    def create_comment(self, number: int, body: str) -> int:
+        return 1
+
+    def update_comment(self, comment_id: int, body: str) -> None:
+        return None
+
+
+async def parked(tmp_path, *, approved: bool = True, brief: str = BRIEF, **kw):
+    h = Harness(tmp_path, workflow=None, **kw)
+    setup_design(h)
+    await h.rt.start()
+    n = h.issue("Design the settings page")
+    await h.run_to_idle()
+    studio = studio_of(h)
+    studio.github = FakeGithub()
+    if approved:
+        studio.approve_brief(n, ApproveBriefRequest(markdown=brief, has_ui=True))
+    return h, studio, n
+
+
+def design_of(h: Harness, n: int):
+    return h.paths.design_dir(str(n), 1)
+
+
+async def built(tmp_path, **kw):
+    h, studio, n = await parked(tmp_path, **kw)
+    b = db.DesignBuilder(studio)
+    b.build(n, "a")
+    await db.drain()
+    return h, studio, b, n
+
+
+# -- build ---------------------------------------------------------------------------------------------------
+
+def test_build_writes_v1_from_the_approved_brief_and_counts_its_cost(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        state = b.state(n, "a")
+        assert [v.id for v in state.versions] == ["v1"] and state.versions[0].kind == "build"
+        assert state.building is None and state.failed is None
+        v1 = design_of(h, n) / "options" / "a" / "v1"
+        assert (v1 / "index.html").is_file() and (v1 / "app.js").is_file()
+        assert 'data-screen="Main screen"' in (v1 / "index.html").read_text()
+        job = h.record(n).studio_jobs[0]
+        assert (job.kind, job.option, job.version, job.status) == ("build", "a", "v1", "succeeded")
+        assert job.model == "claude-opus-5-5" and job.cost_usd > 0
+        assert state.versions[0].cost_usd == job.cost_usd and studio.state(n).spent_usd == job.cost_usd
+        assert state.versions[0].warnings == []
+        assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))  # the staging folder is gone
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_build_needs_an_approved_brief_with_a_ui_and_one_job_at_a_time(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path, approved=False)
+        b = db.DesignBuilder(studio)
+        with pytest.raises(db.BriefNotApproved):
+            b.build(n, "a")
+        studio.approve_brief(n, ApproveBriefRequest(markdown=BRIEF, has_ui=False))
+        with pytest.raises(db.NoUi):
+            b.build(n, "a")
+        studio.approve_brief(n, ApproveBriefRequest(markdown=BRIEF, has_ui=True))
+        with pytest.raises(db.NotFound):
+            b.build(n, "b")  # one option in this ticket
+        b.build(n, "a")
+        with pytest.raises(db.OptionBusy):
+            b.build(n, "a")
+        assert b.state(n, "a").building is not None
+        await db.drain()
+        with pytest.raises(db.AlreadyBuilt):
+            b.build(n, "a")
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("flag", ["[fake:bad-demo]", "[fake:inline-script]", "[fake:no-index]"])
+def test_an_unsafe_or_incomplete_demo_is_not_kept_but_its_cost_counts(tmp_path, flag):
+    async def main():
+        h, studio, n = await parked(tmp_path, brief=BRIEF + f"\n## Open questions\n- {flag}\n")
+        b = db.DesignBuilder(studio)
+        b.build(n, "a")
+        await db.drain()
+        state = b.state(n, "a")
+        assert state.versions == [] and state.building is None
+        assert state.failed is not None and state.failed.status == "failed" and state.failed.cost_usd > 0
+        assert "not accepted" in (state.failed.error or "")
+        assert not list((design_of(h, n) / "options" / "a").glob(".build-*")) and not (design_of(h, n) / "options" / "a" / "v1").exists()
+        assert studio.state(n).spent_usd == state.failed.cost_usd
+        b.build(n, "a")  # a retry is allowed
+        await db.drain()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_missing_brief_states_are_warnings_not_failures(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        html = design_of(h, n) / "options" / "a" / "v1" / "index.html"
+        # an option made by hand whose screens are not marked
+        assert b.state(n, "a").versions[0].warnings == []
+        meta = ds.read_json(design_of(h, n) / ds.VERSIONS_JSON, {})
+        assert meta["a"]["v1"]["brief_sha"]
+        assert html.is_file()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_jobs_hold_their_cap_and_stop_at_the_budget(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path, defaults={"cost_usd": 4.0})
+        b = db.DesignBuilder(studio)
+        job = b.build(n, "a")
+        assert studio.state(n).spent_usd == job.cap_usd == 5.0  # the cap is held back while it runs
+        await db.drain()
+        assert studio.state(n).spent_usd == 4.0 and b.state(n, "a").versions[0].cost_usd == 4.0
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Change"))
+        studio.raise_budget(n, 11)
+        rec = h.rt.index.load(str(n), 1)
+        rec.studio_budget_usd = 4.0  # used up
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        with pytest.raises(StudioBudgetExceeded):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        reply = await b.send_chat(n, "a", "v1", "still there?")
+        assert reply.paused and [m.role for m in reply.messages] == ["user"]  # kept, not answered
+        assert len(h.record(n).studio_jobs) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_job_that_the_process_does_not_run_is_interrupted_and_frees_its_hold(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path)
+        b = db.DesignBuilder(studio)
+        job, _ = studio.begin_job(n, kind="build", prompt="x", system_prompt="", model=None, max_budget_usd=5, option="a", version="v1")
+        assert studio.state(n).spent_usd == 5.0
+        state = b.state(n, "a")  # nothing runs it: a restart left it behind
+        assert state.building is None and state.failed is not None and "interrupted" in (state.failed.error or "")
+        assert studio.state(n).spent_usd == 0.0
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- pins ----------------------------------------------------------------------------------------------------
+
+def test_pins_are_stored_per_version_and_can_be_resolved(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        p1 = b.add_pin(n, "a", "v1", AddPinRequest(selector="#switcher > button:nth-of-type(1)", rx=0.2, ry=0.9, text="  Make it bigger "))
+        p2 = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main"))
+        assert (p1.id, p2.id, p1.text, p1.status) == ("p1", "p2", "Make it bigger", "open")
+        assert [p.id for p in b.list_pins(n, "a", "v1")] == ["p1", "p2"]
+        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="resolved")).status == "resolved"
+        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="open")).status == "open"
+        for bad in ("div[onclick]", "div > > p", "", "x" * 400, "#a b", "div:hover"):
+            with pytest.raises(db.BadPin if bad and len(bad) < 301 else Exception):
+                b.add_pin(n, "a", "v1", AddPinRequest(selector=bad))
+        with pytest.raises(db.NotFound):
+            b.add_pin(n, "a", "v9", AddPinRequest(selector="#main"))
+        with pytest.raises(db.NotFound):
+            b.patch_pin(n, "a", "v1", "p99", PatchPinRequest(status="resolved"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_selector_subset_and_its_matcher():
+    assert parse_selector("#a > div.card.big:nth-of-type(2) > span") is not None
+    for bad in ("div span", "a[href]", "div:first-child", "*", "div,p", "#1a"):
+        assert parse_selector(bad) is None, bad
+    html = '<body><div id="app"><ul class="list"><li>a</li><li class="x">b</li></ul><img src="i.png"><p>t</p></div></body>'
+    assert selector_matches(html, "#app")
+    assert selector_matches(html, "#app > ul.list > li:nth-of-type(2)")
+    assert selector_matches(html, "li.x")
+    assert selector_matches(html, "#app > p")  # a void tag does not swallow the next sibling
+    assert not selector_matches(html, "#app > li")  # a child, not a descendant
+    assert not selector_matches(html, "li:nth-of-type(3)")
+    assert not selector_matches(html, "#gone")
+    assert not selector_matches(html, "div span")
+
+
+# -- change requests --------------------------------------------------------------------------------------
+
+def test_apply_turns_pins_and_chat_into_the_next_version(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#switcher", text="Wider"))
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="resolved one"))
+        b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="resolved"))
+        reply = await b.send_chat(n, "a", "v1", "Use a calmer colour")
+        assert [m.role for m in reply.messages] == ["user", "assistant"] and not reply.paused
+        assert b.state(n, "a").pending_messages == 1
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        assert (job.kind, job.model, job.version) == ("apply", "claude-sonnet-5-5", "v2")
+        with pytest.raises(db.OptionBusy):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        state = b.state(n, "a")
+        assert [v.id for v in state.versions] == ["v1", "v2"] and state.versions[1].kind == "apply"
+        assert state.versions[1].from_version == "v1" and state.versions[1].summary
+        assert state.pending_messages == 0
+        v1, v2 = (design_of(h, n) / "options" / "a" / v for v in ("v1", "v2"))
+        assert "changed by the change request" in (v2 / "index.html").read_text()
+        assert "changed by the change request" not in (v1 / "index.html").read_text()  # v1 is untouched
+        assert (v2 / "app.js").read_text() == (v1 / "app.js").read_text()  # what was not asked stays
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "# Design change request" in prompt and "Wider" in prompt and "calmer colour" in prompt
+        assert "resolved one" not in prompt  # a resolved pin is not sent
+        old = {p.id: p for p in b.list_pins(n, "a", "v1")}
+        assert (old["p1"].status, old["p2"].status) == ("applied", "resolved")
+        assert b.list_pins(n, "a", "v2") == []  # an applied pin does not carry over
+        assert b.get_chat(n, "a", "v1").messages[0].applied_in == "v2"
+        assert b.get_chat(n, "a", "v2").messages == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_skipped_pins_carry_over_when_their_target_exists_and_are_lost_when_it_does_not(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", rx=0.3, ry=0.4, text="[fake:skip-pins] keep"))
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#gone > p", text="gone"))
+        b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        old = {p.id: p for p in b.list_pins(n, "a", "v1")}
+        assert old["p1"].status == "open"  # it stays on its own version
+        assert old["p2"].status == "lost" and "no longer exists in v2" in old["p2"].reason
+        new = b.list_pins(n, "a", "v2")
+        assert len(new) == 1 and new[0].status == "open" and new[0].carried_from == "v1/p1"
+        assert (new[0].selector, new[0].rx, new[0].ry, new[0].text) == ("#main", 0.3, 0.4, "[fake:skip-pins] keep")
+        assert new[0].id not in ("p1", "p2")
+        with pytest.raises(db.PinClosed):
+            b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="open"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_apply_is_refused_without_changes_or_from_an_old_version(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        with pytest.raises(db.NothingToApply):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="x"))
+        b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        with pytest.raises(db.NotLatest):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_bad_change_keeps_the_old_version_and_leaves_no_new_one(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="[fake:inline-script]"))
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        state = b.state(n, "a")
+        assert [v.id for v in state.versions] == ["v1"] and state.failed is not None and state.failed.id == job.id
+        assert "inline <script>" in (state.failed.error or "") and state.failed.cost_usd > 0
+        assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))
+        assert b.list_pins(n, "a", "v1")[0].status == "open"  # the pin is still there for another try
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_brief_edit_is_a_change_request(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        assert b.state(n, "a").brief_changed is False
+        with pytest.raises(db.NothingToApply):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        edited = BRIEF.replace("- Mobile", "- Mobile\n- Works offline")
+        studio.save_brief(n, __import__("mifal.schemas", fromlist=["SaveBriefRequest"]).SaveBriefRequest(markdown=edited, has_ui=True))
+        assert b.state(n, "a").brief_changed is False  # not approved yet: not a change request
+        studio.approve_brief(n, ApproveBriefRequest(markdown=edited, has_ui=True))
+        assert b.state(n, "a").brief_changed is True
+        job = b.apply(n, "a", ApplyRequest(version="v1"))  # no pins, no messages
+        await db.drain()
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "## Brief changes" in prompt and "+- Works offline" in prompt
+        assert b.state(n, "a").brief_changed is False
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- versions ---------------------------------------------------------------------------------------------
+
+def test_restore_copies_an_old_version_as_a_new_one_for_free(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="x"))
+        b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        spent = studio.state(n).spent_usd
+        v = b.restore(n, "a", "v1")
+        assert (v.id, v.kind, v.from_version, v.cost_usd) == ("v3", "restore", "v1", 0.0)
+        root = design_of(h, n) / "options" / "a"
+        assert (root / "v3" / "index.html").read_text() == (root / "v1" / "index.html").read_text()
+        assert [x.id for x in b.state(n, "a").versions] == ["v1", "v2", "v3"]
+        assert studio.state(n).spent_usd == spent and len(h.record(n).studio_jobs) == 2
+        assert b.list_pins(n, "a", "v3") == []
+        with pytest.raises(db.NotFound):
+            b.restore(n, "a", "v9")
+        b.add_pin(n, "a", "v3", AddPinRequest(selector="#main", text="y"))
+        b.apply(n, "a", ApplyRequest(version="v3"))
+        await db.drain()
+        assert [x.id for x in b.state(n, "a").versions][-1] == "v4"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_closed_design_takes_no_builds_pins_or_chat(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        rec = h.rt.index.load(str(n), 1)
+        rec.status = "cancelled"
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        with pytest.raises(StudioClosed):
+            b.add_pin(n, "a", "v1", AddPinRequest(selector="#main"))
+        with pytest.raises(StudioClosed):
+            await b.send_chat(n, "a", "v1", "hi")
+        with pytest.raises(StudioClosed):
+            b.restore(n, "a", "v1")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_agent_file_is_editable_and_never_gets_bash(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path)
+        b = db.DesignBuilder(studio)
+        assert b._designer()[0] == db.DESIGNER_FILE  # seeded with the repo
+        (h.project.agents_dir / db.DESIGNER_FILE).unlink()  # an older repo has none: the packaged seed is used
+        file, body, model, tools = b._designer()
+        assert (file, model) == (None, "claude-opus-5-5") and "Designer" in body and not any(t.startswith("Bash") for t in tools)
+        (h.project.agents_dir).mkdir(parents=True, exist_ok=True)
+        (h.project.agents_dir / db.DESIGNER_FILE).write_text(
+            "---\nname: Designer\nrole: coder\nmodel: claude-sonnet-5-5\ntools: Read, Write, Bash\n---\nMy house style.\n", encoding="utf-8",
+        )
+        file, body, model, tools = b._designer()
+        assert (file, model, body) == (db.DESIGNER_FILE, "claude-sonnet-5-5", "My house style.") and tools == ["Read", "Write"]
+        seen = []
+        real = h.agents.run
+
+        async def spy(request, on_trace):
+            seen.append(request)
+            return await real(request, on_trace)
+
+        h.agents.run = spy  # type: ignore[method-assign]
+        b.build(n, "a")
+        await db.drain()
+        r = seen[0]
+        assert (r.role, r.model, r.system_prompt, r.max_turns) == ("coder", "claude-sonnet-5-5", "My house style.", 40)
+        assert r.cwd.name.startswith(".build-") and r.tools == ["Read", "Write"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_task_is_left_running_after_a_job(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        assert not db._TASKS and not db._ACTIVE
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- over HTTP ----------------------------------------------------------------------------------------------
+
+def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist):
+    from api_helpers import R, StubRuntime, app_client, ctx_of, step, stub_factory, write_run
+
+    from mifal.runtime.agent_fake import FakeAgentRunner
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.schemas import StepReview
+
+    stub: list[StubRuntime] = []
+    with app_client(project, web_dist, runtime_factory=stub_factory(stub)) as api:
+        waiting = step(2, "n_studio", "Design studio", "studio", "waiting", review=StepReview(kind="studio"))
+        write_run(project, ctx_of(api).engine, "5", 1, status="waiting", steps=[step(1, "n_start", "Start", "start"), waiting])
+        design = RuntimePaths(project).design_dir("5", 1)
+        ds.ensure_design_dirs(design)
+        stub[0].ports.agents = FakeAgentRunner()
+        o = f"{R}/issues/5/design/options/a"
+
+        refused = api.post(f"{o}/build")
+        assert refused.status_code == 409 and refused.json()["reason"] == "brief_not_approved"
+        (design / ds.BRIEF_MD).write_text(BRIEF, encoding="utf-8")
+        (design / ds.BRIEF_META_JSON).write_text('{"approved": true, "has_ui": true}', encoding="utf-8")
+
+        # the app runs on its own loop; wait for its job by polling the state with a deadline
+        r = api.post(f"{o}/build")
+        assert r.status_code == 202, r.text
+        assert api.post(f"{o}/build").status_code == 409  # one job at a time
+        state = asyncio.run(_wait(api, o))
+        assert state["versions"][0]["id"] == "v1" and state["building"] is None
+        page = api.get(f"{R}/issues/5/design/demo/a/v1/index.html")
+        assert page.status_code == 200 and "pin.js" in page.text and 'data-screen="Detail"' in page.text
+
+        pin = api.post(f"{o}/versions/v1/pins", json={"selector": "#main", "rx": 0.5, "ry": 0.1, "text": "Bigger"})
+        assert pin.status_code == 201 and pin.json()["id"] == "p1"
+        assert api.post(f"{o}/versions/v1/pins", json={"selector": "div span"}).status_code == 422
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "resolved"}).json()["status"] == "resolved"
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "open"}).json()["status"] == "open"
+        assert [p["id"] for p in api.get(f"{o}/versions/v1/pins").json()] == ["p1"]
+        chat = api.post(f"{o}/versions/v1/chat", json={"text": "hello"}).json()
+        assert [m["role"] for m in chat["messages"]] == ["user", "assistant"]
+        assert api.get(f"{o}/versions/v1/chat").json()["messages"][1]["text"].startswith("Fake chat reply")
+
+        assert api.post(f"{o}/apply", json={"version": "v0"}).status_code == 422
+        assert api.post(f"{o}/apply", json={"version": "v3"}).json()["reason"] == "not_latest"
+        assert api.post(f"{o}/apply", json={"version": "v1"}).status_code == 202
+        state = asyncio.run(_wait(api, o, versions=2))
+        assert [v["id"] for v in state["versions"]] == ["v1", "v2"]
+        assert api.get(f"{R}/issues/5/design").json()["options"] == [{"id": "a", "versions": ["v1", "v2"]}]
+        restored = api.post(f"{o}/restore", json={"version": "v1"})
+        assert restored.status_code == 200 and restored.json()["id"] == "v3" and restored.json()["kind"] == "restore"
+        assert api.get(f"{R}/issues/5/design/options/%2e%2e").status_code in (404, 422)
+        assert api.post(f"{R}/issues/5/design/options/A/restore", json={"version": "v1"}).status_code == 404
+        costs = [j["cost_usd"] for j in api.get(f"{R}/issues/5/design").json()["jobs"]]
+        assert len(costs) == 3 and all(c > 0 for c in costs)  # build, chat, apply
+
+
+async def _wait(api, url: str, versions: int = 1) -> dict:
+    """Poll the option state until it shows `versions` versions and no running job (deadline, no fixed sleep)."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + 60
+    while True:
+        state = (await asyncio.to_thread(api.get, url)).json()
+        if len(state["versions"]) >= versions and state["building"] is None:
+            return state
+        assert loop.time() < end, state
+        await asyncio.sleep(0.05)

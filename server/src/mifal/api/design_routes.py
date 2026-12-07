@@ -14,8 +14,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import Response
 
+from ..design_build import DesignBuilder
 from ..runtime import design_state
-from ..schemas import ApproveBriefRequest, BriefState, RaiseBudgetRequest, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
+from ..schemas import (
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, DesignOptionState, DesignVersion,
+    PatchPinRequest, Pin, RaiseBudgetRequest, RestoreRequest, SaveBriefRequest, SendChatRequest, StartStudioJobRequest,
+    StudioJob, StudioState,
+)
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -56,7 +61,10 @@ MEDIA = {
 }
 
 #: the vendored demo kit (`seeds/design-kit/`): a fixed set, served to demos from one path
-KIT_FILES = ("kit.js", "icons.js")
+KIT_FILES = ("kit.js", "icons.js", "pin.js")
+
+#: added to every served demo page: the studio drops comment pins through it (postMessage; docs/design-studio.md)
+PIN_SCRIPT = b'<script src="/api/design-kit/pin.js"></script>'
 
 
 def _studio(request: Request) -> Studio:
@@ -70,8 +78,19 @@ def _api_error(exc: StudioError) -> ApiError:
     return ApiError(exc.status, str(exc), exc.reason)
 
 
+def _builder(request: Request) -> DesignBuilder:
+    return DesignBuilder(_studio(request))
+
+
+def _with_pin_script(html: bytes) -> bytes:
+    """The pin script goes in at serve time (not into the files), so restored and older versions have it too."""
+    i = html.lower().rfind(b"</body>")
+    return html + PIN_SCRIPT if i < 0 else html[:i] + PIN_SCRIPT + html[i:]
+
+
 def _file_response(path: Path, ext: str) -> Response:
-    return Response(path.read_bytes(), media_type=MEDIA[ext], headers=DEMO_HEADERS)
+    body = path.read_bytes()
+    return Response(_with_pin_script(body) if ext == ".html" else body, media_type=MEDIA[ext], headers=DEMO_HEADERS)
 
 
 @router.get("/issues/{number}/design")
@@ -154,3 +173,99 @@ def get_kit_file(name: str) -> Response:
         path.read_bytes(), media_type=MEDIA[Path(name).suffix],
         headers={**DEMO_HEADERS, "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600"},
     )
+
+
+# -- demos: build, change requests, versions, pins and chat (design_build.py) ---------------------------------
+
+# async on purpose: they touch the run files the background jobs write, and the event loop is the only writer
+OptionParam = Annotated[str, PathParam(max_length=32)]
+VersionParam = Annotated[str, PathParam(max_length=8)]
+_OPT = "/issues/{number}/design/options/{option}"
+
+
+async def _paused(exc: StudioBudgetExceeded) -> ApiError:
+    return ApiError(exc.status, str(exc), exc.reason, paused=True)
+
+
+@router.get(_OPT)
+async def get_option(number: IssueParam, option: OptionParam, request: Request) -> DesignOptionState:
+    try:
+        return _builder(request).state(number, option)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/build", status_code=202)
+async def build_option(number: IssueParam, option: OptionParam, request: Request) -> StudioJob:
+    """Start building the option from the approved brief. The job runs in the background; poll the option state."""
+    try:
+        return _builder(request).build(number, option)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/apply", status_code=202)
+async def apply_changes(number: IssueParam, option: OptionParam, body: ApplyRequest, request: Request) -> StudioJob:
+    """Open pins + chat messages (+ a brief edit) become one change request: a job writes the next version."""
+    try:
+        return _builder(request).apply(number, option, body)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/restore")
+async def restore_version(number: IssueParam, option: OptionParam, body: RestoreRequest, request: Request) -> DesignVersion:
+    try:
+        return _builder(request).restore(number, option, body.version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/versions/{version}/pins")
+async def list_pins(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> list[Pin]:
+    try:
+        return _builder(request).list_pins(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/versions/{version}/pins", status_code=201)
+async def add_pin(number: IssueParam, option: OptionParam, version: VersionParam, body: AddPinRequest, request: Request) -> Pin:
+    try:
+        return _builder(request).add_pin(number, option, version, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.patch(_OPT + "/versions/{version}/pins/{pin_id}")
+async def patch_pin(
+    number: IssueParam, option: OptionParam, version: VersionParam, pin_id: Annotated[str, PathParam(max_length=16)],
+    body: PatchPinRequest, request: Request,
+) -> Pin:
+    try:
+        return _builder(request).patch_pin(number, option, version, pin_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/versions/{version}/chat")
+async def get_chat(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ChatState:
+    try:
+        return _builder(request).get_chat(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/versions/{version}/chat")
+async def send_chat(
+    number: IssueParam, option: OptionParam, version: VersionParam, body: SendChatRequest, request: Request,
+) -> ChatState:
+    """Store the message and answer it. At the budget cap the message is kept and `paused` is true."""
+    try:
+        return await _builder(request).send_chat(number, option, version, body.text)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
