@@ -360,6 +360,15 @@ def _design_default(req: AgentRequest) -> _Base | None:
     if prompt.startswith("# Design chat"):
         m = re.search(r"version (v\d+)", prompt)
         return _Base(text=f"Fake chat reply about {m.group(1) if m else 'this version'}.")
+    if prompt.startswith("# Design profile"):  # design_profile.py: tokens from the prompt become the CSS
+        tokens = re.findall(r"^- (--[\w-]+): ([^\n]+)$", prompt, re.M)[:12]
+        css = ":root{" + "".join(f"{k}:{v};" for k, v in tokens) + "}\nbody{margin:0}"
+        if "[fake:bad-css]" in prompt:
+            css = '@import url("https://example.com/x.css");' + css
+        return _Base(
+            text="Made the profile.",
+            structured={"profile_md": "# Design profile\n\n" + "\n".join(f"- {k}: {v}" for k, v in tokens), "css": css},
+        )
     flags: list[dict[str, Any]] = []
     if "[fake:bad-demo]" in prompt:
         flags.append({"path": "run.exe", "content": "MZ"})

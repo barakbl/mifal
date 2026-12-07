@@ -23,6 +23,7 @@ import {
   DEFAULT_REPO_CONCURRENCY, fromRepoForm, INHERIT, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
+import { DesignProfileSection } from './DesignProfileSection'
 import { EnvSection } from './EnvSection'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { ManagerSection } from './ManagerSection'
@@ -48,6 +49,7 @@ const SECTIONS = [
   { id: 'merge', label: 'Merge' },
   { id: 'env', label: 'Environment' },
   { id: 'production', label: 'Production' },
+  { id: 'design', label: 'Design' },
   { id: 'health', label: 'Health' },
   { id: 'danger', label: 'Danger zone' },
 ] as const
@@ -341,6 +343,8 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <MergeTestsRow values={values} set={set} />
           </MergeSection>
           <ProductionSection repo={repo} />
+
+          <DesignProfileSection repo={repo} />
 
           <DoctorPanel id="health" title="Health" description="What mifal needs to run this repo." queryKey={qk.doctor(repo)} queryFn={() => api.getDoctor(repo)} />
 

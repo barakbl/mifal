@@ -15,12 +15,14 @@ from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..design_build import DesignBuilder
+from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
 from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, DecisionRequest, DesignOptionState,
-    DesignVersion, FinishGate, PatchPinRequest, Pin, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ReviewState,
-    SaveBriefRequest, SendChatRequest, ShotsState, StartStudioJobRequest, StudioJob, StudioState,
+    DesignProfileState, DesignVersion, FinishGate, PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest,
+    RestoreRequest, ReviewInfo, ReviewState, SaveBriefRequest, SendChatRequest, ShotsState, StartStudioJobRequest,
+    StudioJob, StudioState,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -348,3 +350,72 @@ async def send_chat(
         return await _builder(request).send_chat(number, option, version, body.text)
     except StudioError as exc:
         raise _api_error(exc) from exc
+
+
+# -- the repo's design profile (design_profile.py) ---------------------------------------------------------------
+
+_SHOT_MEDIA = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+ShotParam = Annotated[str, PathParam(max_length=32)]
+
+
+def _store(request: Request) -> DesignProfileStore:
+    return DesignProfileStore(ctx_of(request).project)
+
+
+def _profile_error(exc: ProfileError) -> ApiError:
+    return ApiError(exc.status, str(exc), exc.reason)
+
+
+@router.get("/design/profile")
+async def get_profile(request: Request) -> DesignProfileState:
+    return DesignProfileState(**_store(request).status())
+
+
+@router.post("/design/profile/refresh", status_code=202)
+async def refresh_profile(request: Request) -> DesignProfileState:
+    """Make (or remake) the profile in the background; a repo without recognisable styling gets the neutral one at once."""
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    try:
+        return DesignProfileState(**_store(request).refresh(runtime.ports.agents))
+    except ProfileError as exc:
+        raise _profile_error(exc) from exc
+
+
+@router.post("/design/profile/screenshots", status_code=201)
+async def upload_screenshot(request: Request, name: str = "") -> ProfileScreenshot:
+    """One image of the real app, as the raw request body (`Content-Type` image/png, image/jpeg or image/webp)."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_SHOT_BYTES:
+        raise ApiError(413, "a screenshot can be at most 5 MB", "screenshot_too_big")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_SHOT_BYTES:
+            raise ApiError(413, "a screenshot can be at most 5 MB", "screenshot_too_big")
+    try:
+        return ProfileScreenshot(**_store(request).add_screenshot(name, bytes(data), request.headers.get("content-type", "")))
+    except ProfileError as exc:
+        raise _profile_error(exc) from exc
+
+
+@router.get("/design/profile/screenshots/{shot}")
+async def get_screenshot(shot: ShotParam, request: Request) -> Response:
+    try:
+        path = _store(request).screenshot_path(shot)
+    except ProfileError as exc:
+        raise HTTPException(404, "not found") from exc
+    return Response(
+        path.read_bytes(), media_type=_SHOT_MEDIA[path.suffix[1:]],
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/design/profile/screenshots/{shot}", status_code=204)
+async def delete_screenshot(shot: ShotParam, request: Request) -> Response:
+    try:
+        _store(request).remove_screenshot(shot)
+    except ProfileError as exc:
+        raise _profile_error(exc) from exc
+    return Response(status_code=204)

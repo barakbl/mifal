@@ -27,6 +27,8 @@ from typing import Any
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from .config import Project
 from .design_brief import parse_brief_markdown
+from .design_profile import DEMO_CSS, DesignProfileStore
+from .design_schemas import collect_schemas
 from .design_selector import parse_selector, selector_matches
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
@@ -239,6 +241,51 @@ class DesignBuilder:
         tools = [t for t in (tools or DESIGNER_TOOLS) if not t.startswith("Bash")]  # the demo agent never runs commands
         return file, body, (model if isinstance(model, str) and model else DEFAULT_DESIGNER_MODEL), tools or list(DESIGNER_TOOLS)
 
+    # -- design profile and fake data ---------------------------------------------------------------------
+
+    def _stage_css(self, stage: Path) -> None:
+        """The profile's CSS goes into the working folder as `design-profile.css` (a change request gets the refreshed one)."""
+        stage.mkdir(parents=True, exist_ok=True)
+        (stage / DEMO_CSS).write_text(DesignProfileStore(self.project).css_text(), encoding="utf-8")
+
+    def _design_context(self, brief_md: str) -> tuple[list[str], list[Path], str]:
+        """The prompt blocks for the look and the fake data, the folders the Designer may read besides its own, and the
+        fingerprint of the profile used."""
+        store = DesignProfileStore(self.project)
+        meta = store._meta()
+        shots = store.screenshot_paths()
+        lines = [
+            "## Design profile", "",
+            f"This is how the real app looks{'' if store.exists() else ' (no profile was made for this repo: a neutral look)'}. "
+            f"Link `{DEMO_CSS}` (it is in your working folder) before your own stylesheet and use its `var(--…)` tokens, fonts, "
+            "radius and spacing. Do not invent colours or fonts; your own CSS only adds layout.", "",
+            store.profile_text(), "",
+        ]
+        if shots:
+            lines += ["Look at these screenshots of the real app (Read them) and match them:", ""] + [f"- {p}" for p in shots] + [""]
+        brief = parse_brief_markdown(brief_md)
+        data_shown = "\n".join(brief.data_shown)
+        extra = "\n".join(f"{s.name} {s.purpose}" for s in brief.screens) + "\n" + "\n".join(brief.goals)
+        schemas = collect_schemas(self.project, data_shown, extra)
+        lines += [
+            "## Fake data", "",
+            "Fill the demo with realistic fake records shaped by the repo's own types. Rules:", "",
+            "- Use the real type and field names, enums, id formats and date formats. Never copy real or production data, "
+            "secrets, or the emails and names of real people.",
+            "- 5 to 25 realistic records, in one place (`data.js`).",
+            "- Edge cases for the states in the brief, each reachable from the state switcher: an empty list, one record with a "
+            "very long text (300+ characters, one word without spaces), many items (50 or more, or paged), optional fields "
+            "missing or null, and an error payload.", "",
+        ]
+        if schemas.text:
+            lines += [
+                "Types and schemas found in the repo that match the brief's data section"
+                f"{' (more exist: only the closest are shown)' if schemas.truncated else ''}:", "", schemas.text, "",
+            ]
+        else:
+            lines += ["No matching types were found: look for them in the repo with Grep and Read before inventing a shape.", ""]
+        return lines, ([store.shots_dir] if shots else []), str(meta.get("fingerprint", ""))
+
     # -- build ----------------------------------------------------------------------------------------
 
     def build(self, number: int, option: str) -> StudioJob:
@@ -259,11 +306,13 @@ class DesignBuilder:
             raise AlreadyBuilt("this option is already built: ask for changes instead")
         file, body, model, tools = self._designer()
         version = "v1"
+        context, read_dirs, fingerprint = self._design_context(brief.markdown)
         prompt = "\n".join([
             BUILD_HEADER, "",
-            f"Option {option}, version {version}. Your working folder is empty: write the whole demo there "
+            f"Option {option}, version {version}. Your working folder holds only `{DEMO_CSS}`: write the whole demo there "
             "(`index.html` is the entry point).", "",
             "## Brief (approved)", "", brief.markdown.strip(), "",
+            *context,
             "## Rules", "",
             "- Standalone HTML/CSS/JS; scripts in .js files only (no inline scripts); no network.",
             "- Every screen and every state in the brief is reachable, through a small state switcher; mark them with "
@@ -271,7 +320,7 @@ class DesignBuilder:
             "- The demo reads `location.hash` (`#screen=<name>&state=<name>`, names lower-cased with every run of other "
             "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "
             "mifal takes its screenshots through those links.",
-            "- Fake data inline. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
+            "- Fake data in `data.js`, shaped as above. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
         ])
         turns, timeout, cap = BUILD_LIMITS
         job, jdir = self.studio.begin_job(
@@ -280,13 +329,14 @@ class DesignBuilder:
         _ACTIVE.add((record.ticket, record.seq, job.id))
         stage = ds.staging_dir(design, option, job.id)
         stage.mkdir(parents=True, exist_ok=True)
+        self._stage_css(stage)
         text = brief.markdown
 
         def finish(done: StudioJob, result: Any) -> None:
-            self._finalize(number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=_first_line(result.text if result else ""))
+            self._finalize(number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=_first_line(result.text if result else ""), profile=fingerprint)
 
         _spawn(self._job_task(
-            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish,
+            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs,
         ))
         return job
 
@@ -358,7 +408,11 @@ class DesignBuilder:
             lines += ["## Note", "", red.text(note), ""]
         if diff:
             lines += ["## Brief changes", "", "The approved brief changed since this version was made:", "", "```diff", diff, "```", ""]
+        context, read_dirs, fingerprint = self._design_context(self._brief_text(design))
         lines += [
+            *context,
+            f"Your folder has the current `{DEMO_CSS}` of the repo's design profile: keep using its tokens, and use the "
+            "fake-data rules above for any data you add or change.", "",
             "## Answer", "",
             "Reply with the structured result: a short `summary` of what you changed and, for every pin id above, "
             "`outcome` applied (you did it) or skipped (you did not, with the `reason`).",
@@ -372,6 +426,7 @@ class DesignBuilder:
         _ACTIVE.add((record.ticket, record.seq, job.id))
         stage = ds.staging_dir(design, option, job.id)
         ds.copy_tree(self._version_dir(design, option, latest), stage)
+        self._stage_css(stage)
         # An unapproved brief edit was not sent to the agent: keep the old snapshot so re-approving still offers its diff.
         snap = ds.brief_snapshot_file(design, option, latest)
         text = snap.read_text(encoding="utf-8") if not diff and snap is not None and snap.is_file() else self._brief_text(design)
@@ -386,17 +441,18 @@ class DesignBuilder:
             summary = str(structured.get("summary") or _first_line(result.text if result else ""))
             self._finalize(
                 number, option, version, stage, done, kind="apply", from_version=latest, brief_text=text, summary=summary,
-                outcomes=outcomes, pin_ids=pin_ids, message_ids=[m["id"] for m in messages],
+                outcomes=outcomes, pin_ids=pin_ids, message_ids=[m["id"] for m in messages], profile=fingerprint,
             )
 
         _spawn(self._job_task(
-            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish,
+            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish, read_dirs,
         ))
         return job
 
     async def _job_task(
         self, number: int, record: RunRecord, job: StudioJob, jdir: Path, stage: Path, file: str | None, body: str,
         prompt: str, tools: list[str], turns: int, timeout: int, schema: dict[str, Any] | None, finish: Any,
+        read_dirs: list[Path] | None = None,
     ) -> None:
         key = (record.ticket, record.seq, job.id)
         try:
@@ -404,6 +460,7 @@ class DesignBuilder:
                 done, result = await self.studio.execute_job(
                     number, record.seq, job, jdir, role="coder", agent_file=file, cwd=stage, tools=tools,
                     system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=None, output_schema=schema,
+                    read_dirs=read_dirs or (),
                 )
             except Exception:  # noqa: BLE001 - the job entry already says failed (execute_job finished it); keep the trace
                 log.exception("design: job %s of #%s failed", job.id, number)
@@ -428,7 +485,7 @@ class DesignBuilder:
     def _finalize(
         self, number: int, option: str, version: str, stage: Path, job: StudioJob, *, kind: str, from_version: str | None,
         brief_text: str, summary: str, outcomes: dict[str, tuple[str, str]] | None = None,
-        pin_ids: list[str] | None = None, message_ids: list[str] | None = None,
+        pin_ids: list[str] | None = None, message_ids: list[str] | None = None, profile: str = "",
     ) -> None:
         record = self._record(number)
         _parked_step(record)  # a closed design keeps no new version
@@ -449,6 +506,7 @@ class DesignBuilder:
         self._write_meta(design, option, version, {
             "kind": kind, "from": from_version, "job": job.id, "cost_usd": job.cost_usd, "summary": summary[:2000],
             "warnings": warnings[:50], "brief_sha": _sha(brief_text), "created_at": now_iso(),
+            "profile_fingerprint": profile,
         })
         self._write_snapshot(design, option, version, brief_text)
         if from_version is not None:

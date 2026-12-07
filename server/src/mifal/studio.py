@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -280,7 +281,7 @@ class Studio:
     async def execute_job(
         self, number: int, seq: int, job: StudioJob, jdir: Path, *, role: Any, agent_file: str | None, cwd: Path,
         tools: list[str], system_prompt: str, prompt: str, max_turns: int, timeout_s: int, effort: str | None,
-        output_schema: dict[str, Any] | None = None, read_dirs: list[Path] | None = None,
+        output_schema: dict[str, Any] | None = None, read_dirs: Sequence[Path] | None = None,
     ) -> tuple[StudioJob, AgentResult | None]:
         """Run the agent of a begun job and record its end (cost replaces the hold). Returns the entry and the result."""
         writer = TraceWriter(jdir, project_redactor(self.project))

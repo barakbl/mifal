@@ -11,7 +11,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -256,6 +256,28 @@ export const api = {
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
   /** Feature design: the studio's stage, budget, jobs and demo options (404 not_a_design_run) */
   getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
+  /** The repo's design profile: made once, shown in repo settings (docs/design-studio.md) */
+  getDesignProfile: (repo: string) => req<DesignProfileState>('GET', r(repo, '/design/profile')),
+  refreshDesignProfile: (repo: string) => req<DesignProfileState>('POST', r(repo, '/design/profile/refresh')),
+  /** The image goes as the raw request body (no multipart): 415 not an image, 413 over 5 MB, 409 eight already */
+  uploadProfileScreenshot: async (repo: string, file: File): Promise<ProfileScreenshot> => {
+    const res = await fetch(r(repo, `/design/profile/screenshots?name=${enc(file.name)}`), {
+      method: 'POST', headers: { 'Content-Type': file.type }, body: file,
+    })
+    if (!res.ok) {
+      let msg = res.statusText
+      let body: unknown
+      try {
+        body = await res.json()
+        const j = body as { detail?: unknown }
+        msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+      } catch { /* ignore */ }
+      throw new HttpError(res.status, msg, body)
+    }
+    return (await res.json()) as ProfileScreenshot
+  },
+  deleteProfileScreenshot: (repo: string, id: string) => req<void>('DELETE', r(repo, `/design/profile/screenshots/${enc(id)}`)),
+  profileScreenshotUrl: (repo: string, id: string) => r(repo, `/design/profile/screenshots/${enc(id)}`),
   getBrief: (repo: string, n: number) => req<BriefState>('GET', r(repo, `/issues/${n}/design/brief`)),
   saveBrief: (repo: string, n: number, body: SaveBriefRequest) => req<BriefState>('PUT', r(repo, `/issues/${n}/design/brief`), body),
   approveBrief: (repo: string, n: number, body: SaveBriefRequest) =>
@@ -429,6 +451,7 @@ export const qk = {
   shots: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'shots'] as const,
   review: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'review'] as const,
   finishGate: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option, 'finish-gate'] as const,
+  designProfile: (repo: string) => ['repo', repo, 'design-profile'] as const,
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
   designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,
