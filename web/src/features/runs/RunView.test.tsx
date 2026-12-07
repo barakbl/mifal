@@ -229,6 +229,34 @@ describe('failed runs', () => {
   })
 })
 
+describe('replacing the work on a PR', () => {
+  const facts = { reason: 'replaces_pr', code: 'replaces_pr', pr: 3 }
+  const open = async () => {
+    m.retryIssue.mockRejectedValueOnce(new HttpError(409, 'This replaces the work on PR #3', facts)).mockResolvedValue(summary(3))
+    setup(buildFailedRun())
+    await userEvent.click(await screen.findByRole('button', { name: /Retry from scratch/ }))
+    await screen.findByTestId('replace-dialog')
+  }
+
+  it('Continue resumes', async () => {
+    await open()
+    await userEvent.click(screen.getByTestId('replace-continue'))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenLastCalledWith('test', 42, { mode: 'resume' }))
+  })
+
+  it('Start over confirms the replace', async () => {
+    await open()
+    await userEvent.click(screen.getByTestId('replace-confirm'))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenLastCalledWith('test', 42, { mode: 'scratch', confirm_replace: true }))
+  })
+
+  it('Cancel sends nothing', async () => {
+    await open()
+    await userEvent.click(screen.getByTestId('replace-cancel'))
+    expect(m.retryIssue).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('states', () => {
   it('shows a skeleton then a 404 state', async () => {
     m.getRun.mockRejectedValue(new HttpError(404, 'not found'))

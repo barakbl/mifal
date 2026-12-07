@@ -272,6 +272,27 @@ class RunIndex:
         """Like `step_estimate_ms` for any kind of step (the board manager's "stuck step" rule)."""
         return self._median_step_ms(node_id, current, limit, test_checks_only=False)
 
+    def fresh_run_estimate(self, ticket: str, limit: int = 5) -> dict[str, float | int] | None:
+        """The usual time and cost of a whole run: the median of the last `limit` succeeded issue runs of the repo
+        (`duration_ms`, `cost_usd`); None without history."""
+        done = [
+            s for s in self.list(limit=50)
+            if s.kind == "issue" and s.status == "succeeded" and s.duration_ms
+        ][:limit]
+        if not done:
+            return None
+
+        def median(values: list[float]) -> float:
+            values = sorted(values)
+            mid = len(values) // 2
+            return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+        out: dict[str, float | int] = {"duration_ms": int(median([s.duration_ms or 0 for s in done]))}
+        cost = median([s.cost_usd for s in done])
+        if cost > 0:
+            out["cost_usd"] = round(cost, 2)
+        return out
+
     def _median_step_ms(self, node_id: str, current: RunRecord, limit: int, *, test_checks_only: bool) -> int | None:
         def durations(rec: RunRecord) -> list[int]:
             return [

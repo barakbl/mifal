@@ -12,7 +12,7 @@ import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_STYLE } from '@/features/review/lib'
 import { useTypeMap } from '@/features/workflows/hooks'
 import { ReplaceDialog } from '@/features/board/ReplaceDialog'
-import { replacedPr } from '@/features/board/replaces'
+import { replaceFacts } from '@/features/board/replaces'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
-import type { RunDetail, RunSummary } from '@/lib/api/types'
+import type { ReplaceFacts, RunDetail, RunSummary } from '@/lib/api/types'
 import { formatCost, formatDuration, formatRelative, formatTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -109,7 +109,7 @@ export function RunHeader({
   const [answering, setAnswering] = useState(false)
   const [confirmRerun, setConfirmRerun] = useState(false)
   const [sendingBack, setSendingBack] = useState(false)
-  const [replacePr, setReplacePr] = useState<number | null>(null)
+  const [replace, setReplace] = useState<ReplaceFacts | null>(null)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
 
@@ -128,8 +128,8 @@ export function RunHeader({
       api.retryIssue(repo, issueNo!, confirm ? { mode, confirm_replace: true } : { mode }),
     onSuccess: (run) => { toast.success(`Run ${run.seq} queued`); refresh(); onSelectSeq(run.seq) },
     onError: (e) => {
-      const pr = replacedPr(e)
-      if (pr !== null) setReplacePr(pr) // a reset of a branch with an open PR: confirm first
+      const facts = replaceFacts(e)
+      if (facts !== null) setReplace(facts) // a reset of a branch with an open PR: confirm first
       else toast.error(e instanceof Error ? e.message : 'Could not retry the run')
     },
   })
@@ -406,9 +406,11 @@ export function RunHeader({
       )}
 
       <ReplaceDialog
-        pr={replacePr}
-        onCancel={() => setReplacePr(null)}
-        onConfirm={() => { setReplacePr(null); retry.mutate({ mode: 'scratch', confirm: true }) }}
+        facts={replace}
+        issue={issueNo ?? undefined}
+        onCancel={() => setReplace(null)}
+        onContinue={() => { setReplace(null); retry.mutate({ mode: 'resume' }) }}
+        onStartOver={() => { setReplace(null); retry.mutate({ mode: 'scratch', confirm: true }) }}
       />
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>

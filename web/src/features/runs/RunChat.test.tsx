@@ -118,7 +118,7 @@ describe('RunChat', () => {
     expect(await screen.findByText('Run 2 queued')).toBeInTheDocument()
   })
 
-  it('a scratch retry that would replace an open PR needs a second press', async () => {
+  const replaceThenOpen = async () => {
     m.runChat.mockResolvedValue({ reply: 'Retry?', actions: [{ type: 'retry', mode: 'scratch', from_seq: null }] })
     m.retryIssue
       .mockRejectedValueOnce(new HttpError(409, 'This replaces the work on PR #3', { reason: 'replaces_pr', pr: 3 }))
@@ -126,9 +126,25 @@ describe('RunChat', () => {
     await openChat()
     await say('start over')
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText(/This replaces the work on PR #3/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByTestId('replace-dialog')
+  }
+
+  it('a scratch retry that would replace an open PR asks: Start over confirms', async () => {
+    await replaceThenOpen()
+    await userEvent.click(screen.getByTestId('replace-confirm'))
     await waitFor(() => expect(m.retryIssue).toHaveBeenLastCalledWith('test', 42, { mode: 'scratch', confirm_replace: true }))
+  })
+
+  it('a scratch retry that would replace an open PR asks: Continue resumes', async () => {
+    await replaceThenOpen()
+    await userEvent.click(screen.getByTestId('replace-continue'))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenLastCalledWith('test', 42, { mode: 'resume' }))
+  })
+
+  it('a scratch retry that would replace an open PR asks: Cancel sends nothing', async () => {
+    await replaceThenOpen()
+    await userEvent.click(screen.getByTestId('replace-cancel'))
+    expect(m.retryIssue).toHaveBeenCalledTimes(1)
   })
 
   it('confirming a ticket creates a backlog issue', async () => {
