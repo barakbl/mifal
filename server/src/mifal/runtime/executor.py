@@ -3056,9 +3056,12 @@ class RunExecutor:
         git = self.env.ports.git
         keep = ids
         if git is not None and self.record.base_sha:
-            files = sorted({junit.file_of(i) for i in ids})
+            # an id is relative to the test command's directory (`tests/test_x.py`) or to the repo root
+            cwds = [c for c, cmd in targeted_tests._segments(command.command) if c]
+            files = sorted({p for i in ids for p in (junit.file_of(i), *(f"{c}/{junit.file_of(i)}" for c in cwds))})
             found = {name for name, _ in await asyncio.to_thread(git.ls_tree, self.record.base_sha, files)}
-            keep = [i for i in ids if junit.file_of(i) in found]
+            keep = [i for i in ids if junit.file_of(i) in found
+                    or any(f"{c}/{junit.file_of(i)}" in found for c in cwds)]
         if not keep:
             return True, None
         return True, self._narrow_ids_cmd(command.command, keep)
