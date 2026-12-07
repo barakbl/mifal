@@ -262,6 +262,8 @@ class FlakyTest(SQLModel, table=True):
     state: str = "active"  # active | quarantined | fixed
     quarantined_at: datetime | None = None
     fix_ticket: int | None = None
+    #: the merge commit of the fix ticket's PR: flakes on commits that do not contain it are history (#496)
+    fixed_sha: str = ""
     #: the last 10 occurrences: JSON list of {pr, head, run_url, date, source: retry|rerun|quarantine-job,
     #: both_attempts_failed}
     occurrences_json: str = "[]"

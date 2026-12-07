@@ -31,6 +31,8 @@ def _load(engine: Engine) -> dict[str, Any]:
         data["shas"] = {}
     if not isinstance(data.get("tickets"), dict):
         data["tickets"] = {}
+    if not isinstance(data.get("fixes"), dict):
+        data["fixes"] = {}  # ids key -> merge commit of the PR that closed its ticket
     return data
 
 
@@ -66,6 +68,33 @@ def store(engine: Engine, sha: str, ids: list[str]) -> bool:
     data["shas"][sha] = sorted(set(ids))
     _save(engine, data)
     return True
+
+
+def note_merged(engine: Engine, ticket: int, merge_sha: str) -> None:
+    """The PR of `ticket` merged as `merge_sha`: if it is a main-is-red ticket, that commit is its fix (#496)."""
+    if not merge_sha:
+        return
+    data = _load(engine)
+    keys = [k for k, n in data["tickets"].items() if n == ticket]
+    if keys and any(data["fixes"].get(k) != merge_sha for k in keys):
+        for k in keys:
+            data["fixes"][k] = merge_sha
+        set_setting(engine, KEY, data)
+
+
+def fix_of(engine: Engine, ids: list[str]) -> str:
+    return str(_load(engine)["fixes"].get(key_of(ids)) or "")
+
+
+def is_stale(git: Any, fix: str, sha: str) -> bool:
+    """True when `sha` is older than the fix: the fix commit is not among its ancestors. Cannot tell (no fix, no git,
+    unknown commit): False, so the result is handled as before."""
+    if not fix or git is None or fix == sha:
+        return False
+    try:
+        return not git.is_ancestor(fix, sha)
+    except Exception:  # noqa: BLE001 - GitError, a commit this clone does not have
+        return False
 
 
 def current(engine: Engine) -> tuple[str, list[str]] | None:
@@ -120,6 +149,21 @@ def _top(engine: Engine, number: int) -> None:
         s.commit()
 
 
+def _stale(engine: Engine, git: Any, sha: str, ids: list[str], ticket: int | None) -> bool:
+    """A red result on a commit older than the fix of the closed ticket of these tests is history (#496)."""
+    fix = fix_of(engine, ids)
+    if not is_stale(git, fix, sha):
+        return False
+    log.info("stale: %s is older than the fix %s of #%s", sha[:7], fix[:7], ticket)
+    return True
+
+
+def is_stale_result(engine: Engine, git: Any, sha: str, ids: list[str]) -> bool:
+    """For the baseline: the tests' ticket is closed and `sha` does not contain its fix."""
+    n = ticket_for(engine, ids) if ids else None
+    return bool(ids) and n is not None and _closed(engine, n) and _stale(engine, git, sha, ids, n)
+
+
 async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str]) -> int | None:
     """Once per set of failing tests: open (or reuse) the ticket and put it on top of Ready. Idempotent; never raises."""
     import asyncio
@@ -138,7 +182,24 @@ async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str
         except Exception as exc:  # noqa: BLE001 - cannot tell: keep the claim, open nothing
             log.warning("could not check the main-is-red ticket: %s", exc)
             return claimed
-        # the ticket was closed and the same tests fail again: that is a new red main, open (or reuse) a ticket
+        # the ticket was closed and the same tests fail again: a new red main, open (or reuse) a ticket, unless this
+        # commit is older than the fix of the closed ticket (#496)
+        git = getattr(getattr(runtime, "ports", None), "git", None)
+        fix = fix_of(engine, ids)
+        if not fix and git is not None:
+            try:
+                pr = await asyncio.to_thread(hub.find_pr, f"mifal/issue-{claimed}")
+                fix = pr.merge_commit_sha if pr is not None and pr.state == "merged" else ""
+            except Exception as exc:  # noqa: BLE001 - cannot tell: behave as before
+                log.warning("could not read the fix of #%s: %s", claimed, exc)
+                fix = ""
+            if fix:
+                note_merged(engine, claimed, fix)
+        if is_stale(git, fix, sha):
+            log.info("stale: %s is older than the fix %s of #%s", sha[:7], fix[:7], claimed)
+            if store(engine, sha, []) and runtime is not None and hasattr(runtime, "bus"):
+                runtime.bus.board()
+            return None
     data["tickets"][key] = 0  # a claim: a second run of the same failure finds it and opens nothing
     set_setting(engine, KEY, data)
     try:

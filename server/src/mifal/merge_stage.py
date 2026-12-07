@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import disk, features, flaky, merge_ci, merge_store, merge_summary, risk_diff
+from . import base_red, disk, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import targeted_tests, testmap
@@ -1292,7 +1292,15 @@ class MergeStage:
     # ---- the end ---------------------------------------------------------------------------
 
     async def _succeed(self, outcome: MergeOutcome, merged_here: bool = False) -> None:
-        await asyncio.to_thread(flaky.mark_fixed, self.engine, self.req.number)  # a flaky-test fix: those tests are fixed
+        try:  # a flaky-test fix: those tests are fixed, and a duplicate ticket of them is closed
+            sha = await self._merge_sha()
+        except Exception:  # noqa: BLE001
+            sha = ""
+        fixed = await asyncio.to_thread(flaky.mark_fixed, self.engine, self.req.number, sha)
+        if fixed:
+            await flaky_tickets.close_duplicates(self.engine, self.hub, self.req.number, fixed, sha)
+        if sha:
+            await asyncio.to_thread(base_red.note_merged, self.engine, self.req.number, sha)
         verify = await self._start_verify()  # first: its step save must not overwrite the final "succeeded" record
         for step in self.steps:  # a step left open (the Review note) ends with the stage
             if step["status"] == "running":

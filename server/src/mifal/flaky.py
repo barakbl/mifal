@@ -29,6 +29,12 @@ def clean_id(test_id: str) -> str:
 
 
 FIX_TITLE = "Fix flaky test `{}`"
+MARKER = "<!-- mifal:flaky-fix {} -->"
+
+
+def marker_of(test_id: str) -> str:
+    """The hidden marker of the fix ticket of `test_id` (no `--` or `>` in it, they would end the comment)."""
+    return MARKER.format(test_id.replace("--", "- -").replace(">", "&gt;"))
 
 
 def _now() -> datetime:
@@ -213,15 +219,44 @@ def quarantined_ids(engine: Engine) -> set[str]:
         return {r.test_id for r in s.exec(select(FlakyTest).where(FlakyTest.state == "quarantined")).all()}
 
 
-def mark_fixed(engine: Engine, ticket: int) -> list[str]:
-    """The fix ticket's PR merged: its tests are `fixed`. Returns their ids."""
+def mark_fixed(engine: Engine, ticket: int, sha: str = "") -> list[str]:
+    """The fix ticket's PR merged (merge commit `sha`): its tests are `fixed`. Returns the ids that were not fixed yet."""
     with Session(engine) as s:
         rows = s.exec(select(FlakyTest).where(FlakyTest.fix_ticket == ticket)).all()
+        newly = []
         for row in rows:
+            if row.state != "fixed":
+                newly.append(row.test_id)
             row.state = "fixed"
+            if sha:
+                row.fixed_sha = sha
             s.add(row)
         s.commit()
-        return [r.test_id for r in rows]
+        return newly
+
+
+def drop_before_fix(engine: Engine, test_id: str, is_ancestor: Any) -> None:
+    """Flakes recorded on a commit that does not contain the merged fix (`fixed_sha`) do not count (#496). `is_ancestor(fix,
+    head)` is git's answer; an empty head or a git error keeps the occurrence (cannot tell)."""
+    with Session(engine) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is None or not row.fixed_sha:
+            return
+        occ = occurrences(row)
+        keep = []
+        for o in occ:
+            head = str(o.get("head") or "")
+            try:
+                stale = bool(head) and not is_ancestor(row.fixed_sha, head)
+            except Exception:  # noqa: BLE001 - unknown commit or git failure: cannot tell, keep it
+                stale = False
+            if not stale:
+                keep.append(o)
+        if len(keep) != len(occ):
+            row.occurrences_json = json.dumps(keep)
+            row.count = len(keep)  # the count restarts from what still counts (a reset keeps the old occurrences on file)
+            s.add(row)
+            s.commit()
 
 
 def days_quarantined(row: FlakyTest, now: datetime | None = None) -> int | None:
@@ -297,6 +332,18 @@ def record_quarantine_run(engine: Engine, head: str, passed: dict[str, bool]) ->
 # ---- texts ------------------------------------------------------------------------------------------------------
 
 
+def occurrence_lines(row: FlakyTest) -> list[str]:
+    lines = []
+    for o in occurrences(row):
+        pr = f"PR #{o['pr']}" if o.get("pr") else "no PR"
+        head = str(o.get("head") or "")[:7]
+        link = f" · [CI run]({o['run_url']})" if o.get("run_url") else ""
+        source = SOURCE_TEXT.get(str(o.get("source")), o.get("source"))
+        where = f" · run {o['run']}" + (f" step {o['step']}" if o.get("step") else "") if o.get("run") else ""
+        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{link}")
+    return lines
+
+
 def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> str:
     lines = [
         f"The test `{row.test_id}` failed and then passed on the same commit {row.count} times; mifal opened this "
@@ -305,16 +352,11 @@ def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> s
         "delete the test or skip it. How mifal handles flaky tests: `docs/flaky-tests.md`.", "",
         "## Occurrences", "",
     ]
-    for o in occurrences(row):
-        pr = f"PR #{o['pr']}" if o.get("pr") else "no PR"
-        head = str(o.get("head") or "")[:7]
-        link = f" · [CI run]({o['run_url']})" if o.get("run_url") else ""
-        source = SOURCE_TEXT.get(str(o.get("source")), o.get("source"))
-        where = f" · run {o['run']}" + (f" step {o['step']}" if o.get("step") else "") if o.get("run") else ""
-        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{link}")
+    lines += occurrence_lines(row)
     ex = (excerpts or {}).get(row.test_id)
     if ex:
         lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]
+    lines += ["", marker_of(row.test_id)]
     return "\n".join(lines)
 
 

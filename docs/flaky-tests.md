@@ -132,6 +132,15 @@ branch, because the fix ticket may be running and its worktree is not touched; t
 - **Release.** The fix ticket's PR removes the marker. A quarantined test that passes **20 quarantine runs in a row** (one
   per PR head) is reported as "ready to leave quarantine" in a comment on its fix ticket.
 
+### Duplicate fix tickets (#496)
+
+A fix ticket carries a hidden marker, `<!-- mifal:flaky-fix <test id> -->`. Before opening one, mifal looks for an open issue
+with that marker (or, for older tickets, the same title); if there is one it stores its number and adds the new flakes as a
+comment. When a fix's PR merges, the row becomes `fixed` and keeps the merge commit (`fixed_sha`); flakes recorded on commits
+that do not contain it do not count toward a new ticket, and any other open ticket of the same test is closed as a duplicate.
+The same rule holds for "main is red" tickets: a red result on a commit older than the fix of the closed ticket is logged as
+`stale` and opens nothing.
+
 ### Limits and the off switch
 
 Per PR head: one whole-job rerun and one automatic feedback run to the Coder. The board's merge rules have a switch,
