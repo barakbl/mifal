@@ -185,26 +185,30 @@ class Studio:
                 changes = []
             changes.append({"at": at, "markdown": text})
             _write_atomic(changes_file, json.dumps(changes, indent=2) + "\n")
-        self._post_comment(record, design_brief.comment_body(record.ticket, record.seq, text))
+        comment_id = self._post_comment(record, design_brief.comment_body(record.ticket, record.seq, text))
+        # The GitHub call can take a while and this route runs in a thread: reload so a job that finished meanwhile is kept.
+        record = self.latest(number)
+        if comment_id is not None:
+            record.brief_comment_id = comment_id
         self._save(
             record, "Design brief approved" if not (has_demos and had_brief) else "Design brief changed after demos exist",
             "studio.brief.changed" if has_demos and had_brief else "studio.brief.saved", has_ui=req.has_ui,
         )
         return self.get_brief(number)
 
-    def _post_comment(self, record: RunRecord, body: str) -> None:
+    def _post_comment(self, record: RunRecord, body: str) -> int | None:
         """Create the brief comment, or update it in place; a deleted one is created again. Without a GitHub port: nothing."""
         if self.github is None:
-            return
+            return None
         number = int(record.ticket)
         if record.brief_comment_id is not None:
             try:
                 self.github.update_comment(record.brief_comment_id, body)
-                return
+                return record.brief_comment_id
             except Exception as exc:  # noqa: BLE001  gone (404) or a hiccup: post a fresh one instead
                 log.info("studio: cannot update brief comment %s: %s", record.brief_comment_id, exc)
         try:
-            record.brief_comment_id = self.github.create_comment(number, body)
+            return self.github.create_comment(number, body)
         except Exception as exc:  # noqa: BLE001
             log.warning("studio: cannot post the design brief on #%s: %s", number, exc)
             raise StudioError(f"The brief is saved, but posting it on the issue failed: {exc}") from exc
