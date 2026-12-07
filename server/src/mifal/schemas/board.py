@@ -344,3 +344,5 @@ class MoveIssueRequest(BaseModel):
     expect: ExpectedCard | None = None
     #: the person confirmed "This replaces the work on PR #N" (a reset of a branch with an open PR)
     confirm_replace: bool = False
+    #: "Continue on PR #N": start the run on the existing branch, no reset and no 409 `replaces_pr`
+    keep_pr: bool = False

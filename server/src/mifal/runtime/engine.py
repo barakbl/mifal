@@ -132,6 +132,7 @@ from .slots import RunSlots
 from .usage_limit import UsageLimit, clock_text
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
+from . import replace_facts
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -2289,7 +2290,7 @@ class Runtime:
             if self._external is None and self._active_run(number) is None and not umbrella_mod.is_umbrella_issue(self, number):
                 latest = self.index.latest_for_issue(number)
                 if latest is not None and is_finished(latest.status):
-                    await self._replace_guard(number, req.confirm_replace)  # raises before any label changes
+                    await self._replace_guard(number, req.confirm_replace or req.keep_pr)  # raises before any label changes
             if umbrella_mod.is_umbrella_issue(self, number):  # an umbrella never runs: it queues its sub-tickets
                 await umbrella_mod.start(self, gh, number, workflow_id, trigger)
                 self.bus.board()
@@ -2336,7 +2337,20 @@ class Runtime:
             log.info("could not look up the PR of #%s: %s", number, exc)
             return
         if pr is not None and pr.state == "open":
-            raise MoveRefused("replaces_pr", f"This replaces the work on PR #{pr.number}", pr=pr.number)
+            raise MoveRefused(
+                "replaces_pr", f"This replaces the work on PR #{pr.number}", **await self._replace_facts(number, pr),
+            )
+
+    async def _replace_facts(self, number: int, pr: Any) -> dict[str, Any]:
+        """The facts the dialog shows (runtime/replace_facts.py); each lookup that fails leaves its fact out."""
+        checks = None
+        if pr.head_sha:
+            try:
+                checks = await asyncio.to_thread(self.ports.github.list_checks, pr.head_sha)
+            except Exception as exc:  # noqa: BLE001 - a missing fact is left out
+                log.info("could not read the checks of PR #%s: %s", pr.number, exc)
+        rec = self.index.latest_for_issue(number)
+        return replace_facts.build(rec, pr, checks, self.index.fresh_run_estimate(str(number)))
 
     def _check_move(self, number: int, req: MoveIssueRequest) -> None:
         """The run state decides a move to Ready (docs/workflows.md §4), never the labels or the client. Raises

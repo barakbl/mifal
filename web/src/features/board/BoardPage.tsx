@@ -35,6 +35,8 @@ import { BoardCtx, type BoardCtxValue, type PendingConfirm } from './context'
 import { useManagerNotes } from './useManagerNotes'
 import { useBoard, useBoardActions } from './hooks'
 import { ReplaceDialog } from './ReplaceDialog'
+import type { ReplaceChoice } from './replaces'
+import type { ReplaceFacts } from '@/lib/api/types/issues'
 import { canRetryMerge, useRetryMerge } from './merge'
 import { SendBackDialog } from '@/features/runs/SendBackDialog'
 import { CloseTaskDialog } from './CloseTaskDialog'
@@ -190,8 +192,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
   // the board says the workflow is inactive/unknown (409/404) before the list does
   const gone = isError && error instanceof HttpError && (error.status === 409 || error.status === 404)
   const unavailable = inactive || gone
-  const [replace, setReplace] = useState<{ pr: number; proceed: () => void } | null>(null)
-  const askReplace = useCallback((pr: number, proceed: () => void) => setReplace({ pr, proceed }), [])
+  const [replace, setReplace] = useState<{ facts: ReplaceFacts; choice: ReplaceChoice } | null>(null)
+  const askReplace = useCallback((facts: ReplaceFacts, choice: ReplaceChoice) => setReplace({ facts, choice }), [])
   const actions = useBoardActions(workflow, askReplace)
   const { notes: managerNotes, undo: managerUndo, undoing: managerUndoing } = useManagerNotes(repo)
   const isMobile = useIsMobile()
@@ -514,9 +516,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
             </AlertDialog>
 
             <ReplaceDialog
-              pr={replace?.pr ?? null}
+              facts={replace?.facts ?? null}
               onCancel={() => setReplace(null)}
-              onConfirm={() => { replace?.proceed(); setReplace(null) }}
+              onContinue={() => { replace?.choice.onContinue(); setReplace(null) }}
+              onStartOver={() => { replace?.choice.onStartOver(); setReplace(null) }}
             />
 
             <SendBackDialog

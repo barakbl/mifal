@@ -126,7 +126,7 @@ def test_a_confirmed_scratch_retry_keeps_the_old_head_and_comments(tmp_path):
         mark(h, n, "failed")
         with pytest.raises(MoveRefused) as exc:
             await h.rt.retry_issue(n, "scratch")
-        assert exc.value.code == "replaces_pr" and exc.value.extra == {"pr": pr}
+        assert exc.value.code == "replaces_pr" and exc.value.extra["pr"] == pr
         assert str(exc.value) == f"This replaces the work on PR #{pr}"
         assert h.paths.list_seqs(str(n)) == [1]  # nothing queued
         await h.rt.retry_issue(n, "scratch", confirm_replace=True)
@@ -153,7 +153,7 @@ def test_a_ready_move_on_a_succeeded_card_with_an_open_pr_needs_the_confirm(tmp_
         before = list(h.gh.labels_of(n))
         with pytest.raises(MoveRefused) as exc:
             await h.rt.move_issue(n, Move(to="ready", workflow="default"))
-        assert exc.value.code == "replaces_pr" and exc.value.extra == {"pr": pr}
+        assert exc.value.code == "replaces_pr" and exc.value.extra["pr"] == pr
         assert h.gh.labels_of(n) == before and h.paths.list_seqs(str(n)) == [1]
         await h.rt.move_issue(n, Move(to="ready", workflow="default", confirm_replace=True))
         assert created(h, n, 2) == {"reset": True, "replace_ok": True}
@@ -221,6 +221,40 @@ def test_replay_of_the_incident_keeps_the_pr_head_on_the_first_runs_commit(tmp_p
         assert h.git.is_ancestor(head, remote_head(h, issue_branch(n)))  # the PR's work is still in the branch
         assert all(h.record(n, s).replaced is None for s in h.paths.list_seqs(str(n)))
         assert not any(f"refs/mifal/replaced/{n}" in c for c in pr_comments(h, pr))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_409_carries_the_facts_of_the_pr_and_the_last_run(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n, pr, head = await delivered(h)
+        mark(h, n, "failed")
+        with pytest.raises(MoveRefused) as exc:
+            await h.rt.retry_issue(n, "scratch")
+        extra = exc.value.extra
+        assert extra["pr"] == pr and extra["head_sha"] and extra["pr_url"]
+        assert extra["run"]["seq"] == 1 and extra["run"]["status"] == "failed"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_keep_pr_move_continues_on_the_branch_without_a_reset(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n, pr, head = await delivered(h)
+        h.gh.remove_labels(n, ["mifal:ready"])
+        await h.rt.move_issue(n, Move(to="ready", workflow="default", keep_pr=True))  # no 409
+        assert created(h, n, 2) == {"reset": True, "replace_ok": False}
+        await h.rt.run_until_idle(30)
+        rec = h.record(n, 2)
+        assert rec.discarded is False and rec.replaced is None
+        assert not any("refs/mifal/replaced" in c for c in pr_comments(h, pr))
+        assert any("continuing on the branch" in str(e) for e in h.events(n, 2))
         await h.rt.stop()
 
     run(main())

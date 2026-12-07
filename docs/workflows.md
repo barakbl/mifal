@@ -110,8 +110,13 @@ line in the summary.
 
   A hand start that would reset a branch with an open PR (Backlog/Failed → Ready on a card whose latest run is
   failed, cancelled or succeeded, and Retry from scratch) answers `409 replaces_pr` with `pr: N` and the message "This
-  replaces the work on PR #N" (issue #198). Nothing changed. The web shows that text in a confirm ("Replace"); on
-  confirm it repeats the call with `confirm_replace: true` (`MoveIssueRequest` and `RetryRequest`). The run then keeps
+  replaces the work on PR #N" (issue #198). Nothing changed. The body also carries the facts the dialog shows, each
+  left out when unknown (#468): `pr_url`, `head_sha`, `run` (`seq`, `status`, `failed_step`, `reason`), `typecheck` and
+  `tests` (only for the head the run verified), `ci` (`pending|success|failure`), `estimate` (`duration_ms`, `cost_usd`,
+  the median of the last succeeded runs) and `recommend` (`continue|start_over`) with `recommend_why`. The web asks three
+  ways: Continue on the PR (a retry resumes, `mode: "resume"`; a move to Ready sends `keep_pr: true`, which starts on the
+  branch without a reset and without the 409), Start over, or Cancel. Start over repeats the call with
+  `confirm_replace: true` (`MoveIssueRequest` and `RetryRequest`). The run then keeps
   the old head as `refs/mifal/replaced/<n>-<seq>`, comments on the PR and resets. Sync never asks and never resets such a
   branch (docs/phase2.md).
 

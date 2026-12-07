@@ -1,4 +1,5 @@
-import { replacedPr } from '@/features/board/replaces'
+import { replaceFacts } from '@/features/board/replaces'
+import { ReplaceDialog } from '@/features/board/ReplaceDialog'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, MessageSquareIcon, RotateCcwIcon, SendIcon, TicketIcon, XIcon } from 'lucide-react'
@@ -6,7 +7,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api, qk } from '@/lib/api/client'
-import type { ChatQuestion, RunChatAction, RunChatMessage } from '@/lib/api/types'
+import type { ChatQuestion, ReplaceFacts, RunChatAction, RunChatMessage } from '@/lib/api/types'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
@@ -16,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { useRunChat } from './hooks'
 
 type ActionStatus = 'idle' | 'busy' | 'done' | 'dismissed'
-interface ActionState { action: RunChatAction; status: ActionStatus; error?: string; link?: { label: string; href: string }; replacePr?: number }
+interface ActionState { action: RunChatAction; status: ActionStatus; error?: string; link?: { label: string; href: string } }
 interface Item { role: 'user' | 'assistant'; content: string; actions?: ActionState[]; error?: boolean; questions?: ChatQuestion[] }
 
 const SUGGESTIONS = ['What failed and what needs fixing?', 'Retry this run', 'Open a research ticket about this failure']
@@ -104,6 +105,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
       return { link: { label: `Opened #${created.number}`, href: created.url }, seq: null }
     },
   })
+  const [replace, setReplace] = useState<{ facts: ReplaceFacts; idx: number; ai: number; action: RunChatAction } | null>(null)
   const run = (idx: number, ai: number, action: RunChatAction, confirmReplace = false) => {
     patch(idx, ai, { status: 'busy', error: undefined })
     confirm.mutate({ action, confirmReplace }, {
@@ -115,9 +117,9 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         if (res.seq != null) { toast.success(`Run ${res.seq} queued`); onSelectSeq(res.seq) } else toast.success(res.link.label)
       },
       onError: (e) => {
-        const pr = replacedPr(e)
-        // a reset of a branch with an open PR: say so, and the next press of the button is the confirm
-        if (pr !== null) patch(idx, ai, { status: 'idle', replacePr: pr, error: `This replaces the work on PR #${pr}. Press the button again to replace it.` })
+        const facts = replaceFacts(e)
+        // a reset of a branch with an open PR: the dialog asks (continue on it, start over, or cancel)
+        if (facts !== null) { patch(idx, ai, { status: 'idle' }); setReplace({ facts, idx, ai, action }) }
         else patch(idx, ai, { status: 'idle', error: e instanceof Error ? e.message : 'Could not do that' })
       },
     })
@@ -155,7 +157,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
             {it.questions && it.questions.length > 0 && idx === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={chat.isPending} onSend={(t) => send(t)} />
             )}
-            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action, a.replacePr != null)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
+            {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} research={research} onConfirm={() => run(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
           </div>
         ))}
         {chat.isPending && (
@@ -186,6 +188,21 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         />
         <Button type="submit" size="icon" disabled={!draft.trim() || chat.isPending} aria-label="Send"><SendIcon /></Button>
       </form>
+      <ReplaceDialog
+        facts={replace?.facts ?? null}
+        issue={issueNo}
+        onCancel={() => setReplace(null)}
+        onContinue={() => {
+          const r = replace
+          setReplace(null)
+          if (r) run(r.idx, r.ai, r.action.type === 'retry' ? { ...r.action, mode: 'resume' } : r.action)
+        }}
+        onStartOver={() => {
+          const r = replace
+          setReplace(null)
+          if (r) run(r.idx, r.ai, r.action, true)
+        }}
+      />
     </div>
   )
 }

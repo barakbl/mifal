@@ -253,28 +253,65 @@ describe('BoardPage', () => {
     await waitFor(() => expect(m.retryIssue).toHaveBeenCalledWith('test', 8, expect.objectContaining({ mode: 'scratch', expect: expect.objectContaining({ column: 'failed' }) })))
   })
 
-  it('a retry that would replace an open PR asks first, then repeats with the confirm', async () => {
-    const replaces = new HttpError(409, 'This replaces the work on PR #3', { detail: 'This replaces the work on PR #3', reason: 'replaces_pr', code: 'replaces_pr', pr: 3 })
-    m.retryIssue.mockRejectedValueOnce(replaces).mockResolvedValue({})
+  const replaces409 = (facts: Record<string, unknown> = {}) =>
+    new HttpError(409, 'This replaces the work on PR #3', { detail: 'This replaces the work on PR #3', reason: 'replaces_pr', code: 'replaces_pr', pr: 3, ...facts })
+
+  it('a retry that would replace an open PR asks first; Start over repeats with the confirm', async () => {
+    m.retryIssue.mockRejectedValueOnce(replaces409()).mockResolvedValue({})
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
     const dialog = await screen.findByTestId('replace-dialog')
-    expect(dialog).toHaveTextContent('This replaces the work on PR #3')
+    expect(dialog).toHaveTextContent('PR #3 already has this ticket')
     expect(m.retryIssue).toHaveBeenCalledTimes(1)
     await userEvent.click(screen.getByTestId('replace-confirm'))
     await waitFor(() => expect(m.retryIssue).toHaveBeenCalledTimes(2))
     expect(m.retryIssue.mock.calls[1][2]).toEqual(expect.objectContaining({ mode: 'scratch', confirm_replace: true }))
   })
 
-  it('cancelling the replace confirm does not retry again', async () => {
-    const replaces = new HttpError(409, 'This replaces the work on PR #3', { reason: 'replaces_pr', pr: 3 })
-    m.retryIssue.mockRejectedValue(replaces)
+  it('a retry that would replace an open PR: Continue resumes the failed run', async () => {
+    m.retryIssue.mockRejectedValueOnce(replaces409()).mockResolvedValue({})
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('retry-8'))
     await screen.findByTestId('replace-dialog')
-    await userEvent.click(screen.getByRole('button', { name: 'Keep the PR' }))
+    await userEvent.click(screen.getByTestId('replace-continue'))
+    await waitFor(() => expect(m.retryIssue).toHaveBeenCalledTimes(2))
+    expect(m.retryIssue.mock.calls[1][2]).toEqual(expect.objectContaining({ mode: 'resume' }))
+    expect(m.retryIssue.mock.calls[1][2]).not.toHaveProperty('confirm_replace')
+  })
+
+  it('cancelling the replace dialog sends nothing', async () => {
+    m.retryIssue.mockRejectedValue(replaces409())
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('retry-8'))
+    await screen.findByTestId('replace-dialog')
+    await userEvent.click(screen.getByTestId('replace-cancel'))
     await waitFor(() => expect(screen.queryByTestId('replace-dialog')).not.toBeInTheDocument())
     expect(m.retryIssue).toHaveBeenCalledTimes(1)
+  })
+
+  it('moving to Ready over an open PR: Continue starts on the branch (keep_pr)', async () => {
+    const b = makeBoard()
+    m.moveIssue.mockRejectedValueOnce(replaces409()).mockResolvedValue({ ...b })
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await screen.findByTestId('replace-dialog')
+    await userEvent.click(screen.getByTestId('replace-continue'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledTimes(2))
+    expect(m.moveIssue.mock.calls[1][2]).toEqual(expect.objectContaining({ to: 'ready', keep_pr: true }))
+    expect(m.moveIssue.mock.calls[1][2]).not.toHaveProperty('confirm_replace')
+  })
+
+  it('moving to Ready over an open PR: Start over confirms the replace', async () => {
+    const b = makeBoard()
+    m.moveIssue.mockRejectedValueOnce(replaces409()).mockResolvedValue({ ...b })
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await screen.findByTestId('replace-dialog')
+    await userEvent.click(screen.getByTestId('replace-confirm'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledTimes(2))
+    expect(m.moveIssue.mock.calls[1][2]).toEqual(expect.objectContaining({ confirm_replace: true }))
   })
 
   it('clicking a card with a run opens the run sheet via ?run=', async () => {

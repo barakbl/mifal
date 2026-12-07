@@ -4,10 +4,10 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { claimOwner, conflictReason, errorBody } from '@/features/workflows/hooks'
 import { api, qk } from '@/lib/api/client'
-import type { Board, BoardCard, RunSummary } from '@/lib/api/types'
+import type { Board, BoardCard, ReplaceFacts, RunSummary } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
 import { expectOf, optimisticBacklog, optimisticMerge, optimisticReady, optimisticRemove } from './lib'
-import { replacedPr } from './replaces'
+import { replaceFacts, type ReplaceChoice } from './replaces'
 
 /** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
 export function useBoard(workflow: string, enabled = true) {
@@ -39,7 +39,7 @@ export interface BoardActions {
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
-export function useBoardActions(workflow: string, askReplace?: (pr: number, proceed: () => void) => void): BoardActions {
+export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFacts, choice: ReplaceChoice) => void): BoardActions {
   const qc = useQueryClient()
   const repo = useRepoId()
   const navigate = useNavigate()
@@ -53,6 +53,8 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
       failTitle: string,
       okMessage?: string | { title: string; description: string },
       confirmReplace = false,
+      /** "Continue on the PR": the call that goes on without a reset */
+      keep?: () => void,
     ): Promise<void> => {
       await qc.cancelQueries({ queryKey: key })
       const prev = qc.getQueryData<Board>(key)
@@ -66,10 +68,13 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
       } catch (e) {
         if (prev) qc.setQueryData<Board>(key, prev)
         const reason = conflictReason(e)
-        const replaces = replacedPr(e)
-        if (replaces !== null && askReplace) {
-          // a reset of a branch with an open PR: ask first, then repeat the same call with the confirm
-          askReplace(replaces, () => void optimistic(n, patch, call, failTitle, okMessage, true))
+        const replaces = replaceFacts(e)
+        if (replaces !== null && askReplace && keep) {
+          // a reset of a branch with an open PR: ask first (continue on it, or repeat the same call with the confirm)
+          askReplace(replaces, {
+            onContinue: keep,
+            onStartOver: () => void optimistic(n, patch, call, failTitle, okMessage, true, keep),
+          })
         } else if (reason === 'claimed') {
           // owned by another workflow: say which, and link to its board
           const owner = claimOwner(e)
@@ -105,7 +110,12 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
     () => ({
       sendToReady: (n, before = null) => {
         const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
-        return optimistic(n, (b) => optimisticReady(b, n, before), (confirm) => api.moveIssue(repo, n, { to: 'ready', workflow, before, expect, ...(confirm ? { confirm_replace: true } : {}) }), `Could not send #${n} to Ready`)
+        const patch = (b: Board) => optimisticReady(b, n, before)
+        const send = (confirm: boolean, keepPr = false) =>
+          api.moveIssue(repo, n, { to: 'ready', workflow, before, expect, ...(confirm ? { confirm_replace: true } : {}), ...(keepPr ? { keep_pr: true } : {}) })
+        const failTitle = `Could not send #${n} to Ready`
+        const keep = () => void optimistic(n, patch, () => send(false, true), failTitle)
+        return optimistic(n, patch, (confirm) => send(confirm), failTitle, undefined, false, keep)
       },
       moveInLine: (n, before) => {
         const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
@@ -127,12 +137,19 @@ export function useBoardActions(workflow: string, askReplace?: (pr: number, proc
         const card = qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n)
         // a card in Failed is retried from the board: the server refuses it when the card changed meanwhile
         const expect = card?.column === 'failed' ? expectOf(card) : undefined
+        const go = (m: 'scratch' | 'resume', confirm: boolean) =>
+          api.retryIssue(repo, n, { mode: m, ...(expect ? { workflow, expect } : {}), ...(confirm ? { confirm_replace: true } : {}) })
+        const failTitle = `Could not retry #${n}`
+        // "Continue on the PR" is a resume from the failed step
+        const keep = () => void optimistic(n, null, () => go('resume', false), failTitle, `Resuming #${n} from the failed step`)
         return optimistic(
           n,
           mode === 'scratch' ? (b) => optimisticReady(b, n, null) : null,
-          (confirm) => api.retryIssue(repo, n, { mode, ...(expect ? { workflow, expect } : {}), ...(confirm ? { confirm_replace: true } : {}) }),
-          `Could not retry #${n}`,
+          (confirm) => go(mode, confirm),
+          failTitle,
           mode === 'resume' ? `Resuming #${n} from the failed step` : `Retrying #${n} from scratch`,
+          false,
+          keep,
         )
       },
       closeFailed: (n, reason) =>
