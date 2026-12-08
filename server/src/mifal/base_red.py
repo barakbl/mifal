@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
+from . import triage as triage_mod
 from .db import IssueRow
 from .schemas import MoveIssueRequest
 from .settings import get_setting, set_setting
@@ -205,8 +206,11 @@ async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str
     try:
         marker = MARKER.format(key[:64])
         existing = next((i for i in await asyncio.to_thread(hub.list_open_issues) if marker in (i.body or "")), None)
-        number = existing.number if existing is not None else (
-            await asyncio.to_thread(hub.create_issue, title_of(ids), body_of(sha, ids), [])).number
+        if existing is not None:
+            number = existing.number
+        else:
+            number = (await asyncio.to_thread(hub.create_issue, title_of(ids), body_of(sha, ids), [])).number
+            triage_mod.mark_mifal_created(engine, number)
         data = _load(engine)
         data["tickets"][key] = number
         set_setting(engine, KEY, data)

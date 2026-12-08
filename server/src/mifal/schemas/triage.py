@@ -1,0 +1,106 @@
+"""Schemas: triage of new GitHub issues (docs/triage.md)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+TriagePriority = Literal["low", "normal", "high"]
+
+
+class TriageRunnerUp(BaseModel):
+    board: str
+    confidence: float
+
+
+class TriageSuggestion(BaseModel):
+    """What Haiku suggested for a ticket. Stored only when it is sure enough (docs/triage.md)."""
+
+    board: str
+    reason: str = ""
+    confidence: float = Field(ge=0, le=1)
+    runner_ups: list[TriageRunnerUp] = Field(default_factory=list)
+
+
+class TriageTicket(BaseModel):
+    """An untriaged ticket. `suggestion` is None when none was stored: the ticket is listed all the same."""
+
+    repo: str
+    number: int
+    title: str
+    url: str = ""
+    author: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    arrived_at: datetime
+    suggestion: TriageSuggestion | None = None
+
+
+class RecentTriage(BaseModel):
+    """A ticket triaged lately. `undo_available` is true while the window is open and the ticket has not moved on."""
+
+    repo: str
+    number: int
+    title: str
+    board: str | None = None
+    priority: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    triaged_at: datetime
+    batch: str | None = None
+    undo_available: bool
+    seconds_left: int
+    #: why undo is not available (None while it is)
+    undo_blocked: str | None = None
+
+
+class TriageList(BaseModel):
+    untriaged_count: int
+    items: list[TriageTicket] = Field(default_factory=list)
+    recent: list[RecentTriage] = Field(default_factory=list)
+
+
+class TriageRequest(BaseModel):
+    board: str = Field(min_length=1, max_length=100)
+    priority: TriagePriority = "normal"
+    labels: list[str] = Field(default_factory=list, max_length=20)
+
+
+class BulkApplyRequest(BaseModel):
+    """Apply the stored suggestion of each ticket (priority normal, no labels)."""
+
+    numbers: list[int] = Field(min_length=1, max_length=200)
+
+
+class TriageSkipped(BaseModel):
+    number: int
+    reason: str
+
+
+class BulkApplyResult(BaseModel):
+    batch: str
+    applied: list[int] = Field(default_factory=list)
+    skipped: list[TriageSkipped] = Field(default_factory=list)
+
+
+class UndoBatchRequest(BaseModel):
+    batch: str = Field(min_length=1, max_length=64)
+
+
+class TriageResult(BaseModel):
+    """One ticket triaged or undone."""
+
+    number: int
+    state: Literal["untriaged", "triaged"]
+    board: str | None = None
+    priority: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    batch: str | None = None
+    undo_available: bool = False
+    seconds_left: int = 0
+
+
+class UndoBatchResult(BaseModel):
+    batch: str
+    undone: list[int] = Field(default_factory=list)
+    skipped: list[TriageSkipped] = Field(default_factory=list)

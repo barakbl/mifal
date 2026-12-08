@@ -20,6 +20,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
+from . import triage as triage_mod
 from .db import FollowUp, IssueRow
 from .repo_base import base_branch_of
 from .settings import get_setting, load_settings, set_setting
@@ -380,6 +381,7 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
     title = f"Follow-up cleanup: {label}"[:200]
     try:
         issue = github.create_issue(title, cleanup_body(rows), labels)
+        triage_mod.mark_mifal_created(rt.engine, issue.number)
     except Exception:  # noqa: BLE001 - back to pending, tried again on the next tick today
         log.warning("could not open the cleanup ticket", exc_info=True)
         with Session(rt.engine) as s:

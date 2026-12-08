@@ -277,6 +277,8 @@ class Runtime:
         self.manager_tick_s: float | None = None
         self.manager_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
         self._manager_kick = asyncio.Event()
+        #: triage (docs/triage.md): "now" for the undo window and arrival times; tests set a fake clock
+        self.triage_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None

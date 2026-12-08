@@ -1,0 +1,402 @@
+"""Triage (docs/triage.md): intake of new issues, the Haiku suggestion, triage, bulk apply and undo.
+
+A fake clock drives the undo window; the suggestion job is a side job of the runtime that `run_to_idle` awaits."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from engine_stubs import Harness
+from sqlmodel import Session
+
+from mifal import triage
+from mifal.db import IssueRow, TriageRow
+from mifal.runtime.ports import GitHubError
+from mifal.schemas import MoveIssueRequest
+
+START = datetime.now(timezone.utc)
+
+
+_STARTED: list[Harness] = []
+
+
+def run(coro):
+    """Runs the scenario and stops every runtime it started, so no task or thread is left behind."""
+
+    async def guarded():
+        try:
+            return await coro
+        finally:
+            while _STARTED:
+                await _STARTED.pop().rt.stop()
+
+    return asyncio.run(guarded())
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **kw: float) -> None:
+        self.now += timedelta(**kw)
+
+
+def _harness(tmp_path, **kw) -> tuple[Harness, Clock]:
+    h = Harness(tmp_path, **kw)
+    h.add_workflow("docs", trigger="mifal:docs-ready")
+    clock = Clock()
+    h.rt.triage_clock = clock
+    return h, clock
+
+
+async def _ready(h: Harness) -> None:
+    """The first pass sets the watermark: what is on GitHub now is not new."""
+    await h.rt.start()
+    _STARTED.append(h)
+    await h.rt.sync_now()
+
+
+def _new(h: Harness, title: str = "Docs are wrong", body: str = "", **kw) -> int:
+    return h.gh.add_issue(title, body=body, labels=kw.pop("labels", ()), **kw).number
+
+
+def _row(h: Harness, number: int) -> TriageRow | None:
+    with Session(h.engine) as s:
+        return s.get(TriageRow, number)
+
+
+def _drain(q) -> list[dict]:
+    out = []
+    while not q.empty():
+        out.append(q.get_nowait())
+    return out
+
+
+# ---- intake -------------------------------------------------------------------------------------------------
+
+
+def test_only_a_new_issue_of_someone_else_becomes_untriaged(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        before = _new(h, "Old issue")
+        await _ready(h)
+        q = h.bus.subscribe()
+        fresh = _new(h, "New issue")
+        by_mifal = _new(h, "By mifal", labels=("mifal:ready",))
+        marked = _new(h, "Marked", body="text\n<!-- mifal:design 1 -->")
+        recorded = _new(h, "Recorded")
+        triage.mark_mifal_created(h.engine, recorded)
+        await h.run_to_idle()
+        assert _row(h, fresh) is not None
+        for number in (before, by_mifal, marked, recorded):
+            assert _row(h, number) is None
+        events = _drain(q)
+        assert [e["number"] for e in events if e["type"] == "triage_new"] == [fresh]
+        assert any(e["type"] == "triage" for e in events)
+        await h.run_to_idle()  # a second pass creates nothing new
+        assert [t.number for t in triage.list_tickets(h.rt, "r").items] == [fresh]
+
+    run(main())
+
+
+def test_an_issue_that_was_there_before_the_first_pass_is_not_new(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        _new(h)
+        await h.rt.start()
+        _STARTED.append(h)
+        await h.run_to_idle()
+        assert triage.list_tickets(h.rt, "r").untriaged_count == 0
+
+    run(main())
+
+
+# ---- the suggestion -----------------------------------------------------------------------------------------
+
+
+def test_a_sure_suggestion_is_stored_with_two_runner_ups(tmp_path):
+    answer = {
+        "board": "docs", "reason": "It is about the docs.", "confidence": 0.8,
+        "runner_ups": [
+            {"board": "default", "confidence": 0.15}, {"board": "nowhere", "confidence": 0.4},
+            {"board": "docs", "confidence": 0.3}, {"board": "default", "confidence": 0.12},
+        ],
+    }
+
+    async def main():
+        h, _ = _harness(tmp_path, responses=[{"match": {"role": "triager"}, "structured": answer}])
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        s = triage.list_tickets(h.rt, "r").items[0].suggestion
+        assert s is not None and s.board == "docs" and s.confidence == 0.8
+        assert [(u.board, u.confidence) for u in s.runner_ups] == [("default", 0.15)]
+        assert n == triage.list_tickets(h.rt, "r").items[0].number
+
+    run(main())
+
+
+def test_the_fake_triager_picks_the_marked_board(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        _new(h, body="Fix the page [fake:board=docs]")
+        await h.run_to_idle()
+        item = triage.list_tickets(h.rt, "r").items[0]
+        assert item.suggestion is not None and item.suggestion.board == "docs"
+
+    run(main())
+
+
+@pytest.mark.parametrize("script", [
+    {"structured": {"board": "docs", "reason": "?", "confidence": 0.3}},  # unsure
+    {"structured": {"board": "nowhere", "reason": "?", "confidence": 0.9}},  # unknown board
+    {"structured": {"board": "docs"}},  # unusable
+    {"error": "Haiku is down"},
+    {"limit": "agent_timeout"},  # slow
+    {"usage_limit": "You've hit your 5-hour limit · resets 7:20pm (Asia/Jerusalem) (HTTP 429)"},
+])
+def test_no_suggestion_when_haiku_fails_is_slow_or_unsure_and_the_ticket_is_still_listed(tmp_path, script):
+    async def main():
+        h, _ = _harness(tmp_path, responses=[{"match": {"role": "triager"}, **script}])
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        item = triage.list_tickets(h.rt, "r").items[0]
+        assert item.number == n and item.suggestion is None
+        assert _row(h, n).suggestion_json is None  # type: ignore[union-attr]
+
+    run(main())
+
+
+# ---- triage -------------------------------------------------------------------------------------------------
+
+
+def test_nothing_is_assigned_until_the_owner_triages(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h, body="[fake:board=docs]")
+        await h.run_to_idle()
+        assert not [x for x in h.gh.labels_of(n) if x.startswith("mifal:wf:")]
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, n).workflow_id is None  # type: ignore[union-attr]
+
+    run(main())
+
+
+def test_triage_assigns_board_priority_and_labels(tmp_path):
+    async def main():
+        h, clock = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        res = await triage.triage_one(h.rt, n, "docs", "low", ["bug", " bug ", "area: web"])
+        assert res.state == "triaged" and res.board == "docs" and res.priority == "low"
+        assert res.labels == ["bug", "area: web"] and res.undo_available and res.seconds_left == 600
+        assert {"bug", "area: web", "mifal:wf:docs"} <= set(h.gh.labels_of(n))
+        with Session(h.engine) as s:
+            issue = s.get(IssueRow, n)
+            assert issue.workflow_id == "docs" and issue.low_priority and issue.ready_since is None  # type: ignore[union-attr]
+        assert h.rt.index.latest_for_issue(n) is None  # no run is queued
+        listing = triage.list_tickets(h.rt, "r")
+        assert listing.untriaged_count == 0 and [r.number for r in listing.recent] == [n]
+        clock.advance(minutes=4)
+        assert triage.list_tickets(h.rt, "r").recent[0].seconds_left == 360
+
+    run(main())
+
+
+def test_triage_is_refused_twice_for_a_bad_board_and_for_mifal_labels(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        with pytest.raises(triage.TriageError) as bad_board:
+            await triage.triage_one(h.rt, n, "nowhere", "normal", [])
+        assert bad_board.value.status == 422
+        with pytest.raises(triage.TriageError) as bad_label:
+            await triage.triage_one(h.rt, n, "docs", "normal", ["mifal:ready"])
+        assert bad_label.value.status == 422
+        assert _row(h, n).state == "untriaged"  # type: ignore[union-attr]
+        await triage.triage_one(h.rt, n, "docs", "normal", [])
+        with pytest.raises(triage.TriageError) as twice:
+            await triage.triage_one(h.rt, n, "docs", "normal", [])
+        assert twice.value.status == 409
+        with pytest.raises(triage.TriageError) as unknown:
+            await triage.triage_one(h.rt, 999, "docs", "normal", [])
+        assert unknown.value.status == 404
+
+    run(main())
+
+
+def test_a_github_failure_leaves_the_ticket_untriaged(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+
+        def boom(*args, **kw):
+            raise GitHubError("down")
+
+        h.gh.add_labels = boom  # type: ignore[method-assign]
+        with pytest.raises(triage.TriageError) as err:
+            await triage.triage_one(h.rt, n, "docs", "normal", ["bug"])
+        assert err.value.status == 502
+        assert _row(h, n).state == "untriaged"  # type: ignore[union-attr]
+        assert "bug" not in h.gh.labels_of(n)
+
+    run(main())
+
+
+# ---- bulk apply ---------------------------------------------------------------------------------------------
+
+
+def test_bulk_apply_uses_the_suggestions_in_one_batch_and_skips_the_rest(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        a, b = _new(h, "A", body="[fake:board=docs]"), _new(h, "B")
+        await h.run_to_idle()
+        with Session(h.engine) as s:  # B: no suggestion; A: the fake picked docs
+            row = s.get(TriageRow, b)
+            row.suggestion_json = None  # type: ignore[union-attr]
+            s.add(row)
+            s.commit()
+        res = await triage.apply_suggestions(h.rt, [a, b, a, 404])
+        assert res.applied == [a]
+        assert {(x.number, x.reason) for x in res.skipped} == {(b, "no suggestion"), (404, "not a ticket to triage")}
+        row = _row(h, a)
+        assert row.batch == res.batch and row.board == "docs" and row.priority == "normal"  # type: ignore[union-attr]
+        again = await triage.apply_suggestions(h.rt, [a])
+        assert again.applied == [] and again.skipped[0].reason == "already triaged"
+
+    run(main())
+
+
+# ---- undo ---------------------------------------------------------------------------------------------------
+
+
+def test_undo_one_puts_the_ticket_back_and_keeps_the_suggestion(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h, body="[fake:board=docs]", labels=("existing",))
+        await h.run_to_idle()
+        await triage.triage_one(h.rt, n, "docs", "low", ["bug", "existing"])
+        res = await triage.undo_one(h.rt, n)
+        assert res.state == "untriaged" and res.board is None
+        labels = h.gh.labels_of(n)
+        assert "bug" not in labels and "existing" in labels and not [x for x in labels if x.startswith("mifal:wf:")]
+        with Session(h.engine) as s:
+            issue = s.get(IssueRow, n)
+            assert issue.workflow_id is None and not issue.low_priority  # type: ignore[union-attr]
+        item = triage.list_tickets(h.rt, "r").items[0]
+        assert item.number == n and item.suggestion is not None and item.suggestion.board == "docs"
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_one(h.rt, n)
+        assert err.value.status == 409
+
+    run(main())
+
+
+def test_undo_batch_undoes_every_ticket_that_can_still_be_undone(tmp_path):
+    async def main():
+        h, clock = _harness(tmp_path)
+        await _ready(h)
+        a, b = _new(h, "A", body="[fake:board=docs]"), _new(h, "B", body="[fake:board=docs]")
+        await h.run_to_idle()
+        batch = (await triage.apply_suggestions(h.rt, [a, b])).batch
+        res = await triage.undo_batch(h.rt, batch)
+        assert res.undone == [a, b] and res.skipped == []
+        assert triage.list_tickets(h.rt, "r").untriaged_count == 2
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_batch(h.rt, batch)
+        assert err.value.status == 404
+        # one member moves on (a run exists): the rest are still undone
+        batch = (await triage.apply_suggestions(h.rt, [a, b])).batch
+        await h.rt.move_issue(b, MoveIssueRequest(to="ready", workflow="docs"))
+        res = await triage.undo_batch(h.rt, batch)
+        assert res.undone == [a] and [s.number for s in res.skipped] == [b]
+        clock.advance(minutes=11)
+
+    run(main())
+
+
+def test_undo_expires_after_the_window(tmp_path):
+    async def main():
+        h, clock = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        await triage.triage_one(h.rt, n, "docs", "normal", [])
+        clock.advance(minutes=10, seconds=1)
+        recent = triage.list_tickets(h.rt, "r").recent[0]
+        assert not recent.undo_available and recent.seconds_left == 0 and recent.undo_blocked
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_one(h.rt, n)
+        assert err.value.status == 409 and err.value.reason == "undo_expired"
+        assert _row(h, n).state == "triaged"  # type: ignore[union-attr]
+
+    run(main())
+
+
+def test_undo_is_refused_once_the_ticket_moved_on(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        await triage.triage_one(h.rt, n, "docs", "normal", [])
+        await h.rt.move_issue(n, MoveIssueRequest(to="ready", workflow="docs"))
+        recent = triage.list_tickets(h.rt, "r").recent[0]
+        assert not recent.undo_available and recent.undo_blocked
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_one(h.rt, n)
+        assert err.value.status == 409 and err.value.reason == "moved_on"
+
+    run(main())
+
+
+# ---- listing ------------------------------------------------------------------------------------------------
+
+
+def test_the_age_filters_and_closed_issues(tmp_path):
+    async def main():
+        h, clock = _harness(tmp_path)
+        await _ready(h)
+        old = _new(h, "Old")
+        await h.run_to_idle()
+        clock.advance(days=3)
+        young = _new(h, "Young")
+        gone = _new(h, "Gone")
+        await h.run_to_idle()
+        assert [t.number for t in triage.list_tickets(h.rt, "r").items] == [old, young, gone]
+        assert [t.number for t in triage.list_tickets(h.rt, "r", min_age_days=2).items] == [old]
+        assert [t.number for t in triage.list_tickets(h.rt, "r", max_age_days=2).items] == [young, gone]
+        h.gh.close_issue(gone)
+        await h.run_to_idle()
+        listing = triage.list_tickets(h.rt, "r")
+        assert listing.untriaged_count == 2 and [t.number for t in listing.items] == [old, young]
+
+    run(main())
+
+
+def test_the_suggestion_is_stored_as_json_the_schema_reads(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        data = json.loads(_row(h, n).suggestion_json)  # type: ignore[union-attr, arg-type]
+        assert set(data) == {"board", "reason", "confidence", "runner_ups"}
+
+    run(main())

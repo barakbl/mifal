@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session, col, select
 
 from ... import merge_manager as mm
+from ... import triage as triage_mod
 from ...db import IssueRow, ManagerProblemRow
 from ...home import load_global_settings, save_global_settings
 from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, MoveIssueRequest, RepoSettings
@@ -445,6 +446,7 @@ async def _undo_close(ctx: RepoContext, data: dict[str, Any]) -> str:
 
 async def _open_ticket(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
     issue = await asyncio.to_thread(_github(ctx).create_issue, p.title, p.body, [])
+    triage_mod.mark_mifal_created(ctx.engine, issue.number)
     return Outcome(f"Opened #{issue.number}: {p.title}", {"kind": "close_new", "ticket": issue.number})
 
 

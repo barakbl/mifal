@@ -1,0 +1,91 @@
+"""Triage of new tickets (docs/triage.md): list, triage one, apply suggestions, undo one or a batch."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi import Path as PathParam
+
+from .. import triage
+from ..schemas import (
+    BulkApplyRequest, BulkApplyResult, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
+)
+from .deps import ApiError, ctx_of, get_hub, resolve_ctx
+from .runtime_routes import _runtime
+
+router = APIRouter(prefix="/api/repos/{repo}/triage", dependencies=[Depends(resolve_ctx)])
+global_router = APIRouter(prefix="/api/triage")
+
+NumberParam = Annotated[int, PathParam(ge=1)]
+
+
+def _refused(exc: triage.TriageError) -> ApiError:
+    return ApiError(exc.status, exc.detail, exc.reason)
+
+
+@router.get("")
+async def list_repo(
+    request: Request, min_age_days: Annotated[float | None, Query(ge=0)] = None,
+    max_age_days: Annotated[float | None, Query(ge=0)] = None,
+) -> TriageList:
+    ctx = ctx_of(request)
+    rt = _runtime(request)
+    return await asyncio.to_thread(
+        triage.list_tickets, rt, ctx.id, min_age_days=min_age_days, max_age_days=max_age_days,
+    )
+
+
+# the fixed paths come before `/{number}`
+@router.post("/apply")
+async def apply(body: BulkApplyRequest, request: Request) -> BulkApplyResult:
+    return await triage.apply_suggestions(_runtime(request), body.numbers)
+
+
+@router.post("/undo-batch")
+async def undo_batch(body: UndoBatchRequest, request: Request) -> UndoBatchResult:
+    try:
+        return await triage.undo_batch(_runtime(request), body.batch)
+    except triage.TriageError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{number}")
+async def triage_ticket(number: NumberParam, body: TriageRequest, request: Request) -> TriageResult:
+    try:
+        return await triage.triage_one(_runtime(request), number, body.board, body.priority, body.labels)
+    except triage.TriageError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{number}/undo")
+async def undo_ticket(number: NumberParam, request: Request) -> TriageResult:
+    try:
+        return await triage.undo_one(_runtime(request), number)
+    except triage.TriageError as exc:
+        raise _refused(exc) from exc
+
+
+@global_router.get("")
+async def list_all(
+    request: Request, repo: str | None = None, min_age_days: Annotated[float | None, Query(ge=0)] = None,
+    max_age_days: Annotated[float | None, Query(ge=0)] = None,
+) -> TriageList:
+    """The tickets of every open repo (or of `repo`) in one list: counts add up, items oldest first, recent newest first."""
+    hub = get_hub(request)
+    if repo is not None:
+        hub.get(repo)  # unknown repo -> 404 like every repo route
+    out = TriageList(untriaged_count=0)
+    for ctx in hub.contexts():
+        if ctx.runtime is None or (repo is not None and ctx.id != repo):
+            continue
+        one = await asyncio.to_thread(
+            triage.list_tickets, ctx.runtime, ctx.id, min_age_days=min_age_days, max_age_days=max_age_days,
+        )
+        out.untriaged_count += one.untriaged_count
+        out.items += one.items
+        out.recent += one.recent
+    out.items.sort(key=lambda t: (t.arrived_at, t.repo, t.number))
+    out.recent.sort(key=lambda r: r.triaged_at, reverse=True)
+    return out

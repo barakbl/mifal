@@ -33,6 +33,8 @@ until the retry note asks for more) and reads files outside the diff on `[fake:d
 
 Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
 
+Issue #503: the `triager` role picks the board of a `[fake:board=<id>]` marker (else the first one listed).
+
 Issue #411: the `manager` role answers a valid decision (resume or send back, recommended 0, confidence 0.9); rules
 can match the `model` (Sonnet or Opus) to script an escalation.
 
@@ -534,6 +536,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _librarian_default(req)
     if req.role == "orchestrator":
         return _Base(text="", structured=_orchestrator_default(req))
+    if req.role == "triager":
+        return _Base(text="", structured=_triager_default(req))
     if req.role == "manager":
         return _Base(text="", structured={
             "analysis": "Fake analysis: the run stopped on an error that looks transient.",
@@ -546,6 +550,15 @@ def _role_default(req: AgentRequest) -> _Base:
         })
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _triager_default(req: AgentRequest) -> dict[str, Any]:
+    """The triage suggestion (docs/triage.md): the board of a `[fake:board=<id>]` marker in the ticket, else the first
+    board listed (`- <id>: ...`), sure of itself. Failures and unsure answers are scripted (`structured:`, `limit:`)."""
+    marked = re.search(r"\[fake:board=([\w-]+)\]", req.prompt)
+    first = re.search(r"^- ([\w-]+):", req.prompt, re.MULTILINE)
+    board = marked.group(1) if marked else first.group(1) if first else ""
+    return {"board": board, "reason": f"Fake: the ticket fits {board}.", "confidence": 0.9, "runner_ups": []}
 
 
 def _skill_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[str, Any] | None:
