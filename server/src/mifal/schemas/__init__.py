@@ -13,6 +13,10 @@ from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
 )
+from .triage import (
+    BulkApplyRequest, BulkApplyResult, RecentTriage, TriageList, TriagePriority, TriageRequest, TriageResult,
+    TriageRunnerUp, TriageSkipped, TriageSuggestion, TriageTicket, UndoBatchRequest, UndoBatchResult,
+)
 from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
 )
@@ -136,6 +140,8 @@ from .workflow import (
 )
 
 __all__ = [
+    "BulkApplyRequest", "BulkApplyResult", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult",
+    "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",
     "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
     "ManagerDaySummary", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlmodel import Session, select
 
 from .. import board as board_mod
+from .. import triage as triage_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
 from ..db import IssueRow
@@ -638,6 +639,7 @@ async def _open_issue(
         issue = await asyncio.to_thread(remote.create_issue, title, body.strip(), labels)
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
+    triage_mod.mark_mifal_created(runtime.engine, issue.number)
     return issue, workflow
 
 
@@ -782,6 +784,7 @@ async def create_batch(
             u = await asyncio.to_thread(
                 remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues), labels,
             )
+            triage_mod.mark_mifal_created(ctx.engine, u.number)
             made = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"

@@ -41,6 +41,13 @@ class _Helpers:
         """#238: the list of what waits for the owner changed (global, sent by the hub's watcher)."""
         self.publish({"type": "attention"})
 
+    def triage(self, new: dict[str, Any] | None = None) -> None:
+        """Triage (docs/triage.md): the list of untriaged tickets changed. `new` (number, title) is a ticket that just
+        arrived: it is also an in-app notification (`triage_new`)."""
+        if new is not None:
+            self.publish({"type": "triage_new", "number": new["number"], "title": new["title"]})
+        self.publish({"type": "triage"})
+
     def features(self) -> None:
         """mifal's own toggles changed (or the Toggles page was opened)."""
         self.publish({"type": "features"})

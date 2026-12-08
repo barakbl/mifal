@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import Engine
 
 from . import flaky
+from . import triage as triage_mod
 from .schemas import MoveIssueRequest
 
 log = logging.getLogger("mifal.flaky")
@@ -50,6 +51,7 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         title = flaky.FIX_TITLE.format(test_id)
         body = flaky.fix_ticket_body(row, {test_id: excerpt} if excerpt else None)
         issue = await asyncio.to_thread(hub.create_issue, title, body, [])
+        triage_mod.mark_mifal_created(engine, issue.number)
         await asyncio.to_thread(flaky.set_fix_ticket, engine, test_id, issue.number)
         await asyncio.to_thread(_mark_low_priority, engine, issue.number)
         active = runtime.active_workflows() if runtime is not None else []

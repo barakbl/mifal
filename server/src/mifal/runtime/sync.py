@@ -92,6 +92,8 @@ class Syncer:
         self._trigger_removed: list[int] = []
         #: issues whose trigger label was added on GitHub (not in the cached labels): reverted while a run is active
         self._trigger_added: list[int] = []
+        #: issues the last `_upsert` saw for the first time (triage intake, docs/triage.md)
+        self._first_seen: list[GhIssue] = []
         self._labels = LabelReconciler(self)
         #: the last pass tripped the mass-disappearance guard: confirm one issue per pass until it is within limits
         self._mass_pending = False
@@ -115,6 +117,7 @@ class Syncer:
         self._started = time.monotonic()
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
         claim_adds = self._upsert(issues, active)
+        self._triage_intake()
         await self._refresh_blockers(gh, issues)
         await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
         closed = await self._confirm_closed(gh, issues)
@@ -136,6 +139,15 @@ class Syncer:
             await self._cleanup(gh)  # raising keeps it due: the next pass retries
             self._last_cleanup = time.monotonic()
             self._cleanup_due = False
+
+    def _triage_intake(self) -> None:
+        """Issues first seen by this pass become untriaged tickets (docs/triage.md). Never fails the pass."""
+        from .. import triage
+
+        try:
+            triage.intake(self.rt, self._first_seen)
+        except Exception:  # noqa: BLE001 - triage is an extra: a failure must not stop the sync
+            log.warning("triage: intake failed", exc_info=True)
 
     async def _refresh_blockers(self, gh: GitHub, issues: list[GhIssue]) -> None:
         """Cache each open issue's GitHub "blocked by" list and its open count (the scheduler's gate). Issues without
@@ -352,6 +364,7 @@ class Syncer:
         known = self.rt.store.ids()
         to_label: list[tuple[int, str]] = []
         self._claim_requests, self._trigger_removed, self._trigger_added = [], [], []
+        self._first_seen = []
         locked = load_settings(self.rt.project).labels_locked
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
@@ -360,6 +373,8 @@ class Syncer:
                     continue  # a move/claim is changing it: our snapshot of its labels may be stale
                 seen = rows.get(issue.number)
                 row = seen or IssueRow(number=issue.number)
+                if seen is None:
+                    self._first_seen.append(issue)
                 before = set(json.loads(row.labels_json)) if seen is not None else None  # the labels as last cached
                 apply_issue(row, issue)
                 labels = set(issue.labels)

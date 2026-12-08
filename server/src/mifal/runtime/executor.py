@@ -28,6 +28,7 @@ from sqlmodel import Session, select
 from .states import is_in_flight, is_succeeded_or_failed
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
+from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
@@ -3500,6 +3501,7 @@ class RunExecutor:
                         hub.create_issue, env_problems.ticket_title(et, occs[-1].line),
                         env_problems.ticket_body(rec.signature, occs), env_problems.LABELS)
                     number = issue.number
+                    triage_mod.mark_mifal_created(engine, number)
                     self._event("info", f"Opened #{number}: {issue.title}", step=repair.id)
                 await asyncio.to_thread(env_problems.set_ticket, engine, rec.signature, number, now)
                 return env_problems.Seen(rec.seen.count, number)

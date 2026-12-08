@@ -136,6 +136,29 @@ class RunRow(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class TriageRow(SQLModel, table=True):
+    """Triage (docs/triage.md): a new GitHub issue waiting for the owner to pick a board, and what was decided.
+
+    Mifal-only data: `IssueRow` stays the cache of GitHub."""
+
+    __tablename__ = "triage"
+
+    number: int = Field(primary_key=True)
+    state: str = "untriaged"  # untriaged | triaged
+    arrived_at: datetime = Field(default_factory=utcnow)
+    #: the stored Haiku suggestion (JSON); None = none was stored (unavailable, slow or unsure)
+    suggestion_json: str | None = None
+    triaged_at: datetime | None = None
+    #: the batch id of a bulk apply (a single triage has its own id too), for "undo the whole batch"
+    batch: str | None = None
+    board: str | None = None
+    priority: str | None = None
+    labels_json: str = "[]"
+    #: what the triage changed, so undo can put it back (JSON)
+    undo_json: str | None = None
+    undone_at: datetime | None = None
+
+
 class SettingRow(SQLModel, table=True):
     """Small key/value store: runtime_paused, last_sync_at, …"""
 
@@ -593,7 +616,7 @@ REPO_TABLES = [
     ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__,
-    Check.__table__, CheckRun.__table__, IssueRow.__table__, RunRow.__table__, SettingRow.__table__,
+    Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
