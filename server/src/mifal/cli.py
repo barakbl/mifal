@@ -126,6 +126,7 @@ def ui(
         )
         raise typer.Exit(1)
 
+    service.raise_open_file_limit()  # launchd's 256 broke the base test runs (false flaky tickets); children inherit it
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
     typer.echo(f"mifal serving {h.root} at {url}")
     if open_browser:
