@@ -280,6 +280,15 @@ stage skips the local Tests and Fix after rebase steps, pushes the rebased head 
 Red CI after such a rebase is rerun once (flakes) and then goes back to the Coder with the failing tests and the base
 commits that came in (docs/merge-stage.md, "Red CI"). Use it when CI runs the whole suite on every push.
 
+## Same head, nothing changed (#520)
+
+The GitHub CI step remembers the heads it judged red in this run (`ci_red_heads`). When the Coder changes nothing and
+the step starts again on the same head, it re-runs the failed jobs (`ci_reruns[head]`, limit `merge_ci.RERUN_LIMIT`)
+instead of re-reading the old failure. A test that fails and then passes on that re-run goes to the flaky store like any
+other flake. If the head is still red once the re-runs are used, the run stops with "CI failed on <sha> and the Coder
+found nothing to change twice: re-run CI or look at it", without running lint, tests or reviews on the unchanged tree.
+A new commit is a new head and gets a new CI run as before.
+
 ## Nightly flake hunt and making the stability job required
 
 `.github/workflows/flake-hunt.yml` (schedule and `workflow_dispatch` only) runs the suite three times without retries;

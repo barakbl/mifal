@@ -450,7 +450,15 @@ async def _red(
     only_flaky = len(known) == len(ids)  # also true with no failing test: setup, timeout or runner failure
     step.ci_flaky = sorted(known)
     run_id = read.scan.run_id
-    if rerun_flaky and only_flaky and run_id is not None and r.ci_reruns.get(head, 0) < merge_ci.RERUN_LIMIT:
+    already_red = head in r.ci_red_heads  # #520: judged red before and the Coder left the head as it was
+    used = r.ci_reruns.get(head, 0)
+    if already_red and (run_id is None or used >= merge_ci.RERUN_LIMIT):
+        why = f"CI failed on {head[:7]} and the Coder found nothing to change twice: re-run CI or look at it"
+        step.summary = why
+        ex._event("error", why, step=step.id)
+        ex._save(step)
+        raise RunFailure("step_error", why, step.id)
+    if ((rerun_flaky and only_flaky) or already_red) and run_id is not None and used < merge_ci.RERUN_LIMIT:
         try:
             await asyncio.to_thread(gh.rerun_failed_jobs, run_id)
             flaky_.errors_in_row = 0
@@ -467,7 +475,10 @@ async def _red(
         r.ci_reruns[head] = r.ci_reruns.get(head, 0) + 1
         failed_before.update(read.failed_now)
         step.ci_reran = True
-        why = "the known flaky tests " + ", ".join(sorted(known)) if ids else "no test failed (setup, timeout or runner)"
+        if already_red:
+            why = "the Coder changed nothing since the last failure"
+        else:
+            why = "the known flaky tests " + ", ".join(sorted(known)) if ids else "no test failed (setup, timeout or runner)"
         ex._event("info", f"Re-running the failed jobs of {head[:7]}: {why}", step=step.id)
         ex._save(step)
         return "wait"
@@ -480,6 +491,8 @@ def _fail(
 ) -> str:
     short = head[:7]
     if why is None:  # a red run
+        if head not in ex.record.ci_red_heads:
+            ex.record.ci_red_heads.append(head)
         names = read.scan.job if read is not None else ""
         listing = ", ".join(ids) if ids else (f"failed jobs: {names}" if names else "no failing test could be read")
         why = f"CI failed on {short}: {listing}"

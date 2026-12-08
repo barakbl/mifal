@@ -457,6 +457,8 @@ class RunRecord(BaseModel):
     #: check node id -> the failed step that got its one automatic rerun after a flake verdict (at most one per check)
     flake_reruns: dict[str, str] = Field(default_factory=dict)
     ci_reruns: dict[str, int] = Field(default_factory=dict)  # #393: head sha -> re-runs of the failed jobs by the `ci` step
+    #: #520: heads the `ci` step already judged red in this run: a later CI step on the same head re-runs, not re-reads
+    ci_red_heads: list[str] = Field(default_factory=list)
     #: main shas already merged into the branch because its failing tests pass on main (#370): once per sha per run
     main_merges: list[str] = Field(default_factory=list)
     retro: RetroRecord | None = None
