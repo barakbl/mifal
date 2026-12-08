@@ -166,6 +166,8 @@ class LabelReconciler:
         latest = rt.index.latest_for_issue(number)
         if latest is None or latest.kind != "issue" or latest.status != "queued" or latest.started_at:
             return False  # a started run already lost its trigger label (`labels.on_start`)
+        if (latest.ticket, latest.seq) in rt._run_tasks:
+            return False  # launched, and its start is what took the label off (`started_at` is set a moment later)
         await rt.move_issue(number, MoveIssueRequest(to="backlog"))
         self._event(number, "Label `mifal:ready` removed on GitHub: applied (queued run cancelled, back to Backlog)", run=latest)
         return True

@@ -462,3 +462,27 @@ def test_the_baseline_callbacks_start_their_side_jobs(tmp_path, monkeypatch):
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_trigger_label_taken_off_by_the_run_start_does_not_cancel_the_run(tmp_path):
+    """#516: `_apply_labels(on_start)` drops `mifal:ready` on GitHub before the run is marked started; a sync pass in
+    that window saw the label gone and cancelled the run as a request to unqueue."""
+
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue()
+        record = h.rt.create_run("issue", str(n), h.gh.get_issue(n), workflow_id="default")
+        key = (record.ticket, record.seq)
+        reconciler = h.rt._syncer._labels
+        # a run that has a task is starting: the removed label is its own doing
+        h.rt._run_tasks[key] = asyncio.get_running_loop().create_future()  # type: ignore[assignment]
+        try:
+            assert await reconciler._trigger_removed(n) is False
+        finally:
+            del h.rt._run_tasks[key]
+        assert h.record(n).status == "queued"
+        # a queued run that nothing launched is still unqueued by a person taking the label off
+        assert await reconciler._trigger_removed(n) is True
+        assert h.record(n).status == "cancelled"
+
+    run(main())
