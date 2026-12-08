@@ -60,7 +60,7 @@ function Finding({ pin, editable, busy, selected, onSelect, onAccept, onDismiss,
     <li data-testid={`finding-${pin.id}`} className={cn('space-y-2 rounded-lg border p-3 text-sm', pin.status === 'dismissed' && 'opacity-70')}>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {decidable && (
-          <label className="-m-2 flex cursor-pointer items-center p-2 max-md:-m-3 max-md:p-3">
+          <label className="-my-2 flex size-8 cursor-pointer items-center justify-center max-md:-my-3 max-md:size-11">
             <input
               type="checkbox" data-testid={`select-${pin.id}`} aria-label={`Select finding ${pin.id}`} checked={selected} disabled={busy}
               className="size-4 accent-[var(--brand)]" onChange={(e) => onSelect(e.target.checked)}
@@ -145,14 +145,15 @@ function BulkBar({ count, busy, onClear, onBulk }: {
 
 export function ReviewPanel({
   state, loading, error, editable, paused, starting, deciding, cost = 0, onReview, onAccept, onDismiss, onDefer, onBulk, onRetake, onAskDesigner,
-  retaking = false, asking = false,
+  retaking = false, asking = false, asked = false,
 }: {
   state: ReviewState | undefined; loading: boolean; error: string | null
   /** this is the latest version of an open design: it can be reviewed and its findings decided */
   editable: boolean; paused: boolean; starting: boolean; deciding: boolean
   onReview: () => void; onAccept: (pin: Pin) => void; onDismiss: (pin: Pin, reason: string) => void; onDefer: (pin: Pin) => void
   onBulk: (body: BulkDecisionRequest) => void; onRetake: () => void; onAskDesigner: (unreached: string[]) => void
-  retaking?: boolean; asking?: boolean
+  /** the designer was already asked about this review's links: shown until the review is rerun */
+  retaking?: boolean; asking?: boolean; asked?: boolean
   /** what the review's reviewer jobs have cost so far (shown while they run) */
   cost?: number
 }) {
@@ -223,8 +224,8 @@ export function ReviewPanel({
               {editable && (
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" className="max-md:h-11" data-testid="retake-shots" disabled={retaking} onClick={onRetake}>Retake screenshots</Button>
-                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="ask-designer" disabled={asking || paused} onClick={() => onAskDesigner(unreachedNames)}>
-                    Ask the designer to fix the links
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="ask-designer" disabled={asking || asked || paused} onClick={() => onAskDesigner(unreachedNames)}>
+                    {asked ? 'Asked the designer' : 'Ask the designer to fix the links'}
                   </Button>
                 </div>
               )}

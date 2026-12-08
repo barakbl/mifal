@@ -1,6 +1,7 @@
 // The canvas of the design studio: build option A from the approved brief, the demo in its sandboxed frame with comment
 // pins, a side chat, "Apply changes" (pins + chat + brief edit → the next version), versions and compare.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import {
   CameraIcon, CircleAlertIcon, GitCompareIcon, Loader2Icon, MapPinIcon, MonitorIcon, PaletteIcon,
   RotateCcwIcon, ScanEyeIcon, SparklesIcon, CheckCircle2Icon, Columns2Icon,
@@ -125,6 +126,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const [pair, setPair] = useState<[string, string] | null>(null)
   const [loaded, setLoaded] = useState(0)
   const [view, setView] = useState<View>('demo')
+  const [askedReview, setAskedReview] = useState<string | null>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
 
   const latest = latestVersion(versions) ?? versions[0]
@@ -300,8 +302,13 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
               onDefer={(p) => decide.mutate({ id: p.id, body: { action: 'defer' } })}
               onBulk={(body) => decideMany.mutate(body)}
               retaking={takeShots.isPending} onRetake={() => takeShots.mutate()}
-              asking={send.isPending}
-              onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) })}
+              asking={send.isPending} asked={askedReview !== null && askedReview === (reviewQ.data?.review?.id ?? null)}
+              onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
+                onSuccess: () => {
+                  setAskedReview(reviewQ.data?.review?.id ?? null)
+                  toast.success('Asked the designer', { description: 'Their answer shows in the chat.' })
+                },
+              })}
             />
           )}
           <div className={`overflow-hidden rounded-xl border ${pinMode && editable ? 'ring-2 ring-brand/50' : ''} ${view === 'demo' ? '' : 'hidden'}`}>
