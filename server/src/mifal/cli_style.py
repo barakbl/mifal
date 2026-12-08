@@ -1,0 +1,135 @@
+"""Colour and plain-text formatting for the board, triage and merged-tickets commands (docs/cli.md).
+
+Colour follows https://no-color.org: off when `NO_COLOR` is set and non-empty, when `TERM=dumb` or when the stream is
+not a terminal; `FORCE_COLOR` turns it on for a pipe (but never against `NO_COLOR`). The formatters are pure
+(schema objects -> lines), so they are tested without a server.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Any, TextIO
+
+_CODES = {"red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36", "gray": "90"}
+
+
+def use_color(stream: TextIO | None = None, env: dict[str, str] | None = None) -> bool:
+    env = os.environ if env is None else env
+    if env.get("NO_COLOR"):
+        return False
+    if env.get("FORCE_COLOR"):
+        return True
+    if env.get("TERM") == "dumb":
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(isatty and isatty())
+
+
+def style(text: str, fg: str | None = None, *, bold: bool = False, color: bool) -> str:
+    """`text` wrapped in ANSI codes when `color`, else unchanged."""
+    codes = ([_CODES[fg]] if fg else []) + (["1"] if bold else [])
+    if not color or not codes:
+        return text
+    return f"\033[{';'.join(codes)}m{text}\033[0m"
+
+
+def one_line(text: str, limit: int = 70) -> str:
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def ago(stamp: str | datetime | None, now: datetime | None = None) -> str:
+    """`3h ago` / `2d ago` for an ISO timestamp; `-` when missing or unreadable."""
+    if stamp is None:
+        return "-"
+    try:
+        when = stamp if isinstance(stamp, datetime) else datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        delta = (now or datetime.now(when.tzinfo)) - when
+    except (ValueError, TypeError):
+        return "-"
+    secs = max(int(delta.total_seconds()), 0)
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if secs >= size:
+            return f"{secs // size}{unit} ago"
+    return "just now"
+
+
+def duration(ms: int | None) -> str:
+    secs = int((ms or 0) / 1000)
+    hours, rest = divmod(secs, 3600)
+    mins = rest // 60
+    if hours:
+        return f"{hours}h{mins:02d}m"
+    return f"{mins}m" if mins else f"{secs}s"
+
+
+_COLUMN_COLOR = {"backlog": "gray", "ready": "cyan", "done": "green", "verified": "green", "failed": "red", "review": "yellow"}
+
+
+def column_color(kind: str) -> str | None:
+    return _COLUMN_COLOR.get(kind)
+
+
+def format_workflows(workflows: list[dict[str, Any]], *, color: bool) -> list[str]:
+    """`mifal board list`: one line per workflow with its card counts."""
+    if not workflows:
+        return ["No workflows."]
+    lines = []
+    for w in workflows:
+        meta, counts = w["meta"], w.get("counts") or {}
+        active = meta.get("active_version")
+        tag = style(f"v{active}", "green", color=color) if active else style("inactive", "gray", color=color)
+        extra = ", ".join(f"{k} {v}" for k, v in counts.items() if isinstance(v, int) and not isinstance(v, bool) and v)
+        lines.append(f"{style(meta['id'], bold=True, color=color)}  {tag}  {one_line(meta.get('name', ''), 40)}" + (f"  ({extra})" if extra else ""))
+    return lines
+
+
+def format_board(board: dict[str, Any], *, color: bool, column: str | None = None) -> list[str]:
+    """`mifal board show`: each column (title, count) with its cards `#n title`."""
+    cards: dict[str, list[dict[str, Any]]] = {}
+    for card in board.get("cards") or []:
+        cards.setdefault(card["column"], []).append(card)
+    lines: list[str] = []
+    for col in board.get("columns") or []:
+        if column and column.lower() not in (col["id"].lower(), col["title"].lower()):
+            continue
+        mine = cards.get(col["id"], [])
+        head = f"{col['title']} ({len(mine)})"
+        lines.append(style(head, column_color(col["kind"]), bold=True, color=color))
+        for card in mine:
+            run = card.get("run") or {}
+            note = style(f"  [{run['status']}]", "gray", color=color) if run.get("status") else ""
+            lines.append(f"  {style('#' + str(card['number']), 'blue', color=color)} {one_line(card['title'])}{note}")
+        if not mine:
+            lines.append(style("  (empty)", "gray", color=color))
+    return lines or [f"No column matches {column!r}."]
+
+
+def format_triage(listing: dict[str, Any], *, color: bool, recent: bool = False) -> list[str]:
+    """`mifal triage list`: untriaged tickets with the stored suggestion, or (`recent`) the recently triaged ones."""
+    lines: list[str] = []
+    if recent:
+        for r in listing.get("recent") or []:
+            where = f"{r.get('board') or '-'} / {r.get('priority') or '-'}"
+            undo = style("undo", "yellow", color=color) if r.get("undo_available") else ""
+            lines.append(f"{style('#' + str(r['number']), 'blue', color=color)} {one_line(r['title'], 50)}  {where}  {ago(r.get('triaged_at'))} {undo}".rstrip())
+        return lines or ["Nothing triaged recently."]
+    for t in listing.get("items") or []:
+        sug = t.get("suggestion")
+        hint = style(f"-> {sug['board']} ({round(sug['confidence'] * 100)}%)", "green", color=color) if sug else style("no suggestion", "gray", color=color)
+        lines.append(f"{style('#' + str(t['number']), 'blue', color=color)} {one_line(t['title'], 50)}  {hint}  {ago(t.get('arrived_at'))}")
+    return lines or ["Nothing to triage."]
+
+
+def format_merged(report: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal merged`: the latest merged tickets, newest first."""
+    lines = []
+    for t in report.get("tickets") or []:
+        pr = f"PR #{t['pr']}" if t.get("pr") else "no PR"
+        num = f"#{t['number']}" if t.get("number") is not None else "-"
+        lines.append(
+            f"{style(num, 'blue', color=color)} {one_line(t.get('title', ''), 50)}  {style(pr, 'green', color=color)}  "
+            f"{ago(t.get('merged_at'))}  {style(duration(t.get('total_ms')), 'gray', color=color)}  {style(t.get('repo', ''), 'gray', color=color)}"
+        )
+    return lines or ["No merged tickets yet."]

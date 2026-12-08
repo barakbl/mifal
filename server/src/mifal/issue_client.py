@@ -79,8 +79,15 @@ class Client:
         return f"{self.base}/api/repos/{urllib.parse.quote(self.repo)}{path}"
 
     def request(self, method: str, path: str, body: Any = None) -> Any:
+        return self._send(method, self._url(path), body)
+
+    def get_global(self, path: str) -> Any:
+        """GET a path outside the repo prefix, e.g. `/api/time-report?last=5`."""
+        return self._send("GET", f"{self.base}{path}", None)
+
+    def _send(self, method: str, url: str, body: Any) -> Any:
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self._url(path), data=data, method=method)
+        req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Accept", "application/json")
         if data is not None:
             req.add_header("Content-Type", "application/json")
