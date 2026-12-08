@@ -29,6 +29,19 @@ export interface IssueDetail {
   /** a closed umbrella: the link to its summary comment */
   summary_url?: string | null
   merge_summary?: string | null
+  /** a design umbrella: the check of its result against the design */
+  acceptance?: DesignAcceptance | null
+}
+
+export type AcceptanceStatus = 'none' | 'running' | 'pass' | 'fail' | 'error' | 'accepted'
+
+export interface DesignAcceptance {
+  status: AcceptanceStatus
+  error: string
+  flows: { id: string; title: string; ok: boolean; why: string }[]
+  findings: { severity: 'blocking' | 'should_fix' | 'nice_to_have'; screen: string; state: string; text: string }[]
+  fix_ticket: number | null
+  accepted_reason: string
 }
 
 /** One sentence of the run story (built by the server from the run record). */

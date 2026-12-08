@@ -600,6 +600,9 @@ class DesignFinisher:
         await self._load_flows(c)
         check_assignment(c.flows, req.tickets)  # before anything is created
         saved = self._saved(c)
+        if c.has_ui and c.version and (saved.get("option"), saved.get("version")) != (c.option, c.version):
+            saved["option"], saved["version"] = c.option, c.version  # design acceptance finds the flows and shots by them
+            ds.write_json(self._finish_file(c), saved)
         result = FinishResult()
         # 1. the docs PR
         if req.docs_pr and not saved.get("pr"):

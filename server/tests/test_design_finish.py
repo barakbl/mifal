@@ -140,6 +140,8 @@ def test_every_ticket_is_blocked_by_the_design_issue_and_two_get_an_umbrella_nam
         assert opts.link_issues == [n] and opts.umbrella_title == "Settings page" and existing == [] and umbrella is None
         assert res.umbrella is not None and len(res.items) == 2 and all(i.number for i in res.items)
         assert res.closed and res.errors == []
+        saved = ds.read_json(design_of(h, n) / "finish.json", {})  # design acceptance finds the flows and shots by these
+        assert (saved["umbrella"], saved["option"], saved["version"]) == (res.umbrella.number, "a", "v1")
         for item in res.items:
             assert [b.number for b in h.gh.list_blocked_by(item.number)] == [n]
         await h.rt.stop()

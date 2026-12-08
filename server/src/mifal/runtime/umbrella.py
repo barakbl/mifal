@@ -20,7 +20,7 @@ from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
 from .labels import NO_STACK
 from .ports import GhSubIssue, GitHub
-from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
+from .status_comment import UMBRELLA_ACCEPTANCE_MARKER, UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -210,14 +210,30 @@ def _closed_key(number: int) -> str:
 
 
 async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
-    if not subs or any(s.state != "closed" for s in subs):
+    if not subs:
         return
+    if any(s.state != "closed" for s in subs):
+        from .. import design_acceptance
+
+        subs = await design_acceptance.release_fix_ticket(rt, gh, umbrella.number, subs)
+        if any(s.state != "closed" for s in subs):
+            return
     sig = _signature(subs)
     with Session(rt.engine) as s:
         stored = s.get(SettingRow, _closed_key(umbrella.number))
         if stored is not None and json.loads(stored.value_json) == sig:
             return  # closed by mifal once and reopened: it stays open until a sub-ticket changes
+    from .. import design_acceptance
+
+    # a design umbrella closes only after its design acceptance passed (or the owner accepted it as is)
+    if not await design_acceptance.gate(rt, gh, umbrella.number, subs, sig):
+        return
     detail = await asyncio.to_thread(gh.get_issue, umbrella.number)
+    ref = design_acceptance.find_design(rt, umbrella.number)
+    if ref is not None and not any(UMBRELLA_ACCEPTANCE_MARKER in c.body for c in detail.comments):
+        await asyncio.to_thread(
+            gh.create_comment, umbrella.number, design_acceptance.comment_body(rt, ref, UMBRELLA_ACCEPTANCE_MARKER),
+        )
     if not any(UMBRELLA_SUMMARY_MARKER in c.body for c in detail.comments):
         body = build_summary(rt, gh, umbrella.number, subs)
         await asyncio.to_thread(gh.create_comment, umbrella.number, body)
@@ -229,6 +245,13 @@ async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]
             row.tracking = False
             s.add(row)
         s.commit()
+
+
+def claim_label_of(rt: Runtime, number: int) -> list[str]:
+    """The claim label of the board an umbrella is on (none when it has no workflow)."""
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+    return [claim_label(row.workflow_id)] if row is not None and row.workflow_id else []
 
 
 def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) -> str:

@@ -10,12 +10,14 @@ import asyncio
 import logging
 from importlib import resources
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import Response
+from pydantic import BaseModel, Field, field_validator
 
+from .. import design_acceptance as acceptance
 from ..design_build import DesignBuilder
 from ..design_finish import DesignFinisher, GithubFailed
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
@@ -528,6 +530,49 @@ async def propose_split(number: IssueParam, request: Request, option: str = "a",
         return await _finisher(request).propose(number, option, version)
     except StudioError as exc:
         raise _api_error(exc) from exc
+
+
+class AcceptAsIsRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("a reason is required")
+        return v.strip()
+
+
+def _acceptance_runtime(request: Request, number: int) -> Any:
+    runtime = ctx_of(request).runtime
+    if runtime is None or acceptance.find_design(runtime, number) is None:
+        raise HTTPException(404, "not a design umbrella")
+    return runtime
+
+
+@router.get("/umbrellas/{number}/acceptance")
+async def get_acceptance(number: IssueParam, request: Request) -> dict[str, Any]:
+    """The design acceptance of a design umbrella (docs/design-studio.md): status, flows, findings, fix ticket."""
+    runtime = _acceptance_runtime(request, number)
+    return acceptance.public(runtime, number) or {}
+
+
+@router.post("/umbrellas/{number}/acceptance/accept")
+async def accept_acceptance(number: IssueParam, body: AcceptAsIsRequest, request: Request) -> dict[str, Any]:
+    """"Accept as is": the umbrella may close without a passing acceptance; the reason goes into its comment."""
+    runtime = _acceptance_runtime(request, number)
+    acceptance.accept_as_is(runtime, number, body.reason)
+    await runtime.sync_now()
+    return acceptance.public(runtime, number) or {}
+
+
+@router.post("/umbrellas/{number}/acceptance/run", status_code=202)
+async def run_acceptance(number: IssueParam, request: Request) -> dict[str, Any]:
+    """Run the acceptance again (after an error, or after the app changed)."""
+    runtime = _acceptance_runtime(request, number)
+    if not await acceptance.retry(runtime, number):
+        raise HTTPException(409, "the acceptance could not be started")
+    return acceptance.public(runtime, number) or {}
 
 
 @router.post("/issues/{number}/design/finish")

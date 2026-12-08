@@ -328,6 +328,10 @@ def _fill_umbrella(detail: IssueDetail, runtime: Any, engine: Engine, project: P
     if row.umbrella:
         detail.stack_enabled = settings.stack_umbrellas and not row.no_stack
         detail.sub_tickets = board_mod.build_sub_tickets(issues, latest, row.number, runtime)
+        if runtime is not None:
+            from .. import design_acceptance
+
+            detail.acceptance = design_acceptance.public(runtime, row.number)
 
 
 def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiError | None:

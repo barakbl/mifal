@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, DesignAcceptance, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   BulkApplyResult, TriageFilters, UndoBatchResult,
@@ -170,6 +170,8 @@ export const api = {
   // ---- per repo: runtime (phase 2, docs/phase2.md §10)
   sync: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/sync')),
   getIssue: (repo: string, n: number) => req<IssueDetail>('GET', r(repo, `/issues/${n}`)),
+  acceptAsIs: (repo: string, n: number, reason: string) => req<DesignAcceptance>('POST', r(repo, `/umbrellas/${n}/acceptance/accept`), { reason }),
+  runAcceptance: (repo: string, n: number) => req<DesignAcceptance>('POST', r(repo, `/umbrellas/${n}/acceptance/run`)),
   listFlakyTests: (repo: string) => req<FlakyTest[]>('GET', r(repo, '/flaky-tests')),
   getTestTime: (repo: string) => req<TestTime>('GET', r(repo, '/test-time')),
   listFollowUps: (repo: string, filters: FollowUpFilters = {}, links = false) => {

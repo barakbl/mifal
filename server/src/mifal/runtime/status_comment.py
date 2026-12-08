@@ -173,6 +173,7 @@ def review_comment_url(issue_url: str | None, comment_id: int | None) -> str | N
 UMBRELLA_MARKER = "<!-- mifal:umbrella -->"
 #: the comment mifal posts when it closes an umbrella whose sub-tickets are all closed
 UMBRELLA_SUMMARY_MARKER = "<!-- mifal:umbrella-summary -->"
+UMBRELLA_ACCEPTANCE_MARKER = "<!-- mifal:umbrella-acceptance -->"
 
 
 def is_mifal_comment(body: str) -> bool:

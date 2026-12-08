@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from .agents import Risk
@@ -230,6 +230,8 @@ class IssueDetail(BaseModel):
     sub_tickets: list[SubTicket] = Field(default_factory=list)
     summary_url: str | None = None
     merge_summary: str | None = None  # the one-line summary of a failed merge stage (see BoardCard)
+    #: a design umbrella: its design acceptance (status none|running|pass|fail|error|accepted, flows, findings, fix_ticket)
+    acceptance: dict[str, Any] | None = None
 
 
 class WorkflowCounts(BaseModel):

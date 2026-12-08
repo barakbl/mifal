@@ -352,6 +352,16 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the
   design issue is closed with a note listing the tickets, and they are unblocked.
 
+## Design acceptance
+
+A design umbrella (the one Finish makes for two or more tickets) does not close when its last sub-ticket closes: the **result** is checked against the design first (`design_acceptance.py`, called from `runtime/umbrella.py::_maybe_close`). Finish saves the option and version in `finish.json` so the check finds the flow map and the design's shots. An umbrella of a design without a flow map closes as before.
+
+- **The job.** A background job (one per umbrella, tracked on the runtime, cut off after `ACCEPT_TIMEOUT_S`) starts the repo's fake-data app, walks every transition of the flow map (opens the `from` screen, activates the element, asserts the `to` screen is shown), shoots every screen x state at 360 and desktop in light and dark, and a vision reviewer compares each app shot with the design's (same screen, state, viewport, theme; at most 24 pairs, capped cost). Findings are `blocking` (a missing control, screen or flow), `should_fix` or `nice_to_have`.
+- **The app.** `.mifal/design-acceptance.yaml`: `start` (a shell command run in the repo that serves the app with fake data), `url`, optional `ready_timeout_s`. Without it, or without Chromium, the result is `error` with the reason: the umbrella stays open, never a silent pass.
+- **Pass** (every flow reached, no blocking finding): the umbrella closes with a comment (marker `mifal:umbrella-acceptance`) with the flow table, the findings and where the screenshots are (`design/acceptance/<run>/` in the design run folder), then the usual summary.
+- **Fail**: ONE fix ticket (`Fix design acceptance of #<n>`) lists the broken flows and the blocking findings with the app's and the design's screenshot of each. It is a sub-issue of the umbrella and claimed for its board. The umbrella stays open; when the fix ticket closes the check runs again (a new failure gets a new ticket).
+- **Owner.** "Accept as is" with a reason (the umbrella's sheet; `POST /api/repos/<repo>/umbrellas/<n>/acceptance/accept`) closes the umbrella without a pass and closes an open fix ticket as not planned; the reason is in the comment. "Run again" is `POST .../acceptance/run`; `GET .../acceptance` reads the state. The state is `acceptance.json` in the design folder.
+
 ## Several options
 
 Before building, the person picks how many options (1 to 3, default 2). `POST .../design/directions {count}` runs a short

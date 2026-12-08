@@ -11,6 +11,7 @@ import { api, qk } from '@/lib/api/client'
 import { formatCost, formatDuration, formatRelative } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { AcceptanceSection } from './AcceptanceSection'
 import { Labels } from './IssueCard'
 import { NewTicketDialog } from './NewTicketDialog'
 import { useBoardCtxOptional } from './context'
@@ -122,6 +123,7 @@ export function IssuePreviewSheet({
                   )}
                 </section>
               )}
+              {data.umbrella && data.acceptance && data.state === 'open' && <AcceptanceSection number={number} acceptance={data.acceptance} />}
               {data.body.trim() ? <MarkdownPreview source={data.body} /> : <p className="text-sm text-muted-foreground italic">No description provided.</p>}
 
               {data.runs.length > 0 && (
