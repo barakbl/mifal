@@ -190,7 +190,9 @@ describe('leaving the wizard', () => {
     const { router } = open()
     await loaded()
     await router.navigate('/r/widgets/triage/7', { state: { queue: [7, 8], age: 'week' } })
-    await loaded()
+    // Same ticket, so the heading is already there: wait for the new state (its queue shows as "1 of 2", its age comes
+    // with it) before Esc, or Esc can leave with the old state's exit path (no age).
+    expect(await screen.findByText('Triage · 1 of 2')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
     expect(router.state.location.search).toBe('?repo=widgets&age=week')
