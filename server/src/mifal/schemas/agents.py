@@ -53,6 +53,9 @@ class Finding(BaseModel):
     #: verdict.json: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed
     outcome: str | None = None
     outcome_at: str | None = None
+    #: how many rounds in a row this reviewer raised the problem (1 = new); set by the Coder brief and the step detail
+    #: API, never stored in verdict.json
+    raised: int = 1
 
     @field_validator("category", mode="after")
     @classmethod

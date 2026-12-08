@@ -102,6 +102,8 @@ export interface Finding {
   /** what happened to the finding (set by the step detail API; absent while the run may still act on it) */
   outcome?: FindingOutcome | null
   outcome_at?: string | null
+  /** how many rounds in a row the reviewer raised it (1 = new) */
+  raised?: number
 }
 export type FindingOutcome = 'fixed' | 'raised_again' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed' | 'duplicate_of' | 'not_confirmed'
 export interface VerdictOutput {
