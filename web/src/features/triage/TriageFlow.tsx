@@ -1,0 +1,154 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { useHotkey } from '@/hooks/use-hotkey'
+import type { TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import { triageExitPath, triageTicketPath } from '@/lib/repo'
+import { ActionBar } from './ActionBar'
+import { BoardStep } from './BoardStep'
+import { LabelsStep } from './LabelsStep'
+import { actionLabels, activeBoards, boardName, draftFromTicket, PRIORITIES, suggestedOptions, type Draft, type Step, willSave } from './lib'
+import { PriorityStep } from './PriorityStep'
+import { ShortcutHint } from './ShortcutHint'
+import { Stepper } from './Stepper'
+import { TicketHeader } from './TicketHeader'
+import { useTriageSave } from './useTriage'
+
+function DigitKey({ n, onPress, enabled }: { n: number; onPress: (i: number) => void; enabled: boolean }) {
+  useHotkey(String(n), (e) => { if (!popupOpen(e)) onPress(n - 1) }, { enabled })
+  return null
+}
+
+/** True while a button, link or radio has the focus: Enter then belongs to it. */
+const controlFocused = () => {
+  const el = document.activeElement as HTMLElement | null
+  return !!el && el !== document.body && (['BUTTON', 'A', 'SELECT'].includes(el.tagName) || el.getAttribute('role') === 'radio')
+}
+
+/** True while a select/menu popup is open or the event comes from one: its keys belong to it. */
+const popupOpen = (e?: KeyboardEvent) =>
+  !!(e?.target as HTMLElement | null)?.closest?.('[role=listbox],[role=option],[role=menu],[role=dialog]') ||
+  !!document.querySelector('[role=listbox]')
+
+export interface FlowProps {
+  repo: string
+  repoName: string
+  ticket: TriageTicket
+  boards: WorkflowSummary[]
+  /** the tickets after this one in the queue */
+  upNext: TriageTicket[]
+  /** the numbers of the queue, handed on to the next ticket */
+  queue: number[] | null
+  onFinished: (board: string) => void
+}
+
+/** One ticket. Keyed by its number by the page, so every ticket starts from its own draft. */
+export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFinished }: FlowProps) {
+  const navigate = useNavigate()
+  const save = useTriageSave(repo)
+  const [step, setStep] = useState<Step>('board')
+  const [draft, setDraft] = useState<Draft>(() => draftFromTicket(ticket))
+  const alertRef = useRef<HTMLDivElement>(null)
+  const next = upNext[0]
+  const saving = save.isPending
+  const options = useMemo(() => suggestedOptions(ticket.suggestion), [ticket.suggestion])
+  const active = useMemo(() => activeBoards(boards), [boards])
+  const label = draft.board ? boardName(boards, draft.board) : null
+
+  useEffect(() => {
+    if (save.isError) alertRef.current?.focus()
+  }, [save.isError])
+
+  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : triageExitPath(repo), { state: { queue } })
+
+  const doSave = () => {
+    if (!draft.board || saving) return
+    const board = draft.board
+    save.mutate(
+      { number: ticket.number, body: { board, priority: draft.priority, labels: draft.labels } },
+      {
+        onSuccess: () => {
+          toast.success(`Triaged #${ticket.number} to ${boardName(boards, board)}`, { description: 'You can undo it from Recently triaged.' })
+          if (next) navigate(triageTicketPath(repo, next.number), { state: { queue } })
+          else onFinished(board)
+        },
+      },
+    )
+  }
+
+  const accepting = step === 'board' && !!ticket.suggestion && draft.board === ticket.suggestion.board
+  const labels = actionLabels(step, { accepting, isLast: !next })
+  const primary = () => (step === 'priority' ? setStep('labels') : doSave())
+  const canPrimary = step === 'priority' || !!draft.board
+
+  const pick = (i: number) => {
+    if (step === 'priority') {
+      const p = PRIORITIES[i]
+      if (p) setDraft((d) => ({ ...d, priority: p }))
+    } else if (step === 'labels') {
+      const l = ticket.labels[i]
+      if (l) setDraft((d) => ({ ...d, labels: d.labels.includes(l) ? d.labels.filter((x) => x !== l) : [...d.labels, l] }))
+    } else {
+      const id = ticket.suggestion ? options[i]?.id : active.length <= 6 ? active[i]?.meta.id : undefined
+      if (id) setDraft((d) => ({ ...d, board: id }))
+    }
+  }
+  const keys = !saving
+  useHotkey('enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
+  useHotkey('s', (e) => { if (!popupOpen(e)) goNext() }, { enabled: keys })
+  useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(triageExitPath(repo)) }, { enabled: keys, preventDefault: false })
+
+  const values: Record<Step, string> = {
+    board: label ?? 'Not chosen',
+    priority: draft.priority,
+    labels: draft.labels.length ? draft.labels.join(', ') : 'None',
+  }
+  const position = queue ? `${queue.indexOf(ticket.number) + 1} of ${queue.length}` : null
+
+  return (
+    <>
+      {Array.from({ length: 9 }, (_, i) => <DigitKey key={i} n={i + 1} onPress={pick} enabled={keys} />)}
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
+        <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <span>Triage{position && queue && queue.includes(ticket.number) ? ` · ${position}` : ''}</span>
+          <span>{upNext.length > 0 ? `${upNext.length} more after this` : 'Last one'}</span>
+        </div>
+        <TicketHeader ticket={ticket} repoName={repoName} />
+        {/* only this row is sticky: just under the app top bar (h-14), so it never covers the ticket header */}
+        <div className="sticky top-14 z-20 -mx-4 border-b bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6">
+          <Stepper step={step} values={values} onPick={setStep} />
+        </div>
+        {save.isError && (
+          <div
+            ref={alertRef} role="alert" tabIndex={-1} data-testid="triage-error"
+            className="flex flex-col gap-2 rounded-lg border border-destructive bg-destructive/5 p-3 text-sm outline-none sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <p className="font-medium text-destructive">Triage not saved</p>
+              <p className="break-words text-muted-foreground">{save.error instanceof Error && save.error.message ? save.error.message : 'The server refused.'} Your choices are kept.</p>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={doSave} className="max-md:h-11 max-md:px-4">Retry</Button>
+          </div>
+        )}
+        <div className="flex flex-col gap-4 pb-2">
+          {step === 'board' && <BoardStep ticket={ticket} boards={boards} board={draft.board} onPick={(board) => setDraft((d) => ({ ...d, board }))} />}
+          {step === 'priority' && <PriorityStep priority={draft.priority} onPick={(priority: TriagePriority) => setDraft((d) => ({ ...d, priority }))} />}
+          {step === 'labels' && <LabelsStep labels={draft.labels} suggested={ticket.labels} onChange={(l) => setDraft((d) => ({ ...d, labels: l }))} />}
+          <ShortcutHint step={step} />
+        </div>
+      </div>
+      <ActionBar
+        labels={labels}
+        summary={willSave(label, draft)}
+        saving={saving}
+        canPrimary={canPrimary}
+        canBack={step !== 'board'}
+        onPrimary={primary}
+        onSkip={goNext}
+        onCustomise={() => setStep('priority')}
+        onBack={() => setStep(step === 'labels' ? 'priority' : 'board')}
+      />
+    </>
+  )
+}

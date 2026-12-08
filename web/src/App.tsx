@@ -34,6 +34,7 @@ const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
 const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const ManagerPage = lazy(() => import('@/features/manager/ManagerPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
+const TicketTriagePage = lazy(() => import('@/features/triage/TicketTriagePage'))
 const InboxPage = lazy(() => import('@/features/inbox/InboxPage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
 const TimeReportPage = lazy(() => import('@/features/time/TimeReportPage'))
@@ -120,6 +121,10 @@ const router = createBrowserRouter([
           {
             path: 'design/:issue',
             element: <Suspense fallback={<PageFallback label="Loading design studio" />}><DesignStudioPage /></Suspense>,
+          },
+          {
+            path: 'triage/:number',
+            element: <Suspense fallback={<PageFallback label="Loading ticket" />}><TicketTriagePage /></Suspense>,
           },
           {
             path: 'knowledge',

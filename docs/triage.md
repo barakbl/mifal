@@ -49,6 +49,18 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
 | `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on) |
 | `POST /api/repos/{repo}/triage/undo-batch` | `{batch}`: undo every ticket of the batch that still can be -> `{undone, skipped}` |
 
+## Detail screen (web)
+
+Route `/r/:repo/triage/:number` (`web/src/features/triage/`, `triageTicketPath` in `web/src/lib/repo.ts`). It shows the ticket
+(title, repo, GitHub link, age, labels), Haiku's board with reason and confidence, up to two runner-ups above 10% and an
+"Or another board" select. A ticket without a suggestion gets a manual board pick; Save stays off until a board is chosen.
+Three steps (Board, Priority, Labels); "Accept & save" on the board step posts the suggestion with normal priority and no
+labels, "Customise" goes through priority and labels, "Save & next" saves and opens the next ticket of the queue (the list's
+order, or `location.state.queue`). The action bar is `sticky` as the last element of the page, so nothing is hidden under it,
+and the "Will save" line is part of it. Saving disables the controls; a failure shows one alert with the server's detail and
+a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves or continues, `S` skips, `Esc` goes back to the board (the triage list ships with #504); a
+phone shows the equivalent hint. The list and Recently triaged screens are separate.
+
 ## Events
 
 `triage_new` (`number`, `title`, tagged with `repo`) for each ticket that arrives: the in-app notification. `triage`
