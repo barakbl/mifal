@@ -35,7 +35,7 @@ export function NewTicketBoardStep({
       ) : (
         <>
           {error && <p role="alert" data-testid="ticket-board-error" className="text-sm break-words text-status-fail-text">Could not get a suggestion: {error}</p>}
-          <BoardStep suggestion={suggestion} boards={boards} board={board} onPick={onPick} />
+          <BoardStep suggestion={suggestion} boards={boards} board={board} onPick={onPick} embedded quiet={!!error} />
         </>
       )}
     </div>

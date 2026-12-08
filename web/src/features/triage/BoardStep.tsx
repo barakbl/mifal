@@ -23,7 +23,13 @@ function Radio({ checked, children, onClick, testid }: { checked: boolean; child
 }
 
 /** The board choice: Haiku's suggestion with its reason and runner-ups, or a plain pick when it had none. Shared with the new-ticket form. */
-export function BoardStep({ suggestion, boards, board, onPick }: { suggestion: TriageSuggestion | null; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void }) {
+export function BoardStep({ suggestion, boards, board, onPick, embedded = false, quiet = false }: {
+  suggestion: TriageSuggestion | null; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void
+  /** inside the new-ticket form, which already has a heading: no "Pick a board" title */
+  embedded?: boolean
+  /** a suggestion call failed, and the caller says so: no "Haiku had no suggestion" line */
+  quiet?: boolean
+}) {
   const [filter, setFilter] = useState('')
   const options = useMemo(() => suggestedOptions(suggestion), [suggestion])
   const others = useMemo(() => otherBoards(boards, options), [boards, options])
@@ -33,10 +39,13 @@ export function BoardStep({ suggestion, boards, board, onPick }: { suggestion: T
     const list = activeBoards(boards).filter((b) => !q || b.meta.name.toLowerCase().includes(q) || b.meta.id.toLowerCase().includes(q))
     return (
       <div data-testid="triage-manual" className="flex flex-col gap-3">
-        <div>
-          <h2 className="text-base font-semibold">Pick a board</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>
-        </div>
+        {!embedded && (
+          <div>
+            <h2 className="text-base font-semibold">Pick a board</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>
+          </div>
+        )}
+        {embedded && !quiet && <p className="text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>}
         {activeBoards(boards).length > 6 && (
           <Input aria-label="Filter boards" placeholder="Filter boards" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-11 md:h-9" />
         )}
