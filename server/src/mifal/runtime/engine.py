@@ -1941,7 +1941,7 @@ class Runtime:
                 active = ", ".join(f"#{r.ticket} run {r.seq} {r.status}" for r in self.index.active()) or "none"
                 raise TimeoutError(
                     f"runs are still queued or running after {timeout}s: {active} "
-                    f"({len(self._run_tasks)} run task(s), {len(self._requests_in_flight)} request(s) in flight)"
+                    f"({len(self._run_tasks)} run task(s), {self._requests_in_flight} request(s) in flight)"
                 )
             self._run_finished.clear()
             try:  # a finished run wakes us; the other conditions have no signal, so poll at the old rate too
