@@ -97,7 +97,8 @@ class ApproveBriefRequest(BaseModel):
 # -- demos: versions, pins, chat (docs/design-studio.md) -----------------------------------------------------
 
 #: `proposed`: a review finding nobody decided on yet; `dismissed`: the person turned it down (with a reason)
-PinStatus = Literal["open", "resolved", "applied", "lost", "proposed", "dismissed"]
+#: `deferred`: not now, carried into the dev tickets (not rejected: the dev reviewers may raise it)
+PinStatus = Literal["open", "resolved", "applied", "lost", "proposed", "dismissed", "deferred"]
 PinSource = Literal["user", "ui", "ux"]
 VersionKind = Literal["build", "apply", "restore"]
 
@@ -209,6 +210,8 @@ class Pin(BaseModel):
     #: the review (`r1`) a finding came from, and what the reviewer suggested
     review: str | None = None
     fix: str = ""
+    #: a finding that repeats an earlier review's one ("v3/p12")
+    repeat_of: str | None = None
     bring_from: BringFrom | None = None
 
 
@@ -280,6 +283,8 @@ class ShotsState(BaseModel):
     error: str = ""
     shots: list[Shot] = Field(default_factory=list)
     made_at: str = ""
+    #: screens / states whose shots did not reach them (a build defect: retake, not a finding)
+    unreached: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ReviewerRef(BaseModel):
@@ -298,6 +303,12 @@ class ReviewInfo(BaseModel):
     error: str = ""
     #: what each reviewer said about the demo as a whole ({"ui": "..."})
     summaries: dict[str, str] = Field(default_factory=dict)
+    #: how many findings this review made, how many repeat an earlier review's, and which review that was
+    findings: int = 0
+    repeats: int = 0
+    previous: str | None = None
+    #: mifal's own notes about the demo build (an unreachable screen or state): never findings
+    warnings: list[str] = Field(default_factory=list)
 
 
 class FinishGate(BaseModel):
@@ -306,6 +317,8 @@ class FinishGate(BaseModel):
     can_finish: bool = False
     review_version: str | None = None
     blockers: list[str] = Field(default_factory=list)
+    #: findings that need no decision and that Finish carries into the tickets
+    carried: int = 0
 
 
 class ReviewState(BaseModel):
@@ -318,9 +331,21 @@ class ReviewState(BaseModel):
 
 
 class DecisionRequest(BaseModel):
-    action: Literal["accept", "dismiss"]
-    #: dismiss only: one line; it is written into the brief as "Decided: ..."
+    action: Literal["accept", "dismiss", "defer"]
+    #: dismiss: one line, written into the brief as "Decided: ..."; defer: optional note
     reason: str = Field("", max_length=200)
+
+
+class BulkDecisionRequest(BaseModel):
+    action: Literal["accept", "dismiss", "defer"]
+    pin_ids: list[str] = Field(min_length=1, max_length=100)
+    reason: str = Field("", max_length=200)
+
+
+class BulkDecisionResult(BaseModel):
+    decided: list[Pin] = Field(default_factory=list)
+    #: `{"id": "p3", "error": "..."}` for each finding that could not be decided
+    skipped: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ProfileScreenshot(BaseModel):

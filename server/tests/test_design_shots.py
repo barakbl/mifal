@@ -157,3 +157,40 @@ def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path):
     # a state the demo cannot show is still shot, and flagged
     again = run(shots.take_shots(design, "a", "v1", parse_brief_markdown("# T\n\n## Screens\n- **Detail**\n  - Nope\n")))
     assert again["status"] == "ok" and [s["reached"] for s in again["shots"]] == [False] * 4
+
+
+def test_the_shot_script_hides_the_demos_state_switcher():
+    import inspect
+
+    assert "[data-mifal-scaffold]" in shots.SCAFFOLD_CSS and "display:none!important" in shots.SCAFFOLD_CSS
+    source = inspect.getsource(shots._playwright_shooter)
+    # injected before the reached check and the screenshot: the switcher is neither counted nor shown
+    assert source.index("add_style_tag(content=SCAFFOLD_CSS)") < source.index("_REACHED_JS") < source.index("page.screenshot")
+
+
+@needs_chromium
+def test_a_switcher_marked_as_scaffold_is_hidden_and_does_not_make_a_state_reached(tmp_path):
+    design = tmp_path / "design"
+    v1 = design / "options" / "a" / "v1"
+    v1.mkdir(parents=True)
+    (v1 / "index.html").write_text(
+        '<!doctype html><html><body><nav data-mifal-scaffold style="height:300px"><button data-state="Nope">Nope</button></nav>'
+        '<section data-screen="Detail"><div data-state="Default">Default</div></section></body></html>', encoding="utf-8",
+    )
+    brief = parse_brief_markdown("# T\n\n## Screens\n- **Detail**\n  - Default\n  - Nope\n")
+    index = run(shots.take_shots(design, "a", "v1", brief))
+    assert index["status"] == "ok", index["error"]
+    assert {s["state"]: s["reached"] for s in index["shots"]} == {"Default": True, "Nope": False}  # only the switcher has Nope
+    shot = ds.shot_file(design, "a", "v1", "360", "light", "detail--default.png")
+    assert shot is not None and struct.unpack(">I", shot.read_bytes()[20:24])[0] <= 740  # the 300 px bar is not in the picture
+
+
+def test_the_bulk_decision_route_validates_its_body(api):
+    url = f"{R}/issues/5/design/options/a/versions/v1/review/decisions"
+    assert api.post(url, json={"action": "dismiss", "pin_ids": [], "reason": "x"}).status_code == 422
+    assert api.post(url, json={"action": "drop", "pin_ids": ["p1"]}).status_code == 422
+    assert api.post(url, json={"action": "defer", "pin_ids": [f"p{i}" for i in range(101)]}).status_code == 422
+    # one request decides what it can and names what it could not (here: no such pin), never a 4xx for the whole call
+    ok = api.post(url, json={"action": "defer", "pin_ids": ["p1"]})
+    assert ok.status_code == 200 and ok.json() == {"decided": [], "skipped": [{"id": "p1", "error": "no such pin"}]}
+    assert api.post(url, json={"action": "dismiss", "pin_ids": ["p1"], "reason": ""}).status_code == 422

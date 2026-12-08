@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .design_brief import parse_brief_markdown
+from .design_brief import CARRY_HEADING, parse_brief_markdown, section_items
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_review import DesignReview
 from .design_shots import read_index
@@ -135,6 +135,8 @@ class _Ctx:
     ref: str = ""
     path: str = ""
     shots: list[dict[str, Any]] = field(default_factory=list)
+    #: findings the design review left for implementation (`## Carry into implementation`, plus undecided non-blocking ones)
+    carry: list[str] = field(default_factory=list)
 
 
 def decided_lines(brief_md: str) -> list[str]:
@@ -145,9 +147,12 @@ def decided_lines(brief_md: str) -> list[str]:
 
 def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
-    design_path: str, shots: list[dict[str, Any]], has_ui: bool,
+    design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
 ) -> str:
-    """The body of one ticket (the marker line is added when it is created)."""
+    """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
+    rejected but left for implementation: they are acceptance criteria and listed apart from what was decided."""
+    carry = [c for c in carry or [] if c.strip()]
+    acceptance = [*acceptance, *[f"Address: {c}" for c in carry]]
     out = ["## Goal", "", goal.strip() or "See the design brief.", ""]
     if acceptance:
         out += ["## Acceptance criteria", "", *[f"- {a.strip()}" for a in acceptance if a.strip()], ""]
@@ -170,7 +175,13 @@ def ticket_body(
     if out_of_scope:
         out += ["## Out of scope", "", *[f"- {o.strip()}" for o in out_of_scope if o.strip()], ""]
     if decided:
-        out += ["## Decided in the design review", "", *[f"- {d}" for d in decided], ""]
+        out += ["## Decided in the design review", "", "Settled: do not raise these again.", "", *[f"- {d}" for d in decided], ""]
+    if carry:
+        out += [
+            f"{CARRY_HEADING}", "",
+            "Not decided in the design review: address them in the implementation, or raise them in review.", "",
+            *[f"- {c}" for c in carry], "",
+        ]
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -257,9 +268,18 @@ class DesignFinisher:
                 g = self.rv.finish_gate(number, option)
                 if not g.can_finish:
                     raise GateBlocked(" ".join(g.blockers) or "The design is not ready to finish.")
+                self.rv.settle_for_finish(number, option)  # the undecided non-blocking findings are carried
+                c.brief_md = self.b._brief_text(design)
             index = read_index(design, option, c.version)
             if index.get("status") == "ok":
                 c.shots = [s for s in index.get("shots", []) if isinstance(s, dict)]
+            if not gate:  # a proposal reads what Finish would carry: the brief's items and the undecided ones
+                extra = self.rv.carry_lines(number, option)
+            else:
+                extra = []
+        else:
+            extra = []
+        c.carry = [*dict.fromkeys([*section_items(c.brief_md, CARRY_HEADING), *extra])]
         return c
 
     # -- the files of the docs PR ----------------------------------------------------------------------
@@ -366,7 +386,7 @@ class DesignFinisher:
         body = ticket_body(
             goal="; ".join(c.brief.goals) or c.brief.title, acceptance=[*c.brief.goals, *c.brief.constraints],
             screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
-            design_path=c.path, shots=c.shots, has_ui=c.has_ui,
+            design_path=c.path, shots=c.shots, has_ui=c.has_ui, carry=c.carry,
         )
         return [SplitDraft(
             key="t1", title=c.brief.title[:200] or f"Design #{c.number}", body=body, screens=screens,
@@ -385,6 +405,8 @@ class DesignFinisher:
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
             "as in the brief) it covers, and `out_of_scope`.",
             "- Lines of the brief that start with `Decided:` are decisions: do not reopen them.",
+            "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
+            "to the acceptance criteria itself).",
             "- Reply with the structured result: `tickets`.",
         ])
 
@@ -413,6 +435,7 @@ class DesignFinisher:
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.shots, has_ui=c.has_ui,
+                    carry=c.carry,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))
@@ -481,6 +504,8 @@ class DesignFinisher:
             ]
             if dismissed:
                 notes.append((f"Design of #{c.number}: why review findings were dismissed", "\n".join([*dismissed, "", source])))
+            if c.carry:
+                notes.append((f"Design of #{c.number}: review findings carried into implementation", "\n".join([*[f"- {x}" for x in c.carry], "", source])))
         profile = c.design / ds.PROFILE_JSON
         if profile.is_file():
             try:

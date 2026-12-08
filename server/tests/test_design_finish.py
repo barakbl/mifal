@@ -18,6 +18,7 @@ from mifal.runtime import design_state as ds
 from mifal.schemas import (
     ApproveBriefRequest, CreatedIssues, FinishRequest, FinishTicket, BatchItem, CreatedIssue,
 )
+from mifal.schemas import DecisionRequest
 from mifal.studio import StudioBudgetExceeded
 
 
@@ -253,11 +254,61 @@ def test_a_used_up_budget_gives_the_one_ticket_fallback_and_says_paused(tmp_path
     run(main())
 
 
+# -- #500: findings nobody decided are carried, not blocking -------------------------------------------------------
+
+def test_undecided_polish_does_not_block_finish_and_is_carried_into_the_tickets_and_the_brief(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, dismiss_all=False)
+        found = rv.review_state(n, "a", "v1").findings
+        assert len(found) == 4 and all(p.status == "proposed" for p in found)  # nobody decided anything
+        assert rv.finish_gate(n, "a").can_finish
+        # the proposal already shows what Finish carries, and the review is left as it was
+        prop = await fin.propose(n)
+        body = prop.tickets[0].body
+        carried = found[0].text.split(" (")[0]
+        assert "## Carry into implementation" in body and carried in body and "fix: Use the spacing scale" in body
+        assert f"- Address: {carried}" in body.split("## Acceptance criteria")[1].split("##")[0]
+        assert "## Decided in the design review" not in body.split("## Carry into implementation")[1]
+        assert all(p.status == "proposed" for p in rv.review_state(n, "a", "v1").findings)
+        # finishing settles them: deferred, in the brief under Carry (not Decided), in the docs PR
+        res = await fin.finish(n, request("t1"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert res.closed
+        assert {p.status for p in rv.review_state(n, "a", "v1").findings} == {"deferred"}
+        brief = (design_of(h, n) / "brief.md").read_text()
+        assert "## Carry into implementation" in brief and carried in brief and "Decided:" not in brief
+        pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
+        shown = subprocess.run(
+            ["git", "show", f"origin/{pr.head}:docs/design/{n}-settings/brief.md"], cwd=h.root, capture_output=True, text=True,
+        ).stdout
+        assert "## Carry into implementation" in shown and carried in shown
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_dismissed_finding_is_decided_in_the_ticket_and_a_deferred_one_is_carried(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, dismiss_all=False)
+        found = rv.review_state(n, "a", "v1").findings
+        dismiss(rv, n, found[0].id, "Never do this")
+        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="defer"))
+        body = (await fin.propose(n)).tickets[0].body
+        decided = body.split("## Decided in the design review")[1].split("## Carry into implementation")[0]
+        carry = body.split("## Carry into implementation")[1]
+        assert "Never do this" in decided and found[1].text.split(" (")[0] not in decided
+        assert found[1].text.split(" (")[0] in carry and "Never do this" not in carry
+        await h.rt.stop()
+
+    run(main())
+
+
 # -- the gate and validation -------------------------------------------------------------------------------------
 
 def test_the_server_rechecks_the_gate_and_the_latest_version(tmp_path):
     async def main():
-        h, studio, rv, fin, n = await ready(tmp_path, dismiss_all=False)
+        h, studio, rv, fin, n = await ready(
+            tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:blocking]\n", dismiss_all=False,
+        )
         with pytest.raises(df.GateBlocked):
             await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
         for p in rv.review_state(n, "a", "v1").findings:

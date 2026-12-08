@@ -58,7 +58,7 @@ export interface BriefState {
 export interface SaveBriefRequest { markdown: string; has_ui: boolean }
 
 /** `proposed`: a review finding nobody decided on; `dismissed`: turned down with a reason */
-export type PinStatus = 'open' | 'resolved' | 'applied' | 'lost' | 'proposed' | 'dismissed'
+export type PinStatus = 'open' | 'resolved' | 'applied' | 'lost' | 'proposed' | 'dismissed' | 'deferred'
 /** who made a pin: the person, or a review (`ui` / `ux`) */
 export type PinSource = 'user' | 'ui' | 'ux'
 export type VersionKind = 'build' | 'apply' | 'restore'
@@ -130,6 +130,8 @@ export interface Pin {
   /** a review finding is a pin on the reviewed version (absent: the person's own pin) */
   source?: PinSource
   severity?: FindingSeverity | null
+  /** a finding that repeats an earlier review's: `r4/v3/p12` */
+  repeat_of?: string | null
   /** the review (`r1`) a finding came from, and what the reviewer suggested */
   review?: string | null
   fix?: string
@@ -157,7 +159,11 @@ export interface Shot {
   /** the demo showed that screen and state; false: the page as it opened */
   reached: boolean
 }
-export interface ShotsState { status: ShotsStatus; error: string; shots: Shot[]; made_at: string }
+export interface ShotsState {
+  status: ShotsStatus; error: string; shots: Shot[]; made_at: string
+  /** screens / states whose shots did not reach them: a build defect (retake), not a finding */
+  unreached?: { screen: string; state: string }[]
+}
 
 export type ReviewStatus = 'running' | 'done' | 'failed'
 export interface ReviewerRef { agent: string; job: string | null; status: 'running' | 'succeeded' | 'failed'; error: string }
@@ -169,11 +175,23 @@ export interface ReviewInfo {
   started_at: string
   error: string
   summaries: Record<string, string>
+  /** how many findings this review made, how many repeat an earlier review's, and the review before this one */
+  findings?: number
+  repeats?: number
+  previous?: string | null
+  /** mifal's own notes about the demo build (an unreachable screen or state) */
+  warnings?: string[]
 }
-export interface FinishGate { can_finish: boolean; review_version: string | null; blockers: string[] }
+export interface FinishGate {
+  can_finish: boolean; review_version: string | null; blockers: string[]
+  /** findings that need no decision and that Finish carries into the tickets */
+  carried?: number
+}
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
-export interface DecisionRequest { action: 'accept' | 'dismiss'; reason?: string }
+export interface DecisionRequest { action: 'accept' | 'dismiss' | 'defer'; reason?: string }
+export interface BulkDecisionRequest { action: 'accept' | 'dismiss' | 'defer'; pin_ids: string[]; reason?: string }
+export interface BulkDecisionResult { decided: Pin[]; skipped: { id: string; error: string }[] }
 
 /** An image of the real app uploaded for the design profile. */
 export interface ProfileScreenshot { id: string; name: string; bytes: number }

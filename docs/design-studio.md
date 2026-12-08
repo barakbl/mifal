@@ -200,7 +200,10 @@ vendored kit through `page.route`, with the same CSP headers the real route send
 a screen and state from its **URL hash**, `index.html#screen=main-screen&state=empty`, and follows `prefers-color-scheme`
 (the Designer's instructions and the build prompt say so). After loading, a `[data-screen]` / `[data-state]` of that name
 must be visible, else the shot is still taken but flagged `reached: false` (shown as "Unreachable"; a change request and
-**Retake** fix it). Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
+**Retake** fix it). The demo's **state switcher is mifal's scaffolding, not the design**: the Designer marks it
+`data-mifal-scaffold`, and the shot script injects `display:none` for that attribute (and the older `#state-switcher`,
+`.state-switcher`, `[data-state-switcher]`) before it checks `reached` and takes the picture, so no shot shows it and it
+cannot make a state look reached. Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
 demand (the Screenshots tab, or first thing in a review), not on every build, and cost nothing.
 
 ## Review
@@ -217,6 +220,23 @@ A review is stored in `design/reviews/<option>-<version>.json` (`running`, `done
 reviewers succeeded, otherwise `failed`, the cost counts and a retry is allowed; a review that was running when mifal
 stopped reads as failed "interrupted"). `GET .../versions/<v>/review` gives the newest review, its findings and the finish gate.
 
+**Reviewer memory.** The prompt of every review carries `## Earlier reviews`: the findings of this option's earlier reviews
+(newest first, at most 60 and about 8 KB) with what happened to each (`applied`, `accepted, not applied yet`,
+`dismissed: <reason>`, `carried into implementation`, `lost`, `undecided`), and `## What changed since the last reviewed
+version`: a unified diff of the demo's text files between the last version a review saw and this one (at most 200 lines).
+The reviewers are told not to re-raise a decided finding unless it got worse and to focus on what changed. They are also
+told that the switcher is not the design and that they never report a screen or state as unreachable.
+
+**Scaffolding is never a finding.** A reviewer finding that says a screen or state is unreachable (`is_scaffold_finding`)
+is not made a pin: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
+(`ShotsState.unreached`). Warnings never block the gate. The review panel shows them apart from the findings with
+**Retake screenshots** and **Ask the designer to fix the links** (a studio chat message asking for `#screen=…&state=…`).
+
+**Convergence.** Each new finding is compared with the earlier findings of the option (the share of words they have in
+common, at least 0.5); a match gets `repeat_of` (`r4/v3/p12`). The review records `findings`, `repeats` and `previous`
+(the review before it), and the panel says "Review r5: 20 findings, 12 of them repeat r4's or older findings". The flag
+never decides anything by itself.
+
 **Findings are pins** on the reviewed version (`pins.json`): `source` `ui` or `ux`, `severity` (`blocking`, `should_fix`,
 `nice_to_have`), `review`, `fix`, and status `proposed`. A selector outside the pin subset falls back to `body`; where the
 reviewer saw it (screen, state, viewport) stays in the text. A new review closes the undecided findings of the old one
@@ -227,22 +247,37 @@ reviewer saw it (screen, state, viewport) stays in the text. A new review closes
 `POST .../versions/<v>/pins/<id>/decision {action, reason}`:
 
 - `accept`: `proposed` → `open`; the next **Apply changes** carries it (with the reviewer's suggested fix) like any pin.
-- `dismiss`: the pin becomes `dismissed`. The `reason` is required, one line, at most 200 characters (422 otherwise). It is
-  written into the brief as a bullet `Decided: <finding> — dismissed: <reason>` under a `## Decided` section, so the dev
-  workflow's reviewers, who read the brief, do not raise it again. The same line goes into every version's brief snapshot,
-  so it is **not a brief change** (no "Apply brief edit", the approval stays) and, best effort, into the issue comment (a
-  failed update is only logged).
+- `dismiss`: **rejected**. The pin becomes `dismissed`. The `reason` is required, one line, at most 200 characters (422
+  otherwise). It is written into the brief as a bullet `Decided: <finding> — dismissed: <reason>` under a `## Decided`
+  section, so the dev workflow's reviewers, who read the brief, do not raise it again.
+- `defer` ("Carry to dev"): **not now, not rejected**. The pin becomes `deferred` (the `reason` is an optional note). It is
+  written as `<finding> — fix: <fix>` under a `## Carry into implementation` section, never under `## Decided`. The dev
+  reviewers may raise it and the generated tickets list it (see Finish).
 
-Only review findings are decided (422 for a pin of the person's).
+Both lines go into every version's brief snapshot, so they are **not a brief change** (no "Apply brief edit", the approval
+stays) and, best effort, into the issue comment (a failed update is only logged). Only review findings are decided (422
+for a pin of the person's).
+
+`POST .../versions/<v>/review/decisions {action, pin_ids (1..100), reason}` decides many findings in **one request**:
+one write of `pins.json`, one brief update, one comment update. One reason serves all (required for `dismiss`). A finding
+that cannot be decided (unknown, or already decided) is listed in `skipped: [{id, error}]` and the others are still
+decided: `{decided: [Pin], skipped}`. The review panel has a checkbox per undecided finding, "Select all undecided" and a
+bar with **Accept**, **Carry to dev** and **Dismiss with one reason**.
 
 ## The finish gate
 
-`GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers}`. **Finish
-design** is enabled only when the newest review of the **latest** version is `done` and none of its findings is `proposed`
-(not decided) or `open` (accepted but not applied: applying makes a new version, which is reviewed again). Dismissed,
+`GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers, carried}`.
+**Finish design** is enabled only when the newest review of the **latest** version is `done`, none of its **blocking**
+findings is `proposed` (not decided) and none of its findings is `open` (accepted but not applied: applying makes a new
+version, which is reviewed again). Undecided `should_fix` and `nice_to_have` findings do **not** block: `carried` counts
+them (plus the deferred ones) and the blocker text says only blocking findings need a decision. Dismissed, deferred,
 resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
-stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and its
-blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
+stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and
+its blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
+
+When Finish runs (after the gate), the undecided non-blocking findings of the latest review become `deferred`
+("carried at finish") and are written under `## Carry into implementation` (so `brief.md` in the docs PR holds them). The
+split proposal reads them without changing anything.
 
 ## Finish: the hand-off to the dev workflow
 
@@ -253,7 +288,9 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   points. If it fails or the budget is used up the answer is one ticket made from the brief (`fallback`, `paused`): the flow
   never stops. Ticket bodies are built on the server: goal, acceptance criteria, the screens and states with screenshot
   links, "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, do not
-  copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, and the `Decided:` review points.
+  copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
+  section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
+  `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
   repo's first active `dev` workflow) and "Start now".
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then

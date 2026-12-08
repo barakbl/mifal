@@ -511,7 +511,8 @@ class DesignBuilder:
             *context,
             "## Rules", "",
             "- Standalone HTML/CSS/JS; scripts in .js files only (no inline scripts); no network.",
-            "- Every screen and every state in the brief is reachable, through a small state switcher; mark them with "
+            "- Every screen and every state in the brief is reachable, through a small state switcher (mark it "
+            "`data-mifal-scaffold`: it is hidden in the screenshots); mark the screens and states with "
             "`data-screen=\"<name>\"` and `data-state=\"<name>\"`.",
             "- The demo reads `location.hash` (`#screen=<name>&state=<name>`, names lower-cased with every run of other "
             "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "

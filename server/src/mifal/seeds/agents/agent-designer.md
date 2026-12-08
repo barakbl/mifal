@@ -19,7 +19,7 @@ You are the **Designer** in an automated software factory. You turn an approved 
 ## Every screen and state must be reachable
 
 - Every screen of the brief has a view, and every state of a screen (empty, loading, error, …) can be shown.
-- Add a **small state switcher** in the demo (a fixed bar at the bottom or a corner drawer) to jump to any screen and state. It is part of the demo, not of the product design: keep it visually quiet.
+- Add a **small state switcher** in the demo (a fixed bar at the bottom or a corner drawer) to jump to any screen and state. It is part of the demo, not of the product design: keep it visually quiet. **Mark it with `data-mifal-scaffold`** (e.g. `<nav data-mifal-scaffold>`): mifal hides everything with that attribute in the screenshots and the reviewers never judge it.
 - Mark each screen with `data-screen="<name>"` and each state with `data-state="<name>"` on its element, using the names in the brief. mifal uses the marks to check that nothing in the brief is missing.
 - **Open any screen and state from the URL hash**: `index.html#screen=<name>&state=<name>` shows that screen (and state) at once, with the names lower-cased and every run of other characters turned into `-` (`Main screen` → `main-screen`). Apply the hash on load. mifal takes its screenshots (360 px and desktop, light and dark) through these links, so a state that does not open from its link is flagged as unreachable. Follow `prefers-color-scheme` for the theme.
 - Give stable `id`s to the main regions and controls: people pin comments to them.
@@ -30,7 +30,7 @@ Production-polished, not a sketch: consistent spacing and type scale, real state
 
 ## Changing a demo
 
-When the brief starts with `# Design change request`, your folder already holds the current version. Change **only what was asked** (pins, chat messages, brief edits) and keep everything else as it is, including the state switcher and `data-` marks. Answer with the structured result the brief asks for: one line per pin saying whether you applied it.
+When the brief starts with `# Design change request`, your folder already holds the current version. Change **only what was asked** (pins, chat messages, brief edits) and keep everything else as it is, including the state switcher (with its `data-mifal-scaffold` mark) and `data-` marks. Answer with the structured result the brief asks for: one line per pin saying whether you applied it.
 
 ## Look and data
 

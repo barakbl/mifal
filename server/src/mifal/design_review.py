@@ -14,13 +14,15 @@ task like a build; its jobs count toward the run budget and `_sweep` frees the h
 from __future__ import annotations
 
 import asyncio
+import difflib
 import logging
+import re
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
-from .design_brief import parse_brief_markdown
+from .design_brief import CARRY_HEADING, DECIDED_HEADING, parse_brief_markdown
 from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, _next_pin_number, _spawn,
 )
@@ -30,7 +32,10 @@ from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
-from .schemas import DecisionRequest, DesignBrief, FinishGate, Pin, ReviewInfo, ReviewState, RunRecord, Shot, ShotsState
+from .schemas import (
+    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, FinishGate, Pin, ReviewInfo, ReviewState,
+    RunRecord, Shot, ShotsState,
+)
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
 
 log = logging.getLogger("mifal.design_review")
@@ -84,6 +89,96 @@ def _one_line(text: str, limit: int = 200) -> str:
     return " ".join(text.split())[:limit]
 
 
+# -- repeats and scaffolding ---------------------------------------------------------------------------------
+
+#: a finding repeats an earlier one when this share of their words is the same
+REPEAT_THRESHOLD = 0.5
+#: findings of earlier reviews that the next review's prompt lists, and the size of that list
+HISTORY_MAX_ENTRIES = 60
+HISTORY_MAX_CHARS = 8000
+DIFF_MAX_LINES = 200
+_DIFF_SUFFIXES = {".html", ".css", ".js", ".json", ".svg", ".md", ".txt"}
+_WORD_RE = re.compile(r"[a-z0-9]{3,}")
+#: the demo's own `#screen=…&state=…` links: always about the scaffolding
+_HASH_LINK_RE = re.compile(r"#screen=|&state=|\bhash (?:link|convention|route|routing|navigation)", re.I)
+_UNREACHABLE_RE = re.compile(r"unreachable|not reachable", re.I)
+#: "unreachable" is about the demo only next to a screen or state (or the `Screen · State` name, or the demo's links)
+_SCAFFOLD_CONTEXT_RE = re.compile(r"\b(?:screen|state)s?\b|·|\bdemo\b|\blinks?\b", re.I)
+#: ...and never when it is about reaching a control: that is an accessibility finding about the design
+_INTERACTION_RE = re.compile(
+    r"keyboard|\bfocus|screen[- ]?reader|tab key|tab order|tabbing|\btouch|\bthumb|pointer|\bmouse\b", re.I,
+)
+_NOT_REACHED_RE = re.compile(r"(?:\bnot|\bnever|n't|\bcannot|\bcan't)\s+(?:be\s+|been\s+)?reach(?:ed|able)?\b", re.I)
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(text.lower()))
+
+
+def similarity(a: str, b: str) -> float:
+    """Share of words two finding texts have in common (0..1): the flag for "this repeats that"."""
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / len(wa | wb)
+
+
+def is_scaffold_finding(text: str) -> bool:
+    """A finding about a screen or state the demo did not show from its link: a build defect (retake the shots, or ask
+    the designer to fix the links), not a finding about the design."""
+    if _INTERACTION_RE.search(text):
+        return False
+    if _HASH_LINK_RE.search(text):
+        return True
+    unreached = _UNREACHABLE_RE.search(text) or _NOT_REACHED_RE.search(text)
+    return bool(unreached and _SCAFFOLD_CONTEXT_RE.search(text))
+
+
+def _review_no(rid: str) -> int:
+    return int(rid[1:]) if rid[1:].isdigit() else 0
+
+
+def _pin_no(pin_id: str) -> int:
+    return int(pin_id[1:]) if pin_id[1:].isdigit() else 0
+
+
+def _outcome(pin: dict[str, Any]) -> str:
+    status, reason = pin.get("status"), _one_line(str(pin.get("reason", "")), 160)
+    if status == "dismissed":
+        return f"dismissed: {reason}"
+    if status == "applied":
+        return "accepted and applied" + (f" ({reason})" if reason else "")
+    if status == "open":
+        return "accepted, not applied yet"
+    if status == "deferred":
+        return "carried into implementation (not rejected)"
+    if status == "lost":
+        return "lost" + (f" ({reason})" if reason else "")
+    if status == "resolved":
+        return "resolved"
+    return "undecided"
+
+
+def _unreached(shots: list[Shot]) -> list[dict[str, str]]:
+    """The screens and states (each once) whose shots are the page as it opened."""
+    seen: list[dict[str, str]] = []
+    for s in shots:
+        item = {"screen": s.screen, "state": s.state}
+        if not s.reached and item not in seen:
+            seen.append(item)
+    return seen
+
+
+def _unreached_warning(item: dict[str, str]) -> str:
+    name = item["screen"] + (f" · {item['state']}" if item["state"] else "")
+    return f"The demo did not show {name} from its link (#screen=…&state=…): retake the screenshots or ask the designer to fix the links."
+
+
+def _carry_line(pin: dict[str, Any]) -> str:
+    fix = _one_line(str(pin.get("fix", "")), 200)
+    return _one_line(str(pin.get("text", "")), 200) + (f" — fix: {fix}" if fix else "")
+
+
 class DesignReview:
     """Companion of `DesignBuilder`: it shares its run, folders and background-task bookkeeping."""
 
@@ -127,7 +222,7 @@ class DesignReview:
         status = index.get("status")
         return ShotsState(
             status=status if status in ("ok", "unavailable", "failed") else "failed", error=str(index.get("error", "")),
-            shots=shots, made_at=str(index.get("made_at", "")),
+            shots=shots, made_at=str(index.get("made_at", "")), unreached=_unreached(shots),
         )
 
     def take_shots(self, number: int, option: str, version: str) -> ShotsState:
@@ -218,14 +313,16 @@ class DesignReview:
         return self._gate(record, design, option)
 
     def _gate(self, record: RunRecord, design: Path, option: str) -> FinishGate:
-        """True only when the newest review of the latest version is complete and none of its findings is undecided
-        (a finding that was accepted but not applied yet is undecided work: applying makes a new version, which is
-        then reviewed again)."""
+        """True only when the newest review of the latest version is complete and none of its blocking findings is
+        undecided (a finding that was accepted but not applied yet is undecided work: applying makes a new version,
+        which is then reviewed again). Should-fix and nice-to-have findings need no decision: Finish carries them into
+        the tickets (`settle_for_finish`)."""
         versions = self.b._versions(design, option)
         if not versions:
             return FinishGate(blockers=["Nothing is built yet."])
         latest = versions[-1]
         blockers: list[str] = []
+        carried = 0
         reviews = self._reviews(design, option, latest, record)
         review = reviews[-1] if reviews else None
         if review is None:
@@ -238,11 +335,21 @@ class DesignReview:
         elif review.get("status") != "done":
             blockers.append("The last review did not finish: run it again.")
         else:
-            mine = [p for p in self._pins(design, option, latest) if p.get("review") == review.get("id")]
-            todo = sum(1 for p in mine if p.get("status") == "proposed")
+            mine = [
+                p for p in self._pins(design, option, latest)
+                if p.get("review") == review.get("id") and p.get("source", "user") != "user"
+            ]
+            todo = sum(1 for p in mine if p.get("status") == "proposed" and p.get("severity") == "blocking")
+            carried = sum(
+                1 for p in mine
+                if (p.get("status") == "proposed" and p.get("severity") != "blocking") or p.get("status") == "deferred"
+            )
             accepted = sum(1 for p in mine if p.get("status") == "open")
             if todo:
-                blockers.append(f"{todo} finding{'s' if todo != 1 else ''} not decided yet: accept or dismiss each.")
+                blockers.append(
+                    f"{todo} blocking finding{'s' if todo != 1 else ''} not decided yet: accept, dismiss or carry each. "
+                    "(Should-fix and nice-to-have findings need no decision: Finish carries them into the tickets.)"
+                )
             if accepted:
                 blockers.append(
                     f"{accepted} accepted finding{'s' if accepted != 1 else ''} not applied yet: apply the changes, then review again."
@@ -253,7 +360,7 @@ class DesignReview:
             blockers.append("A build or change is running.")
         return FinishGate(
             can_finish=not blockers, review_version=latest if review is not None and review.get("status") == "done" else None,
-            blockers=blockers,
+            blockers=blockers, carried=carried,
         )
 
     # -- starting a review --------------------------------------------------------------------------
@@ -312,8 +419,76 @@ class DesignReview:
         model = parse_frontmatter(text).get("model")
         return None, strip_frontmatter(text).strip(), model if isinstance(model, str) and model else REVIEW_MODEL
 
+    def _earlier_findings(self, design: Path, option: str, rid: str) -> list[tuple[str, str, dict[str, Any]]]:
+        """(review id, version, pin) of every finding of the option's earlier reviews, newest first. A pin that an
+        apply carried to the next version is the same finding: it is listed once."""
+        out: list[tuple[str, str, dict[str, Any]]] = []
+        for version, pins in ds.read_json(design / ds.PINS_JSON, {}).get(option, {}).items():
+            for p in pins:
+                if not isinstance(p, dict) or p.get("source", "user") == "user" or p.get("carried_from"):
+                    continue
+                review = str(p.get("review") or "")
+                if review and review != rid and _review_no(review) < _review_no(rid):
+                    out.append((review, version, p))
+        out.sort(key=lambda t: (_review_no(t[0]), _pin_no(str(t[2].get("id", "")))), reverse=True)
+        return out
+
+    def _history(self, design: Path, option: str, rid: str) -> list[str]:
+        """The earlier reviews' findings and how each was decided, as bullet lines for the review prompt (capped)."""
+        lines: list[str] = []
+        size = 0
+        for review, version, p in self._earlier_findings(design, option, rid)[:HISTORY_MAX_ENTRIES]:
+            line = (
+                f"- {review} · {version} · {p.get('severity') or 'should_fix'}: {_one_line(str(p.get('text', '')), 240)} "
+                f"→ {_outcome(p)}"
+            )
+            if size + len(line) > HISTORY_MAX_CHARS:
+                break
+            lines.append(line)
+            size += len(line) + 1
+        return lines
+
+    def _changes(self, design: Path, record: RunRecord, option: str, version: str, rid: str) -> list[str]:
+        """What changed in the demo's files since the last version that a review saw (a unified diff, capped)."""
+        versions = self.b._versions(design, option)
+        before = versions[: versions.index(version) + 1] if version in versions else []
+        last: tuple[str, str] | None = None
+        for v in reversed(before):
+            earlier = [r for r in self._reviews(design, option, v, record) if r.get("id") != rid]
+            if earlier:
+                last = (v, str(earlier[-1].get("id")))
+                break
+        if last is None:
+            return ["- (first review: nothing to compare)"]
+        if last[0] == version:
+            return [f"- (the demo is the same version as review {last[1]}: nothing changed in it)"]
+        old, new = self.b._version_dir(design, option, last[0]), self.b._version_dir(design, option, version)
+
+        def texts(base: Path) -> dict[str, list[str]]:
+            files: dict[str, list[str]] = {}
+            for p in sorted(base.rglob("*")):
+                rel = p.relative_to(base)
+                if p.is_file() and not p.is_symlink() and p.suffix in _DIFF_SUFFIXES and not any(x.startswith(".") for x in rel.parts):
+                    try:
+                        files[rel.as_posix()] = p.read_text(encoding="utf-8").splitlines()
+                    except (OSError, UnicodeDecodeError):
+                        continue
+            return files
+
+        a, b = texts(old), texts(new)
+        diff: list[str] = []
+        for name in sorted({*a, *b}):
+            if a.get(name) != b.get(name):
+                diff += difflib.unified_diff(a.get(name, []), b.get(name, []), f"{last[0]}/{name}", f"{version}/{name}", n=1, lineterm="")
+        if not diff:
+            return [f"- (no text file changed between {last[0]} and {version})"]
+        cut = len(diff) > DIFF_MAX_LINES
+        return [f"Diff of the demo's files, {last[0]} (last reviewed, {last[1]}) → {version}:", "", *diff[:DIFF_MAX_LINES],
+                *([f"… ({len(diff) - DIFF_MAX_LINES} more lines)"] if cut else [])]
+
     def _prompt(
         self, agent: str, label: str, option: str, version: str, brief_md: str, shots: list[dict[str, Any]], root: Path,
+        history: list[str] | None = None, changes: list[str] | None = None,
     ) -> str:
         lines = [
             REVIEW_HEADER, "",
@@ -323,8 +498,10 @@ class DesignReview:
             "anything: judge the screenshots below by opening them with the Read tool (it shows images), and the code.", "",
             "## Screenshots", "",
             "One per screen and state at 360 px wide (`360`) and desktop (`desktop`), in the `light` and `dark` theme. "
-            "A shot marked *not reached* is the page as it opened: the demo did not show that screen or state from its "
-            "link, which is itself a finding.", "",
+            "A shot marked *not reached: ignore* is the page as it opened: mifal checks that screens and states open "
+            "from their links and tells the person itself, so never report a screen or state as unreachable. The demo's "
+            "state switcher (marked `data-mifal-scaffold`) is mifal's scaffolding, not the design: it is hidden in the "
+            "shots, and you never report it.", "",
         ]
         groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for s in shots:
@@ -334,12 +511,21 @@ class DesignReview:
             for s in group:
                 path = root / f"{s['viewport']}-{s['theme']}" / str(s["file"])
                 lines.append(
-                    f"- {s['viewport']} {s['theme']}: {path}" + ("" if s.get("reached", True) else "  (not reached)")
+                    f"- {s['viewport']} {s['theme']}: {path}" + ("" if s.get("reached", True) else "  (not reached: ignore)")
                 )
             lines.append("")
         lines += [
+            "## Earlier reviews", "",
+            "Findings of earlier reviews of this option, newest first, and what happened to each. A person decided these: "
+            "do not raise one again in other words unless it got worse (then say so).", "",
+            *(history or ["- (none: this is the first review of this option)"]), "",
+            "## What changed since the last reviewed version", "",
+            *(changes or ["- (first review: nothing to compare)"]), "",
             "## Brief", "", brief_md.strip(), "",
             "## Rules", "",
+            "- Do not re-raise a finding listed under \"Earlier reviews\" (dismissed, carried, applied or still open) unless "
+            "it got worse; focus on what changed since the last reviewed version and on what is new.",
+            "- Items of the brief under \"Carry into implementation\" are known and left for implementation: do not raise them.",
             "- Review the demo against the brief and the checklist in your instructions; leave out anything under "
             "\"Out of scope\".",
             "- Lines of the brief that start with `Decided:` are findings the person already dismissed: never raise them again.",
@@ -373,11 +559,13 @@ class DesignReview:
         brief_md = self.b._brief_text(design)
         turns, timeout, cap = REVIEW_LIMITS
         vdir = self.b._version_dir(design, option, version)
+        history = self._history(design, option, rid)
+        changes = self._changes(design, record, option, version, rid)
         begun: list[tuple[str, str | None, str, str, Any, Path]] = []
         try:
             for agent, file, label in REVIEWERS:
                 fl, body, model = self._reviewer(file)
-                prompt = self._prompt(agent, label, option, version, brief_md, index["shots"], root)
+                prompt = self._prompt(agent, label, option, version, brief_md, index["shots"], root, history, changes)
                 job, jdir = self.studio.begin_job(
                     number, kind="review", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap,
                     option=option, version=version,
@@ -426,41 +614,87 @@ class DesignReview:
                     found += [(agent, f) for f in structured["findings"][:MAX_FINDINGS] if isinstance(f, dict)]
             refs.append(ref)
         if all(r["status"] == "succeeded" for r in refs):
-            self._add_findings(design, option, version, rid, found)
-            self._update(design, option, version, rid, status="done", reviewers=refs, summaries=summaries, error="")
+            stats = self._add_findings(design, option, version, rid, found, index["shots"])
+            self._update(design, option, version, rid, status="done", reviewers=refs, summaries=summaries, error="", **stats)
         else:
             failed = [f"{r['agent']}: {r['error']}" for r in refs if r["status"] != "succeeded"]
             self._update(design, option, version, rid, status="failed", reviewers=refs, error="; ".join(failed)[:500])
 
-    def _add_findings(self, design: Path, option: str, version: str, rid: str, found: list[tuple[str, dict[str, Any]]]) -> None:
-        """The findings become pins on the reviewed version. Those of an older review that nobody decided are closed."""
+    def _add_findings(
+        self, design: Path, option: str, version: str, rid: str, found: list[tuple[str, dict[str, Any]]],
+        shots: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """The findings become pins on the reviewed version. Those of an older review that nobody decided are closed.
+        A finding about an unreachable screen or state is no pin: it is a warning (mifal's build, not the design). A
+        finding that repeats an earlier review's carries `repeat_of`. Returns the counts for the review record."""
         red = project_redactor(self.project)
+        earlier = self._earlier_findings(design, option, rid)
         data = ds.read_json(design / ds.PINS_JSON, {})
         pins = data.setdefault(option, {}).setdefault(version, [])
         for p in pins:
             if p.get("review") not in (None, rid) and p.get("status") == "proposed":
                 p["status"], p["reason"] = "lost", f"replaced by review {rid}"
         number = _next_pin_number(data)
+        warnings: list[str] = []
+        for item in _unreached([Shot(**{k: v for k, v in s.items() if k in Shot.model_fields}) for s in shots or []]):
+            warnings.append(_unreached_warning(item))
+        made = repeats = 0
         for agent, f in found:
             summary = _one_line(red.text(str(f.get("summary", ""))), 400)
             if not summary:
                 continue
+            if is_scaffold_finding(summary):
+                warning = f"The reviewer could not reach a screen or state: {summary[:200]} (a build defect: retake the screenshots or ask the designer to fix the links)"
+                if warning not in warnings:
+                    warnings.append(warning)
+                continue
             where = " · ".join(x for x in (str(f.get("screen", "")).strip(), str(f.get("state", "")).strip(), str(f.get("viewport", "")).strip()) if x)
             selector = str(f.get("selector", "")).strip()
             severity = f.get("severity") if f.get("severity") in SEVERITIES else "should_fix"
+            text = summary + (f" ({_one_line(red.text(where), 120)})" if where else "")
+            repeat_of = next(
+                (f"{review}/{v}/{p.get('id')}" for review, v, p in earlier if similarity(text, str(p.get("text", ""))) >= REPEAT_THRESHOLD),
+                None,
+            )
             pins.append(Pin(
                 id=f"p{number}", selector=selector if parse_selector(selector) is not None else FALLBACK_SELECTOR,
-                text=summary + (f" ({_one_line(red.text(where), 120)})" if where else ""), status="proposed",
-                created_at=now_iso(), source=agent, severity=severity, review=rid,  # type: ignore[arg-type]
-                fix=red.text(str(f.get("fix", "")).strip())[:1000],
+                text=text, status="proposed", created_at=now_iso(), source=agent, severity=severity, review=rid,  # type: ignore[arg-type]
+                fix=red.text(str(f.get("fix", "")).strip())[:1000], repeat_of=repeat_of,
             ).model_dump())
             number += 1
+            made += 1
+            repeats += repeat_of is not None
         ds.write_json(design / ds.PINS_JSON, data)
+        previous = next((review for review, _v, _p in earlier), None)
+        return {"findings": made, "repeats": repeats, "previous": previous, "warnings": warnings}
 
-    # -- accept or dismiss -------------------------------------------------------------------------
+    # -- accept, dismiss or carry ---------------------------------------------------------------------
+
+    def _decide_pin(self, pin: dict[str, Any], req: DecisionRequest | BulkDecisionRequest) -> tuple[str, str] | None:
+        """Apply a decision to one pin dict. Returns (brief heading, line) to write into the brief, or None (accept)."""
+        if pin.get("source", "user") == "user":
+            raise BadPin("only review findings are decided")
+        if pin["status"] not in ("proposed", "open"):
+            raise PinClosed(f"a finding that is {pin['status']} cannot be decided")
+        red = project_redactor(self.project)
+        reason = red.text(_one_line(req.reason.strip(), 200))
+        if req.action == "accept":
+            pin["status"] = "open"
+            return None
+        if req.action == "dismiss":
+            pin["status"], pin["reason"] = "dismissed", reason
+            return DECIDED_HEADING, f"Decided: {_one_line(str(pin.get('text', '')), 200)} — dismissed: {reason}"
+        pin["status"], pin["reason"] = "deferred", reason
+        return CARRY_HEADING, _carry_line(pin) + (f" — note: {reason}" if reason else "")
+
+    @staticmethod
+    def _check_reason(req: DecisionRequest | BulkDecisionRequest) -> None:
+        if req.action == "dismiss" and (not req.reason.strip() or len(req.reason.strip().splitlines()) != 1):
+            raise BadPin("say why in one line")
 
     def decide(self, number: int, option: str, version: str, pin_id: str, req: DecisionRequest) -> Pin:
-        """Accept a finding (it joins the next change request) or dismiss it with a one-line reason (written into the brief)."""
+        """Accept a finding (it joins the next change request), dismiss it with a one-line reason (rejected: written
+        into the brief's `## Decided`) or defer it (not now: written under `## Carry into implementation`)."""
         record = self.b._record(number)
         _parked_step(record)
         design = self.b._design(record)
@@ -469,21 +703,83 @@ class DesignReview:
         pin = next((p for p in data.get(option, {}).get(version, []) if p.get("id") == pin_id), None)
         if pin is None:
             raise NotFound("no such pin")
-        if pin.get("source", "user") == "user":
-            raise BadPin("only review findings are accepted or dismissed")
-        reason = req.reason.strip()
-        if req.action == "dismiss" and (not reason or len(reason.splitlines()) != 1):
-            raise BadPin("say why in one line")
-        if pin["status"] not in ("proposed", "open"):
-            raise PinClosed(f"a finding that is {pin['status']} cannot be decided")
-        if req.action == "accept":
-            pin["status"] = "open"
-        else:
-            red = project_redactor(self.project)
-            pin["status"], pin["reason"] = "dismissed", red.text(reason)
-            ds.write_json(design / ds.PINS_JSON, data)
-            self.studio.add_decision(
-                number, f"Decided: {_one_line(str(pin.get('text', '')), 200)} — dismissed: {_one_line(red.text(reason), 200)}",
-            )
+        self._check_reason(req)
+        entry = self._decide_pin(pin, req)
         ds.write_json(design / ds.PINS_JSON, data)
+        if entry is not None:
+            self.studio.add_decision(number, entry[1], entry[0])
         return Pin(**pin)
+
+    def decide_many(self, number: int, option: str, version: str, req: BulkDecisionRequest) -> BulkDecisionResult:
+        """Decide several findings at once (one write, one brief update). A finding that cannot be decided is listed in
+        `skipped` with the reason; the others are decided."""
+        record = self.b._record(number)
+        _parked_step(record)
+        design = self.b._design(record)
+        self.b._version_dir(design, option, version)
+        self._check_reason(req)
+        data = ds.read_json(design / ds.PINS_JSON, {})
+        by_id = {p.get("id"): p for p in data.get(option, {}).get(version, []) if isinstance(p, dict)}
+        result = BulkDecisionResult()
+        lines: dict[str, list[str]] = {}
+        for pin_id in dict.fromkeys(req.pin_ids):
+            pin = by_id.get(pin_id)
+            if pin is None:
+                result.skipped.append({"id": pin_id, "error": "no such pin"})
+                continue
+            try:
+                entry = self._decide_pin(pin, req)
+            except (BadPin, PinClosed) as exc:
+                result.skipped.append({"id": pin_id, "error": str(exc)})
+                continue
+            if entry is not None:
+                lines.setdefault(entry[0], []).append(entry[1])
+            result.decided.append(Pin(**pin))
+        ds.write_json(design / ds.PINS_JSON, data)
+        for heading, texts in lines.items():
+            self.studio.add_decisions(number, texts, heading)
+        return result
+
+    # -- what Finish carries into the tickets ----------------------------------------------------------
+
+    def _undecided_carry(self, design: Path, record: RunRecord, option: str) -> tuple[str, list[dict[str, Any]]] | None:
+        """(latest version, its undecided non-blocking findings of the newest done review), or None."""
+        versions = self.b._versions(design, option)
+        if not versions:
+            return None
+        latest = versions[-1]
+        reviews = self._reviews(design, option, latest, record)
+        if not reviews or reviews[-1].get("status") != "done":
+            return None
+        rid = reviews[-1].get("id")
+        return latest, [
+            p for p in self._pins(design, option, latest)
+            if p.get("review") == rid and p.get("source", "user") != "user" and p.get("status") == "proposed"
+            and p.get("severity") != "blocking"
+        ]
+
+    def carry_lines(self, number: int, option: str) -> list[str]:
+        """Read only: what Finish would carry that the brief does not hold yet (undecided non-blocking findings)."""
+        record = self.b._record(number)
+        design = self.b._design(record)
+        found = self._undecided_carry(design, record, option)
+        return [_carry_line(p) for p in found[1]] if found else []
+
+    def settle_for_finish(self, number: int, option: str) -> None:
+        """Finish: the undecided non-blocking findings of the latest review become `deferred` and go under `## Carry
+        into implementation` in the brief. Safe to run again."""
+        record = self.b._record(number)
+        design = self.b._design(record)
+        found = self._undecided_carry(design, record, option)
+        if not found or not found[1]:
+            return
+        latest, todo = found
+        ids = {p.get("id") for p in todo}
+        data = ds.read_json(design / ds.PINS_JSON, {})
+        lines = []
+        for p in data.get(option, {}).get(latest, []):
+            if p.get("id") in ids:
+                p["status"], p["reason"] = "deferred", "carried at finish"
+                lines.append(_carry_line(p))
+        ds.write_json(design / ds.PINS_JSON, data)
+        self.studio.add_decisions(number, lines, CARRY_HEADING)

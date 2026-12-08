@@ -15,6 +15,7 @@ const CHIP: Record<Pin['status'], string> = {
   lost: 'bg-status-fail/10 text-status-fail-text',
   proposed: 'bg-status-warn/15 text-status-warn-text',
   dismissed: 'bg-muted text-muted-foreground',
+  deferred: 'bg-muted text-muted-foreground',
 }
 
 export const SEVERITY_CHIP: Record<FindingSeverity, string> = {

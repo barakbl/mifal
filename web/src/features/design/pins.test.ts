@@ -72,7 +72,7 @@ describe('pin lists', () => {
   it('groups by status', () => {
     const g = groupPins(pins)
     expect(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((p) => p.id)]))).toEqual({
-      open: ['p1', 'p3'], resolved: ['p2'], applied: ['p4'], lost: ['p5'], proposed: [], dismissed: [],
+      open: ['p1', 'p3'], resolved: ['p2'], applied: ['p4'], lost: ['p5'], proposed: [], dismissed: [], deferred: [],
     })
   })
 

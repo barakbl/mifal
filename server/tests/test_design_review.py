@@ -11,7 +11,7 @@ from mifal import design_review as dr
 from mifal import design_shots as shots
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
-from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, PatchPinRequest
+from mifal.schemas import AddPinRequest, ApplyRequest, BulkDecisionRequest, DecisionRequest, PatchPinRequest
 from mifal.studio import StudioBudgetExceeded
 from test_design_shots import _fake_shooter
 
@@ -290,25 +290,26 @@ def test_the_brief_edit_flow_ignores_the_decided_section(tmp_path):
 
 # -- the finish gate --------------------------------------------------------------------------------------------
 
-def test_the_gate_waits_for_a_review_then_for_every_finding(tmp_path):
+def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
     async def main():
-        h, studio, b, n = await built(tmp_path)
+        h, studio, b, n = await built(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:blocking]\n")
         rv = dr.DesignReview(b)
         gate = rv.finish_gate(n, "a")
         assert gate.can_finish is False and gate.review_version is None and gate.blockers == ["No review yet: press Review."]
         rv.start(n, "a", "v1")
         await db.drain()
         gate = rv.finish_gate(n, "a")
-        assert not gate.can_finish and gate.review_version == "v1" and "4 findings not decided yet" in gate.blockers[0]
-        ids = [p.id for p in rv.review_state(n, "a", "v1").findings]
-        accept(rv, n, ids[0])
+        assert not gate.can_finish and gate.review_version == "v1" and "2 blocking findings not decided yet" in gate.blockers[0]
+        assert gate.carried == 2  # the two nice-to-have ones need no decision
+        found = rv.review_state(n, "a", "v1").findings
+        blocking = [p.id for p in found if p.severity == "blocking"]
+        assert len(found) == 4 and len(blocking) == 2
+        accept(rv, n, blocking[0])
         gate = rv.finish_gate(n, "a")
         assert not gate.can_finish and any("not applied yet" in x for x in gate.blockers)  # accepted is not done
-        dismiss(rv, n, ids[0])
-        for i in ids[1:3]:
-            dismiss(rv, n, i)
+        dismiss(rv, n, blocking[0])
         assert not rv.finish_gate(n, "a").can_finish  # one is left
-        dismiss(rv, n, ids[3])
+        rv.decide(n, "a", "v1", blocking[1], DecisionRequest(action="defer"))
         gate = rv.finish_gate(n, "a")
         assert gate.can_finish is True and gate.blockers == [] and gate.review_version == "v1"
         assert rv.review_state(n, "a", "v1").gate.can_finish is True
@@ -356,7 +357,200 @@ def test_a_new_review_replaces_the_undecided_findings_of_the_old_one(tmp_path):
         state = rv.review_state(n, "a", "v1")
         assert state.review.id == "r2" and len(state.findings) == 4 and not set(old) & {p.id for p in state.findings}
         assert {p.status for p in b.list_pins(n, "a", "v1") if p.id in old} == {"lost"}
-        assert "4 findings not decided yet" in rv.finish_gate(n, "a").blockers[0]
+        assert rv.finish_gate(n, "a").can_finish  # nothing blocking: the should-fix ones are carried
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- #500: a review that converges ----------------------------------------------------------------------------
+
+def _review_prompts(h, n, rid_jobs: int = 2) -> str:
+    jobs = [j for j in h.record(n).studio_jobs if j.kind == "review"][-rid_jobs:]
+    return "\n".join((design_of(h, n) / j.prompt_file).read_text() for j in jobs)
+
+
+def test_a_second_review_is_told_what_the_first_found_and_how_each_finding_was_decided(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        dismiss(rv, n, found[0].id, "The spacing is on purpose")
+        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="defer"))
+        rv.start(n, "a", "v1")
+        await db.drain()
+        prompt = _review_prompts(h, n)
+        assert "## Earlier reviews" in prompt and "## What changed since the last reviewed version" in prompt
+        assert found[0].text.split(" (")[0] in prompt and "→ dismissed: The spacing is on purpose" in prompt
+        assert "→ carried into implementation (not rejected)" in prompt and "→ undecided" in prompt
+        assert "do not raise one again" in prompt and "never report a screen or state as unreachable" in prompt
+        assert "data-mifal-scaffold" in prompt and "the demo is the same version as review r1" in prompt
+        # a third review sees the first one's undecided findings as lost
+        rv.start(n, "a", "v1")
+        await db.drain()
+        assert "→ lost (replaced by review r2)" in _review_prompts(h, n)
+        # the first review of an option has nothing to compare with
+        first = (design_of(h, n) / [j for j in h.record(n).studio_jobs if j.kind == "review"][0].prompt_file).read_text()
+        assert "(none: this is the first review of this option)" in first and "first review: nothing to compare" in first
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_review_after_an_apply_gets_the_diff_of_the_versions(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        b.apply(n, "a", ApplyRequest(version="v1", note="Make it bigger"))
+        await db.drain()
+        new = design_of(h, n) / "options" / "a" / "v2" / "index.html"
+        new.write_text(new.read_text() + "\n<!-- a new line in v2 -->\n")
+        rv.start(n, "a", "v2")
+        await db.drain()
+        prompt = _review_prompts(h, n)
+        assert "→ v2" in prompt and "+<!-- a new line in v2 -->" in prompt and "v1/index.html" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_similarity_flags_a_finding_in_other_words_but_not_a_different_one():
+    a = "The state switcher covers the header and the count badge (Main screen · 360)"
+    assert dr.similarity(a, a) == 1.0
+    assert dr.similarity(a, "State switcher covers the header and count badge (Main screen · desktop)") >= dr.REPEAT_THRESHOLD
+    assert dr.similarity(a, "Empty state has no call to action") < dr.REPEAT_THRESHOLD
+    assert dr.similarity("", a) == 0.0
+
+
+@pytest.mark.parametrize("text, scaffold", [
+    ("The Error state is not reached from the demo link", True),
+    ("Detail · Default is unreachable", True),
+    ("The #screen=detail&state=empty hash link does nothing", True),
+    ("States are never reached by the demo links", True),
+    ("The primary button is hard to reach with a thumb", False),
+    ("The empty state has no call to action", False),
+    ("The Delete button is unreachable by keyboard", False),
+    ("The Save button is not reachable with a screen reader", False),
+    ("No deep link to the detail screen", False),
+    ("Users need a deep link to share a ticket", False),
+])
+def test_a_finding_about_an_unreachable_screen_or_state_is_recognised(text, scaffold):
+    assert dr.is_scaffold_finding(text) is scaffold
+
+
+def test_an_unreachable_state_becomes_a_warning_and_never_a_finding(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:unreachable]\n")
+        state = rv.review_state(n, "a", "v1")
+        assert len(state.findings) == 4 and not any("reached" in p.text for p in state.findings)
+        assert state.review.findings == 4 and len(state.review.warnings) == 1  # both reviewers said it: listed once
+        assert "not reached from the demo link" in state.review.warnings[0] and "retake" in state.review.warnings[0]
+        assert rv.finish_gate(n, "a").can_finish  # a warning never blocks (the fake's "blocking" finding was dropped)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_shots_that_did_not_reach_their_state_are_warnings_and_listed_for_a_retake(tmp_path, monkeypatch):
+    async def unreached(design, option, version, items, out):
+        made = await _fake_shooter(design, option, version, items, out)
+        for s in made:
+            s["reached"] = s["state"] != "Error"
+        return made
+
+    monkeypatch.setattr(shots, "SHOOTER", unreached)
+
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        state = rv.review_state(n, "a", "v1")
+        assert state.shots.unreached == [{"screen": "Main screen", "state": "Error"}]
+        assert any("Main screen · Error" in w for w in state.review.warnings)
+        assert "(not reached: ignore)" in _review_prompts(h, n)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_499_case_the_loop_repeats_itself_and_finish_is_reachable_without_deciding_anything(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        r1 = rv.review_state(n, "a", "v1")
+        assert r1.review.findings == 4 and r1.review.repeats == 0 and r1.review.previous is None
+        assert all(p.repeat_of is None for p in r1.findings)
+        rv.start(n, "a", "v1")
+        await db.drain()
+        r2 = rv.review_state(n, "a", "v1")
+        assert r2.review.id == "r2" and r2.review.findings == 4 and r2.review.repeats == 4 and r2.review.previous == "r1"
+        assert all(p.repeat_of and p.repeat_of.startswith("r1/v1/") for p in r2.findings)
+        rv.start(n, "a", "v1")
+        await db.drain()
+        r3 = rv.review_state(n, "a", "v1")
+        assert r3.review.repeats == 4 and r3.review.previous == "r2"
+        assert all(p.repeat_of.startswith("r2/") for p in r3.findings)  # the newest earlier one
+        gate = rv.finish_gate(n, "a")
+        assert gate.can_finish and gate.carried == 4 and gate.blockers == []
+        assert all(p.status == "proposed" for p in b.list_pins(n, "a", "v1") if p.review == "r3")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_deciding_many_findings_is_one_write_and_one_comment_update(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        hub = RecordingGithub()
+        studio.github = hub
+        ids = [p.id for p in rv.review_state(n, "a", "v1").findings]
+        with pytest.raises(db.BadPin):
+            rv.decide_many(n, "a", "v1", BulkDecisionRequest(action="dismiss", pin_ids=ids, reason=""))
+        dismiss(rv, n, ids[3])  # already decided: the bulk call skips it
+        before = len(hub.updates)
+        req = BulkDecisionRequest(action="dismiss", pin_ids=[*ids, "p999", ids[0]], reason="Polish: later")
+        res = rv.decide_many(n, "a", "v1", req)
+        assert [p.id for p in res.decided] == ids[:3]
+        assert all(p.status == "dismissed" and p.reason == "Polish: later" for p in res.decided)
+        assert {s["id"] for s in res.skipped} == {ids[3], "p999"}  # the decided one and the unknown one
+        brief = (design_of(h, n) / "brief.md").read_text()
+        assert brief.count("dismissed: Polish: later") == 3 and brief.count("dismissed: not needed here") == 1
+        assert len(hub.updates) == before + 1 and hub.updates[-1].count("dismissed: Polish: later") == 3
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_deferred_finding_is_carried_not_decided_and_a_dismissed_one_is_the_reverse(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        done = rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="defer"))
+        assert done.status == "deferred"
+        dismiss(rv, n, found[1].id, "Rejected for good")
+        brief = (design_of(h, n) / "brief.md").read_text()
+        carry = brief.split("## Carry into implementation")[1].split("## Decided")[0]
+        decided = brief.split("## Decided")[1].split("## Carry into implementation")[0]
+        assert found[0].text.split(" (")[0] in carry and "Decided:" not in carry and "fix: Use the spacing scale" in carry
+        assert found[1].text.split(" (")[0] in decided and "Rejected for good" in decided
+        assert found[0].text.split(" (")[0] not in decided
+        assert "## Carry into implementation" in (design_of(h, n) / "briefs" / "a-v1.md").read_text()
+        with pytest.raises(db.PinClosed):
+            rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="accept"))
+        # deferring in bulk, with an optional note
+        req = BulkDecisionRequest(action="defer", pin_ids=[found[2].id, found[3].id], reason="after launch")
+        res = rv.decide_many(n, "a", "v1", req)
+        assert [p.status for p in res.decided] == ["deferred", "deferred"]
+        assert "— note: after launch" in (design_of(h, n) / "brief.md").read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_brief_edit_flow_ignores_the_carry_section_too(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        rv.decide(n, "a", "v1", rv.review_state(n, "a", "v1").findings[0].id, DecisionRequest(action="defer"))
+        job = b.apply(n, "a", ApplyRequest(version="v1", note="x"))
+        assert "Brief changes" not in (design_of(h, n) / job.prompt_file).read_text()
+        await db.drain()
+        assert "## Carry into implementation" in (design_of(h, n) / "briefs" / "a-v2.md").read_text()
+        assert b.state(n, "a").brief_changed is False
         await h.rt.stop()
 
     run(main())

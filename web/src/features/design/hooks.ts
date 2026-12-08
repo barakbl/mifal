@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, FinishRequest, FinishResult,
+  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, FinishRequest, FinishResult,
   PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -263,6 +263,23 @@ export function useDecideFinding(number: number, option: string, version: string
       void qc.invalidateQueries({ queryKey: qk.brief(repo, number) })
     },
     onError: (e) => toast.error('Could not save the decision', { description: errText(e) }),
+  })
+}
+
+/** Accept, dismiss (one reason) or carry to dev several findings in one request. */
+export function useDecideFindings(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: BulkDecisionRequest) => api.decideFindings(repo, number, option, version, body),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.brief(repo, number) })
+      if (res.skipped.length > 0) toast.error(`${res.skipped.length} finding${res.skipped.length === 1 ? '' : 's'} could not be decided`, { description: res.skipped[0].error })
+    },
+    onError: (e) => toast.error('Could not save the decisions', { description: errText(e) }),
   })
 }
 

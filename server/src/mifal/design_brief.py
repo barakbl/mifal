@@ -76,16 +76,18 @@ def parse_brief_markdown(text: str, default_has_ui: bool = True) -> DesignBrief:
 
 
 DECIDED_HEADING = "## Decided"
+#: findings the person did not reject but did not settle either: the dev workflow should address them
+CARRY_HEADING = "## Carry into implementation"
 
 
-def add_decision(markdown: str, line: str) -> str:
-    """Append `- <line>` to the `## Decided` section (created at the end when missing). A line already there is not
-    added twice. Nothing else in the brief changes, and the grill's sections do not include this one."""
+def add_to_section(markdown: str, heading: str, line: str) -> str:
+    """Append `- <line>` to the section `heading` (created at the end when missing). A line already there is not
+    added twice. Nothing else in the brief changes, and the grill's sections do not include these."""
     item = "- " + " ".join(line.split())
     lines = markdown.rstrip("\n").split("\n")
-    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == DECIDED_HEADING.lower()), None)
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == heading.lower()), None)
     if start is None:
-        return "\n".join(lines + ["", DECIDED_HEADING, item]) + "\n"
+        return "\n".join(lines + ["", heading, item]) + "\n"
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     if any(ln.strip() == item for ln in lines[start + 1:end]):
         return markdown
@@ -94,6 +96,26 @@ def add_decision(markdown: str, line: str) -> str:
         at -= 1
     lines.insert(at, item)
     return "\n".join(lines) + "\n"
+
+
+def add_decision(markdown: str, line: str) -> str:
+    """Append `- <line>` to the `## Decided` section."""
+    return add_to_section(markdown, DECIDED_HEADING, line)
+
+
+def add_carry(markdown: str, line: str) -> str:
+    """Append `- <line>` to the `## Carry into implementation` section."""
+    return add_to_section(markdown, CARRY_HEADING, line)
+
+
+def section_items(markdown: str, heading: str) -> list[str]:
+    """The bullets of one `##` section (empty when it is missing)."""
+    lines = markdown.split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == heading.lower()), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return _items("\n".join(lines[start + 1:end]))
 
 
 def with_has_ui(markdown: str, has_ui: bool) -> str:

@@ -507,7 +507,9 @@ def _design_section(ctx: BriefContext) -> str:
     return _cap("\n".join([
         head + "Open the screenshots with the Read tool and check the result against them: report a finding for a deviation "
         "in layout, flow, states or copy. The demo code in that folder is a reference, not the implementation. The brief is "
-        f"`{root / 'brief.md'}`; lines that start with `Decided:` are settled.", "", *lines,
+        f"`{root / 'brief.md'}`; lines that start with `Decided:` are settled (rejected: do not raise them). "
+        "Items under `Carry into implementation` were not rejected: they are open work the result should address, "
+        "and you may raise one that is still missing.", "", *lines,
     ]), 8 * 1024)
 
 
