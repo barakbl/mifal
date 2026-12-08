@@ -62,6 +62,40 @@ def test_a_stacked_run_lists_only_its_own_files(tmp_path):
     asyncio.run(main())
 
 
+def test_a_run_whose_changed_files_are_unknown_leaves_both_variables_out(tmp_path):
+    async def main() -> None:
+        h = Harness(tmp_path, runtime_settings={"max_concurrent": 1})
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("git is gone")
+
+        h.git.worktree_changes = broken  # type: ignore[method-assign]
+        h.issue("Fix it")
+        await h.rt.start()
+        await h.run_to_idle()
+        assert h.checks.calls
+        assert all("MIFAL_BASE_SHA" not in c.env and "MIFAL_CHANGED_FILES" not in c.env for c in h.checks.calls)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_run_without_a_base_commit_leaves_both_variables_out(tmp_path):
+    async def main() -> None:
+        h = Harness(tmp_path, runtime_settings={"max_concurrent": 1})
+        h.issue("Fix it")
+        await h.rt.start()
+        inner = h.git.rev_parse
+        h.git.merge_base = lambda *a, **k: ""  # type: ignore[method-assign]
+        h.git.rev_parse = lambda ref, *a, **k: "" if ref == "origin/main" else inner(ref, *a, **k)  # type: ignore[method-assign]
+        await h.run_to_idle()
+        assert h.checks.calls
+        assert all("MIFAL_BASE_SHA" not in c.env and "MIFAL_CHANGED_FILES" not in c.env for c in h.checks.calls)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 class EnvChecks:
     def __init__(self) -> None:
         self.calls: list[CheckRequest] = []

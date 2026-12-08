@@ -174,6 +174,25 @@ def test_a_failed_check_step_leaves_every_finding_as_given(tmp_path):
     run(main())
 
 
+def test_a_check_cut_short_by_the_usage_limit_leaves_no_step_running(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[
+            rule("Security review", "blocking", "Real bug"),
+            {"match": {"role": "checker"},
+             "usage_limit": "You've hit your 5-hour limit \u00b7 resets 7:20pm (Asia/Jerusalem) (HTTP 429)"},
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        checks = checks_of(rec)
+        assert len(checks) == 1 and checks[0].status == "cancelled", [(s.node_name, s.status) for s in rec.steps]
+        assert not [s for s in rec.steps if s.status == "running"]
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_setting_off_skips_the_check_but_still_merges(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[

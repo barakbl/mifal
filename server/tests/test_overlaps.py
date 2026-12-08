@@ -186,6 +186,21 @@ def test_answer_drop_with_the_same_overlap_again_goes_on(tmp_path):
     run(main())
 
 
+def test_answer_wait_for_a_ticket_that_already_waits_for_this_one_goes_on_instead_of_deadlocking(tmp_path):
+    async def main():
+        h, spy, n, rec = await paused(tmp_path)
+        h.gh.set_blockers(OTHER, [n])  # the other ticket answered Wait first: it is blocked by this one
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["wait"]))
+        await wait_for(lambda: h.record(n).status == "succeeded")
+        assert h.gh.list_blocked_by(n) == []
+        assert len(spy.prompts("coder")) == 1
+        warnings = [e for e in h.events(n) if e["type"] == "warning" and f"#{OTHER} already waits for #{n}" in e["message"]]
+        assert len(warnings) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_answer_wait_adds_blocked_by_and_returns_the_ticket_to_ready(tmp_path):
     async def main():
         h, spy, n, rec = await paused(tmp_path)
