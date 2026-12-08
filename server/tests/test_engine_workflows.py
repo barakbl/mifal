@@ -103,7 +103,7 @@ def test_return_to_backlog_clears_claim_and_labels(tmp_path):
         assert row(h, n).workflow_id is None
         await h.rt.sync_now()
         assert row(h, n).workflow_id is None and [x for x in h.gh.labels_of(n) if "risk" not in x] == []
-        assert [c.number for c in build_board(h.project, h.engine, h.rt, "default").cards if c.column == "backlog"] == [n]
+        assert [c.number for c in build_board(h.project, h.engine, h.rt, "default").cards if c.column == "backlog"] == []  # no board: Triage only
         await h.rt.stop()
 
     run(main())
@@ -256,8 +256,8 @@ def test_two_workflows_run_side_by_side_with_separate_boards(tmp_path):
         assert (h.record(a).workflow_id, h.record(b).workflow_id) == ("default", "second")
         d = build_board(h.project, h.engine, h.rt, "default")
         s = build_board(h.project, h.engine, h.rt, "second")
-        assert {x.number: x.column for x in d.cards} == {a: "done", c: "backlog"}
-        assert {x.number: x.column for x in s.cards} == {b: "done", c: "backlog"}
+        assert {x.number: x.column for x in d.cards} == {a: "done"}  # c has no board: Triage only
+        assert {x.number: x.column for x in s.cards} == {b: "done"}
         assert d.workflow == "default" and s.workflow == "second"
         assert sorted(h.rt.status().active_workflows) == ["default", "second"]
         await h.rt.stop()

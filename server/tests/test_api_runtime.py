@@ -98,7 +98,7 @@ def test_env_disables_runtime(project, web_dist, monkeypatch):
 
 def test_board_endpoint(api, rt, project, engine):
     save_workflow(project, engine, activate=True)
-    add_issue(engine, 1)
+    add_issue(engine, 1, workflow_id="default")
     body = api.get(f"{R}/workflows/default/board").json()
     assert body["workflow"] == "default" and body["workflow_version"] == 1
     assert body["cards"][0]["number"] == 1 and body["cards"][0]["column"] == "backlog"

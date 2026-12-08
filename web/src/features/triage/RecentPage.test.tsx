@@ -56,6 +56,16 @@ describe('Recently triaged', () => {
     expect(within(rows[0]).getByText('Normal')).toBeInTheDocument()
   })
 
+  it('a ticket decided on the board shows "via board" and has no Undo (#522)', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([], [
+      makeRecent({ number: 4, via: 'board', undo_available: false, seconds_left: 0, undo_blocked: 'decided on the board' }),
+    ]))
+    open()
+    const row = await screen.findByTestId('recent-row')
+    expect(within(row).getByTestId('recent-via')).toHaveTextContent('via board')
+    expect(within(row).queryByTestId('undo-button')).toBeNull()
+  })
+
   it('counts "N min left" down live and turns into "Undo expired" when the window closes', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date('2026-12-08T10:30:00Z'))

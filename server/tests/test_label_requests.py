@@ -156,7 +156,7 @@ def test_removing_ready_cancels_a_queued_unstarted_run(tmp_path):
         await h.rt.sync_now()
 
         assert h.record(b).status == "cancelled"
-        assert cards(h, "default").get(b) == "backlog"
+        assert b not in cards(h, "default")  # no board now: it waits on the Triage page
         assert not any(x.startswith("mifal:wf:") for x in h.gh.labels_of(b))
         await h.rt.run_until_idle(60)
         assert h.record(b).status == "cancelled"

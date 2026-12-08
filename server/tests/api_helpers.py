@@ -238,12 +238,13 @@ def save_workflow(
 
 def add_issue(engine: Engine, number: int, *, title: str | None = None, labels: list[str] | None = None,
               state: str = "open", updated_at: str | None = None, queue_pos: float | None = None,
-              ready_since: datetime | None = None) -> None:
+              ready_since: datetime | None = None, workflow_id: str | None = None) -> None:
     with Session(engine) as s:
         s.merge(IssueRow(
             number=number, title=title or f"Issue {number}", state=state, url=f"https://github.com/acme/widgets/issues/{number}",
             labels_json=json.dumps(labels or []), created_at="2026-01-01T00:00:00+00:00",
             updated_at=updated_at or f"2026-01-01T00:00:{number % 60:02d}+00:00", queue_pos=queue_pos, ready_since=ready_since,
+            workflow_id=workflow_id,
         ))
         s.commit()
 

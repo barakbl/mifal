@@ -14,7 +14,7 @@ export function makeTicket(over: Partial<TriageTicket> = {}): TriageTicket {
 export function makeRecent(over: Partial<RecentTriage> = {}): RecentTriage {
   return {
     repo: 'widgets', number: 21, title: 'Biometric prompt shows twice', board: 'mobile', priority: 'normal', labels: ['bug'],
-    triaged_at: '2026-12-08T10:20:00Z', batch: null, undo_available: true, seconds_left: 420, undo_blocked: null, ...over,
+    triaged_at: '2026-12-08T10:20:00Z', batch: null, undo_available: true, seconds_left: 420, undo_blocked: null, via: null, ...over,
   }
 }
 

@@ -285,7 +285,8 @@ def patch_workflow(workflow_id: WorkflowParam, body: UpdateWorkflowRequest, requ
     if body.type is not None:
         _require_known_type(body.type, request)
     _store(request).update_meta(
-        workflow_id, name=body.name, description=body.description, type=body.type, filter_labels=body.filter_labels
+        workflow_id, name=body.name, description=body.description, type=body.type, filter_labels=body.filter_labels,
+        backlog=body.backlog,
     )
     _publish_workflows(ctx)
     return detail_of(request, workflow_id)
@@ -643,6 +644,17 @@ async def _open_issue(
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
     triage_mod.mark_mifal_created(runtime.engine, issue.number)
+    if workflow is not None and not start:  # made for a board: claimed for it (its Backlog), not left for the Triage page
+        try:
+            await runtime.claim_issue(issue.number, workflow)
+        except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
+            resp = issue_error_response(exc, issue.number)
+            if resp is None:
+                raise
+            raise HTTPException(
+                getattr(resp, "status_code", None) or getattr(resp, "status", 409),
+                f"Created issue #{issue.number}, but could not put it on the board: {resp.detail}",
+            ) from exc
     return issue, workflow
 
 
@@ -819,8 +831,13 @@ async def create_batch(
             )
             triage_mod.mark_mifal_created(ctx.engine, u.number)  # `_place` makes it untriaged itself
             made = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
+            if workflow and ctx.workflows.exists(workflow):  # claimed for the board (its Backlog), not left to Triage
+                await runtime.claim_issue(u.number, workflow)
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"
+        except Exception as exc:  # noqa: BLE001 - the umbrella exists; say it is not on the board
+            log.warning("could not claim umbrella #%s for %s: %s", made.number if made else "?", workflow, exc)
+            umbrella_error = f"Created the umbrella, but could not put it on the board: {exc}"
     parent = made.number if made is not None else umbrella
     if parent is not None:
         failed: list[str] = []

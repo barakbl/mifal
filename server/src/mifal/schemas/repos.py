@@ -80,6 +80,8 @@ RepoState = Literal["ok", "missing", "not_git"]
 
 class RepoCounts(BaseModel):
     backlog: int = 0
+    #: open tickets with no board and no run: they wait on the Triage page (#522)
+    to_triage: int = 0
     ready: int = 0  # queued (Ready column)
     running: int = 0
     failed: int = 0

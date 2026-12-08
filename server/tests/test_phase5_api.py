@@ -126,7 +126,7 @@ def test_waiting_card_in_review_column_with_risk_and_counts(project, api, engine
     from mifal.runtime.runindex import RunIndex, save_record
     save_record(RuntimePaths(project), rec)
     RunIndex(project, engine).upsert(rec)
-    claim(engine, 1)
+    claim(engine, 1, 2)
     board = _board(project, engine, rt)
     cards = {c.number: c for c in board.cards}
     assert cards[1].column == "review"

@@ -290,7 +290,7 @@ def test_ticket_lands_in_backlog_of_the_chosen_board(client):
     assert out["workflow"] == "default" and out["started"] is False
     assert board_cards(client)[out["number"]]["column"] == "backlog"
     labels = issue_labels(client, out["number"])
-    assert "tech-debt" in labels and "mifal:wf:default" in labels  # Backlog: the board's label, triaged onto the board
+    assert "tech-debt" in labels and "mifal:wf:default" in labels  # Backlog: the board's label, claimed (no run)
     body = ctx_of(client).runtime.ports.github.get_issue(out["number"]).body
     assert "Pull request: " in body and "#12" in body and "/runs/7/2" in body
     saved = rows(ctx_of(client).engine)[0]

@@ -403,3 +403,125 @@ def test_the_suggestion_is_stored_as_json_the_schema_reads(tmp_path):
         assert set(data) == {"board", "reason", "confidence", "runner_ups"}
 
     run(main())
+
+
+# ---- decisions made elsewhere (#522) ------------------------------------------------------------------------
+
+
+def test_a_board_claim_settles_the_ticket_via_board_with_no_undo(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        assert [t.number for t in triage.list_tickets(h.rt, "r").items] == [n]
+        await h.rt.claim_issue(n, "docs")
+        listing = triage.list_tickets(h.rt, "r")
+        assert listing.untriaged_count == 0 and listing.items == []
+        (recent,) = listing.recent
+        assert (recent.number, recent.via, recent.board) == (n, "board", "docs")
+        assert not recent.undo_available and recent.undo_blocked
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_one(h.rt, n)
+        assert err.value.status == 409
+        from mifal.board import build_board
+
+        assert n in [c.number for c in build_board(h.project, h.engine, h.rt, "docs").cards if c.column == "backlog"]
+        assert n not in [c.number for c in build_board(h.project, h.engine, h.rt, "default").cards]
+
+    run(main())
+
+
+def test_moving_to_ready_settles_via_board_but_returning_to_backlog_does_not(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        a, b = _new(h, "A"), _new(h, "B")
+        await h.run_to_idle()
+        await h.rt.move_issue(b, MoveIssueRequest(to="backlog"))  # no board: nothing was decided
+        assert _row(h, b).state == "untriaged"
+        await h.rt.move_issue(a, MoveIssueRequest(to="ready", workflow="docs"))
+        assert (_row(h, a).state, _row(h, a).via, _row(h, a).board) == ("triaged", "board", "docs")
+
+    run(main())
+
+
+def test_a_label_on_github_settles_via_github_after_a_sync_pass(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        h.gh.add_labels(n, ["mifal:wf:docs"])
+        await h.rt.sync_now()
+        row = _row(h, n)
+        assert (row.state, row.via, row.board) == ("triaged", "github", "docs")
+        assert triage.list_tickets(h.rt, "r").recent[0].via == "github"
+
+    run(main())
+
+
+def test_a_run_starting_settles_via_run(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        h.rt.create_run("issue", str(n), workflow_id="docs")
+        row = _row(h, n)
+        assert (row.state, row.via) == ("triaged", "run")
+        assert triage.list_tickets(h.rt, "r").untriaged_count == 0
+
+    run(main())
+
+
+def test_the_list_checks_itself_on_read(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        claimed, running, closed, waiting = (_new(h, t) for t in ("claimed", "running", "closed", "waiting"))
+        await h.run_to_idle()
+        with Session(h.engine) as s:  # the DB still says untriaged: a hook was missed
+            s.get(IssueRow, claimed).workflow_id = "docs"
+            s.add(s.get(IssueRow, claimed))
+            s.commit()
+        h.rt.create_run("issue", str(running), workflow_id="docs")
+        with Session(h.engine) as s:  # ... and the row is put back, as if the hook had missed it
+            r = s.get(TriageRow, running)
+            r.state, r.via, r.board, r.triaged_at = "untriaged", None, None, None
+            s.add(r)
+            s.commit()
+        with Session(h.engine) as s:
+            s.get(IssueRow, closed).state = "closed"
+            s.add(s.get(IssueRow, closed))
+            s.commit()
+        listing = triage.list_tickets(h.rt, "r")
+        assert [t.number for t in listing.items] == [waiting] and listing.untriaged_count == 1
+        assert _row(h, claimed).state == "untriaged"  # only the read hid it
+        triage.reconcile(h.rt)  # what the sync pass runs: it fixes the rows
+        assert _row(h, claimed).via == "board" and _row(h, running).via == "run"
+
+    run(main())
+
+
+def test_backfill_adds_unclaimed_tickets_and_settles_claimed_ones_once(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h, "Waiting")
+        claimed = _new(h, "Claimed", labels=("mifal:wf:docs",))
+        with Session(h.engine) as s:
+            s.add(TriageRow(number=claimed, arrived_at=START))
+            from mifal.db import SettingRow
+
+            s.delete(s.get(SettingRow, triage.BACKFILL_KEY))
+            s.commit()
+        await h.rt.sync_now()  # syncs the issues, then the one-time step
+        await h.run_to_idle()
+        assert _row(h, n) is not None and _row(h, n).state == "untriaged"
+        assert _row(h, claimed).via == "board"
+        assert [t.number for t in triage.list_tickets(h.rt, "r").items] == [n]
+        triage.backfill(h.rt)  # twice changes nothing
+        assert _row(h, claimed).via == "board"
+
+    run(main())

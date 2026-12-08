@@ -97,7 +97,7 @@ def test_inactive_or_unknown_workflow_has_no_board(project, engine, runtime):
 
 
 def test_placement_backlog_ready_and_closed(project, engine, runtime):
-    add_issue(engine, 1)
+    add_issue(engine, 1, workflow_id="default")
     add_issue(engine, 2, labels=["mifal:ready"])
     add_issue(engine, 3, state="closed")
     board = build_board(project, engine, runtime, "default")
@@ -274,15 +274,14 @@ def test_two_workflows_have_separate_boards(project, engine, runtime):
     wf = save_workflow(project, engine, "default", activate=True)
     add_issue(engine, 1, workflow_id="default", labels=["mifal:ready"])
     add_issue(engine, 2, workflow_id="second")  # claimed, no run yet: its Backlog
-    add_issue(engine, 3, workflow_id=None)  # unclaimed: every Backlog
+    add_issue(engine, 3, workflow_id=None)  # unclaimed: on the Triage page only (#522)
     add_issue(engine, 4, workflow_id="second", state="closed")  # closed, no run: gone
     write_run(project, engine, "5", 1, status="succeeded", workflow=wf, workflow_id="second", workflow_version=1)
     add_issue(engine, 5, workflow_id="second")
     a = cards_by_number(build_board(project, engine, runtime, "default"))
     b = cards_by_number(build_board(project, engine, runtime, "second"))
-    assert set(a) == {1, 3} and a[1].column == "ready" and a[1].workflow_id == "default"
-    assert a[3].column == "backlog" and a[3].workflow_id is None
-    assert set(b) == {2, 3, 5} and b[2].column == "backlog" and b[5].column == "done" and b[2].workflow_id == "second"
+    assert set(a) == {1} and a[1].column == "ready" and a[1].workflow_id == "default"
+    assert set(b) == {2, 5} and b[2].column == "backlog" and b[5].column == "done" and b[2].workflow_id == "second"
 
 
 def test_run_of_another_workflow_is_not_this_boards_history(project, engine, runtime):
@@ -294,8 +293,19 @@ def test_run_of_another_workflow_is_not_this_boards_history(project, engine, run
     assert card.column == "backlog" and card.run is None
 
 
+def test_an_unclaimed_ticket_is_in_no_backlog_unless_the_board_says_backlog_all(project, engine, runtime):
+    save_workflow(project, engine, "second", activate=True)
+    add_issue(engine, 1, workflow_id=None)
+    add_issue(engine, 2, workflow_id="default")
+    assert set(cards_by_number(build_board(project, engine, runtime, "default"))) == {2}
+    assert cards_by_number(build_board(project, engine, runtime, "second")) == {}
+    WorkflowStore(project).update_meta("second", backlog="all")
+    assert set(cards_by_number(build_board(project, engine, runtime, "second"))) == {1}
+    assert set(cards_by_number(build_board(project, engine, runtime, "default"))) == {2}
+
+
 def test_filter_labels_narrow_unclaimed_backlog_only(project, engine, runtime):
-    WorkflowStore(project).update_meta("default", filter_labels=["area:ui"])
+    WorkflowStore(project).update_meta("default", filter_labels=["area:ui"], backlog="all")
     add_issue(engine, 1, workflow_id=None, labels=["area:ui", "bug"])
     add_issue(engine, 2, workflow_id=None, labels=["bug"])
     add_issue(engine, 3, workflow_id="default", labels=["bug"])  # claimed: always shown

@@ -162,6 +162,10 @@ def test_patch_meta(client, project):
     # partial patch leaves the rest alone
     r = client.patch(f"{R}/workflows/p", json={"name": "Again"})
     assert r.json()["meta"]["description"] == "New one-liner" and r.json()["meta"]["filter_labels"] == ["bug", "p1"]
+    assert r.json()["meta"]["backlog"] == "labeled"  # the default: only tickets claimed for the board (#522)
+    r = client.patch(f"{R}/workflows/p", json={"backlog": "all"})
+    assert r.json()["meta"]["backlog"] == "all" and r.json()["meta"]["name"] == "Again"
+    assert client.patch(f"{R}/workflows/p", json={"backlog": "some"}).status_code == 422
     assert client.patch(f"{R}/workflows/p", json={"type": "nope"}).status_code == 422
     assert client.patch(f"{R}/workflows/p", json={"name": ""}).status_code == 422
     # versions are untouched by meta edits
@@ -548,6 +552,6 @@ def test_two_workflows_have_isolated_boards(stub):
     first, second = cards("default"), cards("second")
     assert 1 in first and 2 not in first
     assert 2 in second and 1 not in second
-    assert 3 in first and 3 in second  # unclaimed: in every backlog
+    assert 3 not in first and 3 not in second  # unclaimed: on the Triage page only
     summ = {i["meta"]["id"]: i for i in c.get(f"{R}/workflows").json()}
     assert summ["default"]["counts"]["workflow"] == "default" and summ["second"]["counts"]["workflow"] == "second"

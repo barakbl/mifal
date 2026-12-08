@@ -28,6 +28,9 @@ export interface TriageTicket {
 }
 
 /** A ticket triaged lately; undo works while `undo_available`. */
+/** where a decision made outside the Triage page came from */
+export type TriageVia = 'board' | 'run' | 'github'
+
 export interface RecentTriage {
   repo: string
   number: number
@@ -41,6 +44,8 @@ export interface RecentTriage {
   seconds_left: number
   /** why undo is not available (null while it is) */
   undo_blocked: string | null
+  /** set when the ticket was decided on the board, by a run or on GitHub (never undoable); null = the Triage page */
+  via: TriageVia | null
 }
 
 export interface TriageList {

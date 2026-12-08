@@ -22,8 +22,8 @@ def live(tmp_path, web_dist, monkeypatch):
     with app_client(load_project(root), web_dist, background=True) as c:
         ctx = ctx_of(c)
         state = FakeGitHubState(issues=[
-            GhIssueDetail(number=3, title="Add a thing", body="please", url="https://github.com/acme/widgets/issues/3", labels=[]),
-            GhIssueDetail(number=4, title="Another", body="", url="https://github.com/acme/widgets/issues/4", labels=[]),
+            GhIssueDetail(number=3, title="Add a thing", body="please", url="https://github.com/acme/widgets/issues/3", labels=["mifal:wf:default"]),
+            GhIssueDetail(number=4, title="Another", body="", url="https://github.com/acme/widgets/issues/4", labels=["mifal:wf:default"]),
         ])
         path = RuntimePaths(ctx.project).fake_github_state
         path.parent.mkdir(parents=True, exist_ok=True)
