@@ -5,6 +5,7 @@ a file outside the design folder)."""
 from __future__ import annotations
 
 from test_design_finish import Calls, ready, request
+from test_design_review import fake_shots  # noqa: F401  (autouse fixture)
 from test_design_run import run
 
 from mifal import merge_manager
