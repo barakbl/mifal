@@ -246,7 +246,7 @@ describe('the review on a phone', () => {
     const shots = { status: 'ok' as const, error: '', shots: [], made_at: '' }
     const finding = { ...pin('f1'), status: 'proposed' as const, source: 'ui' as const, severity: 'blocking' as const, text: 'Tap target too small' }
     const noop = () => undefined
-    const props = { loading: false, error: null, editable: true, paused: false, starting: false, deciding: false, onReview: noop, onAccept: noop, onDismiss: noop }
+    const props = { loading: false, error: null, editable: true, paused: false, starting: false, deciding: false, onReview: noop, onAccept: noop, onDismiss: noop, onDefer: noop, onBulk: noop, onRetake: noop, onAskDesigner: noop }
     const info = { id: 'r1', version: 'v1', reviewers: [], started_at: '', error: '', summaries: {} }
     const view = render(<ReviewPanel {...props} state={{ review: { ...info, status: 'done' }, findings: [finding], gate, shots }} />)
     for (const id of ['accept-f1', 'dismiss-f1']) {
