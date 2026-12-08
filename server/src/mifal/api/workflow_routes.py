@@ -639,7 +639,7 @@ async def _open_issue(
         issue = await asyncio.to_thread(remote.create_issue, title, body.strip(), labels)
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
-    triage_mod.mark_mifal_created(ctx.engine, issue.number)
+    triage_mod.mark_mifal_created(runtime.engine, issue.number)
     return issue, workflow
 
 
