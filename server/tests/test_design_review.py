@@ -427,6 +427,10 @@ def test_similarity_flags_a_finding_in_other_words_but_not_a_different_one():
     ("States are never reached by the demo links", True),
     ("The primary button is hard to reach with a thumb", False),
     ("The empty state has no call to action", False),
+    ("The Delete button is unreachable by keyboard", False),
+    ("The Save button is not reachable with a screen reader", False),
+    ("No deep link to the detail screen", False),
+    ("Users need a deep link to share a ticket", False),
 ])
 def test_a_finding_about_an_unreachable_screen_or_state_is_recognised(text, scaffold):
     assert dr.is_scaffold_finding(text) is scaffold

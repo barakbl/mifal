@@ -99,9 +99,14 @@ HISTORY_MAX_CHARS = 8000
 DIFF_MAX_LINES = 200
 _DIFF_SUFFIXES = {".html", ".css", ".js", ".json", ".svg", ".md", ".txt"}
 _WORD_RE = re.compile(r"[a-z0-9]{3,}")
-_STRONG_SCAFFOLD_RE = re.compile(
-    r"unreachable|not reachable|#screen=|&state=|\bhash (?:link|convention|route|routing|navigation)|deep[- ]?links?",
-    re.I,
+#: the demo's own `#screen=…&state=…` links: always about the scaffolding
+_HASH_LINK_RE = re.compile(r"#screen=|&state=|\bhash (?:link|convention|route|routing|navigation)", re.I)
+_UNREACHABLE_RE = re.compile(r"unreachable|not reachable", re.I)
+#: "unreachable" is about the demo only next to a screen or state (or the `Screen · State` name, or the demo's links)
+_SCAFFOLD_CONTEXT_RE = re.compile(r"\b(?:screen|state)s?\b|·|\bdemo\b|\blinks?\b", re.I)
+#: ...and never when it is about reaching a control: that is an accessibility finding about the design
+_INTERACTION_RE = re.compile(
+    r"keyboard|\bfocus|screen[- ]?reader|tab key|tab order|tabbing|\btouch|\bthumb|pointer|\bmouse\b", re.I,
 )
 _NOT_REACHED_RE = re.compile(r"(?:\bnot|\bnever|n't|\bcannot|\bcan't)\s+(?:be\s+|been\s+)?reach(?:ed|able)?\b", re.I)
 
@@ -121,9 +126,12 @@ def similarity(a: str, b: str) -> float:
 def is_scaffold_finding(text: str) -> bool:
     """A finding about a screen or state the demo did not show from its link: a build defect (retake the shots, or ask
     the designer to fix the links), not a finding about the design."""
-    if _STRONG_SCAFFOLD_RE.search(text):
+    if _INTERACTION_RE.search(text):
+        return False
+    if _HASH_LINK_RE.search(text):
         return True
-    return bool(_NOT_REACHED_RE.search(text) and re.search(r"\b(?:screen|state)s?\b", text, re.I))
+    unreached = _UNREACHABLE_RE.search(text) or _NOT_REACHED_RE.search(text)
+    return bool(unreached and _SCAFFOLD_CONTEXT_RE.search(text))
 
 
 def _review_no(rid: str) -> int:
