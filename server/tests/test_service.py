@@ -248,3 +248,43 @@ def test_reexec_keeps_module_form(monkeypatch) -> None:
     monkeypatch.setattr(os, "execv", lambda exe, argv: seen.update(exe=exe, argv=argv))
     self_update.reexec()
     assert seen["argv"] == [sys.executable, "-m", "mifal", "ui", "--no-open"]
+
+
+class FakeRlimit:
+    """A stand-in for the `resource` module: refuses soft limits above `max_soft`, like macOS above maxfilesperproc."""
+
+    RLIMIT_NOFILE = 8
+    RLIM_INFINITY = -1
+
+    def __init__(self, soft: int, hard: int, max_soft: int | None = None) -> None:
+        self.soft, self.hard, self.max_soft = soft, hard, max_soft
+        self.calls: list[tuple[int, int]] = []
+
+    def getrlimit(self, which: int) -> tuple[int, int]:
+        return self.soft, self.hard
+
+    def setrlimit(self, which: int, limits: tuple[int, int]) -> None:
+        self.calls.append(limits)
+        if self.max_soft is not None and limits[0] > self.max_soft:
+            raise ValueError("not allowed")
+        self.soft = limits[0]
+
+
+def test_open_file_limit_is_raised_from_launchds_256() -> None:
+    fake = FakeRlimit(256, FakeRlimit.RLIM_INFINITY, max_soft=61440)
+    assert service.raise_open_file_limit(fake) == 61440
+    assert fake.soft == 61440 and fake.calls == [(65536, -1), (61440, -1)]
+
+
+def test_open_file_limit_stays_under_the_hard_limit_and_is_never_lowered() -> None:
+    capped = FakeRlimit(256, 4096)
+    assert service.raise_open_file_limit(capped) == 4096 and capped.calls == [(4096, 4096)]
+    high = FakeRlimit(1048576, FakeRlimit.RLIM_INFINITY)
+    assert service.raise_open_file_limit(high) is None and high.calls == []
+    unlimited = FakeRlimit(FakeRlimit.RLIM_INFINITY, FakeRlimit.RLIM_INFINITY)
+    assert service.raise_open_file_limit(unlimited) is None
+
+
+def test_open_file_limit_unchanged_when_every_value_is_refused() -> None:
+    fake = FakeRlimit(256, FakeRlimit.RLIM_INFINITY, max_soft=300)
+    assert service.raise_open_file_limit(fake) is None and fake.soft == 256

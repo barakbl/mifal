@@ -33,6 +33,40 @@ class ServiceError(Exception):
     """A user-facing failure (printed, exit 1)."""
 
 
+# -- open files ----------------------------------------------------------------------------------
+
+# launchd starts a user agent with a soft limit of 256 open files, and every test run mifal starts inherits it: a base
+# run of the full suite (`pytest -n auto`) then failed with "Too many open files", passed on the rerun of its failures,
+# and filed ~20 false flaky-test tickets in one day. The first value the kernel accepts wins (macOS refuses more than
+# kern.maxfilesperproc, 61440 by default).
+OPEN_FILES_WANTED = (65536, 61440, 10240)
+
+
+def raise_open_file_limit(rlimit: object | None = None) -> int | None:
+    """Raise this process's soft open-file limit, never lowering it; children inherit it. The new soft limit, or None
+    when it is unchanged (already high enough, or the platform has no `resource` module)."""
+    if rlimit is None:
+        try:
+            import resource as rlimit  # noqa: PLC0415 - POSIX only
+        except ImportError:
+            return None
+    soft, hard = rlimit.getrlimit(rlimit.RLIMIT_NOFILE)  # type: ignore[attr-defined]
+    infinity = rlimit.RLIM_INFINITY  # type: ignore[attr-defined]
+    if soft == infinity:
+        return None
+    for want in OPEN_FILES_WANTED:
+        if hard != infinity:
+            want = min(want, hard)
+        if want <= soft:
+            return None
+        try:
+            rlimit.setrlimit(rlimit.RLIMIT_NOFILE, (want, hard))  # type: ignore[attr-defined]
+        except (ValueError, OSError):
+            continue
+        return want
+    return None
+
+
 # -- paths and labels ----------------------------------------------------------------------------
 
 
