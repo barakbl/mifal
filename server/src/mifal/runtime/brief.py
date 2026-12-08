@@ -487,6 +487,12 @@ _DESIGN_SHOTS_MAX = 40
 
 
 def _design_section(ctx: BriefContext) -> str:
+    """The design's screenshots plus its flow map (#531); see `_design_shots`."""
+    shots = _design_shots(ctx)
+    return "\n\n".join(x for x in (shots, _flow_map_section(ctx)) if x)
+
+
+def _design_shots(ctx: BriefContext) -> str:
     """A ticket made from a design (its body starts with `<!-- mifal:design <ref> -->`): the design's screenshots, so the
     reviewers check the result against them. "" for any other ticket; a missing folder (the docs are not on this
     branch yet) is a one-line note, never a failure."""
@@ -520,6 +526,53 @@ def _design_section(ctx: BriefContext) -> str:
         "Items under `Carry into implementation` were not rejected: they are open work the result should address, "
         "and you may raise one that is still missing.", "", *lines,
     ]), 8 * 1024)
+
+
+def _flow_map_section(ctx: BriefContext) -> str:
+    """The reviewers' flow map of a design ticket with owned transitions (`## Flows this ticket wires`), the ticket's
+    own marked. "" for any other ticket; a design without `flows.json` is one line, never a failure."""
+    from . import design_wiring
+    from .design_state import DESIGN_MARKER_RE
+
+    issue = ctx.issue
+    if issue is None or ctx.role != "reviewer":
+        return ""
+    m = DESIGN_MARKER_RE.search(issue.body or "")
+    owned_ids = design_wiring.owned_flow_ids(issue.body)
+    if m is None or not owned_ids:
+        return ""
+    flows = design_wiring.load_map(ctx.worktree, m.group(1))
+    head = "### Flow map\n\n"
+    if not flows:
+        return head + "The design has no `flows.json` in this worktree: there is no flow map to check the wiring against."
+    return _cap(head + (
+        "Every transition of the design; `[OWNED]` ones are wired by THIS ticket.\n\n"
+        + design_wiring.render_map(flows, owned_ids) + "\n\n"
+        "Check every OWNED transition: its element exists on the `from` screen and navigates to a real route that exists on "
+        "this branch or on main (read the router). A missing, dead or placeholder transition (`href=\"#\"`, an empty "
+        "handler, a route that is not defined) is a `blocking` finding that names the transition. A target screen whose "
+        "ticket has not merged is allowed only when the Coder declared it as a stub (the placeholder tracking ticket); "
+        "otherwise it is `blocking`. Also check the diff has a Playwright e2e test per OWNED transition (start on the "
+        "`from` screen, activate the element, assert the `to` route and a landmark of the target); a missing one is `blocking`."
+    ), 8 * 1024)
+
+
+def _flows_rule_section(ctx: BriefContext) -> str:
+    """The planner's and Coder's rule: one Playwright e2e test per owned transition. "" for any other ticket."""
+    from . import design_wiring
+    from .design_state import DESIGN_MARKER_RE
+
+    issue = ctx.issue
+    if issue is None or ctx.role not in ("planner", "coder"):
+        return ""
+    if DESIGN_MARKER_RE.search(issue.body or "") is None or not design_wiring.owned_flow_ids(issue.body):
+        return ""
+    who = "List in `## Tests`" if ctx.role == "planner" else "Write"
+    return (
+        "## Flows this ticket wires: e2e tests\n\n"
+        f"{who} one Playwright e2e test per transition in `## Flows this ticket wires` (name each by its title): start on the "
+        "`from` screen with fake data, activate the element, and assert the `to` route and a landmark of the target screen."
+    )
 
 
 def _migration_section(ctx: BriefContext) -> str:
@@ -1073,7 +1126,7 @@ def build_brief(ctx: BriefContext) -> Brief:
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _flows_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

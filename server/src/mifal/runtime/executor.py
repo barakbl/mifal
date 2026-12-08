@@ -2705,6 +2705,7 @@ class RunExecutor:
         overlaps = self._valid_overlaps(plan)
         plan = plan.model_copy(update={"overlaps": overlaps, "plan_md": _with_overlaps(plan.plan_md, overlaps)})
         self.record.overlaps = overlaps
+        plan = self._flag_plan_gaps(step, plan)
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
@@ -2714,6 +2715,23 @@ class RunExecutor:
         self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         return _PLANNER_OUTCOMES[plan.next]
+
+    def _flag_plan_gaps(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
+        """A design ticket's plan must list an e2e test per owned transition (#531): name the ones it lacks in a
+        `## Plan gaps` section the Coder and the reviewers read, and warn."""
+        from . import design_wiring
+        from .design_state import DESIGN_MARKER_RE
+
+        body = self._issue.body if self._issue is not None else ""
+        m = DESIGN_MARKER_RE.search(body or "")
+        ids = design_wiring.owned_flow_ids(body)
+        if m is None or not ids:
+            return plan
+        owned = [f for f in design_wiring.load_map(self.worktree, m.group(1)) if f.id in ids]
+        gaps = design_wiring.plan_gaps(plan.plan_md, owned)
+        for f in gaps:
+            self._event("warning", f"{step.node_name}: no e2e test planned for the transition {f.id}")
+        return plan.model_copy(update={"plan_md": design_wiring.with_plan_gaps(plan.plan_md, gaps)})
 
     def _valid_overlaps(self, plan: PlannerOutput) -> list[Overlap]:
         """The planner's overlaps that name a ticket it was shown as in flight (never this ticket), one per ticket."""

@@ -23,7 +23,7 @@ Write the plan as Markdown with exactly these sections:
 - **Goal**: what "done" means, in plain language.
 - **Approach**: the design in a short paragraph.
 - **Steps**: a numbered list; each step names the file(s) to change and what to do.
-- **Tests**: the tests to add or update, and how to run them.
+- **Tests**: the tests to add or update, and how to run them. When the ticket has a `## Flows this ticket wires` section, list one Playwright e2e test per transition in it (by its title).
 - **Open questions**: anything ambiguous. If something blocks progress, say so explicitly and propose the most reasonable assumption.
 
 ## Research, questions and risk

@@ -524,6 +524,15 @@ def _role_default(req: AgentRequest) -> _Base:
             files_read=[] if shallow else ["README.md"] if deep else [],
             claims_checked=[] if shallow else ["The change matches the plan: compared the diff with it"],
         )
+        unwired = re.search(r"^- \[OWNED\] (.+?) · id ", req.prompt, re.M) if "### Flow map" in req.prompt and "[fake:unwired]" in req.prompt else None
+        if unwired is not None:
+            verdict = verdict.model_copy(update={
+                "verdict": "request_changes", "summary": "An owned transition is not wired.",
+                "findings": [Finding(
+                    severity="blocking", summary=f'The element of "{unwired.group(1)}" has no navigation to a real route',
+                    impact="high", effort="S", category="flow",
+                )],
+            })
         if shallow:
             calls = [{"tool": "Bash", "input": {"command": "git diff --stat"}, "output": " 1 file changed"}]
         elif deep:

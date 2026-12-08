@@ -326,6 +326,7 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
     to (kind)` and the element) and, in the acceptance criteria, `Clicking <label> on <screen> opens <screen>` (`returns to`
     for a back, `starts the queue and opens` for a queue, `Pressing Esc …` for Escape). The ticket that owns the receiving
     screen lists none of them. The section sits between `<!-- mifal:flows -->` markers, so it is replaced, never doubled.
+- **Wiring is checked in dev** (`runtime/design_wiring.py`): the Planner lists one Playwright e2e test per owned transition (a plan without one gets a `## Plan gaps` section and a warning), the Coder writes them, and the reviewers get the design's whole flow map with the ticket's transitions marked `[OWNED]`. An owned transition that is not wired to a real route (on the branch or main), or has no e2e test, is a **blocking** finding; an unbuilt target is allowed only as a declared stub.
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
   1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
      (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md` and a README. The body starts with
