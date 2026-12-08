@@ -50,7 +50,7 @@ export function TriageRow({ ticket, repoName, selected, onToggle, now, queue, ag
           <span className="inline-flex items-center gap-1 tabular-nums"><ClockIcon className="size-3 shrink-0" aria-hidden />{formatRelative(ticket.arrived_at, now)}</span>
         </p>
       </div>
-      <div className={CHIP_SLOT}><SuggestionChip suggestion={ticket.suggestion} /></div>
+      <div className={cn(CHIP_SLOT, 'relative z-10')}><SuggestionChip suggestion={ticket.suggestion} /></div>
     </li>
   )
 }

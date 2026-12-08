@@ -4,10 +4,10 @@ import { expect, test, type Page } from '@playwright/test'
 
 const sug = (board: string) => ({ board, reason: 'Looks like it.', confidence: 0.9, runner_ups: [] })
 
-async function stubTriage(page: Page) {
+async function stubTriage(page: Page, noSuggestion = false) {
   const tickets = [1, 2].map((n) => ({
     repo: 'alpha', number: n, title: `Fake ticket ${n}`, url: `https://github.com/acme/widgets/issues/${n}`, author: 'ann', labels: ['bug'],
-    arrived_at: new Date(Date.now() - n * 3_600_000).toISOString(), suggestion: sug('dev'),
+    arrived_at: new Date(Date.now() - n * 3_600_000).toISOString(), suggestion: noSuggestion ? null : sug('dev'),
   }))
   const saved: number[] = []
   const list = () => {
@@ -55,4 +55,12 @@ test('Esc returns to the list', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(page).toHaveURL(/\/triage\?repo=alpha$/)
   await expect(page.getByTestId('triage-row')).toHaveCount(2)
+})
+
+test('the "No suggestion" chip opens its popover and does not open the wizard', async ({ page }) => {
+  await stubTriage(page, true)
+  await page.goto('/triage')
+  await page.getByTestId('no-suggestion-chip').first().click()
+  await expect(page.getByText('No suggestion', { exact: true }).last()).toBeVisible()
+  await expect(page).toHaveURL(/\/triage(\?.*)?$/)
 })
