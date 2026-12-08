@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { TriageTicket, WorkflowSummary } from '@/lib/api/types'
-import { actionLabels, confidenceWord, otherBoards, percent, queueAfter, suggestedOptions, ticketAge, validLabel, willSave } from './lib'
+import { HttpError } from '@/lib/api/client'
+import { makeTicket } from './fixtures'
+import { actionLabels, confidenceWord, groupByRepo, minutesLeft, otherBoards, parseFilters, percent, queueAfter, serializeFilters, suggestedOptions, ticketAge, ticketKey, toApiFilters, triageTicketPath, undoErrorCopy, validLabel, willSave } from './lib'
 
 const board = (id: string, active: number | null = 1): WorkflowSummary => ({ meta: { id, name: id.toUpperCase(), active_version: active } }) as WorkflowSummary
 const t = (number: number): TriageTicket => ({ number }) as TriageTicket
@@ -70,5 +72,51 @@ describe('ticketAge / queue / summary', () => {
   it('will save', () => {
     expect(willSave('Checkout', { board: 'c', priority: 'high', labels: ['bug'] })).toBe('Will save: Checkout · high priority · bug')
     expect(willSave(null, { board: null, priority: 'normal', labels: [] })).toMatch(/Pick a board/)
+  })
+})
+
+describe('filters', () => {
+  it('round-trip through the URL and map to the API params', () => {
+    const f = parseFilters(new URLSearchParams('repo=widgets&age=older-week'))
+    expect(f).toEqual({ repo: 'widgets', age: 'older-week' })
+    expect(serializeFilters(f).toString()).toBe('repo=widgets&age=older-week')
+    expect(toApiFilters(f)).toEqual({ repo: 'widgets', min_age_days: 7 })
+    expect(toApiFilters({ repo: null, age: 'day' })).toEqual({ max_age_days: 1 })
+    expect(toApiFilters({ repo: null, age: 'any' })).toEqual({})
+  })
+
+  it('ignore an unknown age', () => {
+    expect(parseFilters(new URLSearchParams('age=forever'))).toEqual({ repo: null, age: 'any' })
+    expect(serializeFilters({ repo: null, age: 'any' }).toString()).toBe('')
+  })
+})
+
+describe('groupByRepo', () => {
+  it('groups the selected tickets with a suggestion by repo and leaves the rest out', () => {
+    const items = [
+      makeTicket({ repo: 'a', number: 1 }), makeTicket({ repo: 'b', number: 2 }), makeTicket({ repo: 'a', number: 3 }),
+      makeTicket({ repo: 'a', number: 4, suggestion: null }), makeTicket({ repo: 'a', number: 5 }),
+    ]
+    const sel = new Set([ticketKey(items[0]), ticketKey(items[1]), ticketKey(items[2]), ticketKey(items[3])])
+    expect([...groupByRepo(items, sel)]).toEqual([['a', [1, 3]], ['b', [2]]])
+  })
+})
+
+describe('minutesLeft', () => {
+  it('rounds up to whole minutes and stops at 0', () => {
+    expect(minutesLeft(10 * 60_000, 0)).toBe(10)
+    expect(minutesLeft(10 * 60_000, 1)).toBe(10)
+    expect(minutesLeft(10 * 60_000, 9 * 60_000 + 1)).toBe(1)
+    expect(minutesLeft(10 * 60_000, 10 * 60_000)).toBe(0)
+    expect(minutesLeft(10 * 60_000, 11 * 60_000)).toBe(0)
+  })
+})
+
+describe('triageTicketPath / undoErrorCopy', () => {
+  it('builds the detail path and explains a refused undo', () => {
+    expect(triageTicketPath('my repo', 7)).toBe('/triage/my%20repo/7')
+    expect(undoErrorCopy(new HttpError(409, 'x', { reason: 'undo_expired' }))).toMatch(/window has passed/)
+    expect(undoErrorCopy(new HttpError(409, 'x', { reason: 'moved_on' }))).toMatch(/moved on/)
+    expect(undoErrorCopy(new HttpError(502, 'GitHub said no'))).toBe('GitHub said no')
   })
 })

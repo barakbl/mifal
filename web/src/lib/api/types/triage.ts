@@ -7,6 +7,7 @@ export interface TriageRunnerUp {
   confidence: number
 }
 
+/** What Haiku suggested for a ticket (stored only when it was sure enough). */
 export interface TriageSuggestion {
   board: string
   reason: string
@@ -26,6 +27,7 @@ export interface TriageTicket {
   suggestion: TriageSuggestion | null
 }
 
+/** A ticket triaged lately; undo works while `undo_available`. */
 export interface RecentTriage {
   repo: string
   number: number
@@ -37,6 +39,7 @@ export interface RecentTriage {
   batch: string | null
   undo_available: boolean
   seconds_left: number
+  /** why undo is not available (null while it is) */
   undo_blocked: string | null
 }
 
@@ -51,6 +54,18 @@ export interface TriageRequest {
   priority: TriagePriority
   labels: string[]
 }
+
+export interface TriageFilters {
+  repo?: string
+  min_age_days?: number
+  max_age_days?: number
+}
+
+export interface TriageSkipped { number: number; reason: string }
+
+export interface BulkApplyResult { batch: string; applied: number[]; skipped: TriageSkipped[] }
+
+export interface UndoBatchResult { batch: string; undone: number[]; skipped: TriageSkipped[] }
 
 export interface TriageResult {
   number: number

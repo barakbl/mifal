@@ -4,6 +4,7 @@
 
 export * from './types/agents'
 export * from './types/attention'
+export * from './types/triage'
 export * from './types/board'
 export * from './types/brain'
 export * from './types/chat'

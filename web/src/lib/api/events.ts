@@ -13,6 +13,16 @@ type TraceListener = (e: TraceEvent) => void
 
 const traceListeners = new Set<TraceListener>()
 
+type TriageNewEvent = Extract<ServerEvent, { type: 'triage_new' }>
+type TriageNewListener = (e: TriageNewEvent) => void
+const triageNewListeners = new Set<TriageNewListener>()
+
+/** Subscribe to `triage_new` events (a new issue arrived to triage). Returns an unsubscribe function. */
+export function onTriageNew(listener: TriageNewListener): () => void {
+  triageNewListeners.add(listener)
+  return () => triageNewListeners.delete(listener)
+}
+
 /** Subscribe to `trace` events (new trace lines for a running step; check `e.repo`). Returns an unsubscribe function. */
 export function onTrace(listener: TraceListener): () => void {
   traceListeners.add(listener)
@@ -87,6 +97,11 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   }
   if (e.type === 'attention') {
     queue(qc, qk.attention) // the inbox, its nav count and the home section refetch `GET /api/attention`
+    return
+  }
+  if (e.type === 'triage' || e.type === 'triage_new') {
+    queue(qc, ['triage']) // the triage list, its nav count and the board entry (every filter variant)
+    if (e.type === 'triage_new') for (const l of triageNewListeners) l(e)
     return
   }
   if (e.type === 'update') {

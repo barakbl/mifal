@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { applyServerEvent } from './events'
+import { applyServerEvent, onTriageNew } from './events'
 import { qk } from './client'
 import { runKey, stepKey, useStepProgressStore } from './stepProgress'
 
@@ -39,6 +39,24 @@ describe('applyServerEvent', () => {
     applyServerEvent(qc, { type: 'attention' })
     await vi.advanceTimersByTimeAsync(200)
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.attention])
+  })
+
+  it('a triage event refreshes every triage list (any filter), and triage_new also tells the listeners', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    const heard = vi.fn()
+    const off = onTriageNew(heard)
+    applyServerEvent(qc, { type: 'triage', repo: 'a' })
+    applyServerEvent(qc, { type: 'triage_new', repo: 'a', number: 5, title: 'Hello' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([['triage']])
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(heard).toHaveBeenCalledWith({ type: 'triage_new', repo: 'a', number: 5, title: 'Hello' })
+    off()
+    applyServerEvent(qc, { type: 'triage_new', repo: 'a', number: 6, title: 'Again' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(heard).toHaveBeenCalledTimes(1)
   })
 
   it('a light runtime event only refreshes the runtime query', async () => {

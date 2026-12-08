@@ -95,5 +95,7 @@ export type ServerEvent =
   | { type: 'features' }
   /** the attention list changed (global): refetch `GET /api/attention` */
   | { type: 'attention' }
-  /** the triage list of a repo changed (arrival, suggestion, triage, undo) */
+  /** a new GitHub issue arrived to triage (docs/triage.md): the in-app notification */
+  | { type: 'triage_new'; repo: string; number: number; title: string }
+  /** the triage list changed (arrival, suggestion, triage, undo) */
   | { type: 'triage'; repo: string }

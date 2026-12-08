@@ -1,4 +1,5 @@
-import type { TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { RecentTriage, TriageFilters, TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import { HttpError } from '@/lib/api/client'
 
 export type Step = 'board' | 'priority' | 'labels'
 export const STEPS: Step[] = ['board', 'priority', 'labels']
@@ -118,4 +119,87 @@ export function willSave(boardLabel: string | null, d: Draft): string {
   if (!boardLabel) return 'Pick a board to save this ticket.'
   const labels = d.labels.length ? d.labels.join(', ') : 'no labels'
   return `Will save: ${boardLabel} · ${d.priority} priority · ${labels}`
+}
+
+/** Confidence below which Haiku stores no suggestion (docs/triage.md). */
+export const UNSURE_THRESHOLD = 0.5
+/** How long a triage can be undone (docs/triage.md, `triage.UNDO_WINDOW`). */
+export const UNDO_MINUTES = 10
+
+export type AgeId = 'any' | 'day' | 'week' | 'older-day' | 'older-week'
+
+export const AGE_OPTIONS: { id: AgeId; label: string; params: Pick<TriageFilters, 'min_age_days' | 'max_age_days'> }[] = [
+  { id: 'any', label: 'Any age', params: {} },
+  { id: 'day', label: 'Last 24 hours', params: { max_age_days: 1 } },
+  { id: 'week', label: 'Last 7 days', params: { max_age_days: 7 } },
+  { id: 'older-day', label: 'Older than 1 day', params: { min_age_days: 1 } },
+  { id: 'older-week', label: 'Older than 7 days', params: { min_age_days: 7 } },
+]
+
+export interface TriageUiFilters { repo: string | null; age: AgeId }
+
+export function parseFilters(p: URLSearchParams): TriageUiFilters {
+  const age = p.get('age')
+  return { repo: p.get('repo') || null, age: AGE_OPTIONS.some((o) => o.id === age) ? (age as AgeId) : 'any' }
+}
+
+export function serializeFilters(f: TriageUiFilters): URLSearchParams {
+  const p = new URLSearchParams()
+  if (f.repo) p.set('repo', f.repo)
+  if (f.age !== 'any') p.set('age', f.age)
+  return p
+}
+
+/** The `GET /api/triage` params of the filters. */
+export function toApiFilters(f: TriageUiFilters): TriageFilters {
+  const out: TriageFilters = { ...(AGE_OPTIONS.find((o) => o.id === f.age)?.params ?? {}) }
+  if (f.repo) out.repo = f.repo
+  return out
+}
+
+export const isFiltered = (f: TriageUiFilters) => f.repo !== null || f.age !== 'any'
+
+/** Where a ticket's triage screen lives (built by the detail screen, #505). */
+export function triageTicketPath(repo: string, number: number): string {
+  return `/triage/${encodeURIComponent(repo)}/${number}`
+}
+
+export const ticketKey = (t: { repo: string; number: number }) => `${t.repo}#${t.number}`
+
+/** A ticket can be applied in bulk only with a stored suggestion. */
+export const canApply = (t: TriageTicket) => t.suggestion !== null
+
+/** The selected, applicable tickets grouped by repo (one `apply` call per repo). */
+export function groupByRepo(items: TriageTicket[], selected: ReadonlySet<string>): Map<string, number[]> {
+  const out = new Map<string, number[]>()
+  for (const t of items) {
+    if (!selected.has(ticketKey(t)) || !canApply(t)) continue
+    out.set(t.repo, [...(out.get(t.repo) ?? []), t.number])
+  }
+  return out
+}
+
+export const pct = (c: number) => `${Math.round(c * 100)}%`
+
+/** Whole minutes left of an undo window ending at `deadline` (ms); 0 once it passed. */
+export function minutesLeft(deadline: number, now: number): number {
+  return Math.max(0, Math.ceil((deadline - now) / 60_000))
+}
+
+/** The moment undo stops working for a recent ticket, from when the list was fetched. */
+export const undoDeadline = (r: RecentTriage, fetchedAt: number) => fetchedAt + r.seconds_left * 1000
+
+/** Copy for a refused undo (`reason` of the 409 body). */
+export function undoErrorCopy(e: unknown): string {
+  if (e instanceof HttpError) {
+    const reason = (e.body as { reason?: string } | undefined)?.reason
+    if (reason === 'undo_expired') return `The ${UNDO_MINUTES}-minute undo window has passed.`
+    if (reason === 'moved_on') return 'The ticket has moved on (a run started or it left the board), so it cannot be undone.'
+    return e.message
+  }
+  return e instanceof Error ? e.message : 'Undo failed.'
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`
 }

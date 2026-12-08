@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (orig) => {
       getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sendBack: vi.fn(), sync: vi.fn(),
       getIssue: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), claimIssue: vi.fn(), setActiveVersion: vi.fn(),
       createWorkflow: vi.fn(), getWorkflow: vi.fn(), listRuns: vi.fn(), explore: vi.fn(), getRun: vi.fn(),
-      pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(),
+      pauseRuntime: vi.fn(), resumeRuntime: vi.fn(), listRepos: vi.fn(), getTriage: vi.fn(),
     },
   }
 })
@@ -85,6 +85,16 @@ describe('BoardPage', () => {
     expect(within(screen.getByTestId('column-failed')).getByText('Cost limit reached')).toBeInTheDocument()
     expect(within(screen.getByTestId('card-5')).getByText('try 2/3')).toBeInTheDocument()
     expect(within(screen.getByTestId('column-group:reviews')).getByLabelText(/Code review: approved/)).toBeInTheDocument()
+  })
+
+  it('has a Triage entry with the repo\'s untriaged count that opens the triage list for the repo', async () => {
+    m.getTriage.mockResolvedValue({ untriaged_count: 3, items: [], recent: [] })
+    setup(makeBoard())
+    const link = await screen.findByTestId('board-triage')
+    expect(link).toHaveAttribute('href', '/triage?repo=test')
+    await waitFor(() => expect(screen.getByTestId('board-triage-count')).toHaveTextContent('3'))
+    expect(link).toHaveAccessibleName('Triage, 3 new')
+    expect(m.getTriage).toHaveBeenCalledWith({ repo: 'test' })
   })
 
   it('the + Task button opens the ticket dialog', async () => {
