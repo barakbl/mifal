@@ -121,9 +121,18 @@ def test_a_later_round_replaces_the_declared_stubs_of_the_run(tmp_path):
         step = next(s for s in rec.steps if s.role == "coder")
         stubs_mod.record(h.rt, str(n), rec.seq, step.id, step.handoff.stubs[:1])
         assert [r.waits_on for r in rows(h)] == [7001]
+        stubs_mod.record(h.rt, str(n), rec.seq, step.id, [])  # a round that declares none drops the rest
+        assert rows(h) == []
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_stub_feedback_run_fits_the_dashboard_and_pr_comment_schemas():
+    from mifal.schemas import DashRun, FeedbackRef
+
+    assert DashRun(seq=1, kind="feedback", feedback_kind="stub", status="succeeded", created_at="x").feedback_kind == "stub"
+    assert FeedbackRef(kind="stub", pr_number=0, review_id=0, reviewer="mifal", submitted_at="x", note="x").kind == "stub"
 
 
 def test_the_reviewer_prompt_lists_the_stubs_and_asks_for_undeclared_ones(tmp_path):

@@ -12,6 +12,7 @@ from .progress import StepProgressData
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
+from .stubs import Stub
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
@@ -305,15 +306,6 @@ class StepRecord(BaseModel):
     ci_checks: list[int] = Field(default_factory=list)  # [done, total] checks while it waits
     ci_reran: bool = False
     ci_flaky: list[str] = Field(default_factory=list)
-
-
-class Stub(BaseModel):
-    """A stand-in the Coder declared because it depends on another ticket's work (issue #532)."""
-
-    file: str
-    line: int | None = None
-    waits_on: int
-    what: str
 
 
 class Handoff(BaseModel):

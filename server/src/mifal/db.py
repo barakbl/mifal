@@ -126,7 +126,7 @@ class RunRow(SQLModel, table=True):
     workflow_version: int | None = None
     pr_state: str | None = None  # open | closed | merged
     pr_merged_at: str | None = None
-    feedback_kind: str | None = None  # review | conflict | verify | checks | sendback
+    feedback_kind: str | None = None  # review | conflict | verify | checks | sendback | stub
     waited_ms: int = 0
     #: stacked umbrellas: the sub-ticket this run is stacked on, and whether the stack is paused
     stack_on: int | None = None

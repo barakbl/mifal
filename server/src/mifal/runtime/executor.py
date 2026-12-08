@@ -2659,10 +2659,10 @@ class RunExecutor:
             step.summary = first_line_summary(result.text)
             if role == "coder":
                 step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
-                if step.handoff is not None and step.handoff.stubs:
-                    await asyncio.to_thread(
-                        stubs_mod.record, self.env, r.ticket, r.seq, step.id, step.handoff.stubs,
-                    )
+                await asyncio.to_thread(  # every round: a stub the Coder dropped is removed
+                    stubs_mod.record, self.env, r.ticket, r.seq, step.id,
+                    step.handoff.stubs if step.handoff is not None else [],
+                )
         step.files.output = OUTPUT_MD
         if is_write_role(role):
             if role == "coder":
