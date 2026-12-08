@@ -4,7 +4,7 @@ import type {
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
-  BulkApplyResult, TriageFilters, TriageList, TriageResult, UndoBatchResult,
+  BulkApplyResult, TriageFilters, UndoBatchResult,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
@@ -496,7 +496,7 @@ export const qk = {
   repos: ['repos'] as const,
   attention: ['attention'] as const,
   /** `['triage']` is the prefix of every filter variant */
-  triage: (f: TriageFilters = {}) => ['triage', f] as const,
+  triageList: (f: TriageFilters = {}) => ['triage', f] as const,
   dashboard: (p: DashboardParams = {}) => ['dashboard', p] as const,
   timeReport: (repo: string | null, last: number) => ['time-report', repo, last] as const,
   globalSettings: ['global-settings'] as const,

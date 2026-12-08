@@ -101,6 +101,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   }
   if (e.type === 'triage' || e.type === 'triage_new') {
     queue(qc, ['triage']) // the triage list, its nav count and the board entry (every filter variant)
+    queue(qc, qk.triage(e.repo)) // the ticket detail screen of that repo
     if (e.type === 'triage_new') for (const l of triageNewListeners) l(e)
     return
   }
@@ -122,10 +123,6 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   // the sync heartbeat: only "last synced" moved, so only the runtime status needs a refetch
   if (e.type === 'runtime' && e.light) {
     queue(qc, qk.runtime(repo))
-    return
-  }
-  if (e.type === 'triage') {
-    queue(qc, qk.triage(repo))
     return
   }
   // overview counts, live runs, switcher dots (step/trace events change none of those)

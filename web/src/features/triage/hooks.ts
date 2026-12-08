@@ -6,7 +6,7 @@ import type { BulkApplyResult, TriageFilters, UndoBatchResult } from '@/lib/api/
 /** THE triage list: the page, the Recently triaged screen, the nav counts and the board entry read it. `['triage']` is the
  * prefix every filter variant is invalidated by (the `triage` server event). */
 export function useTriage(filters: TriageFilters = {}) {
-  return useQuery({ queryKey: qk.triage(filters), queryFn: () => api.getTriage(filters), refetchOnWindowFocus: true })
+  return useQuery({ queryKey: qk.triageList(filters), queryFn: () => api.getTriage(filters), refetchOnWindowFocus: true })
 }
 
 /** Repo id -> display name (the id while repos load). */
