@@ -98,7 +98,10 @@ from .labels import (
     final_label,
     on_continue,
     on_failure,
+    on_risk,
     on_success,
+    required_labels,
+    risk_label,
     trigger_label,
 )
 from .nodes import claim_issue as claim_node_issue
@@ -2627,7 +2630,8 @@ class Runtime:
                 record.pr = pr
                 record.branch = design.branch or record.branch
                 record.base_branch = design.base_branch or record.base_branch
-                record.risk = Risk(level="low", note="docs only")
+                level, why = await asyncio.to_thread(self._docs_risk, pr.number, design.docs_path)
+                record.risk = Risk(level=level, note=why)
             now = now_iso()
             step.review.closed = True
             step.status, step.outcome, step.finished_at = "succeeded", None, now
@@ -2645,7 +2649,14 @@ class Runtime:
             add = list(dict.fromkeys([*on_success(held, final).add]))
             remove = list(dict.fromkeys([*on_success(held, final).remove, *on_continue(held).remove, NEEDS_INPUT]))
             claim = record.workflow_id
-            if claim:
+            if pr is not None and claim:
+                # a finished design with a docs PR stays claimed: the card keeps its run (not Backlog) and the merge
+                # tick queues the normal merge stage for the PR (docs/design-studio.md, "Finish: the hand-off")
+                remove = [x for x in remove if x != claim_label(claim)]
+                if design is not None:
+                    add = list(dict.fromkeys([*add, risk_label(record.risk.level)]))
+                    await self._label_docs_pr(number, pr.number, record.risk.level)
+            elif claim:
                 remove.append(claim_label(claim))
             node = load_settings(self.project).node_name
             if node:
@@ -2661,7 +2672,7 @@ class Runtime:
             record.status, record.finished_at, record.frontier, record.waiting_step = "succeeded", now, [], None
             record.duration_ms = run_duration_ms(record)
             record.active = []
-            self._set_claim(number, None, remove=remove, add=add, ready=False)
+            self._set_claim(number, claim if pr is not None else None, remove=remove, add=add, ready=False)
             if pr is None:
                 with Session(self.engine) as s:
                     row = s.get(IssueRow, number)
@@ -2684,6 +2695,34 @@ class Runtime:
                 await comment.flush()
         self._wake.set()
         return summarize(record)
+
+    def _docs_risk(self, pr_number: int, docs_path: str) -> tuple[str, str]:
+        """The docs PR is low risk; medium when it holds a file outside the design folder (or the files cannot be read)."""
+        client = self.ports.github
+        folder = docs_path or "docs/design/"
+        try:
+            outside = [f for f in client.list_pr_files(pr_number) if not f.startswith(folder)]
+        except Exception as exc:  # noqa: BLE001 - an unreadable file list is not "docs only"
+            log.warning("could not list the files of docs PR #%s: %s", pr_number, exc)
+            return "medium", "could not check the files of the docs PR"
+        if outside:
+            return "medium", f"files outside {folder}: {', '.join(outside[:3])}"
+        return "low", "docs only"
+
+    async def _label_docs_pr(self, number: int, pr_number: int, level: str) -> None:
+        """Best effort: `mifal:risk:<level>` on the design issue and its docs PR (the other risk labels go)."""
+        client = self.ports.github
+        change = on_risk([], level)
+        try:
+            await asyncio.to_thread(client.ensure_labels, [s for s in required_labels([]) if s[0].startswith(RISK_PREFIX)])
+        except Exception as exc:  # noqa: BLE001 - labels are cosmetic, Finish must not fail on them
+            log.warning("could not create the risk labels: %s", exc)
+        for n in (number, pr_number):
+            for call, names in ((client.add_labels, change.add), (client.remove_labels, change.remove)):
+                try:
+                    await asyncio.to_thread(call, n, list(names))
+                except Exception as exc:  # noqa: BLE001 - the same
+                    log.warning("could not label #%s with the risk %s: %s", n, level, exc)
 
     async def _cancel_background_of(self, ticket: str) -> None:
         """Cancel and await the background tasks (retro, verify) of one ticket's runs. Tasks are named `…-{ticket}-{seq}`."""

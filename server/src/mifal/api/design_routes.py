@@ -485,8 +485,9 @@ def _finisher(request: Request) -> DesignFinisher:
     runtime = ctx_of(request).runtime
     assert runtime is not None  # _studio already refused a disabled runtime
     metas = runtime.active_workflows()
-    default = next((m.id for m in metas if m.type == "dev"), metas[0].id if metas else None)
-    return DesignFinisher(_reviewer(request), git=runtime.ports.git, workflows=[m.id for m in metas], default_workflow=default)
+    devs = [m for m in metas if m.type == "dev"] or metas  # tickets are built by a dev workflow, not the designer
+    default = devs[0].id if devs else None
+    return DesignFinisher(_reviewer(request), git=runtime.ports.git, workflows=[m.id for m in devs], default_workflow=default)
 
 
 @router.post("/issues/{number}/design/split/propose")
