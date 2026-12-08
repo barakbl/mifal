@@ -291,7 +291,7 @@ export function ReviewPanel({
           {(warnings.length > 0 || unreached.length > 0) && (
             <div data-testid="review-warnings" className="space-y-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
               <p className="flex items-center gap-2 font-medium"><TriangleAlertIcon className="size-4 shrink-0" aria-hidden /> About the demo build, not the design</p>
-              <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+              <ul className="list-disc space-y-0.5 break-words pl-5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {warnings.map((w) => <li key={w}>{w}</li>)}
                 {unreachedNames.length > 0 && warnings.every((w) => !unreachedNames.some((n) => w.includes(n))) && (
                   <li>The demo did not show {unreachedNames.join(', ')} from its link.</li>
