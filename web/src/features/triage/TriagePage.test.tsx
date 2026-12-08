@@ -79,10 +79,10 @@ describe('Triage list: opening the wizard', () => {
     expect(here(r).state).toEqual({ queue: [2], age: 'week' })
   })
 
-  it('says "all" when no filter is on', async () => {
+  it('says how many the queue holds when the list spans repos', async () => {
     open()
     await screen.findAllByTestId('triage-row')
-    expect(screen.getByTestId('start-triage')).toHaveTextContent('Triage all 4 one by one')
+    expect(screen.getByTestId('start-triage')).toHaveTextContent('Triage 3 of 4 in Widgets one by one')
   })
 
   it('"Triage selected" queues only the selected tickets in list order, including one without a suggestion', async () => {

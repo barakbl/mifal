@@ -452,7 +452,7 @@ async def _red(
     run_id = read.scan.run_id
     already_red = head in r.ci_red_heads  # #520: judged red before and the Coder left the head as it was
     used = r.ci_reruns.get(head, 0)
-    if already_red and (run_id is None or used >= merge_ci.RERUN_LIMIT):
+    if already_red and run_id is not None and used >= merge_ci.RERUN_LIMIT:
         why = f"CI failed on {head[:7]} and the Coder found nothing to change twice: re-run CI or look at it"
         step.summary = why
         ex._event("error", why, step=step.id)

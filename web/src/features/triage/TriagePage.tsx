@@ -138,6 +138,13 @@ export default function TriagePage() {
     const queue = tickets.filter((t) => t.repo === first.repo).map((t) => t.number)
     navigate(triageTicketPath(first.repo, first.number), { state: { queue, age: filters.age } })
   }
+  /** When the tickets span repos the queue stops at the first repo's: say how many of them it holds. */
+  const partial = (tickets: TriageTicket[]) => {
+    const first = tickets[0]
+    if (!first) return null
+    const n = tickets.filter((t) => t.repo === first.repo).length
+    return n < tickets.length ? `${n} of ${tickets.length} in ${repoName(first.repo)}` : null
+  }
   const rowQueue = (t: TriageTicket) => items.filter((x) => x.repo === t.repo).map((x) => x.number)
 
   const onApply = () => {
@@ -210,7 +217,7 @@ export default function TriagePage() {
         {stale && <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale />}
         <Filters filters={filters} onChange={setFilters} disabled={stale} />
         <Button data-testid="start-triage" className="mb-4 h-11 w-full sm:h-9 sm:w-auto" disabled={stale || items.length === 0} onClick={() => open(items)}>
-          <ListChecksIcon aria-hidden />{isFiltered(filters) ? `Triage ${items.length} filtered one by one` : `Triage all ${items.length} one by one`}
+          <ListChecksIcon aria-hidden />{partial(items) ? `Triage ${partial(items)} one by one` : isFiltered(filters) ? `Triage ${items.length} filtered one by one` : `Triage all ${items.length} one by one`}
         </Button>
         {/* stale: still readable (checkboxes and chips shown), deliberately dimmed and inert */}
         <div
@@ -272,7 +279,7 @@ export default function TriagePage() {
         >
           <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
-          <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>Triage selected</Button>
+          <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>{(() => { const p = partial(items.filter((t) => selected.has(ticketKey(t)))); return p ? `Triage ${p}` : 'Triage selected' })()}</Button>
           <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={onApply}>
             {apply.isPending ? 'Applying…' : `Apply suggestions (${applicableSelected.length})`}
           </Button>
