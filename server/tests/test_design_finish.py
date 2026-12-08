@@ -441,3 +441,104 @@ def test_slugs():
     assert df.slugify("Saved Filters: a page!") == "saved-filters-a-page"
     assert df.slugify("???") == "design" and len(df.slugify("x" * 100)) == 40
     assert StudioBudgetExceeded.status == 402
+
+
+# -- #529: the flow map: every transition between screens belongs to exactly one ticket -------------------------------
+
+FLOW_APP = """(function () {
+  function viewMain() { return '<div data-screen="main-screen" data-state="default"><a href="#screen=detail" data-action="nav" data-screen="detail" id="open-detail">Open the item</a></div>'; }
+  function viewDetail() { return '<div data-screen="detail" data-state="default"><button id="back" data-action="nav" data-screen="main-screen">Back</button></div>'; }
+})();
+"""
+
+
+async def with_flows(tmp_path, **kw):
+    """A finish whose demo links Main screen -> Detail and back."""
+    h, studio, rv, fin, n = await ready(tmp_path, **kw)
+    v1 = design_of(h, n) / "options" / "a" / "v1"
+    (v1 / "index.html").write_text("<!doctype html><script src=app.js></script>", encoding="utf-8")
+    (v1 / "app.js").write_text(FLOW_APP, encoding="utf-8")
+    return h, studio, rv, fin, n
+
+
+def flow_request(owners: dict[str, list[str]]) -> FinishRequest:
+    return FinishRequest(tickets=[
+        FinishTicket(key=k, title=f"Ticket {k}", body=f"## Goal\n\nBody {k}\n", flows=ids) for k, ids in owners.items()
+    ])
+
+
+def test_the_proposal_carries_the_flow_map_and_the_owner_of_the_from_screen_wires_each_transition(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await with_flows(tmp_path)
+        prop = await fin.propose(n)
+        assert [df.flow_title(f) for f in prop.flows] == ["Main screen · Open the item → Detail", "Detail · Back → Main screen"]
+        assert [d.flows for d in prop.tickets] == [["f1", "f2"]] and "flows.json" in prop.files
+        assert "## Flows this ticket wires" in prop.tickets[0].body
+        data = prop.model_dump(by_alias=True)["flows"][0]
+        assert data["from"]["screen"] == "Main screen" and data["from"]["element"] == {"selector": "#open-detail", "label": "Open the item"}
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_default_owners_follow_the_from_screen():
+    from mifal.schemas import Flow, SplitDraft, SplitScreen
+
+    def flow(i, frm, to):
+        return Flow.model_validate({"id": i, "from": {"screen": frm, "element": {"label": "x"}}, "to": {"screen": to}})
+
+    drafts = [
+        SplitDraft(key="a", title="A", screens=[SplitScreen(screen="List")]),
+        SplitDraft(key="b", title="B", screens=[SplitScreen(screen="Detail")]),
+    ]
+    df.default_owners(drafts, [flow("f1", "List", "Detail"), flow("f2", "Detail", "List"), flow("f3", "", "List")])
+    assert [d.flows for d in drafts] == [["f1", "f3"], ["f2"]]  # a transition from no known screen goes to the first ticket
+
+
+def test_finish_is_refused_while_a_transition_is_unassigned_and_names_it(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await with_flows(tmp_path)
+        calls = Calls(h.gh)
+        with pytest.raises(df.BadFlows) as err:
+            await fin.finish(n, flow_request({"t1": ["f1"]}), create_tickets=calls, end_run=h.rt.finish_design)
+        assert err.value.status == 422 and err.value.reason == "bad_flows"
+        assert "Detail · Back → Main screen" in str(err.value) and "Open the item" not in str(err.value)
+        assert calls.calls == [] and h.gh._state.prs == []  # nothing was made
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_transition_wired_by_two_tickets_is_refused_too(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await with_flows(tmp_path)
+        calls = Calls(h.gh)
+        with pytest.raises(df.BadFlows) as err:
+            await fin.finish(n, flow_request({"t1": ["f1", "f2"], "t2": ["f2"]}), create_tickets=calls, end_run=h.rt.finish_design)
+        assert "Detail · Back → Main screen (t1, t2)" in str(err.value) and calls.calls == []
+        with pytest.raises(df.BadFlows, match="unknown transition 'f9'"):
+            await fin.finish(n, flow_request({"t1": ["f1", "f2", "f9"]}), create_tickets=calls, end_run=h.rt.finish_design)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ticket_body_lists_its_transitions_and_the_receiving_screens_ticket_lists_none_of_them(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await with_flows(tmp_path)
+        calls = Calls(h.gh)
+        res = await fin.finish(n, flow_request({"t1": ["f1"], "t2": ["f2"]}), create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed
+        by_key = {t.key: t.body for t in calls.calls[0][0]}
+        assert "## Flows this ticket wires" in by_key["t1"] and "Main screen · Open the item → Detail (navigate)" in by_key["t1"]
+        assert "Clicking Open the item on Main screen opens Detail" in by_key["t1"] and "Back" not in by_key["t1"]
+        assert "Clicking Back on Detail returns to Main screen" in by_key["t2"] and "Open the item" not in by_key["t2"]
+        pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
+        subprocess.run(["git", "fetch", "origin", pr.head], cwd=h.root, check=True, capture_output=True)
+        shown = subprocess.run(
+            ["git", "show", f"origin/{pr.head}:docs/design/{n}-settings/flows.json"], cwd=h.root, capture_output=True, text=True, check=True,
+        ).stdout
+        assert '"from"' in shown and "Open the item" in shown
+        await h.rt.stop()
+
+    run(main())

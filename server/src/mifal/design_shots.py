@@ -14,7 +14,8 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -109,20 +110,9 @@ TINY_PNG = base64.b64decode(
 )
 
 
-async def _playwright_shooter(
-    design: Path, option: str, version: str, items: list[ShotItem], out: Path,
-) -> list[dict[str, Any]]:
+def demo_router(design: Path, option: str, version: str) -> Callable[[Any], Awaitable[None]]:
+    """The `page.route` handler that answers every request of the demo page from the version folder (no socket)."""
     from .api.design_routes import DEMO_HEADERS, KIT_FILES, MEDIA  # lazy: the routes import the builder, which imports this
-
-    try:
-        from playwright.async_api import Error as PlaywrightError
-        from playwright.async_api import async_playwright
-    except ImportError as exc:
-        raise ChromiumMissing(f"Playwright is not installed ({INSTALL_HINT})") from exc
-    from .smoke.flows import browsers_path
-
-    if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and browsers_path().is_dir():
-        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_path())
 
     async def serve(route: Any) -> None:
         url = urlsplit(route.request.url)
@@ -145,7 +135,21 @@ async def _playwright_shooter(
             return
         await route.fulfill(status=200, headers={**DEMO_HEADERS, "Content-Type": MEDIA[ext]}, body=file.read_bytes())
 
-    shots: list[dict[str, Any]] = []
+    return serve
+
+
+@asynccontextmanager
+async def launched_browser() -> AsyncIterator[Any]:
+    """Playwright's Chromium; `ChromiumMissing` when Playwright or the browser is not installed."""
+    try:
+        from playwright.async_api import Error as PlaywrightError
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise ChromiumMissing(f"Playwright is not installed ({INSTALL_HINT})") from exc
+    from .smoke.flows import browsers_path
+
+    if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and browsers_path().is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_path())
     async with async_playwright() as pw:
         try:
             browser = await pw.chromium.launch()
@@ -154,32 +158,41 @@ async def _playwright_shooter(
                 raise ChromiumMissing(f"Chromium is not installed ({INSTALL_HINT})") from exc
             raise
         try:
-            for viewport in ds.SHOT_VIEWPORTS:
-                w, h = VIEWPORT_SIZES[viewport]
-                for theme in ds.SHOT_THEMES:
-                    ctx = await browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme)  # type: ignore[arg-type]
-                    try:
-                        await ctx.route("**/*", serve)
-                        folder = out / f"{viewport}-{theme}"
-                        folder.mkdir(parents=True, exist_ok=True)
-                        for item in items:
-                            page = await ctx.new_page()
-                            try:
-                                page.set_default_timeout(PAGE_TIMEOUT_MS)
-                                await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
-                                await page.add_style_tag(content=SCAFFOLD_CSS)  # hidden before the reached check too
-                                reached = bool(await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug]))
-                                await page.screenshot(path=str(folder / item.file), full_page=True)
-                            finally:
-                                await page.close()
-                            shots.append({
-                                "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme,
-                                "file": item.file, "reached": reached,
-                            })
-                    finally:
-                        await ctx.close()
+            yield browser
         finally:
             await browser.close()
+
+
+async def _playwright_shooter(
+    design: Path, option: str, version: str, items: list[ShotItem], out: Path,
+) -> list[dict[str, Any]]:
+    serve = demo_router(design, option, version)
+    shots: list[dict[str, Any]] = []
+    async with launched_browser() as browser:
+        for viewport in ds.SHOT_VIEWPORTS:
+            w, h = VIEWPORT_SIZES[viewport]
+            for theme in ds.SHOT_THEMES:
+                ctx = await browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme)  # type: ignore[arg-type]
+                try:
+                    await ctx.route("**/*", serve)
+                    folder = out / f"{viewport}-{theme}"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    for item in items:
+                        page = await ctx.new_page()
+                        try:
+                            page.set_default_timeout(PAGE_TIMEOUT_MS)
+                            await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
+                            await page.add_style_tag(content=SCAFFOLD_CSS)  # hidden before the reached check too
+                            reached = bool(await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug]))
+                            await page.screenshot(path=str(folder / item.file), full_page=True)
+                        finally:
+                            await page.close()
+                        shots.append({
+                            "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme,
+                            "file": item.file, "reached": reached,
+                        })
+                finally:
+                    await ctx.close()
     return shots
 
 
