@@ -115,6 +115,20 @@ describe('the finish dialog', () => {
     expect(await screen.findByText('board')).toBeInTheDocument()
   })
 
+  it('keeps the result on screen when finishing ends the run (the page is no longer parked)', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('finish-create'))
+    m.getDesign.mockResolvedValue({ ...studio(), status: 'succeeded' })
+    m.finishDesign.mockImplementation(async () => result())
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(await screen.findByTestId('finish-result')).toHaveTextContent('Docs PR #30')
+    await waitFor(() => expect(screen.getByTestId('design-stage')).toHaveTextContent('Run succeeded'))
+    expect(screen.getByTestId('finish-result')).toBeInTheDocument()
+    expect(screen.getByTestId('finish-footer').className).toContain('max-md:sticky')
+  })
+
   it('says so when it is the one-ticket fallback and cannot be created without a title', async () => {
     m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: [draft('t1')], fallback: true, paused: true }))
     const user = userEvent.setup()

@@ -174,7 +174,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!finish.isPending) onOpenChange(o) }}>
-      <DialogContent data-testid="finish-dialog" className="max-h-[92dvh] gap-3 overflow-y-auto sm:max-w-2xl">
+      <DialogContent data-testid="finish-dialog" className="max-h-[92dvh] gap-3 overflow-x-hidden overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{proposal?.has_ui === false ? 'Split into tickets' : 'Finish design'}</DialogTitle>
           <DialogDescription>
@@ -218,7 +218,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
                 <span>
                   <span className="font-medium">{proposal.has_ui ? 'Add the design to the repo (docs PR)' : 'Keep the brief in the repo (docs PR)'}</span>
                   <span className="block text-muted-foreground">
-                    A pull request adds <code className="text-xs">{proposal.design_path}</code>{proposal.has_ui ? ': the demo, its screenshots and the brief' : ': the brief'}. It closes the design issue when it merges.
+                    A pull request adds <code className="break-all text-xs">{proposal.design_path}</code>{proposal.has_ui ? ': the demo, its screenshots and the brief' : ': the brief'}. It closes the design issue when it merges.
                     {!docsPr && ' Without it the design issue is closed now with a note.'}
                   </span>
                 </span>
@@ -226,7 +226,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
               {docsPr && proposal.files.length > 0 && (
                 <details className="mt-2 text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{proposal.files.length} files</summary>
-                  <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono">{proposal.files.map((f) => <li key={f}>{f}</li>)}</ul>
+                  <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto break-all font-mono">{proposal.files.map((f) => <li key={f}>{f}</li>)}</ul>
                 </details>
               )}
             </div>
@@ -238,7 +238,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter data-testid="finish-footer" className="max-md:sticky max-md:bottom-0 max-md:-mb-4 max-md:bg-popover max-md:py-2">
           {result ? (
             <>
               {!result.closed && <Button variant="outline" className="max-md:h-11" onClick={() => { setResult(null); submit() }} disabled={finish.isPending}>Try again</Button>}

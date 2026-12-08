@@ -33,7 +33,7 @@ export function SideBySide({ number, options, versionsOf, picked, picking, onPic
             {picked === o.id ? (
               <p className="text-xs font-medium text-brand">Picked: changes go to this option</p>
             ) : (
-              <Button size="sm" variant="outline" className="w-full" data-testid={`side-pick-${o.id}`} disabled={picking} onClick={() => onPick(o.id)}>
+              <Button size="sm" variant="outline" className="w-full max-md:h-11" data-testid={`side-pick-${o.id}`} disabled={picking} onClick={() => onPick(o.id)}>
                 Pick this option
               </Button>
             )}

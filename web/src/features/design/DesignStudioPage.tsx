@@ -1,7 +1,7 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { CircleAlertIcon, FlagIcon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
+import { CircleAlertIcon, FlagIcon, Loader2Icon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -17,6 +17,7 @@ import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
+import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { FinishDialog } from './FinishDialog'
 import { useBrief, useCloseDesign, useDesign, useFinishGate, useRaiseBudget } from './hooks'
@@ -99,9 +100,10 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
  * "Finish design": enabled only when the latest version has a complete review and every finding is decided (the server's
  * finish gate). What blocks it is listed under the button. It opens the split editor (FinishDialog).
  */
-function FinishDesign({ number, option, onDone }: { number: number; option: string; onDone: () => void }) {
+function FinishDesign({ number, option, open, setOpen, onDone }: {
+  number: number; option: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+}) {
   const gate = useFinishGate(number, option)
-  const [open, setOpen] = useState(false)
   const can = gate.data?.can_finish === true
   const blockers = gate.data?.blockers ?? []
   return (
@@ -121,8 +123,9 @@ function FinishDesign({ number, option, onDone }: { number: number; option: stri
 }
 
 /** The no-UI path: the brief says no UI, so there is no demo and no review: the approved brief goes straight to tickets. */
-function SplitIntoTickets({ number, approved, onDone }: { number: number; approved: boolean; onDone: () => void }) {
-  const [open, setOpen] = useState(false)
+function SplitIntoTickets({ number, approved, open, setOpen, onDone }: {
+  number: number; approved: boolean; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+}) {
   return (
     <div className="max-md:w-full">
       <Button className="max-md:h-11 max-md:w-full" data-testid="split-into-tickets" disabled={!approved} onClick={() => setOpen(true)}>
@@ -143,6 +146,8 @@ export default function DesignStudioPage() {
   const design = useDesign(number, valid)
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
+  // finishing ends the run, so the page stops being "parked": the dialog with its result (the docs PR, the tickets) stays up
+  const [finishing, setFinishing] = useState(false)
   const brief = useBrief(number, valid && design.data?.status === 'waiting')
   usePageTitle(valid ? [`#${number} design`, design.data?.stage ?? null] : ['Not found'])
   if (!valid) return <NotFound />
@@ -174,13 +179,40 @@ export default function DesignStudioPage() {
             </p>
           </div>
           {parked && (
-            <Button variant="outline" className="max-md:h-11 max-md:w-full" data-testid="close-design" onClick={() => setClosing(true)}>
+            <Button variant="outline" className="max-md:hidden" data-testid="close-design" onClick={() => setClosing(true)}>
               <XIcon /> Close design
             </Button>
           )}
-          {parked && !noUi && gateOption && <FinishDesign number={number} option={gateOption} onDone={() => navigate(repoPath(repo))} />}
-          {parked && noUi && <SplitIntoTickets number={number} approved={brief.data?.approved === true} onDone={() => navigate(repoPath(repo))} />}
+          {parked && (
+            <OverflowMenu
+              items={[
+                { id: 'close-design', label: 'Close design', icon: <XIcon />, destructive: true, onSelect: () => setClosing(true) },
+                ...(s ? [{ id: 'raise-budget', label: 'Raise budget', icon: <WalletIcon />, onSelect: () => setRaising(true) }] : []),
+              ]}
+            />
+          )}
+          {(parked || finishing) && !noUi && gateOption && (
+            <FinishDesign number={number} option={gateOption} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+          )}
+          {(parked || finishing) && noUi && (
+            <SplitIntoTickets number={number} approved={brief.data?.approved === true} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+          )}
         </div>
+
+        {s && meter && (
+          <div
+            data-testid="budget-chip" role="status" aria-label="Run budget"
+            className="sticky top-14 z-20 -mx-4 flex items-center gap-2 border-b bg-background/90 px-4 py-1.5 text-xs backdrop-blur md:hidden"
+          >
+            <WalletIcon className="size-3.5 text-muted-foreground" aria-hidden />
+            <span className="tabular-nums">{formatCost(s.spent_usd)} of {formatCost(s.budget_usd)}</span>
+            <span className={cn('size-2 rounded-full', TONE[meter.tone])} aria-hidden />
+            {s.paused && <span className="font-medium text-status-fail-text">Paused</span>}
+            {s.jobs.some((j) => j.status === 'running') && (
+              <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground"><Loader2Icon className="size-3 animate-spin text-brand" aria-hidden /> Working</span>
+            )}
+          </div>
+        )}
 
         {s && meter && (
           <section aria-label="Run budget" data-testid="design-budget" className="rounded-xl border bg-card p-3.5 sm:p-4">
@@ -191,7 +223,7 @@ export default function DesignStudioPage() {
               </p>
               <span className="text-xs text-muted-foreground tabular-nums">{s.jobs.length} {s.jobs.length === 1 ? 'job' : 'jobs'}</span>
               {parked && (
-                <Button variant="outline" size="sm" className="ml-auto max-md:h-11" data-testid="raise-budget" onClick={() => setRaising(true)}>
+                <Button variant="outline" size="sm" className="ml-auto max-md:hidden" data-testid="raise-budget" onClick={() => setRaising(true)}>
                   Raise budget
                 </Button>
               )}
@@ -207,6 +239,11 @@ export default function DesignStudioPage() {
                 <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
                 The run budget is used up, so the studio is paused. Raise it to go on.
               </p>
+            )}
+            {s.paused && parked && (
+              <Button className="mt-2.5 w-full md:hidden max-md:h-11" data-testid="raise-budget-inline" onClick={() => setRaising(true)}>
+                <WalletIcon /> Raise budget
+              </Button>
             )}
           </section>
         )}
