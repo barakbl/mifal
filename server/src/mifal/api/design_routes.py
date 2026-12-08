@@ -22,7 +22,7 @@ from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
 from ..runtime import design_state
 from ..schemas import (
-    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, ChatState, CreateBatchOptions, DecisionRequest,
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ReviewState,
     SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
@@ -374,9 +374,22 @@ async def decide_finding(
     number: IssueParam, option: OptionParam, version: VersionParam, pin_id: Annotated[str, PathParam(max_length=16)],
     body: DecisionRequest, request: Request,
 ) -> Pin:
-    """Accept a review finding (it joins the next change request) or dismiss it with a one-line reason."""
+    """Accept a review finding (it joins the next change request), dismiss it with a one-line reason, or defer it
+    (carried into the dev tickets)."""
     try:
         return _reviewer(request).decide(number, option, version, pin_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/versions/{version}/review/decisions")
+async def decide_findings(
+    number: IssueParam, option: OptionParam, version: VersionParam, body: BulkDecisionRequest, request: Request,
+) -> BulkDecisionResult:
+    """Accept, dismiss (one reason for all) or carry several findings in one request; those that cannot be decided
+    come back in `skipped`."""
+    try:
+        return _reviewer(request).decide_many(number, option, version, body)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

@@ -42,7 +42,7 @@ export function framePins(pins: Pin[]): { id: string; n: number; selector: strin
 export type PinGroups = Record<PinStatus, Pin[]>
 
 export function groupPins(pins: Pin[]): PinGroups {
-  const out: PinGroups = { open: [], resolved: [], applied: [], lost: [], proposed: [], dismissed: [] }
+  const out: PinGroups = { open: [], resolved: [], applied: [], lost: [], proposed: [], dismissed: [], deferred: [] }
   for (const p of pins) out[p.status].push(p)
   return out
 }
@@ -66,7 +66,7 @@ export function applyLabel(n: { pins: number; messages: number }, briefChanged: 
 }
 
 export const STATUS_LABEL: Record<PinStatus, string> = {
-  open: 'Open', resolved: 'Resolved', applied: 'Applied', lost: 'Lost', proposed: 'To decide', dismissed: 'Dismissed',
+  open: 'Open', resolved: 'Resolved', applied: 'Applied', lost: 'Lost', proposed: 'To decide', dismissed: 'Dismissed', deferred: 'Carried to dev',
 }
 
 export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocking: 'Blocking', should_fix: 'Should fix', nice_to_have: 'Nice to have' }

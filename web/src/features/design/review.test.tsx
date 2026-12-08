@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(),
+      getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(), decideFindings: vi.fn(), sendDesignChat: vi.fn(),
       getFinishGate: vi.fn(),
     },
   }
@@ -156,7 +156,7 @@ describe('the review', () => {
     expect(await screen.findByTestId('findings-blocking')).toHaveTextContent('finding p2')
     expect(screen.getByTestId('findings-nice_to_have')).toHaveTextContent('finding p1')
     expect(screen.getByTestId('review-gate-blocked')).toHaveTextContent('2 findings not decided yet')
-    expect(screen.getByTestId('view-review-count')).toHaveTextContent('2')
+    expect(screen.getByTestId('view-review-count')).toHaveTextContent('1') // only the blocking one must be decided
     await userEvent.click(screen.getByTestId('accept-p2'))
     await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'accept' }))
   })
@@ -191,6 +191,85 @@ describe('the review', () => {
     expect(screen.getByTestId('pin-source-p1')).toHaveTextContent('Blocking')
     expect(screen.getByTestId('pin-status-p1')).toHaveTextContent('To decide')
     expect(screen.queryByTestId('pin-toggle-p1')).not.toBeInTheDocument() // a finding is decided, not resolved by hand
+  })
+})
+
+describe('deciding without twenty dialogs (#500)', () => {
+  const five = ['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => finding(id))
+
+  it('selects several findings and decides them in one request with one reason', async () => {
+    m.getDesignReview.mockResolvedValue(done(five))
+    m.decideFindings.mockResolvedValue({ decided: [], skipped: [] })
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    await userEvent.click(await screen.findByTestId('select-p1'))
+    await userEvent.click(screen.getByTestId('select-p3'))
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected')
+    await userEvent.click(screen.getByTestId('bulk-dismiss'))
+    expect(screen.getByTestId('bulk-dismiss-confirm')).toBeDisabled()
+    await userEvent.type(screen.getByTestId('bulk-reason'), 'Polish for later')
+    await userEvent.click(screen.getByTestId('bulk-dismiss-confirm'))
+    await waitFor(() => expect(m.decideFindings).toHaveBeenCalledTimes(1))
+    expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'dismiss', pin_ids: ['p1', 'p3'], reason: 'Polish for later' })
+    expect(m.decideFinding).not.toHaveBeenCalled()
+  })
+
+  it('selects all undecided findings and carries them to dev', async () => {
+    m.getDesignReview.mockResolvedValue(done([...five, finding('p6', { status: 'dismissed', reason: 'x' })]))
+    m.decideFindings.mockResolvedValue({ decided: [], skipped: [] })
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    await userEvent.click(await screen.findByTestId('select-all'))
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('5 selected')
+    expect(screen.queryByTestId('select-p6')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('bulk-defer'))
+    await waitFor(() => expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'defer', pin_ids: ['p1', 'p2', 'p3', 'p4', 'p5'] }))
+    await waitFor(() => expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument())
+  })
+
+  it('carries one finding to dev without a reason', async () => {
+    m.getDesignReview.mockResolvedValue(done([finding('p1')]))
+    m.decideFinding.mockResolvedValue(finding('p1', { status: 'deferred' }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    await userEvent.click(await screen.findByTestId('defer-p1'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'defer' }))
+  })
+
+  it('shows a carried finding as carried, and a repeat with the review it repeats', async () => {
+    m.getDesignReview.mockResolvedValue(done([finding('p1', { status: 'deferred' }), finding('p2', { repeat_of: 'r4/v3/p12' })]))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('finding-status-p1')).toHaveTextContent('Carried to dev')
+    expect(screen.getByTestId('finding-repeat-p2')).toHaveTextContent('Repeat of r4')
+  })
+
+  it('says how much of the round repeats the last one', async () => {
+    const state = done(five, gate({ review_version: 'v1', can_finish: true, blockers: [], carried: 5 }))
+    state.review = { ...state.review!, id: 'r5', findings: 20, repeats: 12, previous: 'r4' }
+    m.getDesignReview.mockResolvedValue(state)
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('review-convergence')).toHaveTextContent("Review r5: 20 findings, 12 of them repeat r4's or older findings")
+    expect(screen.getByTestId('review-gate-ok')).toBeInTheDocument()
+    expect(screen.getByTestId('review-gate-carried')).toHaveTextContent('5 non-blocking findings will be carried into the dev tickets')
+  })
+
+  it('lists the build warnings apart from the findings and offers a retake or a fix by the designer', async () => {
+    const state = done([finding('p1')])
+    state.review = { ...state.review!, warnings: ['The demo did not show Detail from its link'] }
+    m.getDesignReview.mockResolvedValue(state)
+    m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
+    m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('review-warnings')).toHaveTextContent('not the design')
+    expect(screen.getByTestId('review-warnings')).toHaveTextContent('did not show Detail')
+    await userEvent.click(screen.getByTestId('retake-shots'))
+    await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
+    await userEvent.click(screen.getByTestId('ask-designer'))
+    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
+    expect(m.sendDesignChat.mock.calls[0][4]).toContain('#screen=<slug>&state=<slug>')
   })
 })
 

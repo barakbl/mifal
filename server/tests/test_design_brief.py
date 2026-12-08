@@ -166,3 +166,15 @@ def test_add_decision_makes_a_decided_section_and_adds_lines_once():
     assert parsed.goals == ["Fast"] and [s.name for s in parsed.screens] == ["Main"]
     mid = add_decision("# T\n\n## Decided\n- a\n\n## Goals\n- Fast\n", "b")
     assert mid == "# T\n\n## Decided\n- a\n- b\n\n## Goals\n- Fast\n"
+
+
+def test_the_carry_section_is_separate_from_decided_and_read_back():
+    from mifal.design_brief import CARRY_HEADING, add_carry, add_decision, section_items
+
+    text = "# T\n<!-- has-ui: true -->\n\n## Goals\n- Fast\n"
+    both = add_decision(add_carry(text, "Spacing is uneven — fix: use the scale"), "Decided: colour — dismissed: brand")
+    assert add_carry(both, "Spacing is uneven — fix: use the scale") == both  # once
+    assert section_items(both, CARRY_HEADING) == ["Spacing is uneven — fix: use the scale"]
+    assert section_items(both, "## Decided") == ["Decided: colour — dismissed: brand"]
+    assert section_items(both, "## Nope") == []
+    assert parse_brief_markdown(both).goals == ["Fast"]  # the grill's sections read back the same

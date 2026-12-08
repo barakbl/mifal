@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Project
-from .design_brief import BRIEF_MARKER, add_decision, parse_brief_markdown, with_has_ui
+from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, parse_brief_markdown, with_has_ui
 from .runtime import design_state
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
@@ -164,25 +164,33 @@ class Studio:
         self.bus.run(record.ticket, record.seq)
         return self._brief_state(record)
 
-    def add_decision(self, number: int, line: str) -> None:
-        """Write a "Decided: ..." bullet into the brief (and into every version's brief snapshot, so it is no brief
-        change and asks for no "Apply brief edit"). The approved flag stays; the issue comment is updated best effort."""
+    def add_decision(self, number: int, line: str, heading: str = DECIDED_HEADING) -> None:
+        """Write a "Decided: ..." bullet into the brief (under `heading`)."""
+        self.add_decisions(number, [line], heading)
+
+    def add_decisions(self, number: int, lines: list[str], heading: str = DECIDED_HEADING) -> None:
+        """Write bullets into the brief section `heading` (and into every version's brief snapshot, so it is no brief
+        change and asks for no "Apply brief edit"). The approved flag stays; the issue comment is updated once, best effort."""
         record = self.latest(number)
         _parked_step(record)
         design = self.paths.design_dir(record.ticket, record.seq)
         red = project_redactor(self.project)
-        line = red.text(line)
+        lines = [red.text(ln) for ln in lines]
         brief = design / design_state.BRIEF_MD
         try:
             old = brief.read_text(encoding="utf-8")
         except OSError:
             old = ""
-        new = add_decision(old, line)
+        new = old
+        for line in lines:
+            new = add_to_section(new, heading, line)
         if new != old:
             brief.write_text(new, encoding="utf-8")
         for snap in sorted((design / "briefs").glob("*.md")):
             text = snap.read_text(encoding="utf-8")
-            updated = add_decision(text, line)
+            updated = text
+            for line in lines:
+                updated = add_to_section(updated, heading, line)
             if updated != text:
                 snap.write_text(updated, encoding="utf-8")
         meta = self._meta(design)

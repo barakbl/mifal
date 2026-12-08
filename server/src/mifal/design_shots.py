@@ -34,6 +34,12 @@ PAGE_TIMEOUT_MS = 15_000
 INSTALL_HINT = "install the browser with `python -m playwright install chromium`"
 INDEX_JSON = "index.json"
 
+#: The demo's state switcher is mifal's scaffolding, not the design: the designer marks it `data-mifal-scaffold`
+#: (older demos used one of the other selectors) and no shot shows it.
+SCAFFOLD_CSS = (
+    "[data-mifal-scaffold],#state-switcher,.state-switcher,[data-state-switcher]{display:none!important}"
+)
+
 _REACHED_JS = """([screen, state]) => {
   const norm = (x) => String(x).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const shown = (e) => {
@@ -161,6 +167,7 @@ async def _playwright_shooter(
                             try:
                                 page.set_default_timeout(PAGE_TIMEOUT_MS)
                                 await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
+                                await page.add_style_tag(content=SCAFFOLD_CSS)  # hidden before the reached check too
                                 reached = bool(await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug]))
                                 await page.screenshot(path=str(folder / item.file), full_page=True)
                             finally:

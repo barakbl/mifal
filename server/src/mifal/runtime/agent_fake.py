@@ -333,7 +333,8 @@ window.addEventListener('hashchange',show);show();
 
 def _review_default(prompt: str) -> _Base:
     """The review jobs (design_review.py): the prompt says which reviewer it is. Flags in the prompt (the brief's open
-    questions): `[fake:no-findings]` (a clean review), `[fake:review-fail]` (the UX reviewer's job fails)."""
+    questions): `[fake:no-findings]` (a clean review), `[fake:review-fail]` (the UX reviewer's job fails), `[fake:blocking]` (the first finding is blocking),
+    `[fake:unreachable]` (one more finding says a state cannot be reached from the demo's links)."""
     agent = "ux" if "Reviewer: ux" in prompt else "ui"
     if agent == "ux" and "[fake:review-fail]" in prompt:
         return _Base(text="", error="Fake review failure")
@@ -347,6 +348,13 @@ def _review_default(prompt: str) -> _Base:
             {"severity": "nice_to_have", "summary": f"Fake {agent} finding with a bad selector", "fix": "", "screen": screen,
              "state": state, "viewport": "desktop", "selector": "div > > ["},
         ]
+        if "[fake:blocking]" in prompt:
+            findings[0]["severity"] = "blocking"
+        if "[fake:unreachable]" in prompt:
+            findings.append({
+                "severity": "blocking", "summary": f"The {state or 'default'} state is not reached from the demo link",
+                "fix": "Support #screen=…&state=…", "screen": screen, "state": state, "viewport": "360", "selector": "body",
+            })
     return _Base(text=f"Fake {agent} review.", structured={"summary": f"Fake {agent} review.", "findings": findings})
 
 
@@ -420,7 +428,7 @@ def _design_default(req: AgentRequest) -> _Base | None:
         html = (
             '<!doctype html><html><head><meta charset="utf-8"><title>Demo</title>'
             f'<link rel="stylesheet" href="style.css"></head><body{data_dir}>{direction}'
-            f'<nav id="switcher">{switcher}</nav><main id="main">{screens}</main>'
+            f'<nav id="switcher" data-mifal-scaffold>{switcher}</nav><main id="main">{screens}</main>'
             '<script src="/api/design-kit/kit.js"></script><script src="app.js"></script></body></html>'
         )
         edits = [] if "[fake:no-index]" in prompt else [{"path": "index.html", "content": html}]

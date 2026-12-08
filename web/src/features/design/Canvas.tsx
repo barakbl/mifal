@@ -16,7 +16,7 @@ import { ChatPanel } from './ChatPanel'
 import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
-  useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDesignChat, useDesignOption, usePatchPin,
+  useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDecideFindings, useDesignChat, useDesignOption, usePatchPin,
   usePins, useRestoreVersion, useReview, useSendChat, useShots, useStartReview, useTakeShots, useOptionsPlan,
   usePickOption,
 } from './hooks'
@@ -151,10 +151,12 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const reviewQ = useReview(number, option, version, parked)
   const startReview = useStartReview(number, option, version)
   const decide = useDecideFinding(number, option, version)
+  const decideMany = useDecideFindings(number, option, version)
   const reviewRunning = reviewQ.data?.review?.status === 'running'
   const reviewJobs = new Set((reviewQ.data?.review?.reviewers ?? []).map((r) => r.job).filter(Boolean))
   const reviewCost = state.jobs.filter((j) => reviewJobs.has(j.id)).reduce((sum, j) => sum + j.cost_usd, 0)
-  const toDecide = (reviewQ.data?.findings ?? []).filter((f) => f.status === 'proposed').length
+  // only blocking findings must be decided: they are what the tab counts
+  const toDecide = (reviewQ.data?.findings ?? []).filter((f) => f.status === 'proposed' && f.severity === 'blocking').length
 
   const preview = applyPreview(pins, chatQ.data?.messages ?? [])
   const briefChanged = detail.data?.brief_changed ?? false
@@ -291,10 +293,15 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
           {view === 'review' && (
             <ReviewPanel
               state={reviewQ.data} loading={reviewQ.isPending} error={reviewQ.isError ? errorText(reviewQ.error, 'Could not load the review') : null}
-              editable={editable} paused={state.paused} starting={startReview.isPending} deciding={decide.isPending} cost={reviewCost}
+              editable={editable} paused={state.paused} starting={startReview.isPending} deciding={decide.isPending || decideMany.isPending} cost={reviewCost}
               onReview={() => startReview.mutate()}
               onAccept={(p) => decide.mutate({ id: p.id, body: { action: 'accept' } })}
               onDismiss={(p, reason) => decide.mutate({ id: p.id, body: { action: 'dismiss', reason } })}
+              onDefer={(p) => decide.mutate({ id: p.id, body: { action: 'defer' } })}
+              onBulk={(body) => decideMany.mutate(body)}
+              retaking={takeShots.isPending} onRetake={() => takeShots.mutate()}
+              asking={send.isPending}
+              onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) })}
             />
           )}
           <div className={`overflow-hidden rounded-xl border ${pinMode && editable ? 'ring-2 ring-brand/50' : ''} ${view === 'demo' ? '' : 'hidden'}`}>
@@ -342,6 +349,12 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
       <JobsList jobs={state.jobs} />
     </div>
   )
+}
+
+/** The chat message that asks the designer to make every screen and state open from its link (the build defect). */
+function askDesignerText(unreached: string[]): string {
+  const which = unreached.length > 0 ? ` Not reached now: ${unreached.join(', ')}.` : ''
+  return `Make every screen and state of the brief open from the URL hash, as #screen=<slug>&state=<slug> (slugs are the lower-case, dash-separated names in the brief), and keep the state switcher marked data-mifal-scaffold.${which}`
 }
 
 export function Canvas({ number, state }: { number: number; state: StudioState }) {
