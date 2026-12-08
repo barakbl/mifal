@@ -206,6 +206,8 @@ must be visible, else the shot is still taken but flagged `reached: false` (show
 `.state-switcher`, `[data-state-switcher]`) before it checks `reached` and takes the picture, so no shot shows it and it
 cannot make a state look reached. Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
 demand (the Screenshots tab, or first thing in a review), not on every build, and cost nothing.
+A shot that was not reached carries `why`: the URL it used, the `data-screen` / `data-state` values the page showed instead,
+and the first console or page error (about 300 characters, `why_text`). The warning for that state repeats it.
 
 ## Review
 
@@ -230,7 +232,7 @@ told that the switcher is not the design and that they never report a screen or 
 
 **Scaffolding is never a finding.** A reviewer finding that says a screen or state is unreachable (`is_scaffold_finding`)
 is not made a pin: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
-(`ShotsState.unreached`). Warnings never block the gate. The review panel shows them apart from the findings with
+(`ShotsState.unreached`). Warnings never block the gate (a state with no screenshot at all is a gate blocker, see the finish gate). The review panel shows them apart from the findings with
 **Retake screenshots** and **Ask the designer to fix the links** (a studio chat message asking for `#screen=…&state=…`).
 
 **Convergence.** Each new finding is compared with the earlier findings of the option (the share of words they have in
@@ -273,7 +275,16 @@ findings is `proposed` (not decided) and none of its findings is `open` (accepte
 version, which is reviewed again). Undecided `should_fix` and `nice_to_have` findings do **not** block: `carried` counts
 them (plus the deferred ones) and the blocker text says only blocking findings need a decision. Dismissed, deferred,
 resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
-stale ("the demo changed after the last review: review it again"). A running review or change also blocks. The button and
+stale ("the demo changed after the last review: review it again"). A running review or change also blocks.
+
+**A required state without a screenshot blocks Finish.** Every screen x state of the version's brief (the 30-item cap
+applies) needs a shot that reached it (any viewport or theme), once the screenshots are `ok`. Otherwise the blocker says
+"N states have no screenshot: <list>" and the gate lists them in `missing_shots` (`{screen, state, why}`). The panel offers
+**Retake screenshots** and **Rebuild the links** (a chat message asking the designer to fix the `#screen=…&state=…`
+handling), and per state **Override…** with a one-line reason (e.g. "not needed"):
+`PUT .../options/a/shot-overrides` `{screen, state, reason}` (422 for an empty reason or a state that is not in the brief) and
+`POST .../shot-overrides/clear` take it back; both return the gate. Overrides live in `design/shot-overrides.json`
+(`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The button and
 its blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
 
 When Finish runs (after the gate), the undecided non-blocking findings of the latest review become `deferred`
@@ -288,7 +299,8 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   6 tickets, $0.50) drafts one ticket or several (with blocked-by between them) from the brief, the screens and the decided
   points. If it fails or the budget is used up the answer is one ticket made from the brief (`fallback`, `paused`): the flow
   never stops. Ticket bodies are built on the server: goal, acceptance criteria, the screens and states with screenshot
-  links, "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, do not
+  links (a state that has no screenshot but an override reason reads `no screenshot: <reason>`; a state with neither is not
+  listed, so no ticket has a bare state line), "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, do not
   copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
   section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
   `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.

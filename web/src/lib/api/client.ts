@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -337,6 +337,10 @@ export const api = {
     req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}/decision`), body),
   decideFindings: (repo: string, n: number, option: string, version: string, body: BulkDecisionRequest) =>
     req<BulkDecisionResult>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/review/decisions`), body),
+  setShotOverride: (repo: string, n: number, option: string, body: ShotOverrideRequest) =>
+    req<FinishGate>('PUT', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides`), body),
+  clearShotOverride: (repo: string, n: number, option: string, body: ShotOverrideRequest) =>
+    req<FinishGate>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides/clear`), body),
   getFinishGate: (repo: string, n: number, option: string) =>
     req<FinishGate>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/finish-gate`)),
   /** Several options: the plan, directions proposed by a job, parallel builds, pick, and a fresh round */

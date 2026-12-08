@@ -274,6 +274,8 @@ class Shot(BaseModel):
     file: str
     #: the demo showed that screen and state (the hash convention); false: the shot is the page as it opened
     reached: bool = True
+    #: why the state was not reached: the URL used, the data-screen / data-state found, console errors
+    why: str = ""
 
 
 class ShotsState(BaseModel):
@@ -311,6 +313,22 @@ class ReviewInfo(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class MissingShot(BaseModel):
+    """A state of the brief that no screenshot shows (and that nobody overrode)."""
+
+    screen: str
+    state: str = ""
+    why: str = ""
+
+
+class ShotOverrideRequest(BaseModel):
+    """`PUT/DELETE .../options/{option}/shot-overrides`: the owner says a state needs no screenshot."""
+
+    screen: str = Field(min_length=1, max_length=200)
+    state: str = Field(default="", max_length=200)
+    reason: str = Field(default="", max_length=200)
+
+
 class FinishGate(BaseModel):
     """Whether the design may be finished: a complete review of the latest version, every finding decided."""
 
@@ -319,6 +337,10 @@ class FinishGate(BaseModel):
     blockers: list[str] = Field(default_factory=list)
     #: findings that need no decision and that Finish carries into the tickets
     carried: int = 0
+    #: states with no screenshot and no override (each is also named in a blocker)
+    missing_shots: list[MissingShot] = Field(default_factory=list)
+    #: the owner's overrides: "<screen> · <state>" → reason
+    overrides: dict[str, str] = Field(default_factory=dict)
 
 
 class ReviewState(BaseModel):

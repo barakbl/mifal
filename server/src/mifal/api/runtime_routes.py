@@ -27,7 +27,7 @@ from ..config import Project
 from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
-from ..runtime import progress
+from ..runtime import finding_merge, progress
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -62,6 +62,7 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    Finding,
     FindingsCheckReport,
     STEP_ID_PATTERN,
     TICKET_PATTERN,
@@ -765,12 +766,29 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
     )
 
 
+def _with_raised(request: Request, record: RunRecord, step_id: str, findings: list[Finding]) -> list[Finding]:
+    """How many rounds in a row this reviewer raised each finding (its earlier succeeded steps of the same node)."""
+    step = next((s for s in record.steps if s.id == step_id), None)
+    if step is None or step.role != "reviewer":
+        return findings
+    paths = _paths(request)
+    earlier = []
+    for s in record.steps:
+        if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded":
+            v = _read_model(paths.step_dir(record.ticket, record.seq, s.id) / VERDICT_JSON, VerdictOutput)
+            if v is not None:
+                earlier.append(list(v.findings))
+    counts = finding_merge.repeat_counts(earlier, findings)
+    return [f.model_copy(update={"raised": n}) if n != f.raised else f for f, n in zip(findings, counts)]
+
+
 def _with_outcomes(
     request: Request, record: RunRecord, step_id: str, verdict: VerdictOutput | None,
 ) -> VerdictOutput | None:
     """Put each finding's outcome (the `findings` table) next to it; a missing table or row leaves it empty."""
     if verdict is None or not verdict.findings:
         return verdict
+    verdict = verdict.model_copy(update={"findings": _with_raised(request, record, step_id, verdict.findings)})
     try:
         with Session(_engine(request)) as s:
             rows = s.exec(select(FindingRow).where(

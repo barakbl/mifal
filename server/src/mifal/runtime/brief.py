@@ -656,7 +656,8 @@ def _finding_line(n: int, f: Finding) -> str:
     if f.check is not None and f.check.status != "not_confirmed":
         note = f.check.reason.strip()
         checked = f"\n   Checker: {f.check.status}" + (f", {note}" if note else "")
-    return f"{n}. **{f.severity}**{who}{where}: {f.summary}{fix}{evidence}{checked}"
+    again = f" **raised {f.raised} times, not addressed**" if f.raised >= 2 else ""
+    return f"{n}. **{f.severity}**{who}{where}{again}: {f.summary}{fix}{evidence}{checked}"
 
 
 def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
@@ -1004,10 +1005,17 @@ def review_diff_section(patch: str, base: str) -> str:
 
 def build_brief(ctx: BriefContext) -> Brief:
     # nice-to-have findings are saved as follow-ups (at review time), not given to the Coder
-    ordered = sorted((f for f in ctx.findings if f.severity != "nice_to_have"), key=lambda f: _SEVERITY_ORDER[f.severity])
+    ordered = sorted(
+        (f for f in ctx.findings if f.severity != "nice_to_have"),
+        key=lambda f: (f.raised < 2, -f.raised, _SEVERITY_ORDER[f.severity]),
+    )
+    repeated = ctx.role == "coder" and any(f.raised >= 2 for f in ordered)
     requested = (
         "## Requested changes\n\nFix every blocking and should-fix finding. Do not act on nice-to-have items: "
-        "they are saved as follow-ups. Blocking first:\n\n"
+        "they are saved as follow-ups. "
+        + ("These were raised before and are still open; fix the repeated ones first:" if repeated
+           else "Blocking first:")
+        + "\n\n"
         + "\n".join(_finding_line(i, f) for i, f in enumerate(ordered, 1))
         if ordered else ""
     )

@@ -108,7 +108,8 @@ describe('suggestion present', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/triage/8'))
     await loaded(8)
     await userEvent.keyboard('s')
-    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=widgets')
   })
 
   it('leaves Enter, Esc, S and digits to an open popup', async () => {
@@ -139,8 +140,8 @@ describe('suggestion present', () => {
 describe('no suggestion', () => {
   beforeEach(() => m.getRepoTriage.mockResolvedValue(list([ticket(7, { suggestion: null })])))
 
-  it('asks for a manual pick, keeps Save disabled until a board is chosen, and ends the queue on the last ticket', async () => {
-    open()
+  it('asks for a manual pick, keeps Save disabled until a board is chosen, and returns to the list after the last ticket', async () => {
+    const { router } = open()
     expect(await screen.findByTestId('triage-manual')).toBeInTheDocument()
     expect(screen.getAllByTestId('triage-board-option')).toHaveLength(4) // the inactive board is not offered
     expect(primary()).toBeDisabled()
@@ -149,7 +150,8 @@ describe('no suggestion', () => {
     expect(primary()).toBeEnabled()
     await userEvent.click(primary())
     await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'docs', priority: 'normal', labels: [] }))
-    expect(await screen.findByTestId('triage-done')).toHaveTextContent('Queue done')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=widgets')
   })
 })
 
@@ -183,10 +185,30 @@ describe('saving and error', () => {
   })
 })
 
+describe('leaving the wizard', () => {
+  it('Esc returns to the list, keeping the age filter from the state', async () => {
+    const { router } = open()
+    await loaded()
+    await router.navigate('/r/widgets/triage/7', { state: { queue: [7, 8], age: 'week' } })
+    await loaded()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=widgets&age=week')
+  })
+
+  it('Skip on the last ticket returns to the list', async () => {
+    const { router } = open(8)
+    await loaded(8)
+    await userEvent.keyboard('s')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=widgets')
+  })
+})
+
 describe('not found', () => {
   it('says so and links back to the list', async () => {
     open(99)
     const msg = await screen.findByTestId('triage-not-found')
-    expect(within(msg).getByRole('link', { name: 'Back to the board' })).toHaveAttribute('href', '/r/widgets')
+    expect(within(msg).getByRole('link', { name: 'Back to the list' })).toHaveAttribute('href', '/triage?repo=widgets')
   })
 })

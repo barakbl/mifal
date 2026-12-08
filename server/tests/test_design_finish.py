@@ -9,14 +9,16 @@ import pytest
 from test_design_build import BRIEF, built, design_of, parked
 from test_design_review import dismiss, fake_shots  # noqa: F401  (autouse fixture)
 from test_design_run import run
+from test_design_shots import _fake_shooter
 
 from mifal import design_build as db
 from mifal import design_finish as df
 from mifal import design_review as dr
+from mifal import design_shots as shots
 from mifal import merge_manager
 from mifal.runtime import design_state as ds
 from mifal.schemas import (
-    ApproveBriefRequest, CreatedIssues, FinishRequest, FinishTicket, BatchItem, CreatedIssue,
+    ApproveBriefRequest, CreatedIssues, SplitScreen, FinishRequest, FinishTicket, BatchItem, CreatedIssue,
 )
 from mifal.schemas import DecisionRequest
 from mifal.studio import StudioBudgetExceeded
@@ -476,6 +478,33 @@ def test_the_proposal_carries_the_flow_map_and_the_owner_of_the_from_screen_wire
         assert "## Flows this ticket wires" in prop.tickets[0].body
         data = prop.model_dump(by_alias=True)["flows"][0]
         assert data["from"]["screen"] == "Main screen" and data["from"]["element"] == {"selector": "#open-detail", "label": "Open the item"}
+# -- a state without a screenshot (#530) --------------------------------------------------------------------------
+
+
+def _state_lines(body: str) -> list[str]:
+    section = body.split("## Screens and states", 1)[1].split("\n\n")[1]
+    return [ln for ln in section.splitlines() if ln.startswith("- ")]
+
+
+def test_an_override_lets_finish_pass_and_the_ticket_shows_the_reason_never_a_bare_state(tmp_path, monkeypatch):
+    async def unreached(design, option, version, items, out):
+        made = await _fake_shooter(design, option, version, items, out)
+        for s in made:
+            s["reached"] = s["state"] != "Error"
+        return made
+
+    monkeypatch.setattr(shots, "SHOOTER", unreached)
+
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        with pytest.raises(df.GateBlocked, match="no screenshot: Main screen · Error"):
+            await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        unlisted = _state_lines((await fin.propose(n)).tickets[0].body)  # no override: the state is not listed
+        assert unlisted and not any("Error" in ln for ln in unlisted)
+        rv.set_shot_override(n, "a", "Main screen", "Error", "not needed")
+        lines = _state_lines((await fin.propose(n)).tickets[0].body)
+        assert "- Main screen · Error: no screenshot: not needed" in lines
+        assert all("](" in ln or "no screenshot:" in ln for ln in lines)
         await h.rt.stop()
 
     run(main())
@@ -542,3 +571,11 @@ def test_a_ticket_body_lists_its_transitions_and_the_receiving_screens_ticket_li
         await h.rt.stop()
 
     run(main())
+def test_ticket_body_never_has_a_bare_state_line():
+    screens = [SplitScreen(screen="A", state="s1"), SplitScreen(screen="A", state="s2"), SplitScreen(screen="B")]
+    shot = {"screen": "A", "state": "s1", "viewport": "360", "theme": "light", "file": "a--s1.png", "reached": True}
+    kw = dict(goal="g", acceptance=[], screens=screens, out_of_scope=[], decided=[], design_path="d/", shots=[shot], has_ui=True)
+    lines = _state_lines(df.ticket_body(**kw))
+    assert lines == ["- A · s1: [360](d/screenshots/360-light/a--s1.png)"]
+    lines = _state_lines(df.ticket_body(**kw, overrides={"A::s2": "not needed\nreally", "B::": "static"}))
+    assert lines[1:] == ["- A · s2: no screenshot: not needed really", "- B: no screenshot: static"]

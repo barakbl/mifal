@@ -146,6 +146,8 @@ class _Ctx:
     #: the flow map of the demo (screen -> screen transitions) and how far to trust it
     flows: list[Flow] = field(default_factory=list)
     flows_note: str = ""
+    #: states the owner said need no screenshot: `"<screen>::<state>"` → reason
+    overrides: dict[str, str] = field(default_factory=dict)
 
 
 def decided_lines(brief_md: str) -> list[str]:
@@ -157,9 +159,13 @@ def decided_lines(brief_md: str) -> list[str]:
 def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
     design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> str:
     """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
-    rejected but left for implementation: they are acceptance criteria and listed apart from what was decided."""
+    rejected but left for implementation: they are acceptance criteria and listed apart from what was decided.
+    A state is listed with its screenshot links or, when the owner overrode it, with `no screenshot: <reason>`; a state
+    with neither is not listed (never a bare line)."""
+    overrides = overrides or {}
     carry = [c for c in carry or [] if c.strip()]
     acceptance = [*acceptance, *[f"Address: {c}" for c in carry]]
     out = ["## Goal", "", goal.strip() or "See the design brief.", ""]
@@ -176,8 +182,13 @@ def ticket_body(
             links = " · ".join(
                 f"[{vp}]({design_path}screenshots/{vp}-light/{files[vp]})" for vp in ds.SHOT_VIEWPORTS if vp in files
             )
-            out.append(f"- {sc.screen}" + (f" · {sc.state}" if sc.state else "") + (f": {links}" if links else ""))
-        if not screens:
+            reason = " ".join(overrides.get(f"{sc.screen}::{sc.state}", "").split())
+            name = f"- {sc.screen}" + (f" · {sc.state}" if sc.state else "")
+            if links:
+                out.append(f"{name}: {links}")
+            elif reason:
+                out.append(f"{name}: no screenshot: {reason}")
+        if not any(ln.startswith("- ") for ln in out[out.index("## Screens and states"):]) and (shots or not screens):
             out.append("- See the screenshots in the design folder.")
         out += ["", MATCH_SENTENCE, ""]
     out += [f"The design lives in `{design_path}` (brief, demo and screenshots).", ""]
@@ -319,7 +330,8 @@ class DesignFinisher:
                 c.brief_md = self.b._brief_text(design)
             index = read_index(design, option, c.version)
             if index.get("status") == "ok":
-                c.shots = [s for s in index.get("shots", []) if isinstance(s, dict)]
+                c.shots = [s for s in index.get("shots", []) if isinstance(s, dict) and s.get("reached", True)]
+            c.overrides = self.rv.shot_overrides(design, option)
             if not gate:  # a proposal reads what Finish would carry: the brief's items and the undecided ones
                 extra = self.rv.carry_lines(number, option)
             else:
@@ -443,6 +455,7 @@ class DesignFinisher:
             goal="; ".join(c.brief.goals) or c.brief.title, acceptance=[*c.brief.goals, *c.brief.constraints],
             screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
             design_path=c.path, shots=c.shots, has_ui=c.has_ui, carry=c.carry,
+            overrides=c.overrides,
         )
         return [SplitDraft(
             key="t1", title=c.brief.title[:200] or f"Design #{c.number}", body=body, screens=screens,
@@ -491,7 +504,7 @@ class DesignFinisher:
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.shots, has_ui=c.has_ui,
-                    carry=c.carry,
+                    carry=c.carry, overrides=c.overrides,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))

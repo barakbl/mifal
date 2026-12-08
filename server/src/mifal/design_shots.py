@@ -49,8 +49,24 @@ _REACHED_JS = """([screen, state]) => {
   };
   const has = (attr, name) => [...document.querySelectorAll('[' + attr + ']')]
     .some((e) => norm(e.getAttribute(attr)) === name && shown(e));
-  return (!screen || has('data-screen', screen)) && (!state || has('data-state', state));
+  const seen = (attr) => [...new Set([...document.querySelectorAll('[' + attr + ']')]
+    .filter(shown).map((e) => norm(e.getAttribute(attr))))];
+  return {
+    reached: (!screen || has('data-screen', screen)) && (!state || has('data-state', state)),
+    screens: seen('data-screen'), states: seen('data-state'),
+  };
 }"""
+
+WHY_MAX = 300
+
+
+def why_text(url: str, screens: list[str], states: list[str], errors: list[str]) -> str:
+    """Why a state was not reached: the URL used, the `data-screen` / `data-state` the page showed instead, and the
+    first console or page error."""
+    text = f"url {url}; found screen=[{', '.join(screens)}] state=[{', '.join(states)}]"
+    if errors:
+        text += f"; console error: {errors[0]}"
+    return " ".join(text.split())[:WHY_MAX]
 
 
 class ChromiumMissing(RuntimeError):
@@ -179,17 +195,23 @@ async def _playwright_shooter(
                     folder.mkdir(parents=True, exist_ok=True)
                     for item in items:
                         page = await ctx.new_page()
+                        errors: list[str] = []
+                        page.on("console", lambda m, e=errors: e.append(m.text) if m.type == "error" else None)
+                        page.on("pageerror", lambda x, e=errors: e.append(str(x)))
+                        url = f"{ORIGIN}/index.html{item.hash}"
                         try:
                             page.set_default_timeout(PAGE_TIMEOUT_MS)
-                            await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
+                            await page.goto(url, wait_until="load")
                             await page.add_style_tag(content=SCAFFOLD_CSS)  # hidden before the reached check too
-                            reached = bool(await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug]))
+                            probe = await page.evaluate(_REACHED_JS, [item.screen_slug, item.state_slug])
+                            reached = bool(probe["reached"])
+                            why = "" if reached else why_text(url, probe["screens"], probe["states"], errors)
                             await page.screenshot(path=str(folder / item.file), full_page=True)
                         finally:
                             await page.close()
                         shots.append({
                             "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme,
-                            "file": item.file, "reached": reached,
+                            "file": item.file, "reached": reached, "why": why,
                         })
                 finally:
                     await ctx.close()

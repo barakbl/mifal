@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, FinishRequest, FinishResult,
+  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult,
   PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -263,6 +263,21 @@ export function useDecideFinding(number: number, option: string, version: string
       void qc.invalidateQueries({ queryKey: qk.brief(repo, number) })
     },
     onError: (e) => toast.error('Could not save the decision', { description: errText(e) }),
+  })
+}
+
+/** Say a state needs no screenshot (a reason) or take that back; the gate and the review are stale afterwards. */
+export function useShotOverride(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ body, clear }: { body: ShotOverrideRequest; clear?: boolean }) =>
+      clear ? api.clearShotOverride(repo, number, option, body) : api.setShotOverride(repo, number, option, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+    },
+    onError: (e) => toast.error('Could not save the override', { description: errText(e) }),
   })
 }
 

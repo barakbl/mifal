@@ -162,6 +162,12 @@ describe('VerdictView', () => {
     expect(within(screen.getAllByTestId('finding')[0]).getByTestId('finding-outcome')).toHaveTextContent('Fixed')
     expect(within(screen.getAllByTestId('finding')[9]).queryByTestId('finding-outcome')).not.toBeInTheDocument()
   })
+  it('shows a counter on a finding the reviewer raised in several rounds, and nothing on a new one', () => {
+    renderWithProviders(<VerdictView verdict={{ ...verdict, findings: [{ ...verdict.findings[0], raised: 3 }, { ...verdict.findings[1], raised: 1 }] }} />)
+    const badges = screen.getAllByTestId('finding-raised')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]).toHaveTextContent('raised 3×')
+  })
   it('handles an approval without findings', () => {
     renderWithProviders(<VerdictView verdict={{ verdict: 'approve', summary: 'LGTM', findings: [] }} />)
     expect(screen.getByText('Approved')).toBeInTheDocument()

@@ -396,7 +396,7 @@ export function NewTicketDialog({
                   ? 'Each tab is one task. Saving creates them all and an umbrella issue that groups them.'
                   : 'Describe the work, or ask the planner to tighten it up. The last step picks its board.'}
             </DialogDescription>
-            {repoControl}
+            {step === 'form' && repoControl}
           </DialogHeader>
 
           {!editing && step === 'form' && (

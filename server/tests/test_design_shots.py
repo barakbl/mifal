@@ -194,3 +194,10 @@ def test_the_bulk_decision_route_validates_its_body(api):
     ok = api.post(url, json={"action": "defer", "pin_ids": ["p1"]})
     assert ok.status_code == 200 and ok.json() == {"decided": [], "skipped": [{"id": "p1", "error": "no such pin"}]}
     assert api.post(url, json={"action": "dismiss", "pin_ids": ["p1"], "reason": ""}).status_code == 422
+
+
+def test_why_text_names_the_url_what_was_found_and_the_console_error():
+    text = shots.why_text("http://demo.invalid/index.html#screen=a&state=b", ["a"], ["c"], ["boom", "later"])
+    assert "index.html#screen=a&state=b" in text and "screen=[a]" in text and "state=[c]" in text
+    assert "console error: boom" in text and "later" not in text
+    assert "console error" not in shots.why_text("u", [], [], [])

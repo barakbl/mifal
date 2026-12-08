@@ -29,6 +29,74 @@ beforeEach(() => {
 
 const open = (search = '') => renderApp(<TriagePage />, { path: `/triage${search}`, route: '/triage' })
 
+describe('Triage list: opening the wizard', () => {
+  const items = [
+    makeTicket({ repo: 'widgets', number: 1, title: 'One' }),
+    makeTicket({ repo: 'api', number: 2, title: 'Two' }),
+    makeTicket({ repo: 'widgets', number: 3, title: 'Three', suggestion: null }),
+    makeTicket({ repo: 'widgets', number: 4, title: 'Four' }),
+  ]
+  beforeEach(() => m.getTriage.mockResolvedValue(makeTriage(items)))
+  const here = (r: { router: { state: { location: { pathname: string; state: unknown } } } }) => r.router.state.location
+
+  it('a row title opens that ticket with the queue of its repo; the checkbox and the #N link do not navigate', async () => {
+    const r = open()
+    const rows = await screen.findAllByTestId('triage-row')
+    await userEvent.click(within(rows[0]).getByTestId('triage-select'))
+    const link = within(rows[0]).getByTestId('triage-issue-link')
+    link.addEventListener('click', (e) => e.preventDefault())
+    await userEvent.click(link)
+    expect(here(r).pathname).toBe('/triage')
+    await userEvent.click(within(rows[2]).getByTestId('triage-title'))
+    await waitFor(() => expect(here(r).pathname).toBe('/r/widgets/triage/3'))
+    expect(here(r).state).toEqual({ queue: [1, 3, 4], age: 'any' })
+  })
+
+  it('Enter on a focused title opens the wizard', async () => {
+    const r = open()
+    const rows = await screen.findAllByTestId('triage-row')
+    within(rows[1]).getByTestId('triage-title').focus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(here(r).pathname).toBe('/r/api/triage/2'))
+  })
+
+  it('"Triage all" queues the whole visible list of the first ticket\'s repo', async () => {
+    const r = open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('start-triage'))
+    await waitFor(() => expect(here(r).pathname).toBe('/r/widgets/triage/1'))
+    expect(here(r).state).toEqual({ queue: [1, 3, 4], age: 'any' })
+  })
+
+  it('"Triage all" with a repo filter queues only the filtered tickets and says "filtered"', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([items[1]]))
+    const r = open('?repo=api&age=week')
+    await screen.findAllByTestId('triage-row')
+    expect(m.getTriage).toHaveBeenCalledWith(expect.objectContaining({ repo: 'api' }))
+    expect(screen.getByTestId('start-triage')).toHaveTextContent('Triage 1 filtered one by one')
+    await userEvent.click(screen.getByTestId('start-triage'))
+    await waitFor(() => expect(here(r).pathname).toBe('/r/api/triage/2'))
+    expect(here(r).state).toEqual({ queue: [2], age: 'week' })
+  })
+
+  it('says "all" when no filter is on', async () => {
+    open()
+    await screen.findAllByTestId('triage-row')
+    expect(screen.getByTestId('start-triage')).toHaveTextContent('Triage all 4 one by one')
+  })
+
+  it('"Triage selected" queues only the selected tickets in list order, including one without a suggestion', async () => {
+    const r = open()
+    const rows = await screen.findAllByTestId('triage-row')
+    await userEvent.click(within(rows[3]).getByTestId('triage-select'))
+    await userEvent.click(within(rows[2]).getByTestId('triage-select'))
+    expect(screen.getByTestId('bulk-apply')).toHaveTextContent('Apply suggestions (1)')
+    await userEvent.click(screen.getByTestId('bulk-triage'))
+    await waitFor(() => expect(here(r).pathname).toBe('/r/widgets/triage/3'))
+    expect(here(r).state).toEqual({ queue: [3, 4], age: 'any' })
+  })
+})
+
 describe('Triage list', () => {
   it('shows a skeleton with the loaded row\'s checkbox and chip slots while loading', () => {
     m.getTriage.mockReturnValue(new Promise(() => {}))
@@ -52,7 +120,7 @@ describe('Triage list', () => {
     expect(within(rows[0]).getByTestId('suggestion-chip')).toHaveTextContent('checkout91%')
     const none = within(rows[2]).getByTestId('no-suggestion-chip')
     expect(none).toHaveTextContent('No suggestion')
-    expect(within(rows[2]).getByTestId('triage-select')).toBeDisabled()
+    expect(within(rows[2]).getByTestId('triage-select')).toBeEnabled()
     await userEvent.click(none)
     expect(await screen.findByText(/less than 50% sure/)).toBeInTheDocument()
   })
@@ -85,7 +153,8 @@ describe('Triage list', () => {
     open()
     await screen.findAllByTestId('triage-row')
     await userEvent.click(screen.getByTestId('triage-select-all'))
-    expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected') // the one without a suggestion is not selectable
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('3 selected')
+    expect(screen.getByTestId('bulk-apply')).toHaveTextContent('Apply suggestions (2)') // the one without a suggestion is skipped
     await userEvent.click(screen.getByTestId('bulk-apply'))
     await waitFor(() => expect(m.applyTriage).toHaveBeenCalledTimes(2))
     expect(m.applyTriage).toHaveBeenCalledWith('widgets', [1])
@@ -161,7 +230,7 @@ describe('Triage list', () => {
   })
 
   it('a filter with no match offers to clear it', async () => {
-    m.getTriage.mockResolvedValue(makeTriage([]))
+    m.getTriage.mockResolvedValue(makeTriage([], [], 3))
     open('?age=day')
     expect(await screen.findByTestId('triage-no-match')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
