@@ -15,6 +15,7 @@ kind, ambiguous, note}`. The split editor assigns each transition to exactly one
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -39,6 +40,9 @@ _FLOW_LINE = re.compile(r"^.*<!-- mifal:flow \w+ -->[ \t]*\n?", re.M)
 #: {selector, label, action}, trigger: "click"|"key"}`; tests swap it for a function that needs no browser
 Walker = Callable[[Path, str, str, list[ShotItem]], Awaitable[list[dict[str, Any]]]]
 WALKER: Walker | None = None
+#: the whole walk of one demo version may take this long; after it the static scan stands alone
+WALK_TIMEOUT_S = 90.0
+_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 # -- names -----------------------------------------------------------------------------------------------------
@@ -450,6 +454,12 @@ async def extract(design: Path, option: str, version: str, brief: DesignBrief) -
     none. The result is cached per version (a version never changes) unless the browser was missing."""
     if len(brief.screens) < 2:
         return [], ""
+    # one walk per version at a time: a second caller waits for it and then reads the cache
+    async with _LOCKS.setdefault(f"{design}/{option}/{version}", asyncio.Lock()):
+        return await _extract(design, option, version, brief)
+
+
+async def _extract(design: Path, option: str, version: str, brief: DesignBrief) -> tuple[list[Flow], str]:
     cached = read_flows(design, option, version)
     if cached.get("status") == "ok" and isinstance(cached.get("flows"), list):
         return flows_of(cached), str(cached.get("note", ""))
@@ -464,9 +474,12 @@ async def extract(design: Path, option: str, version: str, brief: DesignBrief) -
     walker = WALKER or _playwright_walker
     status, note, walked = "ok", "", None
     try:
-        walked = await walker(design, option, version, plan_shots(brief))
+        walked = await asyncio.wait_for(walker(design, option, version, plan_shots(brief)), WALK_TIMEOUT_S)
     except ChromiumMissing as exc:
         status, note = "unavailable", f"The demo was not walked in a browser ({exc}): confirm every transition."
+    except TimeoutError:
+        log.warning("flows: walk of %s/%s timed out", option, version)
+        status, note = "failed", f"The demo walk timed out after {WALK_TIMEOUT_S:g} s: confirm every transition."
     except Exception as exc:  # noqa: BLE001 - the demo or the browser failed: the owner sees why, the studio goes on
         log.exception("flows: walk of %s/%s failed", option, version)
         status, note = "failed", f"The demo walk failed ({type(exc).__name__}: {exc}): confirm every transition."[:400]

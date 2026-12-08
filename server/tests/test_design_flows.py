@@ -20,7 +20,8 @@ def titles(found):
     return {flows.flow_title(f): f for f in found}
 
 
-#: what a browser walk of the demo adds: Esc on the detail screen (the code scan cannot see key presses)
+#: what a browser walk of the demo adds: Esc on the detail screen. The code scan cannot see key presses (the #499 demo
+#: binds no Esc to the list), so an Esc transition only ever comes from a walk that sees a key binding.
 ESC = [{
     "from": {"screen": "ticket-detail-triage", "state": "suggestion-present"},
     "to": {"screen": "triage-list", "state": "default"},
@@ -45,6 +46,24 @@ def test_the_499_demo_gives_its_transitions_between_screens():
     # the demo's own switcher is scaffolding; a screen the brief does not have is flagged for the owner
     assert not any("switcher" in f.from_.element.selector for f in found)
     assert titles(found)["Any screen · Boards → board-view"].ambiguous
+
+
+def test_the_code_scan_alone_finds_the_way_back_to_the_list_by_its_button():
+    got = titles(flows.merge(flows.static_scan(DESIGN / "demo"), [], BRIEF))
+    assert "Ticket detail · Back to the list → Triage list" in got
+    assert not any("Esc" in t for t in got)
+
+
+def test_a_walk_that_never_ends_is_cut_off_and_the_static_scan_stands(tmp_path, monkeypatch):
+    import asyncio
+
+    async def stuck(*_args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(flows, "WALKER", stuck)
+    monkeypatch.setattr(flows, "WALK_TIMEOUT_S", 0.05)
+    got, note = run(flows.extract(demo_copy(tmp_path), "a", "v1", BRIEF))
+    assert got and all(f.ambiguous for f in got) and "timed out" in note
 
 
 def test_a_design_of_one_screen_has_an_empty_map_and_nothing_is_walked(tmp_path, monkeypatch):
