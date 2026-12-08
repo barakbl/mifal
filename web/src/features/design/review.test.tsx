@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
       getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(), decideFindings: vi.fn(), sendDesignChat: vi.fn(),
-      getFinishGate: vi.fn(),
+      getFinishGate: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(),
     },
   }
 })
@@ -270,6 +270,44 @@ describe('deciding without twenty dialogs (#500)', () => {
     await userEvent.click(screen.getByTestId('ask-designer'))
     await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
     expect(m.sendDesignChat.mock.calls[0][4]).toContain('#screen=<slug>&state=<slug>')
+  })
+})
+
+describe('a state without a screenshot', () => {
+  const missingGate = gate({
+    review_version: 'v1', blockers: ['1 state has no screenshot: Main screen · Error.'],
+    missing_shots: [{ screen: 'Main screen', state: 'Error', why: 'url http://demo.invalid/index.html#screen=main-screen&state=error' }],
+  })
+
+  it('names the state and why, offers Retake and Rebuild the links, and overrides it with a reason', async () => {
+    m.getDesignReview.mockResolvedValue(done([], missingGate))
+    m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
+    m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
+    m.setShotOverride.mockResolvedValue(gate({ can_finish: true }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('missing-shot')).toHaveTextContent('Main screen · Error')
+    expect(screen.getByTestId('missing-shot-why')).toHaveTextContent('state=error')
+    await userEvent.click(screen.getByTestId('gate-retake'))
+    await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
+    await userEvent.click(screen.getByTestId('gate-rebuild-links'))
+    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
+    await userEvent.click(screen.getByTestId('override-open'))
+    expect(screen.getByTestId('override-save')).toBeDisabled() // a reason is required
+    await userEvent.type(screen.getByTestId('override-reason'), 'not needed')
+    await userEvent.click(screen.getByTestId('override-save'))
+    await waitFor(() => expect(m.setShotOverride).toHaveBeenCalled())
+    expect(m.setShotOverride.mock.calls[0][3]).toEqual({ screen: 'Main screen', state: 'Error', reason: 'not needed' })
+  })
+
+  it('shows an override with its reason and an Undo', async () => {
+    m.getDesignReview.mockResolvedValue(done([], gate({ can_finish: true, overrides: { 'Main screen · Error': 'not needed' } })))
+    m.clearShotOverride.mockResolvedValue(missingGate)
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-review'))
+    expect(await screen.findByTestId('shot-override')).toHaveTextContent('Main screen · Error: no screenshot: not needed')
+    await userEvent.click(screen.getByTestId('override-undo'))
+    await waitFor(() => expect(m.clearShotOverride.mock.calls[0][3]).toEqual({ screen: 'Main screen', state: 'Error' }))
   })
 })
 

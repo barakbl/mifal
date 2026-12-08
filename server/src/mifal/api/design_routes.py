@@ -24,7 +24,7 @@ from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
-    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ReviewState,
+    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ShotOverrideRequest, ReviewState,
     SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
 )
@@ -399,6 +399,24 @@ async def get_finish_gate(number: IssueParam, option: OptionParam, request: Requ
     """Whether "Finish design" is enabled for the option, and what blocks it."""
     try:
         return _reviewer(request).finish_gate(number, option)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.put(_OPT + "/shot-overrides")
+async def put_shot_override(number: IssueParam, option: OptionParam, req: ShotOverrideRequest, request: Request) -> FinishGate:
+    """The owner says a state needs no screenshot (the reason goes into the ticket); returns the gate."""
+    try:
+        return _reviewer(request).set_shot_override(number, option, req.screen, req.state, req.reason)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/shot-overrides/clear")
+async def clear_shot_override(number: IssueParam, option: OptionParam, req: ShotOverrideRequest, request: Request) -> FinishGate:
+    """Take an override back (a body on DELETE is not portable, so this is a POST); returns the gate."""
+    try:
+        return _reviewer(request).clear_shot_override(number, option, req.screen, req.state)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

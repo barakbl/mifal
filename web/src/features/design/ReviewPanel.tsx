@@ -13,6 +13,81 @@ import { cn } from '@/lib/utils'
 import { SEVERITY_CHIP } from './PinsPanel'
 import { groupFindings, SEVERITY_LABEL, SOURCE_LABEL, STATUS_LABEL, validReason } from './pins'
 
+function MissingShots({
+  gate, editable, busy, retaking, asking, asked, paused, onRetake, onAskDesigner, onOverride,
+}: {
+  gate: FinishGate; editable: boolean; busy: boolean; retaking: boolean; asking: boolean; asked: boolean; paused: boolean
+  onRetake: () => void; onAskDesigner: (names: string[]) => void; onOverride: (screen: string, state: string, reason: string | null) => void
+}) {
+  const missing = gate.missing_shots ?? []
+  const overrides = Object.entries(gate.overrides ?? {})
+  const [open, setOpen] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+  if (missing.length === 0 && overrides.length === 0) return null
+  const nameOf = (m: { screen: string; state: string }) => (m.state ? `${m.screen} · ${m.state}` : m.screen)
+  return (
+    <div data-testid="missing-shots" className="space-y-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
+      {missing.length > 0 && (
+        <>
+          <p className="flex items-center gap-2 font-medium"><TriangleAlertIcon className="size-4 shrink-0" aria-hidden /> No screenshot of {missing.length} state{missing.length === 1 ? '' : 's'}</p>
+          <ul className="space-y-2">
+            {missing.map((m) => {
+              const name = nameOf(m)
+              return (
+                <li key={name} data-testid="missing-shot" className="space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 break-words font-medium">{name}</span>
+                    {editable && open !== name && (
+                      <Button variant="outline" size="sm" className="max-md:h-11" data-testid="override-open" onClick={() => { setOpen(name); setReason('') }}>Override…</Button>
+                    )}
+                  </div>
+                  {m.why && <p data-testid="missing-shot-why" className="break-words text-muted-foreground">{m.why}</p>}
+                  {editable && open === name && (
+                    <form
+                      className="flex flex-wrap gap-2"
+                      onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onOverride(m.screen, m.state, reason.trim()); setOpen(null) } }}
+                    >
+                      <Input
+                        value={reason} maxLength={200} aria-label={`Why ${name} needs no screenshot`} placeholder="Why no screenshot is needed"
+                        className="min-w-0 flex-1 max-md:h-11" data-testid="override-reason" autoFocus onChange={(e) => setReason(e.target.value)}
+                      />
+                      <Button type="submit" size="sm" className="max-md:h-11" data-testid="override-save" disabled={busy || !reason.trim()}>Override</Button>
+                      <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => setOpen(null)}>Cancel</Button>
+                    </form>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {editable && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" className="max-md:h-11" data-testid="gate-retake" disabled={retaking} onClick={onRetake}>Retake screenshots</Button>
+              <Button variant="outline" size="sm" className="max-md:h-11" data-testid="gate-rebuild-links" disabled={asking || asked || paused} onClick={() => onAskDesigner(missing.map(nameOf))}>
+                {asked ? 'Asked the designer' : 'Rebuild the links'}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {overrides.length > 0 && (
+        <ul className="space-y-1 text-xs text-muted-foreground">
+          {overrides.map(([name, why]) => (
+            <li key={name} data-testid="shot-override" className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 break-words">{name}: no screenshot: {why}</span>
+              {editable && (
+                <Button variant="ghost" size="sm" className="max-md:h-11" data-testid="override-undo" disabled={busy} onClick={() => {
+                  const [screen, state = ''] = name.split(' · ')
+                  onOverride(screen, state, null)
+                }}>Undo</Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function Gate({ gate }: { gate: FinishGate }) {
   const carried = gate.carried ?? 0
   const note = carried > 0 && (
@@ -144,7 +219,7 @@ function BulkBar({ count, busy, onClear, onBulk }: {
 }
 
 export function ReviewPanel({
-  state, loading, error, editable, paused, starting, deciding, cost = 0, onReview, onAccept, onDismiss, onDefer, onBulk, onRetake, onAskDesigner,
+  state, loading, error, editable, paused, starting, deciding, cost = 0, onReview, onAccept, onDismiss, onDefer, onBulk, onRetake, onAskDesigner, onOverride, overriding = false,
   retaking = false, asking = false, asked = false,
 }: {
   state: ReviewState | undefined; loading: boolean; error: string | null
@@ -152,6 +227,7 @@ export function ReviewPanel({
   editable: boolean; paused: boolean; starting: boolean; deciding: boolean
   onReview: () => void; onAccept: (pin: Pin) => void; onDismiss: (pin: Pin, reason: string) => void; onDefer: (pin: Pin) => void
   onBulk: (body: BulkDecisionRequest) => void; onRetake: () => void; onAskDesigner: (unreached: string[]) => void
+  onOverride?: (screen: string, state: string, reason: string | null) => void; overriding?: boolean
   /** the designer was already asked about this review's links: shown until the review is rerun */
   retaking?: boolean; asking?: boolean; asked?: boolean
   /** what the review's reviewer jobs have cost so far (shown while they run) */
@@ -257,6 +333,12 @@ export function ReviewPanel({
           ))}
           {editable && selected.length > 0 && <BulkBar count={selected.length} busy={deciding} onClear={() => setPicked([])} onBulk={bulk} />}
         </div>
+      )}
+      {state && !running && onOverride && (
+        <MissingShots
+          gate={state.gate} editable={editable} busy={overriding} retaking={retaking} asking={asking} asked={asked} paused={paused}
+          onRetake={onRetake} onAskDesigner={onAskDesigner} onOverride={onOverride}
+        />
       )}
       {state && !running && <Gate gate={state.gate} />}
     </section>

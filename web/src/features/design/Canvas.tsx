@@ -18,7 +18,7 @@ import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
   useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDecideFindings, useDesignChat, useDesignOption, usePatchPin,
-  usePins, useRestoreVersion, useReview, useSendChat, useShots, useStartReview, useTakeShots, useOptionsPlan,
+  usePins, useRestoreVersion, useReview, useSendChat, useShots, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
   usePickOption,
 } from './hooks'
 import { activeOptions, bringChoices, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
@@ -150,6 +150,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const restore = useRestoreVersion(number, option, setPicked)
   const shotsQ = useShots(number, option, version, view === 'shots')
   const takeShots = useTakeShots(number, option, version)
+  const shotOverride = useShotOverride(number, option, version)
   const reviewQ = useReview(number, option, version, parked)
   const startReview = useStartReview(number, option, version)
   const decide = useDecideFinding(number, option, version)
@@ -302,6 +303,10 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
               onDefer={(p) => decide.mutate({ id: p.id, body: { action: 'defer' } })}
               onBulk={(body) => decideMany.mutate(body)}
               retaking={takeShots.isPending} onRetake={() => takeShots.mutate()}
+              overriding={shotOverride.isPending}
+              onOverride={(screen, state, reason) => shotOverride.mutate(
+                reason === null ? { body: { screen, state }, clear: true } : { body: { screen, state, reason } },
+              )}
               asking={send.isPending} asked={askedReview !== null && askedReview === (reviewQ.data?.review?.id ?? null)}
               onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
                 onSuccess: () => {
