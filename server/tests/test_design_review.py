@@ -7,6 +7,7 @@ from test_design_build import BRIEF, FakeGithub, built, design_of, parked
 from test_design_run import run
 
 from mifal import design_build as db
+from mifal import design_flows as flows
 from mifal import design_review as dr
 from mifal import design_shots as shots
 from mifal.runtime import design_state as ds
@@ -19,6 +20,11 @@ from test_design_shots import _fake_shooter
 @pytest.fixture(autouse=True)
 def fake_shots(monkeypatch):
     monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)
+
+    async def no_walk(*_args):  # no browser: the flow map holds what the static scan finds
+        return []
+
+    monkeypatch.setattr(flows, "WALKER", no_walk)
 
 
 class RecordingGithub(FakeGithub):
