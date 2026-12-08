@@ -5,6 +5,7 @@ import { CheckCircle2Icon, CheckIcon, CircleAlertIcon, Loader2Icon, ScanEyeIcon,
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { FinishGate, Pin, ReviewState } from '@/lib/api/types'
+import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { SEVERITY_CHIP } from './PinsPanel'
 import { groupFindings, SEVERITY_LABEL, SOURCE_LABEL, validReason } from './pins'
@@ -57,18 +58,20 @@ function Finding({ pin, editable, busy, onAccept, onDismiss }: {
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" className="max-md:h-11" data-testid={`accept-${pin.id}`} disabled={busy} onClick={onAccept}><CheckIcon /> Accept</Button>
-          <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`dismiss-${pin.id}`} disabled={busy} onClick={() => setAsking(true)}><XIcon /> Dismiss</Button>
+          <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`accept-${pin.id}`} disabled={busy} onClick={onAccept}><CheckIcon /> Accept</Button>
+          <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`dismiss-${pin.id}`} disabled={busy} onClick={() => setAsking(true)}><XIcon /> Dismiss</Button>
         </div>
       ))}
     </li>
   )
 }
 
-export function ReviewPanel({ state, loading, error, editable, paused, starting, deciding, onReview, onAccept, onDismiss }: {
+export function ReviewPanel({ state, loading, error, editable, paused, starting, deciding, cost = 0, onReview, onAccept, onDismiss }: {
   state: ReviewState | undefined; loading: boolean; error: string | null
   /** this is the latest version of an open design: it can be reviewed and its findings decided */
   editable: boolean; paused: boolean; starting: boolean; deciding: boolean
+  /** what the review's reviewer jobs have cost so far (shown while they run) */
+  cost?: number
   onReview: () => void; onAccept: (pin: Pin) => void; onDismiss: (pin: Pin, reason: string) => void
 }) {
   const review = state?.review ?? null
@@ -92,7 +95,10 @@ export function ReviewPanel({ state, loading, error, editable, paused, starting,
       ) : running ? (
         <div role="status" data-testid="review-running" className="flex items-center gap-2.5 text-sm">
           <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden />
-          {state?.shots.status === 'running' ? 'Taking screenshots…' : 'The UI and UX reviewers are looking at the screenshots and the demo code…'}
+          <span className="min-w-0 flex-1">
+            {state?.shots.status === 'running' ? 'Taking screenshots…' : 'The UI and UX reviewers are looking at the screenshots and the demo code…'}
+            {cost > 0 && <span data-testid="review-cost" className="text-muted-foreground"> {formatCost(cost)} so far.</span>}
+          </span>
         </div>
       ) : review === null ? (
         <p data-testid="review-none" className="text-sm text-muted-foreground">

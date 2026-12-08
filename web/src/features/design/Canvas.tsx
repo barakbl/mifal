@@ -8,6 +8,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Toggle } from '@/components/ui/toggle'
+import { OverflowMenu } from './OverflowMenu'
+import { rovingTabs } from './roving'
 import type { Pin, PlannedOption, StudioJob, StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { ChatPanel } from './ChatPanel'
@@ -47,7 +49,7 @@ function Working({ job, what }: { job: StudioJob; what: string }) {
   return (
     <div role="status" data-testid="design-working" className="flex items-center gap-2.5 rounded-xl border bg-card p-3 text-sm">
       <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden />
-      <span className="min-w-0 flex-1">{what} <span className="text-muted-foreground">(job {job.id}, up to {formatCost(job.cap_usd)})</span></span>
+      <span className="min-w-0 flex-1">{what} <span className="break-words text-muted-foreground">(job {job.id}, up to {formatCost(job.cap_usd)}; {formatCost(job.cost_usd)} so far)</span></span>
     </div>
   )
 }
@@ -78,6 +80,9 @@ function OptionPending({ number, state, option, parked }: { number: number; stat
             <Button className="max-md:h-11" data-testid="build-option" disabled={build.isPending} onClick={() => build.mutate()}>
               Build {optionLabel(option)}
             </Button>
+          )}
+          {parked && state.paused && (
+            <p data-testid="build-paused" className="text-sm text-status-fail-text">The run budget is used up, so nothing can be built. Raise it to go on.</p>
           )}
         </EmptyCard>
       )}
@@ -147,6 +152,8 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const startReview = useStartReview(number, option, version)
   const decide = useDecideFinding(number, option, version)
   const reviewRunning = reviewQ.data?.review?.status === 'running'
+  const reviewJobs = new Set((reviewQ.data?.review?.reviewers ?? []).map((r) => r.job).filter(Boolean))
+  const reviewCost = state.jobs.filter((j) => reviewJobs.has(j.id)).reduce((sum, j) => sum + j.cost_usd, 0)
   const toDecide = (reviewQ.data?.findings ?? []).filter((f) => f.status === 'proposed').length
 
   const preview = applyPreview(pins, chatQ.data?.messages ?? [])
@@ -173,6 +180,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   }, [pinMode, editable, version])
 
   const startApply = () => apply.mutate(version, { onSuccess: () => { setPicked(null); setDraft(null) } })
+  const viewTabs = rovingTabs(['demo', 'shots', 'review'], view, (id) => setView(id as View))
   const comparing = pair !== null
   const toggleCompare = () => setPair((p) => (p ? null : compareDefault(versions)))
 
@@ -188,7 +196,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
         {info?.archived && <span data-testid="archived-badge" className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Earlier round</span>}
         <select
           aria-label="Version" data-testid="version-select" value={version} onChange={(e) => setPicked(e.target.value)}
-          className="h-8 rounded-lg border bg-background px-2 text-sm max-md:h-11"
+          className="h-8 max-w-full rounded-lg border bg-background px-2 text-sm max-md:h-11"
         >
           {versions.map((v) => {
             const m = detail.data?.versions.find((x) => x.id === v)
@@ -202,10 +210,16 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {parked && version !== latest && !building && (
-            <Button variant="outline" size="sm" className="max-md:h-11" data-testid="restore-version" disabled={restore.isPending} onClick={() => restore.mutate(version)}>
+            <Button variant="outline" size="sm" className="max-md:hidden" data-testid="restore-version" disabled={restore.isPending} onClick={() => restore.mutate(version)}>
               <RotateCcwIcon /> Restore {version} as a new version
             </Button>
           )}
+          <OverflowMenu
+            testId="option-more-actions"
+            items={parked && version !== latest && !building
+              ? [{ id: 'restore-version', label: `Restore ${version} as a new version`, icon: <RotateCcwIcon />, disabled: restore.isPending, onSelect: () => restore.mutate(version) }]
+              : []}
+          />
           {versions.length > 1 && (
             <Button
               variant={comparing ? 'secondary' : 'outline'} size="sm" className="hidden md:inline-flex" aria-pressed={comparing}
@@ -230,6 +244,11 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
         </div>
       </div>
 
+      {versions.length > 1 && (
+        <p data-testid="no-compare-note" className="text-xs text-muted-foreground md:hidden">
+          Comparing versions side by side needs a wider screen. Use the version menu to switch.
+        </p>
+      )}
       {info?.direction && <p data-testid="option-direction" className="text-sm text-muted-foreground">{info.direction}</p>}
       {building && <Working job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />}
       {!building && detail.data?.failed && detail.data.failed.kind === 'apply' && (
@@ -249,14 +268,14 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
 
       <div className={comparing ? 'grid gap-4 md:hidden lg:grid-cols-[minmax(0,1fr)_22rem]' : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]'}>
         <div className="min-w-0 space-y-2">
-          <div role="tablist" aria-label="Demo views" className="flex flex-wrap items-center gap-1.5">
+          <div role="tablist" aria-label="Demo views" className="flex flex-wrap items-center gap-1.5" onKeyDown={viewTabs.onKeyDown}>
             {([
               ['demo', 'Demo', <MonitorIcon key="i" />, 0], ['shots', 'Screenshots', <CameraIcon key="i" />, 0],
               ['review', 'Review', <ScanEyeIcon key="i" />, toDecide],
             ] as const).map(([id, label, icon, count]) => (
               <Button
                 key={id} role="tab" size="sm" variant={view === id ? 'secondary' : 'ghost'} aria-selected={view === id}
-                data-testid={`view-${id}`} className="max-md:h-11" onClick={() => setView(id)}
+                data-testid={`view-${id}`} className="max-md:h-11" tabIndex={viewTabs.tabIndex(id)} onClick={() => setView(id)}
               >
                 {icon} {label}
                 {count > 0 && <span data-testid="view-review-count" className="rounded-full bg-brand px-1.5 text-xs text-brand-foreground tabular-nums">{count}</span>}
@@ -272,7 +291,7 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
           {view === 'review' && (
             <ReviewPanel
               state={reviewQ.data} loading={reviewQ.isPending} error={reviewQ.isError ? errorText(reviewQ.error, 'Could not load the review') : null}
-              editable={editable} paused={state.paused} starting={startReview.isPending} deciding={decide.isPending}
+              editable={editable} paused={state.paused} starting={startReview.isPending} deciding={decide.isPending} cost={reviewCost}
               onReview={() => startReview.mutate()}
               onAccept={(p) => decide.mutate({ id: p.id, body: { action: 'accept' } })}
               onDismiss={(p, reason) => decide.mutate({ id: p.id, body: { action: 'dismiss', reason } })}
@@ -353,12 +372,20 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
   const doPick = (id: string) => pick.mutate(id, { onSuccess: () => { setSel(id); setSide(false) } })
   const canRebuild = parked && !busy
 
-  const tab = (o: PlannedOption) => {
+  // One roving set per tablist: each list holds only its own tabs. A list without the selected tab keeps its first tab in the Tab order.
+  const tabsFor = (list: PlannedOption[]) => {
+    const ids = list.map((o) => o.id)
+    const at = ids.includes(current.id) ? current.id : ids[0]
+    return rovingTabs(ids, at, setSel)
+  }
+  const activeTabs = tabsFor(active)
+  const earlierTabs = tabsFor(earlier)
+  const tab = (o: PlannedOption, optionTabs: ReturnType<typeof rovingTabs>) => {
     const js = optionJobState(state.jobs, o.id)
     const dot = js === 'building' ? 'bg-brand animate-pulse' : js === 'failed' ? 'bg-status-fail-text' : plan.picked === o.id && !archived ? 'bg-status-ok-text' : 'bg-muted-foreground/40'
     return (
       <Button
-        key={o.id} role="tab" aria-selected={o.id === current.id} size="sm" className="max-md:h-11" data-testid={`tab-${o.id}`}
+        key={o.id} role="tab" aria-selected={o.id === current.id} size="sm" className="max-md:h-11" data-testid={`tab-${o.id}`} tabIndex={optionTabs.tabIndex(o.id)}
         variant={o.id === current.id ? 'secondary' : 'ghost'} onClick={() => setSel(o.id)}
       >
         <span className={`size-2 rounded-full ${dot}`} aria-hidden />
@@ -385,7 +412,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {(active.length > 1 || earlier.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options">{active.map(tab)}</div>
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options" onKeyDown={activeTabs.onKeyDown}>{active.map((o) => tab(o, activeTabs))}</div>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {multi && builtActive.length > 1 && (
@@ -398,21 +425,30 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
           )}
           {canRebuild && (
             <Button
-              variant={plan.brief_changed ? 'default' : 'outline'} size="sm" className="max-md:h-11" data-testid="rebuild-options"
+              variant={plan.brief_changed ? 'default' : 'outline'} size="sm" className="max-md:hidden" data-testid="rebuild-options"
               onClick={() => setRebuilding(true)}
             >
               <RotateCcwIcon /> Rebuild options from brief
             </Button>
           )}
+          <OverflowMenu
+            testId="canvas-more-actions"
+            items={canRebuild ? [{ id: 'rebuild-options', label: 'Rebuild options from brief', icon: <RotateCcwIcon />, onSelect: () => setRebuilding(true) }] : []}
+          />
         </div>
       </div>
+      {multi && builtActive.length > 1 && (
+        <p data-testid="no-side-by-side-note" className="text-xs text-muted-foreground md:hidden">
+          Options side by side need a wider screen. Switch between the options with the tabs.
+        </p>
+      )}
       {plan.brief_changed && canRebuild && (
         <p data-testid="brief-changed-note" className="text-xs text-muted-foreground">The brief changed since these options were built. Rebuild them, or ask for the change in one option.</p>
       )}
       {earlier.length > 0 && (
         <details data-testid="earlier-rounds" className="rounded-xl border bg-card p-2 text-sm" open={archived}>
           <summary className="cursor-pointer font-medium max-md:py-2">Earlier rounds ({earlier.length})</summary>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Earlier options">{earlier.map(tab)}</div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Earlier options" onKeyDown={earlierTabs.onKeyDown}>{earlier.map((o) => tab(o, earlierTabs))}</div>
         </details>
       )}
       {side && multi ? (

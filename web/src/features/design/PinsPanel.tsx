@@ -1,5 +1,5 @@
 // The pins of one demo version: the draft of a pin just dropped, then the list with status chips and resolve / reopen.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, MapPinIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -29,10 +29,13 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
 }) {
   const [text, setText] = useState('')
   const [bring, setBring] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+  // on a phone the pins panel sits far below the demo: bring the draft into view when a pin is dropped
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [click])
   return (
-    <div data-testid="pin-draft" className="space-y-2 rounded-lg border border-brand/40 bg-brand/5 p-3">
+    <div ref={ref} data-testid="pin-draft" className="space-y-2 rounded-lg border border-brand/40 bg-brand/5 p-3">
       <p className="truncate text-xs text-muted-foreground" title={click.selector}>
-        New pin on <code className="font-mono">{click.label || click.selector}</code>
+        New pin on <code className="break-all font-mono">{click.label || click.selector}</code>
       </p>
       <Textarea
         autoFocus data-testid="pin-draft-text" aria-label="Pin comment" value={text} maxLength={1000} rows={3}
@@ -86,7 +89,7 @@ export function PinsPanel({ pins, loading, error, editable, draft, saving, focus
               <div className="flex items-start gap-2">
                 <button
                   type="button" onClick={() => onFocus(p.id)} aria-label={`Show pin ${i + 1} in the demo`}
-                  className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-brand-foreground max-md:size-8"
+                  className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-brand-foreground max-md:size-11"
                 >
                   {i + 1}
                 </button>

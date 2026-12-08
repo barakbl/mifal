@@ -313,3 +313,24 @@ Every build, apply, chat and review is a studio job: it shows with its cost per 
 run budget while it runs, and a failed one still counts what it spent. At the cap the studio is paused until the budget is
 raised.
 
+
+## Mobile and keyboard
+
+The studio works at 360 px and on desktop, in light and dark. On a phone:
+
+- **What works**: view and switch options and versions, tap a spot to drop a pin (the pin draft scrolls into view), chat, run a review
+  and decide its findings, answer the grill, approve the brief, finish and split. Touch targets are at least 44 px.
+- **What does not**: comparing two versions or two options side by side. A note says so (`no-compare-note`,
+  `no-side-by-side-note`); switch with the version menu or the option tabs instead.
+- **Where actions live**: the primary action of each place stays a visible button (Apply changes, Approve brief, Review, Finish
+  design). Secondary ones (Close design, Raise budget, Rebuild options, Restore a version) sit in the "More actions" menu
+  (`OverflowMenu`, phone only); on desktop they are plain buttons, so each action exists once per screen size. A
+  budget used up shows in a sticky chip under the header with a "Raise budget" button in the paused alert.
+- **Finish** opens a full-height sheet with the footer pinned. It stays up after the run ends, so the docs PR and the ticket links
+  are not lost.
+
+On desktop the demo views and the option tabs follow the tabs pattern: Left and Right move between tabs, Home and End jump to the
+ends, and only the selected tab is in the Tab order. Dialogs close with Escape; dismissing a finding takes Enter in the reason box.
+
+The e2e test `web/e2e/design-studio.spec.ts` walks the happy path with the fake agent (brief, two options, versions, pin, chat,
+apply, review, finish) and then repeats the layout checks at 360 px.
