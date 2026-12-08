@@ -1,0 +1,391 @@
+{
+ "status": "ok",
+ "error": "",
+ "shots": [
+  {
+   "screen": "Triage list",
+   "state": "empty: all triaged message plus recently triaged tickets with undo",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-list--empty-all-triaged-message-plus-recently-.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-list--loading.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-list--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "many items: filters and bulk actions",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-list--many-items-filters-and-bulk-actions.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "ticket with no suggestion (Haiku unavailable, slow or unsure)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-list--ticket-with-no-suggestion-haiku-unavaila.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "suggestion present",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ticket-detail-triage--suggestion-present.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "no suggestion: manual board pick",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ticket-detail-triage--no-suggestion-manual-board-pick.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "saving",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ticket-detail-triage--saving.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ticket-detail-triage--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "empty (first use)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "recently-triaged--empty-first-use.png",
+   "reached": false
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "populated",
+   "viewport": "360",
+   "theme": "light",
+   "file": "recently-triaged--populated.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "undo in progress or failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "recently-triaged--undo-in-progress-or-failed.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "empty: all triaged message plus recently triaged tickets with undo",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-list--empty-all-triaged-message-plus-recently-.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-list--loading.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-list--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "many items: filters and bulk actions",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-list--many-items-filters-and-bulk-actions.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "ticket with no suggestion (Haiku unavailable, slow or unsure)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-list--ticket-with-no-suggestion-haiku-unavaila.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "suggestion present",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ticket-detail-triage--suggestion-present.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "no suggestion: manual board pick",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ticket-detail-triage--no-suggestion-manual-board-pick.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "saving",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ticket-detail-triage--saving.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ticket-detail-triage--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "empty (first use)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "recently-triaged--empty-first-use.png",
+   "reached": false
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "populated",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "recently-triaged--populated.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "undo in progress or failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "recently-triaged--undo-in-progress-or-failed.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "empty: all triaged message plus recently triaged tickets with undo",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-list--empty-all-triaged-message-plus-recently-.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-list--loading.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-list--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "many items: filters and bulk actions",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-list--many-items-filters-and-bulk-actions.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "ticket with no suggestion (Haiku unavailable, slow or unsure)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-list--ticket-with-no-suggestion-haiku-unavaila.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "suggestion present",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ticket-detail-triage--suggestion-present.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "no suggestion: manual board pick",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ticket-detail-triage--no-suggestion-manual-board-pick.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "saving",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ticket-detail-triage--saving.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ticket-detail-triage--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "empty (first use)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "recently-triaged--empty-first-use.png",
+   "reached": false
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "populated",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "recently-triaged--populated.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "undo in progress or failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "recently-triaged--undo-in-progress-or-failed.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "empty: all triaged message plus recently triaged tickets with undo",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-list--empty-all-triaged-message-plus-recently-.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-list--loading.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-list--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Triage list",
+   "state": "many items: filters and bulk actions",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-list--many-items-filters-and-bulk-actions.png",
+   "reached": false
+  },
+  {
+   "screen": "Triage list",
+   "state": "ticket with no suggestion (Haiku unavailable, slow or unsure)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-list--ticket-with-no-suggestion-haiku-unavaila.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "suggestion present",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ticket-detail-triage--suggestion-present.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "no suggestion: manual board pick",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ticket-detail-triage--no-suggestion-manual-board-pick.png",
+   "reached": false
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "saving",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ticket-detail-triage--saving.png",
+   "reached": true
+  },
+  {
+   "screen": "Ticket detail / triage",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ticket-detail-triage--error.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "empty (first use)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "recently-triaged--empty-first-use.png",
+   "reached": false
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "populated",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "recently-triaged--populated.png",
+   "reached": true
+  },
+  {
+   "screen": "Recently triaged",
+   "state": "undo in progress or failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "recently-triaged--undo-in-progress-or-failed.png",
+   "reached": true
+  }
+ ],
+ "made_at": "2026-12-08T14:52:53.791218+00:00"
+}
