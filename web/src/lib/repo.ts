@@ -1,4 +1,5 @@
 // SHARED CONTRACT (phase 3, docs/multirepo.md §10): the current repo comes from the `/r/:repo` route param.
+import { createContext, createElement, useContext, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router'
 import { api, qk } from '@/lib/api/client'
@@ -25,9 +26,17 @@ export function triageExitPath(repo: string): string {
   return repoPath(repo)
 }
 
-/** The repo id in the URL, or null outside `/r/:repo/*`. */
+const RepoScopeContext = createContext<string | null>(null)
+
+/** Gives a subtree a repo outside `/r/:repo/*` (the Triage page's "New ticket" works on the repo picked there). */
+export function RepoScope({ repo, children }: { repo: string; children: ReactNode }) {
+  return createElement(RepoScopeContext.Provider, { value: repo }, children)
+}
+
+/** The repo id in the URL (or of the surrounding `RepoScope`), or null outside `/r/:repo/*`. */
 export function useOptionalRepoId(): string | null {
-  return useParams().repo ?? null
+  const scoped = useContext(RepoScopeContext)
+  return useParams().repo ?? scoped
 }
 
 /** The repo id in the URL. Only for components rendered under `/r/:repo/*` (throws elsewhere). */

@@ -9,7 +9,7 @@ import { NewTicketDialog } from './NewTicketDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), listWorkflows: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn() } }
 })
 // the real board is Excalidraw: a stub that can put an element on the scene and shows what the bot drew
 vi.mock('@/components/whiteboard/LazyWhiteboard', () => ({
@@ -44,7 +44,7 @@ function setup(onOpenChange = vi.fn()) {
       <TooltipProvider>
         <MemoryRouter initialEntries={['/r/test/w/default']}>
           <Routes>
-            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} workflow="default" />} />
+            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} />} />
           </Routes>
         </MemoryRouter>
       </TooltipProvider>

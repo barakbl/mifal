@@ -254,7 +254,9 @@ async def start(ctx: RepoContext) -> SmokeCardView:
             suite = await asyncio.to_thread(read_suite, ctx.project, src.github)
             title, body = ticket_text(ctx.project, suite["state"] == "suite", toggles.load_prod(ctx.project) is not None)
             try:
-                await create_ticket(ctx, CreateIssueRequest(title=title, body=body, start=True, workflow=workflow, toggle="no"))
+                await create_ticket(
+                    ctx, CreateIssueRequest(title=title, body=body, start=True, workflow=workflow, toggle="no"), machine=True,
+                )
             except HTTPException as exc:
                 raise SetupError(str(exc.detail), exc.status_code) from exc
         return await asyncio.to_thread(compute_view, src)

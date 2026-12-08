@@ -437,7 +437,9 @@ async def start(ctx: RepoContext) -> TogglesSetupView:
             await asyncio.to_thread(write_prod_toggles, ctx.project, True)  # fails before any ticket exists
             title, body = setup_ticket_text(detect_stack(ctx.project), ctx.project)
             try:
-                await create_ticket(ctx, CreateIssueRequest(title=title, body=body, start=True, workflow=workflow, toggle="no"))
+                await create_ticket(
+                    ctx, CreateIssueRequest(title=title, body=body, start=True, workflow=workflow, toggle="no"), machine=True,
+                )
             except HTTPException as exc:
                 raise SetupError(str(exc.detail), exc.status_code) from exc
         # idempotent: also heals a first click that stopped after the ticket was opened

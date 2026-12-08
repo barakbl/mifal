@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
+import { ArrowLeftIcon, ArrowRightIcon, BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -18,7 +18,9 @@ import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, start
 import { useRepoId } from '@/lib/repo'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
-import { useCreateIssue, useCreateIssues, useDraftChat, useUpdateIssue } from '@/hooks/use-runtime'
+import { useCreateIssue, useCreateIssues, useDraftChat, useSuggestBoard, useUpdateIssue } from '@/hooks/use-runtime'
+import { useRepoBoards } from '@/features/triage/useTriage'
+import { NewTicketBoardStep } from './NewTicketBoardStep'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -47,18 +49,27 @@ const MAX_TITLE = 256
 /** An existing issue the dialog edits (the planner chat on an existing ticket). */
 export interface EditableIssue { number: number; title: string; body: string }
 
+/** What Haiku is asked about: the one ticket, or all the tasks as one text (they all go to the same board). */
+function suggestionText(tasks: TicketTask[]): { title: string; body: string } {
+  const first = tasks[0].draft.title.trim()
+  if (tasks.length === 1) return { title: first.slice(0, MAX_TITLE), body: buildBody(tasks[0].draft).slice(0, 4000) }
+  const body = tasks.map((t) => `## ${t.draft.title.trim()}\n${buildBody(t.draft)}`).join('\n\n').slice(0, 4000)
+  return { title: `${first} (+${tasks.length - 1})`.slice(0, MAX_TITLE), body }
+}
+
 /**
- * The board's "New ticket": a template form, three ways to save it and a chat with the planner. With `issue` it
- * edits that ticket instead: the form starts from its current fields and one "Save changes" updates it in place.
+ * The Triage page's "New ticket": a template form and a chat with the planner, then the board step (Haiku's suggestion
+ * and three ways to save: start now, to the Backlog, or untriaged). With `issue` it edits that ticket instead: the form
+ * starts from its current fields and one "Save changes" updates it in place.
  */
 export function NewTicketDialog({
-  open, onOpenChange, workflow, issue,
+  open, onOpenChange, issue, repoControl,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** the board's workflow: "Save & start" claims the ticket for it */
-  workflow: string | null
   issue?: EditableIssue
+  /** a repo picker shown in the header (the Triage page covers every repo) */
+  repoControl?: ReactNode
 }) {
   // the "Create task" tabs: one task by default; `draft` below is the active one so the form, chat and grill work on it
   const [tasks, setTasks] = useState<TicketTask[]>(() => [newTask()])
@@ -78,13 +89,17 @@ export function NewTicketDialog({
   const [confirmClose, setConfirmClose] = useState(false)
   const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
+  const [step, setStep] = useState<'form' | 'board'>('form') // a new ticket ends with the board step
+  const [board, setBoard] = useState<string | null>(null)
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
   const create = useCreateIssue()
   const createMany = useCreateIssues()
   const update = useUpdateIssue()
   const chat = useDraftChat()
+  const suggest = useSuggestBoard()
   const repo = useRepoId()
+  const boards = useRepoBoards(repo)
   const skills = useActiveSkills(repo, 'ticket')
   const [skill, setSkill] = useState<LoadedSkill | null>(null)
   const editing = issue !== undefined
@@ -114,6 +129,8 @@ export function NewTicketDialog({
       setSaveReport(null)
       setAcceptanceError(false)
       setToggle('auto')
+      setStep('form')
+      setBoard(null)
       setItems([])
       setGrill(null)
       setSkill(null)
@@ -126,6 +143,7 @@ export function NewTicketDialog({
       create.reset()
       createMany.reset()
       update.reset()
+      suggest.reset()
       chat.reset()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,7 +188,8 @@ export function NewTicketDialog({
       }),
     )
 
-  const save = (start: boolean) => {
+  // the form's last move: check it, then ask Haiku for the board (the answer preselects it)
+  const chooseBoard = () => {
     if (!titleOk || busy) return
     const invalid = tasks.find((t) => !t.draft.acceptance.some((a) => a.trim()))
     if (invalid) {
@@ -181,6 +200,14 @@ export function NewTicketDialog({
       return
     }
     setSaveReport(null)
+    setStep('board')
+    setBoard(null)
+    suggest.mutate(suggestionText(tasks), { onSuccess: (res) => setBoard(res.suggestion?.board ?? null) })
+  }
+
+  // `workflow` null = untriaged: the server makes a triage entry with a suggestion instead of putting it on a board
+  const save = (start: boolean, workflow: string | null) => {
+    if (!titleOk || busy) return
     if (tasks.length === 1) {
       create.mutate(
         { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
@@ -202,6 +229,7 @@ export function NewTicketDialog({
           const rest = tasks.filter((t) => !gone.has(t.id)).map((t) => ({ ...t, blockedBy: t.blockedBy.filter((b) => !gone.has(b)) }))
           setTasks(rest)
           setActiveId(rest[0].id)
+          setStep('form')
           setPane('form') // the report sits in the form pane, which the chat pane hides below lg
           setSaveReport({
             created: res.items.flatMap((i) => (i.number === null ? [] : [i.number])),
@@ -354,7 +382,8 @@ export function NewTicketDialog({
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input], [data-board]')) {
               e.preventDefault()
               if (editing) saveChanges()
-              else save(true)
+              else if (step === 'form') chooseBoard()
+              else if (board) save(true, board)
             }
           }}
         >
@@ -365,11 +394,12 @@ export function NewTicketDialog({
                 ? 'Change the fields or ask the planner to. Nothing is saved until you press Save changes.'
                 : multi
                   ? 'Each tab is one task. Saving creates them all and an umbrella issue that groups them.'
-                  : 'Describe the work. Save it to start now, keep it for later, or ask the planner to tighten it up.'}
+                  : 'Describe the work, or ask the planner to tighten it up. The last step picks its board.'}
             </DialogDescription>
+            {repoControl}
           </DialogHeader>
 
-          {!editing && (
+          {!editing && step === 'form' && (
             <TaskTabs
               tasks={tasks}
               activeId={active.id}
@@ -380,7 +410,7 @@ export function NewTicketDialog({
             />
           )}
 
-          {showChat && (
+          {showChat && step === 'form' && (
             <div role="tablist" aria-label="Pane" className="flex gap-1 border-b px-4 py-2 lg:hidden">
               {(boardOpen ? (['form', 'chat', 'board'] as const) : (['form', 'chat'] as const)).map((p) => (
                 <button
@@ -400,9 +430,25 @@ export function NewTicketDialog({
             </div>
           )}
 
+          {step === 'board' && (
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+              <NewTicketBoardStep
+                suggestion={suggest.data?.suggestion ?? null}
+                pending={suggest.isPending}
+                error={suggest.isError ? suggest.error.message : null}
+                boards={boards.data ?? []}
+                boardsPending={boards.isPending}
+                board={board}
+                onPick={setBoard}
+                count={tasks.length}
+              />
+            </div>
+          )}
+
           <div
             className={cn(
               'grid min-h-0 flex-1',
+              step === 'board' && 'hidden',
               showChat && !boardOpen && 'lg:grid-cols-[minmax(0,1fr)_22rem]',
               boardOpen && 'lg:grid-cols-[minmax(0,22rem)_22rem_minmax(0,1fr)]',
             )}
@@ -499,7 +545,7 @@ export function NewTicketDialog({
               onClick={toggleChat}
               data-testid="ticket-chat-toggle"
               aria-pressed={chatOpen}
-              className="max-sm:h-11"
+              className={cn('max-sm:h-11', step === 'board' && 'hidden')}
             >
               <BotMessageSquareIcon /> Chat with planner
             </Button>
@@ -510,7 +556,7 @@ export function NewTicketDialog({
               data-testid="ticket-board-toggle"
               aria-pressed={boardOpen}
               title="Open a shared whiteboard to sketch with the planner"
-              className="max-sm:h-11"
+              className={cn('max-sm:h-11', step === 'board' && 'hidden')}
             >
               <PresentationIcon /> Whiteboard
             </Button>
@@ -530,30 +576,56 @@ export function NewTicketDialog({
                 {busy ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
                 Save changes
               </Button>
+            ) : step === 'form' ? (
+              <Button
+                type="button"
+                onClick={chooseBoard}
+                disabled={!titleOk || busy}
+                data-testid="ticket-choose-board"
+                title={`${MOD_LABEL}+Enter`}
+                className="max-sm:h-11"
+              >
+                Choose board <ArrowRightIcon />
+              </Button>
             ) : (
               <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => save(false)}
-              disabled={!titleOk || busy}
-              data-testid="ticket-save-later"
-              className="max-sm:h-11"
-            >
-              {busy && (multi ? createMany.variables?.start : create.variables?.start) === false ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
-              {multi ? `Save ${tasks.length} for later` : 'Save for later'}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => save(true)}
-              disabled={!titleOk || busy}
-              data-testid="ticket-save-start"
-              title={`${MOD_LABEL}+Enter`}
-              className="max-sm:h-11"
-            >
-              {busy && (multi ? createMany.variables?.start : create.variables?.start) === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
-              {multi ? `Save ${tasks.length} & start` : <>Save &amp; start</>}
-            </Button>
+                <Button type="button" variant="ghost" onClick={() => setStep('form')} disabled={busy} data-testid="ticket-board-back" className="max-sm:h-11">
+                  <ArrowLeftIcon /> Back
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => save(false, null)}
+                  disabled={busy}
+                  data-testid="ticket-save-untriaged"
+                  title="Create it with no board: it waits on the Triage page with its suggestion"
+                  className="max-sm:h-11"
+                >
+                  {busy && !(multi ? createMany.variables?.workflow : create.variables?.workflow) ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
+                  Save untriaged
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => board && save(false, board)}
+                  disabled={!board || busy}
+                  data-testid="ticket-save-backlog"
+                  className="max-sm:h-11"
+                >
+                  {busy && (multi ? createMany.variables?.start : create.variables?.start) === false && board ? <LoaderCircleIcon className="animate-spin" /> : null}
+                  Save to Backlog
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => board && save(true, board)}
+                  disabled={!board || busy}
+                  data-testid="ticket-save-start"
+                  title={`${MOD_LABEL}+Enter`}
+                  className="max-sm:h-11"
+                >
+                  {busy && (multi ? createMany.variables?.start : create.variables?.start) === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
+                  {multi ? `Save ${tasks.length} & start` : <>Save &amp; start</>}
+                </Button>
               </>
             )}
           </div>

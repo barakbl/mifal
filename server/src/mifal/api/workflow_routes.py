@@ -43,6 +43,8 @@ from ..schemas import (
     CreatedIssue,
     CreatedIssues,
     CreateIssueRequest,
+    SuggestBoardRequest,
+    SuggestBoardResponse,
     CreateIssuesRequest,
     NewTask,
     ToggleMode,
@@ -613,7 +615,8 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
 async def _open_issue(
     ctx: RepoContext, title: str, body: str, workflow: str | None, start: bool, toggle: ToggleMode,
 ) -> tuple[Any, str | None]:
-    """Opens one issue (not started). Returns it and the workflow it will be claimed for. Raises HTTPException."""
+    """Opens one issue (not started). Returns it and the workflow it will be claimed for. Raises HTTPException.
+    The caller then places it (`_place`): on its board, or untriaged."""
     runtime = ctx.runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
@@ -643,6 +646,22 @@ async def _open_issue(
     return issue, workflow
 
 
+async def _place(ctx: RepoContext, number: int, board: str | None, *, machine: bool = False) -> None:
+    """A person's new ticket gets its board decision (docs/triage.md): triaged onto `board` (normal priority, shows on
+    that board only), or untriaged with Haiku's suggestion when there is none. Machine-made tickets skip triage.
+    The card must be in the cache. Raises HTTPException saying the issue exists (it stays untriaged)."""
+    if machine:
+        return
+    assert ctx.runtime is not None
+    triage_mod.open_untriaged(ctx.runtime, number, suggest_board=board is None)
+    if board is None:
+        return
+    try:
+        await triage_mod.triage_one(ctx.runtime, number, board, "normal", [])
+    except triage_mod.TriageError as exc:
+        raise HTTPException(exc.status, f"Created issue #{number}, but could not assign it to {board}: {exc.detail}") from exc
+
+
 async def _start_issue(ctx: RepoContext, number: int, workflow: str) -> None:
     """Claims an opened issue for the workflow (it lands in Ready). Raises HTTPException saying the issue exists."""
     assert ctx.runtime is not None
@@ -659,12 +678,14 @@ async def _start_issue(ctx: RepoContext, number: int, workflow: str) -> None:
         ) from exc
 
 
-async def create_ticket(ctx: RepoContext, body: CreateIssueRequest) -> CreatedIssue:
-    """Opens the issue, then (start) claims it for the workflow so it lands in Ready. Raises HTTPException; shared by
-    the board's "New ticket" route and the chat integration."""
+async def create_ticket(ctx: RepoContext, body: CreateIssueRequest, *, machine: bool = False) -> CreatedIssue:
+    """Opens the issue, places it (triaged on its board, or untriaged: `_place`), then (start) claims it for the
+    workflow so it lands in Ready. Raises HTTPException; shared by the Triage page's "New ticket" route and the chat
+    integration. `machine=True`: made by mifal itself (a smoke ticket, a setup ticket): it skips triage."""
     issue, workflow = await _open_issue(ctx, body.title, body.body, body.workflow, body.start, body.toggle)
     assert ctx.runtime is not None
     await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
+    await _place(ctx, issue.number, workflow, machine=machine)
     if body.start:
         assert workflow is not None
         await _start_issue(ctx, issue.number, workflow)
@@ -715,7 +736,7 @@ async def create_issues(body: CreateIssuesRequest, request: Request) -> CreatedI
 
 async def create_batch(
     ctx: RepoContext, tasks: list[NewTask], body: CreateIssuesRequest | CreateBatchOptions,
-    *, existing: list[tuple[int, str]] | None = None, umbrella: int | None = None,
+    *, existing: list[tuple[int, str]] | None = None, umbrella: int | None = None, machine: bool = False,
 ) -> CreatedIssues:
     """The batch behind `POST /issues/batch` and the design finish (one ticket is fine here: no umbrella).
 
@@ -762,10 +783,22 @@ async def create_batch(
                 if other in t.blocked_by_issues:
                     me.unlinked.append(other)
     await runtime.sync_now()
+    placed: set[str] = set()
+    for t in tasks:  # a person's tickets get their board decision before anything starts
+        me = items[t.key]
+        if me.number is None or machine:
+            continue
+        try:
+            await _place(ctx, me.number, starts[t.key][1])
+            placed.add(t.key)
+        except HTTPException as exc:
+            me.warning = str(exc.detail)
     for t in tasks:
         me = items[t.key]
         task_start, wf = starts.get(t.key, (False, None))
         if me.number is None or not task_start or wf is None or me.unlinked:  # never start past a missing blocker
+            continue
+        if not machine and t.key not in placed:
             continue
         try:
             await _start_issue(ctx, me.number, wf)
@@ -784,7 +817,7 @@ async def create_batch(
             u = await asyncio.to_thread(
                 remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues), labels,
             )
-            triage_mod.mark_mifal_created(ctx.engine, u.number)
+            triage_mod.mark_mifal_created(ctx.engine, u.number)  # `_place` makes it untriaged itself
             made = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"
@@ -800,13 +833,29 @@ async def create_batch(
         if failed:
             umbrella_error = f"Could not link {', '.join(failed)} as sub-issues of the umbrella: they stay in its checklist"
         await runtime.sync_now()
+    if made is not None and not machine:  # the umbrella goes to the board of its tasks, else it is untriaged too
+        try:
+            await _place(ctx, made.number, workflow)
+        except HTTPException as exc:
+            umbrella_error = str(exc.detail)
     return CreatedIssues(items=[items[t.key] for t in tasks], umbrella=made, umbrella_error=umbrella_error)
 
 
 @router.post("/issues")
 async def create_issue(body: CreateIssueRequest, request: Request) -> CreatedIssue:
-    """The board's "New ticket": opens the issue, then (start) claims it for the workflow so it lands in Ready."""
+    """The Triage page's "New ticket": opens the issue, places it (a board, or untriaged), then (start) lands it in Ready."""
     return await create_ticket(ctx_of(request), body)
+
+
+@router.post("/issues/suggest-board")
+async def suggest_board(body: SuggestBoardRequest, request: Request) -> SuggestBoardResponse:
+    """Haiku's board for a ticket that does not exist yet (the form's board step; same call and rules as intake)."""
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    if runtime.ports.github is None:
+        raise HTTPException(409, "GitHub is not configured for this repo")
+    return SuggestBoardResponse(suggestion=await triage_mod.suggest_text(runtime, body.title, body.body))
 
 
 @router.patch("/issues/{number}")

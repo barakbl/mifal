@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
 import { NewTicketDialog } from './NewTicketDialog'
+import { BOARDS, chooseBoard, SUGGESTION } from './newTicketTestKit'
 import { newTask, tasksFromSplit, wouldCycle } from './ticket-template'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), createIssues: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), createIssues: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -21,7 +22,7 @@ function setup(onOpenChange = vi.fn()) {
       <TooltipProvider>
         <MemoryRouter initialEntries={['/r/test/w/default']}>
           <Routes>
-            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} workflow="default" />} />
+            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} />} />
           </Routes>
         </MemoryRouter>
       </TooltipProvider>
@@ -44,6 +45,8 @@ const SPLIT = [
 
 beforeEach(() => {
   vi.resetAllMocks()
+  m.listWorkflows.mockResolvedValue(BOARDS)
+  m.suggestBoard.mockResolvedValue(SUGGESTION)
 })
 
 describe('task tab helpers', () => {
@@ -72,7 +75,8 @@ describe('NewTicketDialog tabs', () => {
     expect(screen.queryByRole('button', { name: /^Close Task/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('ticket-blocked-by')).not.toBeInTheDocument()
     await fillTask(user, 'Solo', 'Works')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     expect(m.createIssue.mock.calls[0][1]).toEqual({
       title: 'Solo', start: false, workflow: 'default', toggle: 'auto', body: '## Acceptance criteria\n\n- [ ] Works',
@@ -85,7 +89,6 @@ describe('NewTicketDialog tabs', () => {
     setup()
     await user.click(screen.getByTestId('task-add'))
     expect(tabs().map((t) => t.textContent)).toEqual(['Task 1', 'Task 2'])
-    expect(screen.getByTestId('ticket-save-start')).toHaveTextContent('Save 2 & start')
     await user.click(screen.getByRole('button', { name: 'Close Task 2' }))
     expect(tabs()).toHaveLength(1)
     expect(screen.queryByRole('button', { name: /^Close Task/ })).not.toBeInTheDocument()
@@ -184,6 +187,9 @@ describe('NewTicketDialog tabs', () => {
     await user.click(screen.getByTestId('task-add'))
     await fillTask(user, 'Two', 'B')
     await user.click(screen.getByRole('checkbox', { name: 'One' }))
+    await chooseBoard(user)
+    expect(m.suggestBoard.mock.calls[0][1].title).toBe('One (+1)') // one board for all the tasks
+    expect(screen.getByTestId('ticket-save-start')).toHaveTextContent('Save 2 & start')
     await user.click(screen.getByTestId('ticket-save-start'))
     await waitFor(() => expect(m.createIssues).toHaveBeenCalled())
     const body = m.createIssues.mock.calls[0][1]
@@ -202,7 +208,7 @@ describe('NewTicketDialog tabs', () => {
     await user.click(screen.getByTestId('task-add'))
     await user.type(screen.getByTestId('ticket-title'), 'Two')
     await user.click(tabs()[0])
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(screen.getByTestId('ticket-choose-board'))
     expect(m.createIssues).not.toHaveBeenCalled()
     expect(screen.getByTestId('ticket-title')).toHaveValue('Two') // jumped to the invalid tab
     expect(screen.getByTestId('ticket-ac-error')).toBeInTheDocument()
@@ -222,7 +228,8 @@ describe('NewTicketDialog tabs', () => {
     await user.click(screen.getByTestId('task-add'))
     await fillTask(user, 'Two', 'B')
     await user.click(screen.getByRole('checkbox', { name: 'One' }))
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     const report = await screen.findByTestId('ticket-save-report')
     expect(report).toHaveTextContent('#11')
     expect(report).toHaveTextContent('Two: GitHub refused')

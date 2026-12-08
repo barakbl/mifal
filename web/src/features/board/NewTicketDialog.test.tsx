@@ -6,12 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
 import { NewTicketDialog, type EditableIssue } from './NewTicketDialog'
+import { BOARDS, chooseBoard, SUGGESTION } from './newTicketTestKit'
 import { activeSkill, GRILL } from '@/features/skills/testSkills'
 import { buildBody, draftFromIssue, draftFromProposal, isDirty } from './ticket-template'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -22,7 +23,7 @@ function setup(onOpenChange = vi.fn(), issue?: EditableIssue) {
       <TooltipProvider>
         <MemoryRouter initialEntries={['/r/test/w/default']}>
           <Routes>
-            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} workflow="default" issue={issue} />} />
+            <Route path="/r/:repo/w/:workflow" element={<NewTicketDialog open onOpenChange={onOpenChange} issue={issue} />} />
           </Routes>
         </MemoryRouter>
       </TooltipProvider>
@@ -34,6 +35,8 @@ function setup(onOpenChange = vi.fn(), issue?: EditableIssue) {
 beforeEach(() => {
   vi.resetAllMocks()
   m.activeSkills.mockResolvedValue([])
+  m.listWorkflows.mockResolvedValue(BOARDS)
+  m.suggestBoard.mockResolvedValue(SUGGESTION)
 })
 
 describe('ticket template', () => {
@@ -62,14 +65,61 @@ describe('ticket template', () => {
 })
 
 describe('NewTicketDialog', () => {
-  it('disables both save buttons until there is a title', async () => {
+  it('disables "Choose board" until there is a title and offers no save before the board step', async () => {
     const user = userEvent.setup()
     setup()
-    expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
-    expect(screen.getByTestId('ticket-save-later')).toBeDisabled()
+    expect(screen.getByTestId('ticket-choose-board')).toBeDisabled()
+    expect(screen.queryByTestId('ticket-save-start')).not.toBeInTheDocument()
     await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+    expect(screen.getByTestId('ticket-choose-board')).toBeEnabled()
+  })
+
+  it('ends with the board step: Haiku\'s suggestion, its reason, the runner-up and the three save buttons', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await chooseBoard(user)
+    expect(m.suggestBoard).toHaveBeenCalledWith('test', { title: 'Fix login', body: '## Acceptance criteria\n\n- [ ] Works' })
+    expect(screen.getByTestId('triage-reason')).toHaveTextContent('Fits the default board')
+    expect(screen.getByTestId('triage-suggested')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('triage-runner-up')).toHaveTextContent('Other')
     expect(screen.getByTestId('ticket-save-start')).toBeEnabled()
-    expect(screen.getByTestId('ticket-save-later')).toBeEnabled()
+    expect(screen.getByTestId('ticket-save-backlog')).toBeEnabled()
+    expect(screen.getByTestId('ticket-save-untriaged')).toBeEnabled()
+    await user.click(screen.getByTestId('ticket-board-back')) // back to the form, nothing lost
+    expect(screen.getByTestId('ticket-title')).toHaveValue('Fix login')
+  })
+
+  it('without a suggestion the person picks the board; only "Save untriaged" works before that', async () => {
+    m.suggestBoard.mockResolvedValue({ suggestion: null })
+    m.createIssue.mockResolvedValue({ number: 14, url: '', started: false, workflow: 'other' })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Unsure')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await user.click(screen.getByTestId('ticket-choose-board'))
+    await screen.findByTestId('triage-manual')
+    expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
+    expect(screen.getByTestId('ticket-save-backlog')).toBeDisabled()
+    expect(screen.getByTestId('ticket-save-untriaged')).toBeEnabled()
+    await user.click(screen.getAllByTestId('triage-board-option')[1])
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ start: false, workflow: 'other' })
+  })
+
+  it('"Save untriaged" creates it with no board and no start', async () => {
+    m.createIssue.mockResolvedValue({ number: 15, url: '', started: false, workflow: null })
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Later')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-untriaged'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ title: 'Later', start: false, workflow: null })
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
   it('"Save & start" sends the body with start=true and closes', async () => {
@@ -81,6 +131,7 @@ describe('NewTicketDialog', () => {
     await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Login works{Enter}')
     await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 2')).toHaveFocus())
     await user.keyboard('Tests pass')
+    await chooseBoard(user)
     await user.click(screen.getByTestId('ticket-save-start'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     expect(m.createIssue.mock.calls[0]).toEqual([
@@ -93,16 +144,17 @@ describe('NewTicketDialog', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
-  it('"Save for later" sends start=false', async () => {
+  it('"Save to Backlog" sends the chosen board with start=false', async () => {
     m.createIssue.mockResolvedValue({ number: 10, url: '', started: false, workflow: 'default' })
     const user = userEvent.setup()
     setup()
     await user.type(screen.getByTestId('ticket-title'), 'Later')
     await user.type(screen.getByLabelText('Acceptance criterion 1'), 'It works')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     expect(m.createIssue.mock.calls[0][1]).toMatchObject({
-      title: 'Later', start: false, body: '## Acceptance criteria\n\n- [ ] It works',
+      title: 'Later', start: false, workflow: 'default', body: '## Acceptance criteria\n\n- [ ] It works',
     })
   })
 
@@ -115,22 +167,18 @@ describe('NewTicketDialog', () => {
     await user.type(screen.getByLabelText('Acceptance criterion 1'), 'It works')
     await user.click(screen.getByRole('radio', { name: 'Yes' }))
     expect(screen.getByRole('radio', { name: 'Yes' })).toHaveAttribute('aria-checked', 'true')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     expect(m.createIssue.mock.calls[0][1]).toMatchObject({ toggle: 'yes' })
   })
 
-  it.each([
-    ['ticket-save-later', ''],
-    ['ticket-save-start', ''],
-    ['ticket-save-later', '   '],
-    ['ticket-save-start', '   '],
-  ])('%s is blocked with a chat hint when the criteria are %j', async (button, criterion) => {
+  it.each([[''], ['   ']])('"Choose board" is blocked with a chat hint when the criteria are %j', async (criterion) => {
     const user = userEvent.setup()
     const { onOpenChange } = setup()
     await user.type(screen.getByTestId('ticket-title'), 'No criteria')
     if (criterion) await user.type(screen.getByLabelText('Acceptance criterion 1'), criterion)
-    await user.click(screen.getByTestId(button))
+    await user.click(screen.getByTestId('ticket-choose-board'))
     expect(await screen.findByTestId('ticket-ac-error')).toHaveTextContent(/chat/i)
     expect(m.createIssue).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()
@@ -142,10 +190,10 @@ describe('NewTicketDialog', () => {
     const user = userEvent.setup()
     setup()
     await user.type(screen.getByTestId('ticket-title'), 'From chat')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(screen.getByTestId('ticket-choose-board'))
     await user.click(await screen.findByTestId('ticket-ac-open-chat'))
     expect(screen.getByRole('tab', { name: 'Planner chat' })).toHaveAttribute('aria-selected', 'true')
-    await user.click(screen.getByTestId('ticket-save-start'))
+    await user.click(screen.getByTestId('ticket-choose-board'))
     expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(screen.getByLabelText('Acceptance criterion 1')).toHaveFocus())
     expect(m.createIssue).not.toHaveBeenCalled()
@@ -156,13 +204,14 @@ describe('NewTicketDialog', () => {
     const user = userEvent.setup()
     setup()
     await user.type(screen.getByTestId('ticket-title'), 'Hinted')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await user.click(screen.getByTestId('ticket-choose-board'))
     await user.click(await screen.findByTestId('ticket-ac-open-chat'))
     expect(screen.getByTestId('ticket-chat')).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Ticket' }))
     await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Done')
     expect(screen.queryByTestId('ticket-ac-error')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
   })
 
@@ -172,10 +221,12 @@ describe('NewTicketDialog', () => {
     const { onOpenChange } = setup()
     await user.type(screen.getByTestId('ticket-title'), 'Keep me')
     await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Kept')
-    await user.click(screen.getByTestId('ticket-save-later'))
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
-    await waitFor(() => expect(screen.getByTestId('ticket-save-later')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('ticket-save-backlog')).toBeEnabled())
     expect(onOpenChange).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('ticket-board-back'))
     expect(screen.getByTestId('ticket-title')).toHaveValue('Keep me')
   })
 
@@ -243,7 +294,7 @@ describe('NewTicketDialog editing an existing ticket', () => {
     expect(screen.getByLabelText('Acceptance criterion 1')).toHaveValue('Works')
     expect(screen.getByTestId('ticket-context')).toHaveValue('see #2')
     expect(screen.queryByTestId('ticket-save-start')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('ticket-save-later')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ticket-choose-board')).not.toBeInTheDocument()
     expect(screen.getByTestId('ticket-save-changes')).toBeDisabled()
   })
 

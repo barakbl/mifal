@@ -97,16 +97,16 @@ describe('BoardPage', () => {
     expect(m.getTriage).toHaveBeenCalledWith({ repo: 'test' })
   })
 
-  it('the + Task button opens the ticket dialog', async () => {
+  it('has no New ticket button: new tickets are created from the Triage page', async () => {
     setup(makeBoard())
-    await userEvent.click(await screen.findByTestId('board-new-ticket'))
-    expect(await screen.findByTestId('new-ticket-dialog')).toBeInTheDocument()
-    expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
+    await screen.findByTestId('board-toolbar')
+    expect(screen.queryByTestId('board-new-ticket')).toBeNull()
+    expect(screen.getByTestId('board-triage')).toBeInTheDocument()
   })
 
   it('shows the Merge button only while the merge manager is on', async () => {
     const { unmount } = setup(makeBoard())
-    expect(await screen.findByTestId('board-new-ticket')).toBeInTheDocument()
+    expect(await screen.findByTestId('board-toolbar')).toBeInTheDocument()
     expect(screen.queryByTestId('board-merge')).toBeNull()
     expect(screen.queryByTestId('mark-reviewed-7')).toBeNull()
     unmount()

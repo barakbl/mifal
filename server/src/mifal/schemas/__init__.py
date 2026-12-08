@@ -22,7 +22,7 @@ from .attention import (
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
-    CreateBatchOptions, CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
+    CreateBatchOptions, SuggestBoardRequest, SuggestBoardResponse, CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
     MoveIssueRequest, NewTask, ToggleMode, UpdateIssueRequest, WorkflowCounts, WorkflowDetail,
     WorkflowSummary,
 )
@@ -161,7 +161,7 @@ __all__ = [
     "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
-    "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "CreatedIssues", "CreateBatchOptions",
+    "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "SuggestBoardRequest", "SuggestBoardResponse", "CreatedIssues", "CreateBatchOptions",
     "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
     "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_MANAGER_ESCALATION_MODEL", "DEFAULT_MANAGER_MAX_AUTO", "DEFAULT_MANAGER_MODEL",
     "DEFAULT_MANAGER_STUCK_FACTOR", "DEFAULT_MANAGER_SWEEP_S", "ManagerLevel", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",

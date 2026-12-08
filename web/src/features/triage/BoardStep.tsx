@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { CheckIcon, SparklesIcon } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import type { TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { TriageSuggestion, WorkflowSummary } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { activeBoards, boardName, confidenceWord, MIN_CONFIDENCE, otherBoards, percent, suggestedOptions } from './lib'
 
@@ -22,9 +22,9 @@ function Radio({ checked, children, onClick, testid }: { checked: boolean; child
   )
 }
 
-export function BoardStep({ ticket, boards, board, onPick }: { ticket: TriageTicket; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void }) {
+/** The board choice: Haiku's suggestion with its reason and runner-ups, or a plain pick when it had none. Shared with the new-ticket form. */
+export function BoardStep({ suggestion, boards, board, onPick }: { suggestion: TriageSuggestion | null; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void }) {
   const [filter, setFilter] = useState('')
-  const suggestion = ticket.suggestion
   const options = useMemo(() => suggestedOptions(suggestion), [suggestion])
   const others = useMemo(() => otherBoards(boards, options), [boards, options])
 

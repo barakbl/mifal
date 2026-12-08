@@ -12,6 +12,7 @@ from .progress import StepProgressData
 from .risk import EffectiveRisk
 from .runs import ExpectedCard, PrRef, RunError, RunSummary
 from .runtime import RuntimeStatus
+from .triage import TriageSuggestion
 from .stack import StackHold, SubTicket
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
 
@@ -326,6 +327,19 @@ class BatchItem(BaseModel):
     warning: str | None = None
     #: existing issues (the design issue) this ticket could not be marked as blocked by: it is not started
     unlinked: list[int] = Field(default_factory=list)
+
+
+class SuggestBoardRequest(BaseModel):
+    """`POST /issues/suggest-board` body: the text of a ticket that is not created yet."""
+
+    title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
+    body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+
+
+class SuggestBoardResponse(BaseModel):
+    """Haiku's board for the text, or None when it is unsure or unavailable (pick the board by hand)."""
+
+    suggestion: TriageSuggestion | None = None
 
 
 class UpdateIssueRequest(BaseModel):

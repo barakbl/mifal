@@ -203,7 +203,7 @@ export function IssuePreviewSheet({
           )}
         </div>
       </SheetContent>
-      {data && <NewTicketDialog open={editing} onOpenChange={setEditing} workflow={null} issue={data} />}
+      {data && <NewTicketDialog open={editing} onOpenChange={setEditing} issue={data} />}
     </Sheet>
   )
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
+import type { CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, SuggestBoardRequest, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Runtime status, kept fresh by SSE `runtime` events (and a slow poll as a fallback). */
@@ -34,10 +34,21 @@ export function useCreateIssue() {
     mutationFn: (body: CreateIssueRequest) => api.createIssue(repo, body),
     onSuccess: (issue: CreatedIssue) => {
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] }) // every workflow's board
-      toast.success(issue.started ? `Ticket #${issue.number} created and started` : `Ticket #${issue.number} saved for later`)
+      void qc.invalidateQueries({ queryKey: ['triage'] }) // an untriaged ticket is on the Triage page
+      toast.success(
+        issue.started ? `Ticket #${issue.number} created and started`
+          : issue.workflow ? `Ticket #${issue.number} saved to the ${issue.workflow} backlog`
+            : `Ticket #${issue.number} saved, waiting for triage`,
+      )
     },
     onError: (e: Error) => toast.error('Could not create the ticket', { description: e.message }),
   })
+}
+
+/** The form's board step: Haiku's board for the text of a ticket that is not created yet (suggestion null: unsure). */
+export function useSuggestBoard() {
+  const repo = useRepoId()
+  return useMutation({ mutationFn: (body: SuggestBoardRequest) => api.suggestBoard(repo, body) })
 }
 
 /** "Create task" with several tabs: opens every task, links them and makes the umbrella. Partial results are shown by the dialog. */
@@ -48,6 +59,7 @@ export function useCreateIssues() {
     mutationFn: (body: CreateIssuesRequest) => api.createIssues(repo, body),
     onSuccess: (res: CreatedIssues) => {
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      void qc.invalidateQueries({ queryKey: ['triage'] })
       const made = res.items.filter((i) => i.number !== null).length
       for (const i of res.items) if (i.warning) toast.warning(i.warning)
       if (res.umbrella_error) toast.error('The umbrella issue was not created', { description: res.umbrella_error })
