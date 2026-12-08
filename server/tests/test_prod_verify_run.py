@@ -76,6 +76,16 @@ def verify_run(live, number: int):
     return ctx_of(live).runtime.index.load(str(number), runs[0].seq)
 
 
+def parked(live, number: int):
+    """The verify run once the engine has parked it for approval (it exists a moment before it is `waiting`)."""
+    def is_parked():
+        run = verify_run(live, number)
+        return run.status == "waiting" and run.verify.awaiting_approval
+
+    wait_for_sync(is_parked)
+    return verify_run(live, number)
+
+
 def finished(live, number: int, timeout: float = 40.0):
     def done():
         runs = verify_runs(live, number)
@@ -177,11 +187,12 @@ def test_ask_mode_parks_the_run_until_the_deploy_is_approved(live, prod):
     seed(live, 504, "low")
     merge(live, 504)
 
-    run = verify_run(live, 504)
-    assert run.status == "waiting" and run.verify.awaiting_approval and run.steps == []
+    run = parked(live, 504)
+    assert run.steps == []
+    wait_for_sync(lambda: board_card(live, 504)["column"] == "deploying")
     card = board_card(live, 504)
-    assert card["column"] == "deploying" and card["verify"]["awaiting_approval"] is True
-    time.sleep(1.5)
+    assert card["verify"]["awaiting_approval"] is True
+    wait_for_sync(lambda: [e for e, _ in seen] == ["approval"])
     assert calls(prod) == [] and [e for e, _ in seen] == ["approval"]
 
     assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 200
@@ -200,8 +211,7 @@ def test_the_train_holds_the_next_pr_until_the_first_is_verified(live, prod):
     out = merge(live)
     assert out[511] == "merged" and out[512] == "train"  # one merge at a time, even before a verify run exists
     wait_for_stages(live)
-    run = verify_run(live, 511)
-    assert run.status == "waiting"
+    run = parked(live, 511)
     assert verify_runs(live, 512) == []
     assert ctx_of(live).runtime.line_holder("main") == 511  # the turn lasts until Verifying ends
 
