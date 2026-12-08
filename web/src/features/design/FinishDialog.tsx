@@ -58,8 +58,8 @@ export function flowProblems(flows: Flow[], tickets: SplitDraft[]): { unassigned
 
 const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
-function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemove }: {
-  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean
+function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onMove, onRemove }: {
+  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean; flowCount: number
   onChange: (patch: Partial<SplitDraft>) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
 }) {
   const others = all.filter((o) => o.key !== t.key)
@@ -81,6 +81,11 @@ function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemov
         aria-label={`Body of ticket ${index + 1}`} data-testid={`split-body-${t.key}`} value={t.body} rows={8}
         onChange={(e) => onChange({ body: e.target.value })} className="font-mono text-xs"
       />
+      {flowCount > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid={`split-flows-count-${t.key}`}>
+          Wires {t.flows.length} {t.flows.length === 1 ? 'transition' : 'transitions'}; its Flows section is written again on Create.
+        </p>
+      )}
       {others.length > 0 && (
         <fieldset className="space-y-1.5">
           <legend className="text-xs font-medium text-muted-foreground">Blocked by</legend>
@@ -131,17 +136,27 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
   flows: Flow[]; note: string; tickets: SplitDraft[]; onToggle: (flowId: string, key: string, on: boolean) => void
 }) {
   const { unassigned, doubled } = flowProblems(flows, tickets)
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
+  const unsure = (f: Flow) => f.ambiguous && !confirmed.has(f.id)
+  const allAmbiguous = flows.every((f) => f.ambiguous)
+  const confirm = (id: string, on: boolean) => setConfirmed((c) => { const n = new Set(c); if (on) n.add(id); else n.delete(id); return n })
   return (
     <section aria-label="Flows" data-testid="split-flows" className="space-y-2.5 rounded-xl border p-3.5">
       <div>
         <h3 className="text-sm font-medium">Flows</h3>
         <p className="text-xs text-muted-foreground">
           The clicks that lead from one screen to another. Each one belongs to exactly one ticket, which wires it and lists it in its body.
+          The Flows section of each body is written again from this list when the tickets are created.
         </p>
       </div>
+      {allAmbiguous && (
+        <p className="text-xs text-status-warn-text" data-testid="flows-all-ambiguous">
+          None of these could be checked in a browser. Look at each one and mark it confirmed.
+        </p>
+      )}
       {note && <p role="status" className="text-xs text-status-warn-text" data-testid="flows-note">{note}</p>}
       {(unassigned.length > 0 || doubled.length > 0) && (
-        <ul role="alert" data-testid="flows-problems" className="space-y-1 rounded-lg border border-status-fail-text/30 p-2.5 text-sm text-status-fail-text">
+        <ul role="status" data-testid="flows-problems" className="space-y-1 rounded-lg border border-status-fail-text/30 p-2.5 text-sm text-status-fail-text">
           {unassigned.length > 0 && <li data-testid="flows-unassigned">No ticket wires: {unassigned.map(flowTitle).join('; ')}</li>}
           {doubled.length > 0 && <li data-testid="flows-doubled">More than one ticket wires: {doubled.map(flowTitle).join('; ')}</li>}
         </ul>
@@ -151,10 +166,17 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
           <li key={f.id} data-testid={`flow-${f.id}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5">
             <p className="break-words text-sm">
               {flowTitle(f)}
-              {f.ambiguous && (
-                <span title={f.note} data-testid={`flow-ambiguous-${f.id}`} className="ml-2 rounded bg-status-warn/10 px-1.5 py-0.5 text-xs text-status-warn-text">confirm</span>
+              {unsure(f) && (
+                <span data-testid={`flow-ambiguous-${f.id}`} className="ml-2 rounded bg-status-warn/10 px-1.5 py-0.5 text-xs text-status-warn-text">Check this one</span>
               )}
             </p>
+            {f.ambiguous && f.note && <p className="break-words text-xs text-muted-foreground" data-testid={`flow-note-${f.id}`}>{f.note}</p>}
+            {f.ambiguous && (
+              <label className="flex min-h-6 items-center gap-2 text-xs max-md:min-h-11">
+                <input type="checkbox" checked={confirmed.has(f.id)} onChange={(e) => confirm(f.id, e.target.checked)} data-testid={`flow-confirm-${f.id}`} />
+                <span>Confirmed</span>
+              </label>
+            )}
             <div role="group" aria-label={`Ticket that wires ${flowTitle(f)}`} className="flex flex-wrap gap-x-4 gap-y-1">
               {tickets.map((t, i) => (
                 <label key={t.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
@@ -271,7 +293,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             )}
             {tickets.map((t, i) => (
               <TicketCard
-                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} onChange={(p) => patch(t.key, p)}
+                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} flowCount={flowList.length} onChange={(p) => patch(t.key, p)}
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}

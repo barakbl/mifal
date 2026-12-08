@@ -196,6 +196,20 @@ describe('the flows panel', () => {
     expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { flows: string[] }) => t.flows)).toEqual([['f1'], ['f2']])
   })
 
+  it('explains a transition to check in plain text and lets the person confirm it', async () => {
+    const noted = [flow('f2', 'Ticket detail / triage', 'Esc', 'Triage list', { kind: 'back', ambiguous: true, note: 'No key binding was seen' })]
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows: noted, tickets: [draft('t1', { flows: ['f2'] })] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('flow-ambiguous-f2')).toHaveTextContent('Check this one')
+    expect(screen.getByTestId('flow-note-f2')).toHaveTextContent('No key binding was seen')
+    expect(screen.getByTestId('flows-all-ambiguous')).toBeInTheDocument()
+    expect(screen.getByTestId('split-flows-count-t1')).toHaveTextContent('Wires 1 transition')
+    await user.click(screen.getByTestId('flow-confirm-f2'))
+    expect(screen.queryByTestId('flow-ambiguous-f2')).not.toBeInTheDocument()
+  })
+
   it('flags a transition two tickets wire', async () => {
     m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: [draft('t1', { flows: ['f1', 'f2'] }), draft('t2', { flows: ['f2'] })] }))
     const user = userEvent.setup()
