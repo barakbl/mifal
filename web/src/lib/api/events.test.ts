@@ -50,7 +50,7 @@ describe('applyServerEvent', () => {
     applyServerEvent(qc, { type: 'triage', repo: 'a' })
     applyServerEvent(qc, { type: 'triage_new', repo: 'a', number: 5, title: 'Hello' })
     await vi.advanceTimersByTimeAsync(200)
-    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([['triage']])
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([['triage'], qk.triage('a')])
     expect(heard).toHaveBeenCalledTimes(1)
     expect(heard).toHaveBeenCalledWith({ type: 'triage_new', repo: 'a', number: 5, title: 'Hello' })
     off()
