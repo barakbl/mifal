@@ -549,3 +549,13 @@ separate boards and runs, feedback re-run on active version, migration of a phas
 + runs + claims). Web: tab strip, workflows page, editor versions (publish dialog, history, read-only, compare,
 restore), new-workflow dialog with inline type, types settings. E2E: two workflows on one repo, claim isolation,
 publish/activate a version, migration fixture.
+
+### Stubs (issue #532)
+
+A stand-in that waits on another ticket ("until #N lands") is declared by the Coder in the `stubs` list of its
+`mifal-handoff` block: `{file, line, waits_on, what}`. mifal keeps each stub (`StubRow`), shows the open ones of an
+umbrella's sub-tickets in a `## Open stubs` block of the umbrella body, and keeps that umbrella open while one is open.
+When the PR of `waits_on` (`mifal/issue-N`) merges, the stub's owner ticket gets a small `feedback` run ("<what>, now
+that #N merged"), or, if it is closed, a follow-up ticket claimed for the same workflow. The reviewer's brief lists the
+declared stubs, and a comment or code that says "until #N", "when … lands", "placeholder" or "TODO(#N)" with no
+matching stub is a `should_fix`.

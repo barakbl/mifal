@@ -51,6 +51,17 @@ def test_parse_handoff_caps_the_lists():
     assert h is not None and len(h.deviations) == 12 and len(h.unsure[0]) == 400
 
 
+def test_parse_handoff_reads_stubs_and_drops_bad_ones():
+    good = {"file": "a.py", "line": 3, "waits_on": 12, "what": "swap  it"}
+    bad = [{"file": "a.py"}, {"file": "", "waits_on": 1, "what": "x"}, {"file": "a", "waits_on": "no", "what": "x"},
+           {"file": "a", "waits_on": 0, "what": "x"}, {"file": "a", "waits_on": True, "what": "x"}, "str"]
+    h = parse_handoff(block(json.dumps({"stubs": [*bad, good, {"file": "b.py", "waits_on": "#7", "what": "y", "line": "x"}]})))
+    assert h is not None and h.deviations == [] and h.unsure == []
+    assert [(s.file, s.line, s.waits_on, s.what) for s in h.stubs] == [("a.py", 3, 12, "swap it"), ("b.py", None, 7, "y")]
+    assert parse_handoff(block(json.dumps({"stubs": bad}))) is None  # nothing usable
+    assert parse_handoff(block('{"stubs": "x", "unsure": ["u"]}')).stubs == []  # not a list
+
+
 # ---- the computed lists --------------------------------------------------------------------
 
 
