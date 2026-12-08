@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { repoPageOf, repoPagePath, triageTicketPath } from './repo'
+import { repoPageOf, repoPagePath, triageExitPath, triageTicketPath } from './repo'
 
 describe('repoPageOf (switching repos keeps the page kind)', () => {
   it('maps every repo page', () => {
@@ -19,4 +19,13 @@ describe('repoPageOf (switching repos keeps the page kind)', () => {
 
 describe('triageTicketPath', () => {
   it('is the detail screen of one ticket', () => expect(triageTicketPath('my repo', 7)).toBe('/r/my%20repo/triage/7'))
+})
+
+describe('triageExitPath', () => {
+  it('leads to the triage list on that repo, keeping a set age', () => {
+    expect(triageExitPath('widgets')).toBe('/triage?repo=widgets')
+    expect(triageExitPath('widgets', 'any')).toBe('/triage?repo=widgets')
+    expect(triageExitPath('widgets', 'week')).toBe('/triage?repo=widgets&age=week')
+    expect(triageExitPath('a/b c')).toBe('/triage?repo=a%2Fb+c')
+  })
 })

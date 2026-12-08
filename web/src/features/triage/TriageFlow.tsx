@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHotkey } from '@/hooks/use-hotkey'
@@ -40,12 +40,13 @@ export interface FlowProps {
   upNext: TriageTicket[]
   /** the numbers of the queue, handed on to the next ticket */
   queue: number[] | null
-  onFinished: (board: string) => void
 }
 
 /** One ticket. Keyed by its number by the page, so every ticket starts from its own draft. */
-export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFinished }: FlowProps) {
+export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: FlowProps) {
   const navigate = useNavigate()
+  const age = (useLocation().state as { age?: string } | null)?.age
+  const exit = triageExitPath(repo, age)
   const save = useTriageSave(repo)
   const [step, setStep] = useState<Step>('board')
   const [draft, setDraft] = useState<Draft>(() => draftFromTicket(ticket))
@@ -60,7 +61,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
     if (save.isError) alertRef.current?.focus()
   }, [save.isError])
 
-  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : triageExitPath(repo), { state: { queue } })
+  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : exit, next ? { state: { queue, age } } : undefined)
 
   const doSave = () => {
     if (!draft.board || saving) return
@@ -70,8 +71,8 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
       {
         onSuccess: () => {
           toast.success(`Triaged #${ticket.number} to ${boardName(boards, board)}`, { description: 'You can undo it from Recently triaged.' })
-          if (next) navigate(triageTicketPath(repo, next.number), { state: { queue } })
-          else onFinished(board)
+          if (next) navigate(triageTicketPath(repo, next.number), { state: { queue, age } })
+          else navigate(exit)
         },
       },
     )
@@ -97,7 +98,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
   const keys = !saving
   useHotkey('enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
   useHotkey('s', (e) => { if (!popupOpen(e)) goNext() }, { enabled: keys })
-  useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(triageExitPath(repo)) }, { enabled: keys, preventDefault: false })
+  useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(exit) }, { enabled: keys, preventDefault: false })
 
   const values: Record<Step, string> = {
     board: label ?? 'Not chosen',
