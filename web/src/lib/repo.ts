@@ -17,6 +17,14 @@ export function triageTicketPath(repo: string, number: number): string {
   return repoPath(repo, `/triage/${number}`)
 }
 
+/**
+ * Where Skip on the last ticket, Esc and "Back" lead. The triage list belongs to #504; until it
+ * lands, the board is the page that exists. Switch this one line when the list route is added.
+ */
+export function triageExitPath(repo: string): string {
+  return repoPath(repo)
+}
+
 /** The repo id in the URL, or null outside `/r/:repo/*`. */
 export function useOptionalRepoId(): string | null {
   return useParams().repo ?? null

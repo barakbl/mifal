@@ -108,7 +108,23 @@ describe('suggestion present', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/triage/8'))
     await loaded(8)
     await userEvent.keyboard('s')
-    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/triage'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets'))
+  })
+
+  it('leaves Enter, Esc, S and digits to an open popup', async () => {
+    const { router } = open()
+    await loaded()
+    const popup = document.createElement('div')
+    popup.setAttribute('role', 'listbox')
+    document.body.appendChild(popup)
+    try {
+      await userEvent.keyboard('{Enter}{Escape}s2')
+      expect(m.triageTicket).not.toHaveBeenCalled()
+      expect(router.state.location.pathname).toBe('/r/widgets/triage/7')
+      expect(screen.getByTestId('triage-summary')).toHaveTextContent('Will save: Checkout & payments')
+    } finally {
+      popup.remove()
+    }
   })
 
   it('shows the shortcuts for a desktop and the equivalent hint for a phone', async () => {
@@ -171,6 +187,6 @@ describe('not found', () => {
   it('says so and links back to the list', async () => {
     open(99)
     const msg = await screen.findByTestId('triage-not-found')
-    expect(within(msg).getByRole('link', { name: 'Back to the triage list' })).toHaveAttribute('href', '/r/widgets/triage')
+    expect(within(msg).getByRole('link', { name: 'Back to the board' })).toHaveAttribute('href', '/r/widgets')
   })
 })

@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHotkey } from '@/hooks/use-hotkey'
 import type { TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
-import { repoPath, triageTicketPath } from '@/lib/repo'
+import { triageExitPath, triageTicketPath } from '@/lib/repo'
 import { ActionBar } from './ActionBar'
 import { BoardStep } from './BoardStep'
 import { LabelsStep } from './LabelsStep'
@@ -16,7 +16,7 @@ import { TicketHeader } from './TicketHeader'
 import { useTriageSave } from './useTriage'
 
 function DigitKey({ n, onPress, enabled }: { n: number; onPress: (i: number) => void; enabled: boolean }) {
-  useHotkey(String(n), () => onPress(n - 1), { enabled })
+  useHotkey(String(n), (e) => { if (!popupOpen(e)) onPress(n - 1) }, { enabled })
   return null
 }
 
@@ -25,6 +25,11 @@ const controlFocused = () => {
   const el = document.activeElement as HTMLElement | null
   return !!el && el !== document.body && (['BUTTON', 'A', 'SELECT'].includes(el.tagName) || el.getAttribute('role') === 'radio')
 }
+
+/** True while a select/menu popup is open or the event comes from one: its keys belong to it. */
+const popupOpen = (e?: KeyboardEvent) =>
+  !!(e?.target as HTMLElement | null)?.closest?.('[role=listbox],[role=option],[role=menu],[role=dialog]') ||
+  !!document.querySelector('[role=listbox]')
 
 export interface FlowProps {
   repo: string
@@ -55,7 +60,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
     if (save.isError) alertRef.current?.focus()
   }, [save.isError])
 
-  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : repoPath(repo, '/triage'), { state: { queue } })
+  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : triageExitPath(repo), { state: { queue } })
 
   const doSave = () => {
     if (!draft.board || saving) return
@@ -90,9 +95,9 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
     }
   }
   const keys = !saving
-  useHotkey('enter', () => { if (!controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
-  useHotkey('s', goNext, { enabled: keys })
-  useHotkey('escape', () => navigate(repoPath(repo, '/triage')), { enabled: keys, preventDefault: false })
+  useHotkey('enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
+  useHotkey('s', (e) => { if (!popupOpen(e)) goNext() }, { enabled: keys })
+  useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(triageExitPath(repo)) }, { enabled: keys, preventDefault: false })
 
   const values: Record<Step, string> = {
     board: label ?? 'Not chosen',
