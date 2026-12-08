@@ -1,10 +1,9 @@
 import { ClockIcon, ExternalLinkIcon, GitBranchIcon } from 'lucide-react'
-import { Link } from 'react-router'
 import type { TriageTicket } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { SuggestionChip } from './SuggestionChip'
-import { canApply, triageTicketPath } from './lib'
+import { canApply } from './lib'
 
 /** One grid for the row and its skeleton: checkbox, text, chip. The chip drops under the text below `md`. */
 export const ROW_GRID = 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-3 md:grid-cols-[auto_minmax(0,1fr)_minmax(0,14rem)] md:items-center sm:px-4'
@@ -14,7 +13,7 @@ export function TriageRow({ ticket, repoName, selected, onToggle, now }: { ticke
   const applicable = canApply(ticket)
   return (
     <li data-testid="triage-row" data-selected={selected} className={cn(ROW_GRID, 'transition-colors', selected && 'bg-brand/5')}>
-      <label className="-m-2.5 grid size-11 place-items-center md:-m-2 md:size-9" title={applicable ? undefined : 'No suggestion to apply: open it and pick a board'}>
+      <label className="-m-2.5 grid size-11 place-items-center md:-m-2 md:size-9" title={applicable ? undefined : 'No suggestion to apply, so this one cannot be applied in bulk'}>
         <input
           type="checkbox"
           data-testid="triage-select"
@@ -26,13 +25,9 @@ export function TriageRow({ ticket, repoName, selected, onToggle, now }: { ticke
         />
       </label>
       <div className="min-w-0">
-        <Link
-          to={triageTicketPath(ticket.repo, ticket.number)}
-          data-testid="triage-title"
-          className="block truncate text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-0.5"
-        >
+        <span data-testid="triage-title" className="block truncate text-sm font-medium">
           {ticket.title}
-        </Link>
+        </span>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1"><GitBranchIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{repoName}</span></span>
           {ticket.url ? (

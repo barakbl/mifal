@@ -199,6 +199,8 @@ export default function TriagePage() {
   return (
     <TriageShell title="Triage" subtitle={subtitle}>
       {body}
+      {((applied && (live.length > 0 || applied.outcome.skipped.length + applied.outcome.failed.length > 0)) || (selected.size > 0 && !stale)) && (
+        <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2', ABOVE_TAB_BAR)}>
       {applied && live.length > 0 && (
         <UndoBatchBar
           outcome={applied.outcome}
@@ -217,13 +219,15 @@ export default function TriagePage() {
           role="region"
           aria-label="Bulk actions"
           data-testid="bulk-bar"
-          className={cn('sticky bottom-3 z-20 flex items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5', ABOVE_TAB_BAR)}
+          className="flex items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5"
         >
           <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
           <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending} onClick={onApply}>
             {apply.isPending ? 'Applying…' : `Apply suggestions (${selected.size})`}
           </Button>
+        </div>
+      )}
         </div>
       )}
     </TriageShell>

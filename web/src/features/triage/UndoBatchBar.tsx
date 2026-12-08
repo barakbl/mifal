@@ -1,7 +1,5 @@
 import { Undo2Icon, XIcon } from 'lucide-react'
-import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 import type { AppliedBatch, ApplyOutcome } from './hooks'
 import { plural, UNDO_MINUTES } from './lib'
 
@@ -27,7 +25,7 @@ export function UndoBatchBar({ outcome, batches, undoing, undoError, onUndo, onD
       role="status"
       aria-live="polite"
       data-testid="undo-batch-bar"
-      className={cn('sticky bottom-3 z-30 mb-3 flex flex-col gap-2 rounded-xl border bg-popover p-3 text-sm shadow-lg ring-1 ring-foreground/5', ABOVE_TAB_BAR)}
+      className="flex flex-col gap-2 rounded-xl border bg-popover p-3 text-sm shadow-lg ring-1 ring-foreground/5"
     >
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 font-medium">

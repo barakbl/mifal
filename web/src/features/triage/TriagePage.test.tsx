@@ -46,7 +46,6 @@ describe('Triage list', () => {
     const rows = await screen.findAllByTestId('triage-row')
     expect(rows).toHaveLength(3)
     expect(within(rows[0]).getByTestId('triage-title')).toHaveTextContent('Refund webhook loops')
-    expect(within(rows[0]).getByTestId('triage-title')).toHaveAttribute('href', '/triage/widgets/1')
     expect(within(rows[0]).getByText('Widgets')).toBeInTheDocument()
     expect(within(rows[0]).getByTestId('triage-issue-link')).toHaveAttribute('href', 'https://github.com/acme/widgets/issues/11')
     expect(within(rows[0]).getByTestId('suggestion-chip')).toHaveTextContent('checkout91%')
