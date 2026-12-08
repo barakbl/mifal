@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Triage · mifal</title>
+  <link rel="stylesheet" href="design-profile.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar" id="topbar">
+    <div class="topbar__in">
+      <a class="brand" href="#screen=triage-list" id="brand">mifal</a>
+      <nav class="nav" id="main-nav" aria-label="Main">
+        <a class="nav__link" href="#" id="nav-boards" data-action="board-view">Boards</a>
+        <a class="nav__link" href="#screen=triage-list" id="nav-triage" data-action="nav" data-screen="triage-list">
+          Triage <span class="count" id="nav-count"></span></a>
+        <a class="nav__link" href="#screen=recently-triaged" id="nav-recent" data-action="nav" data-screen="recently-triaged">Recent</a>
+      </nav>
+      <div class="bell-wrap">
+        <button class="icon-btn bell" id="bell" type="button" data-action="bell" aria-label="Notifications" aria-haspopup="true" aria-expanded="false"></button>
+        <div id="bell-pop"></div>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+  <div class="sr-only" id="sr-live" aria-live="polite" role="status"></div>
+  <div class="switcher" id="state-switcher"></div>
+  <script src="/api/design-kit/kit.js"></script>
+  <script src="/api/design-kit/icons.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
