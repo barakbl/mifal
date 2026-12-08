@@ -27,13 +27,13 @@ from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, _next_pin_number, _spawn,
 )
 from .design_selector import parse_selector
-from .design_shots import read_index, take_shots
+from .design_shots import plan_shots, read_index, take_shots
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
 from .schemas import (
-    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, FinishGate, Pin, ReviewInfo, ReviewState,
+    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
     RunRecord, Shot, ShotsState,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
@@ -169,9 +169,24 @@ def _unreached(shots: list[Shot]) -> list[dict[str, str]]:
     return seen
 
 
-def _unreached_warning(item: dict[str, str]) -> str:
-    name = item["screen"] + (f" · {item['state']}" if item["state"] else "")
-    return f"The demo did not show {name} from its link (#screen=…&state=…): retake the screenshots or ask the designer to fix the links."
+def _state_name(screen: str, state: str) -> str:
+    return screen + (f" · {state}" if state else "")
+
+
+def _override_key(screen: str, state: str) -> str:
+    return f"{screen}::{state}"
+
+
+def _why_of(shots: list[Shot], screen: str, state: str) -> str:
+    return next((s.why for s in shots if s.screen == screen and s.state == state and not s.reached and s.why), "")
+
+
+def _unreached_warning(item: dict[str, str], why: str = "") -> str:
+    name = _state_name(item["screen"], item["state"])
+    return (
+        f"The demo did not show {name} from its link (#screen=…&state=…): retake the screenshots or ask the designer to fix the links."
+        + (f" ({why})" if why else "")
+    )
 
 
 def _carry_line(pin: dict[str, Any]) -> str:
@@ -224,6 +239,60 @@ class DesignReview:
             status=status if status in ("ok", "unavailable", "failed") else "failed", error=str(index.get("error", "")),
             shots=shots, made_at=str(index.get("made_at", "")), unreached=_unreached(shots),
         )
+
+    def shot_overrides(self, design: Path, option: str) -> dict[str, str]:
+        """The states the owner said need no screenshot: `"<screen>::<state>"` → reason."""
+        data = ds.read_json(design / ds.SHOT_OVERRIDES_JSON, {}).get(option, {})
+        return {str(k): str(v) for k, v in data.items() if isinstance(data, dict) and str(v).strip()}
+
+    def missing_shots(self, design: Path, option: str, version: str) -> list[MissingShot]:
+        """The states of the version's brief that no shot reached (the shots were taken: status ok), overrides aside."""
+        index = read_index(design, option, version)
+        if index.get("status") != "ok":
+            return []
+        shots: list[Shot] = []
+        for s in index.get("shots", []):
+            try:
+                shots.append(Shot(**s))
+            except (TypeError, ValueError):
+                continue
+        out: list[MissingShot] = []
+        for item in plan_shots(self._brief_for(design, option, version)):
+            mine = [s for s in shots if s.screen == item.screen and s.state == item.state]
+            if not any(s.reached for s in mine):
+                out.append(MissingShot(screen=item.screen, state=item.state, why=_why_of(mine, item.screen, item.state)))
+        return out
+
+    def _override_target(self, number: int, option: str, screen: str, state: str) -> tuple[RunRecord, Path]:
+        record = self.b._record(number)
+        _parked_step(record)
+        design = self.b._design(record)
+        self.b._check_option(option)
+        versions = self.b._versions(design, option)
+        if not versions:
+            raise BadPin("Nothing is built yet.")
+        brief = self._brief_for(design, option, versions[-1])
+        if not any(i.screen == screen and i.state == state for i in plan_shots(brief)):
+            raise BadPin(f"{_state_name(screen, state)} is not a state of the brief")
+        return record, design
+
+    def set_shot_override(self, number: int, option: str, screen: str, state: str, reason: str) -> FinishGate:
+        """No screenshot is needed for this state: the reason (one line) goes into the generated ticket."""
+        reason = _one_line(reason)
+        if not reason:
+            raise BadPin("give a reason")
+        record, design = self._override_target(number, option, screen, state)
+        data = ds.read_json(design / ds.SHOT_OVERRIDES_JSON, {})
+        data.setdefault(option, {})[_override_key(screen, state)] = reason
+        ds.write_json(design / ds.SHOT_OVERRIDES_JSON, data)
+        return self._gate(record, design, option)
+
+    def clear_shot_override(self, number: int, option: str, screen: str, state: str) -> FinishGate:
+        record, design = self._override_target(number, option, screen, state)
+        data = ds.read_json(design / ds.SHOT_OVERRIDES_JSON, {})
+        data.get(option, {}).pop(_override_key(screen, state), None)
+        ds.write_json(design / ds.SHOT_OVERRIDES_JSON, data)
+        return self._gate(record, design, option)
 
     def take_shots(self, number: int, option: str, version: str) -> ShotsState:
         """Start taking the screenshots of a version in the background (again, when there are some): poll `shots_state`."""
@@ -354,13 +423,24 @@ class DesignReview:
                 blockers.append(
                     f"{accepted} accepted finding{'s' if accepted != 1 else ''} not applied yet: apply the changes, then review again."
                 )
+        overrides = self.shot_overrides(design, option)
+        missing = [
+            m for m in self.missing_shots(design, option, latest) if _override_key(m.screen, m.state) not in overrides
+        ]
+        if missing:
+            blockers.append(
+                f"{len(missing)} state{' has' if len(missing) == 1 else 's have'} no screenshot: "
+                + ", ".join(_state_name(m.screen, m.state) for m in missing)
+                + ". Retake the screenshots, rebuild the links, or override each with a reason."
+            )
         if (record.ticket, record.seq, option, latest) in _SHOTS_ACTIVE:
             blockers.append("Screenshots are being taken.")
         if self.b._running(record, option) is not None:
             blockers.append("A build or change is running.")
         return FinishGate(
             can_finish=not blockers, review_version=latest if review is not None and review.get("status") == "done" else None,
-            blockers=blockers, carried=carried,
+            blockers=blockers, carried=carried, missing_shots=missing,
+            overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
         )
 
     # -- starting a review --------------------------------------------------------------------------
@@ -636,8 +716,9 @@ class DesignReview:
                 p["status"], p["reason"] = "lost", f"replaced by review {rid}"
         number = _next_pin_number(data)
         warnings: list[str] = []
-        for item in _unreached([Shot(**{k: v for k, v in s.items() if k in Shot.model_fields}) for s in shots or []]):
-            warnings.append(_unreached_warning(item))
+        taken = [Shot(**{k: v for k, v in s.items() if k in Shot.model_fields}) for s in shots or []]
+        for item in _unreached(taken):
+            warnings.append(_unreached_warning(item, _why_of(taken, item["screen"], item["state"])))
         made = repeats = 0
         for agent, f in found:
             summary = _one_line(red.text(str(f.get("summary", ""))), 400)

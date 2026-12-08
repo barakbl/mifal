@@ -158,6 +158,8 @@ export interface Shot {
   file: string
   /** the demo showed that screen and state; false: the page as it opened */
   reached: boolean
+  /** why the state was not reached: the URL used, what the page showed instead, a console error */
+  why?: string
 }
 export interface ShotsState {
   status: ShotsStatus; error: string; shots: Shot[]; made_at: string
@@ -186,7 +188,12 @@ export interface FinishGate {
   can_finish: boolean; review_version: string | null; blockers: string[]
   /** findings that need no decision and that Finish carries into the tickets */
   carried?: number
+  /** states with no screenshot and no override: each blocks Finish */
+  missing_shots?: { screen: string; state: string; why: string }[]
+  /** "Screen · State" → the owner's reason for needing no screenshot */
+  overrides?: Record<string, string>
 }
+export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
 export interface DecisionRequest { action: 'accept' | 'dismiss' | 'defer'; reason?: string }

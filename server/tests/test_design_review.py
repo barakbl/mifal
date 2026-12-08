@@ -554,3 +554,55 @@ def test_the_brief_edit_flow_ignores_the_carry_section_too(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# -- a required state without a screenshot blocks Finish (#530) ----------------------------------------------------
+
+
+def _unreached_error(monkeypatch):
+    async def unreached(design, option, version, items, out):
+        made = await _fake_shooter(design, option, version, items, out)
+        for s in made:
+            s["reached"] = s["state"] != "Error"
+            s["why"] = "" if s["reached"] else "url http://demo.invalid/index.html#screen=main-screen&state=error; found screen=[main-screen] state=[empty]"
+        return made
+
+    monkeypatch.setattr(shots, "SHOOTER", unreached)
+
+
+def test_a_state_no_shot_reached_blocks_finish_names_it_and_a_retake_after_a_fix_passes(tmp_path, monkeypatch):
+    _unreached_error(monkeypatch)
+
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        gate = rv.finish_gate(n, "a")
+        assert not gate.can_finish
+        assert any("1 state has no screenshot: Main screen · Error" in x for x in gate.blockers)
+        assert [(m.screen, m.state) for m in gate.missing_shots] == [("Main screen", "Error")]
+        assert "found screen=[main-screen]" in gate.missing_shots[0].why
+        assert any("found screen=[main-screen]" in w for w in rv.review_state(n, "a", "v1").review.warnings)
+        monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)  # the build was fixed
+        rv.take_shots(n, "a", "v1")  # Retake
+        await db.drain()
+        gate = rv.finish_gate(n, "a")
+        assert not gate.missing_shots and not any("no screenshot" in x for x in gate.blockers)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_override_with_a_reason_lets_the_gate_pass_and_can_be_taken_back(tmp_path, monkeypatch):
+    _unreached_error(monkeypatch)
+
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        with pytest.raises(dr.BadPin):
+            rv.set_shot_override(n, "a", "Main screen", "Error", "  ")
+        with pytest.raises(dr.BadPin):
+            rv.set_shot_override(n, "a", "Main screen", "Nope", "not needed")
+        gate = rv.set_shot_override(n, "a", "Main screen", "Error", "not needed")
+        assert gate.can_finish and not gate.missing_shots and gate.overrides == {"Main screen · Error": "not needed"}
+        assert not rv.clear_shot_override(n, "a", "Main screen", "Error").can_finish
+        await h.rt.stop()
+
+    run(main())

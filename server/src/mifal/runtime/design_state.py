@@ -28,6 +28,8 @@ BRIEF_MD = "brief.md"
 BRIEF_META_JSON = "brief.json"  # {has_ui, approved, comment_id, comment_url}
 OPTIONS_JSON = "options.json"
 PINS_JSON = "pins.json"
+#: {option: {"<screen>::<state>": reason}}: states the owner said need no screenshot
+SHOT_OVERRIDES_JSON = "shot-overrides.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
 
