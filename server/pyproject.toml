@@ -12,6 +12,7 @@ dependencies = [
     "typer>=0.12",
     "claude-agent-sdk>=0.2.183",
     "playwright>=1.65.2",
+    "textual>=8.2.8",
 ]
 
 [project.scripts]

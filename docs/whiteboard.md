@@ -1,6 +1,6 @@
 # Shared whiteboard
 
-A whiteboard the person and the planner both draw on while brainstorming. First used in the **New ticket** dialog
+A whiteboard the person and the planner both draw on while brainstorming. First used in the **New ticket** dialog (opened from the Triage page)
 (`web/src/features/board/NewTicketDialog.tsx`): the **Whiteboard** button in the footer opens it as a third pane next to
 the form and the chat (a third tab below `lg`).
 

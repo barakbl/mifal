@@ -25,7 +25,7 @@ def _board(live) -> dict[int, str]:
     return {c["number"]: c["column"] for c in board["cards"]}
 
 
-def test_save_for_later_lands_in_backlog_without_labels(live):
+def test_save_for_later_lands_in_backlog_claimed_for_its_board(live):
     res = live.post(f"{R}/issues", json={"title": "  Fix   the login  ", "body": "## Summary\nx", "start": False,
                                          "workflow": "default"})
     assert res.status_code == 200, res.text
@@ -33,7 +33,7 @@ def test_save_for_later_lands_in_backlog_without_labels(live):
     assert out["started"] is False and out["number"] > 4
     issue = _fake(live).get_issue(out["number"])
     assert issue.title == "Fix the login" and issue.body == "## Summary\nx"
-    assert not any(label.startswith("mifal:") for label in issue.labels)
+    assert "mifal:wf:default" in issue.labels  # triaged onto the board it was created for (docs/triage.md)
     assert _board(live)[out["number"]] == "backlog"
 
 

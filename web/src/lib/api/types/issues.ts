@@ -2,6 +2,7 @@ import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './boar
 import type { MergeStageRecord } from './merge'
 import type { FindingsCheckReport, PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
 import type { RunRecord, RunStack, StepProgressData, StepRecord, SubTicket, TraceEntry } from './runs'
+import type { TriageSuggestion } from './triage'
 import type { WorkflowGraph } from './workflow'
 
 export interface IssueComment { author: string | null; body: string; created_at: string }
@@ -107,6 +108,9 @@ export interface CreateIssueRequest {
   /** "Behind a toggle": auto = the planner decides, yes / no override it */
   toggle?: ToggleMode
 }
+/** `POST /issues/suggest-board`: Haiku's board for the text of a ticket that is not created yet (null: unsure) */
+export interface SuggestBoardRequest { title: string; body: string }
+export interface SuggestBoardResponse { suggestion: TriageSuggestion | null }
 export interface UpdateIssueRequest { title: string; body: string }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean }

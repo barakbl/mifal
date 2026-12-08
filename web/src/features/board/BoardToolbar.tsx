@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
+import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 import { ManagerControl } from './ManagerControl'
 import { ProdVerifyControl } from './prodVerify'
 import { MergeDialog } from './MergeDialog'
-import { NewTicketDialog } from './NewTicketDialog'
 
 function LiveIndicator() {
   const connected = useLiveStatus((s) => s.connected)
@@ -32,7 +31,6 @@ function LiveIndicator() {
 
 export function BoardToolbar({ board, summary, onSendBack }: { board: Board; summary?: WorkflowSummary; onSendBack?: (n: number) => void }) {
   const sync = useSyncNow()
-  const [newOpen, setNewOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const repo = useRepoId()
   const now = useNow(true, 15_000)
@@ -83,17 +81,6 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           </span>
         )}
       </Link>
-      <Button
-        variant="outline"
-        size="sm"
-        data-testid="board-new-ticket"
-        aria-label="New task"
-        onClick={() => setNewOpen(true)}
-        className="h-8 max-md:size-11 max-md:px-0"
-      >
-        <PlusIcon />
-        <span className="max-md:sr-only">Task</span>
-      </Button>
       {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
       <ManagerControl />
       {workflow && board.merge_enabled && (
@@ -122,7 +109,6 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         <span className="max-md:sr-only">Sync</span>
       </Button>
       {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} />}
-      <NewTicketDialog open={newOpen} onOpenChange={setNewOpen} workflow={workflow ?? null} />
     </div>
   )
 }

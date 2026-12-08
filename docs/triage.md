@@ -11,11 +11,31 @@ Only an issue that the sync pass sees for the first time **and** that
 - was created after the repo's watermark (`settings.triage_since`, set by the first pass of this feature, so the
   existing backlog is not flooded),
 - carries no `mifal:` label and no `<!-- mifal:` marker in its body,
-- is not in `settings.triage_mifal_created` (the last 500 issues mifal opened itself: tickets from the New-ticket form,
-  umbrellas, follow-up cleanups, flaky-test, base-red, environment-problem and manager tickets; each creator calls
-  `triage.mark_mifal_created`).
+- is not in `settings.triage_mifal_created` (the last 500 issues mifal opened itself; every creator calls
+  `triage.mark_mifal_created`, so this pass never adds a second row).
 
-Issues created in mifal or imported from elsewhere never qualify. An untriaged ticket that closes on GitHub leaves the list.
+Issues imported from elsewhere never qualify. An untriaged ticket that closes on GitHub leaves the list.
+
+### Tickets a person creates in mifal (#519)
+
+**New tickets are created from the Triage page only** (its **New ticket** button; the board toolbar has none). Every
+ticket a person creates gets a board decision before it lands on a board:
+
+- `POST /issues` and `POST /issues/batch` **without a `workflow`** create the issue and an untriaged `TriageRow` (event, and
+  the suggestion job, as for any new issue). The ticket is on the Triage page and on no board.
+- **With a `workflow`** they triage it there at once (`triage.triage_one`: normal priority, the `mifal:wf:<id>` claim),
+  so it shows in that board's Backlog **only**; `start` then moves it to Ready in the same request. A failure after the
+  issue exists answers `Created issue #N, but could not assign it…` and leaves it untriaged.
+- A batch uses one board for all tasks and their umbrella (none: all untriaged).
+- The form ends with a **board step**: it asks Haiku through `POST /issues/suggest-board` (`triage.suggest_text`, the same
+  prompt, model and rules as intake), shows the suggestion, reason and runner-ups, and has three buttons: **Save & start**
+  (board, then Ready), **Save to Backlog** (board, no run) and **Save untriaged** (no board).
+- Other human creators follow the rule: the Follow-ups "Create ticket" (sends a board), the run chat's and Telegram's
+  "create ticket", the toggle cleanup buttons, and the design Finish (tickets go to the board picked in the split editor).
+
+**Machine-made tickets keep skipping triage** and keep their labels: flaky-test, main is red, environment problem, board
+manager, the smoke and toggle-setup cards and the follow-up cleanups made by runs (`create_ticket(..., machine=True)`
+or `mark_mifal_created` alone).
 
 ## The suggestion
 
@@ -44,6 +64,7 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
 |---|---|
 | `GET /api/triage?repo=&min_age_days=&max_age_days=` | all repos (or one): `untriaged_count` (all open untriaged tickets, ignoring the age filters), `items`, `recent` |
 | `GET /api/repos/{repo}/triage` | the same for one repo, same filters |
+| `POST /api/repos/{repo}/issues/suggest-board` | `{title, body}`: Haiku's suggestion for a ticket not created yet -> `{suggestion}` (null when unsure) |
 | `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels}` -> triaged (404, 409 already triaged, 422 bad board/label) |
 | `POST /api/repos/{repo}/triage/apply` | `{numbers}`: apply each stored suggestion as one batch -> `{batch, applied, skipped}` |
 | `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on) |

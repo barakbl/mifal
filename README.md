@@ -22,6 +22,7 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/prod.md`](docs/prod.md) (production verify: the local `.mifal/prod/` deploy script, the Production settings section, agent isolation),
 [`docs/skills.md`](docs/skills.md) (the skills library: import from GitHub or this machine, pinned snapshots, agent summary, where each skill is active, and manual updates with a diff, versions and rollback, usage and cost),
 [`docs/ci.md`](docs/ci.md) and [`docs/flaky-tests.md`](docs/flaky-tests.md) (CI jobs, the in-job retry, the flaky-test registry, quarantine and fix tickets),
+[`docs/cli.md`](docs/cli.md) (shell completion for zsh and fish, `board`, `triage` and `merged` commands, the full-screen `mifal tui`),
 [`docs/site.md`](docs/site.md) (the static homepage in `public/` and how to refresh its screenshots).
 
 ## Install
@@ -55,6 +56,7 @@ mifal run                            # headless engine for all repos; --repo ID 
 mifal run --repo my-project --once   # process the queue, then exit (progress lines are prefixed with the repo id;
                                      # paused repos are skipped)
 mifal doctor [--repo ID]             # machine checks (git, gh, Claude), plus the repo's checks with --repo
+mifal board show                     # the cards of a board; `mifal triage list`, `mifal merged`, `mifal tui`: docs/cli.md
 mifal issue watch 12                 # follow the run behind card #12 (needs `mifal ui`); see docs/cli-runs.md
 mifal version
 ```

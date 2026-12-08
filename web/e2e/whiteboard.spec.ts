@@ -1,10 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { wp } from './helpers'
 
 // The shared whiteboard in the New ticket dialog (fake agents): draw, undo, send, and the planner draws back.
 test('whiteboard: draw, undo, and the planner adds shapes', async ({ page }) => {
-  await page.goto(wp())
-  await page.getByTestId('board-new-ticket').click()
+  await page.goto('/triage?repo=alpha')
+  await page.getByTestId('triage-new-ticket').click()
   await page.getByTestId('ticket-board-toggle').click()
   const board = page.getByTestId('whiteboard')
   await expect(board).toBeVisible({ timeout: 30_000 })

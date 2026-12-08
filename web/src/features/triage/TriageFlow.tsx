@@ -132,7 +132,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, onFi
           </div>
         )}
         <div className="flex flex-col gap-4 pb-2">
-          {step === 'board' && <BoardStep ticket={ticket} boards={boards} board={draft.board} onPick={(board) => setDraft((d) => ({ ...d, board }))} />}
+          {step === 'board' && <BoardStep suggestion={ticket.suggestion} boards={boards} board={draft.board} onPick={(board) => setDraft((d) => ({ ...d, board }))} />}
           {step === 'priority' && <PriorityStep priority={draft.priority} onPick={(priority: TriagePriority) => setDraft((d) => ({ ...d, priority }))} />}
           {step === 'labels' && <LabelsStep labels={draft.labels} suggested={ticket.labels} onChange={(l) => setDraft((d) => ({ ...d, labels: l }))} />}
           <ShortcutHint step={step} />
