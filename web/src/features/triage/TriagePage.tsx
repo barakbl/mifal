@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { CheckIcon, FilterXIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router'
+import { CheckIcon, FilterXIcon, ListChecksIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -8,7 +8,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import type { TriageTicket } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { NewTicketDialog } from '@/features/board/NewTicketDialog'
-import { RepoScope, useRepos } from '@/lib/repo'
+import { RepoScope, triageTicketPath, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useApplyTriage, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
 import { RecentList } from './RecentList'
@@ -109,6 +109,7 @@ export default function TriagePage() {
   const repoName = useRepoName()
   const now = useNow(true, 30_000)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const navigate = useNavigate()
   const apply = useApplyTriage()
   const undoBatches = useUndoBatches()
   const [applied, setApplied] = useState<{ outcome: ApplyOutcome; batches: AppliedBatch[] } | null>(null)
@@ -116,8 +117,9 @@ export default function TriagePage() {
 
   const items: TriageTicket[] = useMemo(() => q.data?.items ?? [], [q.data])
   // a ticket that left the list (triaged elsewhere, closed) leaves the selection
-  const selected = useMemo(() => new Set(items.filter((t) => picked.has(ticketKey(t)) && canApply(t)).map(ticketKey)), [items, picked])
-  const applicable = useMemo(() => items.filter(canApply), [items])
+  const selected = useMemo(() => new Set(items.filter((t) => picked.has(ticketKey(t))).map(ticketKey)), [items, picked])
+  const applicableSelected = useMemo(() => items.filter((t) => selected.has(ticketKey(t)) && canApply(t)), [items, selected])
+  const withSuggestion = useMemo(() => items.filter(canApply).length, [items])
   const stale = q.isError && q.data !== undefined
   const live = batchesLive(applied?.batches ?? [], now)
 
@@ -127,11 +129,19 @@ export default function TriagePage() {
     if (!next.delete(ticketKey(t))) next.add(ticketKey(t))
     return next
   })
-  const allSelected = applicable.length > 0 && applicable.every((t) => selected.has(ticketKey(t)))
-  const toggleAll = () => setPicked(allSelected ? new Set() : new Set(applicable.map(ticketKey)))
+  const allSelected = items.length > 0 && items.every((t) => selected.has(ticketKey(t)))
+  const toggleAll = () => setPicked(allSelected ? new Set() : new Set(items.map(ticketKey)))
+  /** The wizard is per repo: the queue is the tickets of the first one's repo, in list order. */
+  const open = (tickets: TriageTicket[]) => {
+    const first = tickets[0]
+    if (!first) return
+    const queue = tickets.filter((t) => t.repo === first.repo).map((t) => t.number)
+    navigate(triageTicketPath(first.repo, first.number), { state: { queue, age: filters.age } })
+  }
+  const rowQueue = (t: TriageTicket) => items.filter((x) => x.repo === t.repo).map((x) => x.number)
 
   const onApply = () => {
-    const groups = groupByRepo(items, selected)
+    const groups = groupByRepo(items, new Set(applicableSelected.map(ticketKey)))
     setUndoError(null)
     apply.mutate(groups, {
       onSuccess: (outcome) => {
@@ -166,7 +176,7 @@ export default function TriagePage() {
     )
   } else if (q.isError && !q.data) {
     body = <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale={false} />
-  } else if (items.length === 0 && !isFiltered(filters)) {
+  } else if (items.length === 0 && (!isFiltered(filters) || q.data?.untriaged_count === 0)) {
     body = (
       <>
         <section data-testid="triage-empty" className="mb-8 flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
@@ -199,6 +209,9 @@ export default function TriagePage() {
       <>
         {stale && <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale />}
         <Filters filters={filters} onChange={setFilters} disabled={stale} />
+        <Button data-testid="start-triage" className="mb-4 h-11 w-full sm:h-9 sm:w-auto" disabled={stale || items.length === 0} onClick={() => open(items)}>
+          <ListChecksIcon aria-hidden />{isFiltered(filters) ? `Triage ${items.length} filtered one by one` : `Triage all ${items.length} one by one`}
+        </Button>
         {/* stale: still readable (checkboxes and chips shown), deliberately dimmed and inert */}
         <div
           data-testid="triage-list"
@@ -212,19 +225,19 @@ export default function TriagePage() {
               <input
                 type="checkbox"
                 data-testid="triage-select-all"
-                aria-label="Select all with a suggestion"
+                aria-label="Select all"
                 checked={allSelected}
-                disabled={applicable.length === 0}
+                disabled={items.length === 0}
                 onChange={toggleAll}
                 className="size-4 accent-[var(--brand)] disabled:opacity-40"
               />
             </label>
-            <span className="flex-1">{plural(items.length, 'issue')}{applicable.length < items.length && ` · ${applicable.length} with a suggestion`}</span>
+            <span className="flex-1">{plural(items.length, 'issue')}{withSuggestion < items.length && ` · ${withSuggestion} with a suggestion`}</span>
             <span className="hidden md:inline">Suggestion</span>
           </div>
           <ul className="divide-y">
             {items.map((t) => (
-              <TriageRow key={ticketKey(t)} ticket={t} repoName={repoName(t.repo)} selected={selected.has(ticketKey(t))} onToggle={() => toggle(t)} now={now} />
+              <TriageRow key={ticketKey(t)} ticket={t} repoName={repoName(t.repo)} selected={selected.has(ticketKey(t))} onToggle={() => toggle(t)} now={now} queue={rowQueue(t)} age={filters.age} />
             ))}
           </ul>
         </div>
@@ -259,8 +272,9 @@ export default function TriagePage() {
         >
           <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
-          <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending} onClick={onApply}>
-            {apply.isPending ? 'Applying…' : `Apply suggestions (${selected.size})`}
+          <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>Triage selected</Button>
+          <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={onApply}>
+            {apply.isPending ? 'Applying…' : `Apply suggestions (${applicableSelected.length})`}
           </Button>
         </div>
       )}

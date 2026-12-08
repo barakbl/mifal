@@ -79,7 +79,7 @@ Three steps (Board, Priority, Labels); "Accept & save" on the board step posts t
 labels, "Customise" goes through priority and labels, "Save & next" saves and opens the next ticket of the queue (the list's
 order, or `location.state.queue`). The action bar is `sticky` as the last element of the page, so nothing is hidden under it,
 and the "Will save" line is part of it. Saving disables the controls; a failure shows one alert with the server's detail and
-a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves or continues, `S` skips, `Esc` goes back to the board (the triage list ships with #504); a
+a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves or continues, `S` skips, `Esc` goes back to the triage list; a
 phone shows the equivalent hint. The list and Recently triaged screens are separate.
 
 ## Events

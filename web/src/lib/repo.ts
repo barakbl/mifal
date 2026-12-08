@@ -18,12 +18,11 @@ export function triageTicketPath(repo: string, number: number): string {
   return repoPath(repo, `/triage/${number}`)
 }
 
-/**
- * Where Skip on the last ticket, Esc and "Back" lead. The triage list belongs to #504; until it
- * lands, the board is the page that exists. Switch this one line when the list route is added.
- */
-export function triageExitPath(repo: string): string {
-  return repoPath(repo)
+/** Where Skip on the last ticket, Esc and "Back" lead: the triage list on this repo, keeping the age filter. */
+export function triageExitPath(repo: string, age?: string | null): string {
+  const p = new URLSearchParams({ repo })
+  if (age && age !== 'any') p.set('age', age)
+  return `/triage?${p.toString()}`
 }
 
 const RepoScopeContext = createContext<string | null>(null)
