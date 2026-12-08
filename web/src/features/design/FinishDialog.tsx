@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import type { FinishRequest, FinishResult, SplitDraft, SplitProposal } from '@/lib/api/types'
+import type { FinishRequest, FinishResult, Flow, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useFinishDesign, useProposeSplit } from './hooks'
 
 /** Would "`key` is blocked by `blocker`" close a loop (`blocker` already waits, directly or not, for `key`)? */
@@ -39,15 +39,27 @@ export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr
   return {
     option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
     tickets: tickets.map((t) => ({
-      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start,
+      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows,
     })),
   }
 }
 
+/** The title of a transition: `Triage list · row → Ticket detail`. */
+export function flowTitle(f: Flow): string {
+  const short = (s: string) => s.split(' / ')[0].trim()
+  return `${short(f.from.screen) || 'Any screen'} · ${f.from.element.label || f.from.element.selector} → ${short(f.to.screen) || 'Any screen'}${f.kind === 'queue' ? ' (queue)' : ''}`
+}
+
+/** Every transition must belong to exactly one ticket: the ones that belong to none and to several. */
+export function flowProblems(flows: Flow[], tickets: SplitDraft[]): { unassigned: Flow[]; doubled: Flow[] } {
+  const count = (id: string) => tickets.filter((t) => t.flows.includes(id)).length
+  return { unassigned: flows.filter((f) => count(f.id) === 0), doubled: flows.filter((f) => count(f.id) > 1) }
+}
+
 const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
-function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemove }: {
-  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean
+function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onMove, onRemove }: {
+  t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean; flowCount: number
   onChange: (patch: Partial<SplitDraft>) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
 }) {
   const others = all.filter((o) => o.key !== t.key)
@@ -69,6 +81,11 @@ function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemov
         aria-label={`Body of ticket ${index + 1}`} data-testid={`split-body-${t.key}`} value={t.body} rows={8}
         onChange={(e) => onChange({ body: e.target.value })} className="font-mono text-xs"
       />
+      {flowCount > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid={`split-flows-count-${t.key}`}>
+          Wires {t.flows.length} {t.flows.length === 1 ? 'transition' : 'transitions'}; its Flows section is written again on Create.
+        </p>
+      )}
       {others.length > 0 && (
         <fieldset className="space-y-1.5">
           <legend className="text-xs font-medium text-muted-foreground">Blocked by</legend>
@@ -111,6 +128,69 @@ function TicketCard({ t, index, all, workflows, waits, onChange, onMove, onRemov
           </p>
         )}
       </div>
+    </section>
+  )
+}
+
+function FlowsPanel({ flows, note, tickets, onToggle }: {
+  flows: Flow[]; note: string; tickets: SplitDraft[]; onToggle: (flowId: string, key: string, on: boolean) => void
+}) {
+  const { unassigned, doubled } = flowProblems(flows, tickets)
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
+  const unsure = (f: Flow) => f.ambiguous && !confirmed.has(f.id)
+  const allAmbiguous = flows.every((f) => f.ambiguous)
+  const confirm = (id: string, on: boolean) => setConfirmed((c) => { const n = new Set(c); if (on) n.add(id); else n.delete(id); return n })
+  return (
+    <section aria-label="Flows" data-testid="split-flows" className="space-y-2.5 rounded-xl border p-3.5">
+      <div>
+        <h3 className="text-sm font-medium">Flows</h3>
+        <p className="text-xs text-muted-foreground">
+          The clicks that lead from one screen to another. Each one belongs to exactly one ticket, which wires it and lists it in its body.
+          The Flows section of each body is written again from this list when the tickets are created.
+        </p>
+      </div>
+      {allAmbiguous && (
+        <p className="text-xs text-status-warn-text" data-testid="flows-all-ambiguous">
+          None of these could be checked in a browser. Look at each one and mark it confirmed.
+        </p>
+      )}
+      {note && <p role="status" className="text-xs text-status-warn-text" data-testid="flows-note">{note}</p>}
+      {(unassigned.length > 0 || doubled.length > 0) && (
+        <ul role="status" data-testid="flows-problems" className="space-y-1 rounded-lg border border-status-fail-text/30 p-2.5 text-sm text-status-fail-text">
+          {unassigned.length > 0 && <li data-testid="flows-unassigned">No ticket wires: {unassigned.map(flowTitle).join('; ')}</li>}
+          {doubled.length > 0 && <li data-testid="flows-doubled">More than one ticket wires: {doubled.map(flowTitle).join('; ')}</li>}
+        </ul>
+      )}
+      <ul className="space-y-2">
+        {flows.map((f) => (
+          <li key={f.id} data-testid={`flow-${f.id}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5">
+            <p className="break-words text-sm">
+              {flowTitle(f)}
+              {unsure(f) && (
+                <span data-testid={`flow-ambiguous-${f.id}`} className="ml-2 rounded bg-status-warn/10 px-1.5 py-0.5 text-xs text-status-warn-text">Check this one</span>
+              )}
+            </p>
+            {f.ambiguous && f.note && <p className="break-words text-xs text-muted-foreground" data-testid={`flow-note-${f.id}`}>{f.note}</p>}
+            {f.ambiguous && (
+              <label className="flex min-h-6 items-center gap-2 text-xs max-md:min-h-11">
+                <input type="checkbox" checked={confirmed.has(f.id)} onChange={(e) => confirm(f.id, e.target.checked)} data-testid={`flow-confirm-${f.id}`} />
+                <span>Confirmed</span>
+              </label>
+            )}
+            <div role="group" aria-label={`Ticket that wires ${flowTitle(f)}`} className="flex flex-wrap gap-x-4 gap-y-1">
+              {tickets.map((t, i) => (
+                <label key={t.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+                  <input
+                    type="checkbox" checked={t.flows.includes(f.id)} data-testid={`flow-owner-${f.id}-${t.key}`}
+                    onChange={(e) => onToggle(f.id, t.key, e.target.checked)}
+                  />
+                  <span>#{i + 1} {t.title || 'Untitled'}</span>
+                </label>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }
@@ -166,10 +246,21 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
     })
   }, [open, proposal, asking, askFailed, ask])
 
-  const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0)
+  const flowList = proposal?.flows ?? []
+  const problems = flowProblems(flowList, tickets)
+  const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
   const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
   const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
-  const remove = (key: string) => setTickets((all) => all.filter((t) => t.key !== key).map((t) => ({ ...t, blocked_by: t.blocked_by.filter((k) => k !== key) })))
+  const remove = (key: string) => setTickets((all) => {
+    const gone = all.find((t) => t.key === key)
+    const rest = all.filter((t) => t.key !== key).map((t) => ({ ...t, blocked_by: t.blocked_by.filter((k) => k !== key) }))
+    // the transitions of a removed ticket go to the first one left (never twice)
+    if (gone && rest.length) rest[0] = { ...rest[0], flows: [...new Set([...rest[0].flows, ...gone.flows])] }
+    return rest
+  })
+  const toggleFlow = (id: string, key: string, on: boolean) => setTickets((all) => all.map((t) => (
+    t.key !== key ? t : { ...t, flows: on ? [...new Set([...t.flows, id])] : t.flows.filter((f) => f !== id) }
+  )))
   const submit = () => finish.mutate(request, { onSuccess: (r) => setResult(r) })
 
   return (
@@ -202,10 +293,11 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             )}
             {tickets.map((t, i) => (
               <TicketCard
-                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} onChange={(p) => patch(t.key, p)}
+                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} flowCount={flowList.length} onChange={(p) => patch(t.key, p)}
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}
+            {flowList.length > 0 && <FlowsPanel flows={flowList} note={proposal.flows_note} tickets={tickets} onToggle={toggleFlow} />}
             {tickets.length > 1 && (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
                 Umbrella title

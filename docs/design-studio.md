@@ -40,6 +40,7 @@ design/pins.json
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
+design/flows/<k>/<v>.json     the flow map of a version (cache of `flows.json`)
 design/profile.json           a reference to the repo profile
 design/jobs/<id>/             prompt.md, output.md, trace.jsonl of a studio job
 ```
@@ -305,6 +306,26 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
   repo's first active `dev` workflow) and "Start now".
+- **Flow map** (`design_flows.py`): Finish splits a design by screen, so the clicks *between* screens belonged to no ticket
+  (#499: the list never linked to the detail). The proposal now carries `flows`, the transitions of the demo, and the docs
+  PR adds them as `docs/design/<ref>/flows.json`: a list of `{id, from: {screen, state, element: {selector, label}},
+  to: {screen, state}, kind: navigate|open|back|queue, ambiguous, note}` (`f1`…, ordered by the `from` screen). Two passes
+  find them: a **static scan** of the demo (`href="#screen=…"`, `data-action="nav" data-screen="…"`, and the `ACT` handler of
+  every other `data-action`, one call deep: a handler that calls `go('x')` or starts a queue) and a **headless walk**
+  (every screen × state of the brief is opened, each actionable element is clicked in a fresh page, Escape is pressed once,
+  and a change of `[data-screen]` is a transition). The scan sees what the walk cannot reach (a bulk bar that needs a
+  selection); the walk sees what the code does not say (a key press). Without Chromium the map is the static scan alone
+  and every entry is `ambiguous`; the same when a screen is not in the brief, or the walk did not reach what the code
+  names: the editor shows a "confirm" badge and `note` says why. A design of one screen has an empty map and nothing in
+  the flow below changes. The map is cached per demo version (not when the browser was missing).
+  - **Ownership**: the editor's **Flows** panel gives each transition to exactly one ticket, by default the one that owns
+    its `from` screen (the first when none does). Unassigned and doubly assigned transitions are listed in red and the
+    Create button stays off; the server enforces the same: 422 `bad_flows` names each transition (`Triage list · row →
+    Ticket detail`) before anything is created. Removing a ticket hands its transitions to the first one left.
+  - **In the tickets**: on Create the server writes into each body a `## Flows this ticket wires` section (`from · label →
+    to (kind)` and the element) and, in the acceptance criteria, `Clicking <label> on <screen> opens <screen>` (`returns to`
+    for a back, `starts the queue and opens` for a queue, `Pressing Esc …` for Escape). The ticket that owns the receiving
+    screen lists none of them. The section sits between `<!-- mifal:flows -->` markers, so it is replaced, never doubled.
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
   1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
      (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md` and a README. The body starts with

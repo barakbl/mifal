@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .common import FindingSeverity
 
@@ -407,6 +407,38 @@ class SplitScreen(BaseModel):
     state: str = Field("", max_length=200)
 
 
+FlowKind = Literal["navigate", "open", "back", "queue"]
+
+
+class FlowEnd(BaseModel):
+    #: the name of a screen of the brief (the demo's own slug when the brief has no such screen); "" = any screen
+    screen: str = Field("", max_length=200)
+    state: str = Field("", max_length=200)
+
+
+class FlowElement(BaseModel):
+    selector: str = Field("", max_length=300)
+    label: str = Field("", max_length=200)
+
+
+class FlowFrom(FlowEnd):
+    element: FlowElement = Field(default_factory=FlowElement)
+
+
+class Flow(BaseModel):
+    """One transition of the demo (`flows.json`): clicking `from.element` on `from` leads to `to`."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(min_length=1, max_length=32)
+    from_: FlowFrom = Field(alias="from")
+    to: FlowEnd
+    kind: FlowKind = "navigate"
+    #: the scan could not be sure (no browser walk, an unknown screen, a global element): the owner confirms it
+    ambiguous: bool = False
+    note: str = Field("", max_length=300)
+
+
 class SplitDraft(BaseModel):
     """One proposed ticket. The editor edits `title` and `body`; the server builds the first body from the brief."""
 
@@ -420,6 +452,8 @@ class SplitDraft(BaseModel):
     #: the repo's default development workflow, until the person picks another
     workflow: str | None = None
     start: bool = False
+    #: the ids of the transitions of `flows.json` this ticket wires (every transition belongs to exactly one ticket)
+    flows: list[str] = Field(default_factory=list, max_length=200)
 
 
 class SplitProposal(BaseModel):
@@ -437,6 +471,9 @@ class SplitProposal(BaseModel):
     paused: bool = False
     workflows: list[str] = Field(default_factory=list)
     default_workflow: str | None = None
+    #: the flow map of the demo (empty for a design of one screen) and why it may be incomplete
+    flows: list[Flow] = Field(default_factory=list)
+    flows_note: str = ""
 
 
 class FinishTicket(BaseModel):
@@ -446,6 +483,7 @@ class FinishTicket(BaseModel):
     blocked_by: list[str] = Field(default_factory=list, max_length=20)
     workflow: str | None = None
     start: bool = False
+    flows: list[str] = Field(default_factory=list, max_length=200)
 
 
 class FinishRequest(BaseModel):

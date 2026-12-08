@@ -224,6 +224,17 @@ export interface DesignProfileState {
 // -- finish: split editor, docs PR, tickets (design_finish.py) ------------------------------------------------
 
 export interface SplitScreen { screen: string; state: string }
+export type FlowKind = 'navigate' | 'open' | 'back' | 'queue'
+/** One transition of the demo (`flows.json`): clicking `from.element` on `from` leads to `to`. */
+export interface Flow {
+  id: string
+  from: { screen: string; state: string; element: { selector: string; label: string } }
+  to: { screen: string; state: string }
+  kind: FlowKind
+  /** the scan was not sure: the owner confirms it */
+  ambiguous: boolean
+  note: string
+}
 export interface SplitDraft {
   key: string
   title: string
@@ -232,6 +243,8 @@ export interface SplitDraft {
   screens: SplitScreen[]
   workflow: string | null
   start: boolean
+  /** the ids of the transitions this ticket wires */
+  flows: string[]
 }
 export interface SplitProposal {
   tickets: SplitDraft[]
@@ -246,8 +259,11 @@ export interface SplitProposal {
   paused: boolean
   workflows: string[]
   default_workflow: string | null
+  /** the demo's screen -> screen transitions (empty for a design of one screen) */
+  flows: Flow[]
+  flows_note: string
 }
-export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean }
+export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[] }
 export interface FinishRequest {
   option: string
   version?: string | null

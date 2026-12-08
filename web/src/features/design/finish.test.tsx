@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import type {
-  BriefState, DesignOptionState, FinishGate, FinishResult, OptionsPlan, ReviewState, SplitDraft, SplitProposal, StudioState,
+  BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, ReviewState, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 import { buildFinishRequest, moved, wouldCycle } from './FinishDialog'
@@ -25,12 +25,16 @@ vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header /> }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const draft = (key: string, over: Partial<SplitDraft> = {}): SplitDraft => ({
-  key, title: `Ticket ${key}`, body: `Body ${key}`, blocked_by: [], screens: [], workflow: 'default', start: false, ...over,
+  key, title: `Ticket ${key}`, body: `Body ${key}`, blocked_by: [], screens: [], workflow: 'default', start: false, flows: [], ...over,
 })
 const proposal = (over: Partial<SplitProposal> = {}): SplitProposal => ({
   tickets: [draft('t1'), draft('t2', { blocked_by: ['t1'] })], umbrella_title: 'Design: Settings', design_path: 'docs/design/9-settings/',
   has_ui: true, files: ['brief.md', 'demo/index.html'], fallback: false, paused: false, workflows: ['default', 'other'],
-  default_workflow: 'default', ...over,
+  default_workflow: 'default', flows: [], flows_note: '', ...over,
+})
+const flow = (id: string, from: string, label: string, to: string, over: Partial<Flow> = {}): Flow => ({
+  id, from: { screen: from, state: '', element: { selector: `#${id}`, label } }, to: { screen: to, state: '' }, kind: 'navigate',
+  ambiguous: false, note: '', ...over,
 })
 const studio = (): StudioState => ({
   ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 1, remaining_usd: 9, paused: false,
@@ -91,7 +95,7 @@ describe('split helpers', () => {
     const req = buildFinishRequest('a', [draft('t1'), draft('t2')], false, ' U ')
     expect(req.umbrella_title).toBe('U')
     expect(req.docs_pr).toBe(false)
-    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false })
+    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false, flows: [] })
   })
 })
 
@@ -169,6 +173,70 @@ describe('the finish dialog', () => {
     await user.click(await screen.findByTestId('finish-design'))
     await user.click(await screen.findByTestId('finish-create'))
     expect(await screen.findByTestId('finish-error')).toHaveTextContent('not ready')
+  })
+})
+
+describe('the flows panel', () => {
+  const flows = [flow('f1', 'Triage list', 'row', 'Ticket detail / triage', { kind: 'open' }), flow('f2', 'Ticket detail / triage', 'Esc', 'Triage list', { kind: 'back', ambiguous: true })]
+
+  it('shows a transition no ticket wires, blocks Create and sends the owners once it is assigned', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: [draft('t1', { flows: ['f1'] }), draft('t2')] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('flows-unassigned')).toHaveTextContent('Ticket detail · Esc → Triage list')
+    expect(screen.getByTestId('flows-unassigned')).not.toHaveTextContent('row')
+    expect(screen.getByTestId('flow-ambiguous-f2')).toBeInTheDocument()
+    expect(screen.queryByTestId('flow-ambiguous-f1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+    await user.click(screen.getByTestId('flow-owner-f2-t2'))
+    expect(screen.queryByTestId('flows-problems')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { flows: string[] }) => t.flows)).toEqual([['f1'], ['f2']])
+  })
+
+  it('explains a transition to check in plain text and lets the person confirm it', async () => {
+    const noted = [flow('f2', 'Ticket detail / triage', 'Esc', 'Triage list', { kind: 'back', ambiguous: true, note: 'No key binding was seen' })]
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows: noted, tickets: [draft('t1', { flows: ['f2'] })] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('flow-ambiguous-f2')).toHaveTextContent('Check this one')
+    expect(screen.getByTestId('flow-note-f2')).toHaveTextContent('No key binding was seen')
+    expect(screen.getByTestId('flows-all-ambiguous')).toBeInTheDocument()
+    expect(screen.getByTestId('split-flows-count-t1')).toHaveTextContent('Wires 1 transition')
+    await user.click(screen.getByTestId('flow-confirm-f2'))
+    expect(screen.queryByTestId('flow-ambiguous-f2')).not.toBeInTheDocument()
+  })
+
+  it('flags a transition two tickets wire', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: [draft('t1', { flows: ['f1', 'f2'] }), draft('t2', { flows: ['f2'] })] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('flows-doubled')).toHaveTextContent('Ticket detail · Esc → Triage list')
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+    await user.click(screen.getByTestId('flow-owner-f2-t2'))
+    expect(screen.getByTestId('finish-create')).toBeEnabled()
+  })
+
+  it('hands the transitions of a removed ticket to the first one left', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: [draft('t1', { flows: ['f1'] }), draft('t2', { flows: ['f2'] })] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('split-remove-t2'))
+    expect(screen.queryByTestId('flows-problems')).not.toBeInTheDocument()
+    expect(screen.getByTestId('flow-owner-f2-t1')).toBeChecked()
+  })
+
+  it('shows no panel for a design of one screen', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await screen.findByTestId('split-title-t1')
+    expect(screen.queryByTestId('split-flows')).not.toBeInTheDocument()
   })
 })
 
