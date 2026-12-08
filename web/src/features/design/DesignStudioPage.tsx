@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
 import { Canvas } from './Canvas'
 import { FinishDialog } from './FinishDialog'
-import { useBrief, useCloseDesign, useDesign, useFinishGate, useRaiseBudget } from './hooks'
+import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, useRaiseBudget } from './hooks'
 
 /** What the budget meter shows: share used (0..1), and the tone it is drawn in. */
 export function budgetMeter(s: Pick<StudioState, 'budget_usd' | 'spent_usd' | 'paused'>): { share: number; tone: 'ok' | 'warn' | 'fail' } {
@@ -144,14 +144,18 @@ export default function DesignStudioPage() {
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
   const brief = useBrief(number, valid && design.data?.status === 'waiting')
+  const plan = useOptionsPlan(number, valid && design.data?.status === 'waiting')
   usePageTitle(valid ? [`#${number} design`, design.data?.stage ?? null] : ['Not found'])
   if (!valid) return <NotFound />
   if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
   const s = design.data
   const meter = s ? budgetMeter(s) : null
   const parked = s?.status === 'waiting'
-  const built = s?.options.find((o) => o.versions.length > 0)
-  const gateOption = built?.id ?? null
+  // Finish works on the picked option (with several options in the round), else on the only one that has a version
+  const builtIds = (s?.options ?? []).filter((o) => o.versions.length > 0).map((o) => o.id)
+  const picked = plan.data?.picked ?? null
+  const gateOption = picked && builtIds.includes(picked) ? picked : builtIds.length === 1 ? builtIds[0] : null
+  const needsPick = builtIds.length > 1 && gateOption === null && !plan.isPending
   const noUi = brief.data?.has_ui === false
   return (
     <div className="min-h-dvh bg-background">
@@ -179,6 +183,14 @@ export default function DesignStudioPage() {
             </Button>
           )}
           {parked && !noUi && gateOption && <FinishDesign number={number} option={gateOption} onDone={() => navigate(repoPath(repo))} />}
+          {parked && !noUi && needsPick && (
+            <div className="max-md:w-full">
+              <Button className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled>
+                <FlagIcon /> Finish design
+              </Button>
+              <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">Pick an option first.</p>
+            </div>
+          )}
           {parked && noUi && <SplitIntoTickets number={number} approved={brief.data?.approved === true} onDone={() => navigate(repoPath(repo))} />}
         </div>
 
