@@ -204,6 +204,8 @@ def test_triage_assigns_board_priority_and_labels(tmp_path):
         with Session(h.engine) as s:
             issue = s.get(IssueRow, n)
             assert issue.workflow_id == "docs" and issue.low_priority and issue.ready_since is None  # type: ignore[union-attr]
+        with Session(h.engine) as s:
+            assert "mifal:wf:docs" in json.loads(s.get(IssueRow, n).labels_json)  # type: ignore[union-attr]
         assert h.rt.index.latest_for_issue(n) is None  # no run is queued
         listing = triage.list_tickets(h.rt, "r")
         assert listing.untriaged_count == 0 and [r.number for r in listing.recent] == [n]
@@ -382,6 +384,7 @@ def test_the_age_filters_and_closed_issues(tmp_path):
         assert [t.number for t in triage.list_tickets(h.rt, "r").items] == [old, young, gone]
         assert [t.number for t in triage.list_tickets(h.rt, "r", min_age_days=2).items] == [old]
         assert [t.number for t in triage.list_tickets(h.rt, "r", max_age_days=2).items] == [young, gone]
+        assert triage.list_tickets(h.rt, "r", min_age_days=2).untriaged_count == 3  # the count ignores the filters
         h.gh.close_issue(gone)
         await h.run_to_idle()
         listing = triage.list_tickets(h.rt, "r")

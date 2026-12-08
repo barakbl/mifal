@@ -264,6 +264,7 @@ def list_tickets(
     now = rt.triage_clock()
     items: list[TriageTicket] = []
     recent: list[RecentTriage] = []
+    waiting = 0
     with Session(rt.engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
         rows = s.exec(select(TriageRow).order_by(TriageRow.arrived_at, TriageRow.number)).all()  # type: ignore[arg-type]
@@ -273,6 +274,7 @@ def list_tickets(
                 age = (now - _aware(row.arrived_at)).total_seconds() / 86400
                 if issue is None or issue.state != "open":
                     continue
+                waiting += 1
                 if (min_age_days is not None and age < min_age_days) or (max_age_days is not None and age > max_age_days):
                     continue
                 items.append(TriageTicket(
@@ -289,7 +291,7 @@ def list_tickets(
                     batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
                 ))
     recent.sort(key=lambda r: r.triaged_at, reverse=True)
-    return TriageList(untriaged_count=len(items), items=items, recent=recent)
+    return TriageList(untriaged_count=waiting, items=items, recent=recent)
 
 
 # ---- triage and undo ----------------------------------------------------------------------------------------
@@ -361,7 +363,8 @@ async def triage_one(
             raise TriageError(404, f"#{number} is not a ticket to triage", "not_found")
         if issue is not None:
             issue.low_priority = True if priority == "low" else low_before
-            issue.labels_json = json.dumps([*had, *[x for x in added if x not in had]])
+            cur = json.loads(issue.labels_json)  # claim_issue has just rewritten these; keep its changes
+            issue.labels_json = json.dumps([*cur, *[x for x in added if x not in cur]])
             s.add(issue)
         row.state, row.triaged_at, row.undone_at = "triaged", _aware(now), None
         row.board, row.priority, row.labels_json = board, priority, json.dumps(labels)

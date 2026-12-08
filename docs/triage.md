@@ -42,7 +42,7 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/triage?repo=&min_age_days=&max_age_days=` | all repos (or one): `untriaged_count`, `items`, `recent` |
+| `GET /api/triage?repo=&min_age_days=&max_age_days=` | all repos (or one): `untriaged_count` (all open untriaged tickets, ignoring the age filters), `items`, `recent` |
 | `GET /api/repos/{repo}/triage` | the same for one repo, same filters |
 | `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels}` -> triaged (404, 409 already triaged, 422 bad board/label) |
 | `POST /api/repos/{repo}/triage/apply` | `{numbers}`: apply each stored suggestion as one batch -> `{batch, applied, skipped}` |
