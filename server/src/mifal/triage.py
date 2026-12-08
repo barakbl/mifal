@@ -184,6 +184,58 @@ def parse_suggestion(structured: Any, board_ids: set[str]) -> TriageSuggestion |
     )
 
 
+async def _ask_haiku(rt: Any, boards: list[Any], title: str, body: str, ticket: str) -> TriageSuggestion | None:
+    """One Haiku call for a ticket's text: the stored-suggestion rules (`parse_suggestion`); None when it failed or is unsure."""
+    text = IssueRow(number=0, title=title, body=body)
+    with tempfile.TemporaryDirectory(prefix="mifal-triage-") as tmp:
+        req = AgentRequest(
+            step_dir=Path(tmp), cwd=rt.project.root, role="triager", agent_file=None, node_name="Triage",
+            system_prompt=_SYSTEM, prompt=_prompt(text, boards), model=TRIAGE_MODEL, tools=[], max_turns=2,
+            timeout_s=SUGGEST_TIMEOUT_S, max_budget_usd=0.05, output_schema=_output_schema(), ticket=ticket,
+            effort="low",
+        )
+
+        def sink(_entry: TraceEntry) -> None:  # a suggestion has no trace to keep
+            return None
+
+        result: AgentResult = await rt.ports.agents.run(req, sink)
+    if result.status != "ok":
+        log.info("triage: no suggestion for #%s (%s: %s)", ticket, result.status, result.error or result.limit)
+        return None
+    suggestion = parse_suggestion(result.structured, {b.id for b in boards})
+    if suggestion is None:
+        log.info("triage: no suggestion for #%s (unsure or unusable answer)", ticket)
+    return suggestion
+
+
+async def suggest_text(rt: Any, title: str, body: str) -> TriageSuggestion | None:
+    """The suggestion for a ticket that does not exist yet (the new-ticket form's board step). Same call and rules as
+    `suggest`; None when there is no active board, Haiku is unsure or anything failed. Never raises."""
+    try:
+        boards = rt.active_workflows()
+        if not boards or not title.strip():
+            return None
+        return await _ask_haiku(rt, boards, " ".join(title.split()), body, "new")
+    except Exception:  # noqa: BLE001 - the form works without a suggestion
+        log.warning("triage: suggestion for a new ticket failed", exc_info=True)
+        return None
+
+
+def open_untriaged(rt: Any, number: int, *, suggest_board: bool = True) -> None:
+    """A ticket a person created in mifal becomes an untriaged ticket now (the caller has synced the card). With
+    `suggest_board` Haiku suggests a board for it; callers that triage it right away do not need the suggestion."""
+    with Session(rt.engine) as s:
+        if s.get(TriageRow, number) is not None:
+            return
+        s.add(TriageRow(number=number, arrived_at=_aware(rt.triage_clock())))
+        s.commit()
+        issue = s.get(IssueRow, number)
+        title = issue.title if issue is not None else ""
+    rt.bus.triage({"number": number, "title": title})
+    if suggest_board:
+        rt._spawn_side_job(suggest(rt, number))
+
+
 async def suggest(rt: Any, number: int) -> None:
     """Ask Haiku for a board and store the answer. Any failure (error, usage limit, timeout, bad output) stores nothing:
     the ticket is listed without a suggestion. Never raises."""
@@ -194,24 +246,8 @@ async def suggest(rt: Any, number: int) -> None:
             if issue is None or row is None or row.state != "untriaged" or not boards:
                 return
             s.expunge(issue)
-        with tempfile.TemporaryDirectory(prefix="mifal-triage-") as tmp:
-            req = AgentRequest(
-                step_dir=Path(tmp), cwd=rt.project.root, role="triager", agent_file=None, node_name="Triage",
-                system_prompt=_SYSTEM, prompt=_prompt(issue, boards), model=TRIAGE_MODEL, tools=[], max_turns=2,
-                timeout_s=SUGGEST_TIMEOUT_S, max_budget_usd=0.05, output_schema=_output_schema(), ticket=str(number),
-                effort="low",
-            )
-
-            def sink(_entry: TraceEntry) -> None:  # a suggestion has no trace to keep
-                return None
-
-            result: AgentResult = await rt.ports.agents.run(req, sink)
-        if result.status != "ok":
-            log.info("triage: no suggestion for #%s (%s: %s)", number, result.status, result.error or result.limit)
-            return
-        suggestion = parse_suggestion(result.structured, {b.id for b in boards})
+        suggestion = await _ask_haiku(rt, boards, issue.title, issue.body or "", str(number))
         if suggestion is None:
-            log.info("triage: no suggestion for #%s (unsure or unusable answer)", number)
             return
         with Session(rt.engine) as s:
             row = s.get(TriageRow, number)

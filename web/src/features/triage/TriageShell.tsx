@@ -26,7 +26,7 @@ function Count({ n, testid }: { n: number; testid: string }) {
 }
 
 /** Page frame of both triage screens: header, title and the two tabs (Untriaged, Recently triaged with its undoable count). */
-export function TriageShell({ title, subtitle, children }: { title: string; subtitle: React.ReactNode; children: React.ReactNode }) {
+export function TriageShell({ title, subtitle, action, children }: { title: string; subtitle: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
   const { pathname } = useLocation()
   const untriaged = useTriageCount()
   const undoable = useUndoableCount()
@@ -35,9 +35,12 @@ export function TriageShell({ title, subtitle, children }: { title: string; subt
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
-        <div className="mb-4">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-          <p data-testid="triage-subtitle" className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+            <p data-testid="triage-subtitle" className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
+          </div>
+          {action && <div className="shrink-0">{action}</div>}
         </div>
         <nav aria-label="Triage" className="-mx-1 mb-5 flex overflow-x-auto border-b">
           <Tab to="/triage" active={!recent} testid="triage-tab-list">Untriaged<Count n={untriaged} testid="triage-tab-count" /></Tab>

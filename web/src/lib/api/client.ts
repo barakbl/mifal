@@ -7,7 +7,7 @@ import type {
   BulkApplyResult, TriageFilters, UndoBatchResult,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
-  CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
+  SuggestBoardRequest, SuggestBoardResponse, CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
   WorkflowChatRequest, WorkflowChatResponse, FollowUpsChatRequest, FollowUpsChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, TriageList, TriageRequest, TriageResult,
@@ -190,6 +190,7 @@ export const api = {
   followUpsChat: (repo: string, body: FollowUpsChatRequest) => req<FollowUpsChatResponse>('POST', r(repo, '/follow-ups/chat'), body),
   linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
+  suggestBoard: (repo: string, body: SuggestBoardRequest) => req<SuggestBoardResponse>('POST', r(repo, '/issues/suggest-board'), body),
   createIssues: (repo: string, body: CreateIssuesRequest) => req<CreatedIssues>('POST', r(repo, '/issues/batch'), body),
   updateIssue: (repo: string, n: number, body: UpdateIssueRequest) =>
     req<CreatedIssue>('PATCH', r(repo, `/issues/${n}`), body),

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { CheckIcon, SparklesIcon } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import type { TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { TriageSuggestion, WorkflowSummary } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { activeBoards, boardName, confidenceWord, MIN_CONFIDENCE, otherBoards, percent, suggestedOptions } from './lib'
 
@@ -22,9 +22,15 @@ function Radio({ checked, children, onClick, testid }: { checked: boolean; child
   )
 }
 
-export function BoardStep({ ticket, boards, board, onPick }: { ticket: TriageTicket; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void }) {
+/** The board choice: Haiku's suggestion with its reason and runner-ups, or a plain pick when it had none. Shared with the new-ticket form. */
+export function BoardStep({ suggestion, boards, board, onPick, embedded = false, quiet = false }: {
+  suggestion: TriageSuggestion | null; boards: WorkflowSummary[]; board: string | null; onPick: (id: string) => void
+  /** inside the new-ticket form, which already has a heading: no "Pick a board" title */
+  embedded?: boolean
+  /** a suggestion call failed, and the caller says so: no "Haiku had no suggestion" line */
+  quiet?: boolean
+}) {
   const [filter, setFilter] = useState('')
-  const suggestion = ticket.suggestion
   const options = useMemo(() => suggestedOptions(suggestion), [suggestion])
   const others = useMemo(() => otherBoards(boards, options), [boards, options])
 
@@ -33,10 +39,13 @@ export function BoardStep({ ticket, boards, board, onPick }: { ticket: TriageTic
     const list = activeBoards(boards).filter((b) => !q || b.meta.name.toLowerCase().includes(q) || b.meta.id.toLowerCase().includes(q))
     return (
       <div data-testid="triage-manual" className="flex flex-col gap-3">
-        <div>
-          <h2 className="text-base font-semibold">Pick a board</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>
-        </div>
+        {!embedded && (
+          <div>
+            <h2 className="text-base font-semibold">Pick a board</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>
+          </div>
+        )}
+        {embedded && !quiet && <p className="text-sm text-muted-foreground">Haiku had no suggestion for this ticket. Choose where it goes.</p>}
         {activeBoards(boards).length > 6 && (
           <Input aria-label="Filter boards" placeholder="Filter boards" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-11 md:h-9" />
         )}

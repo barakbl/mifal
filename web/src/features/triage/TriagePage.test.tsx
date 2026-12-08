@@ -6,11 +6,12 @@ import { api, HttpError } from '@/lib/api/client'
 import { applyServerEvent } from '@/lib/api/events'
 import { makeRecent, makeTicket, makeTriage } from './fixtures'
 import TriagePage from './TriagePage'
+import { BOARDS, SUGGESTION } from '@/features/board/newTicketTestKit'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getTriage: vi.fn(), applyTriage: vi.fn(), undoTriage: vi.fn(), undoTriageBatch: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getTriage: vi.fn(), applyTriage: vi.fn(), undoTriage: vi.fn(), undoTriageBatch: vi.fn(), listRepos: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), createIssue: vi.fn(), activeSkills: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -176,5 +177,38 @@ describe('Triage list', () => {
     expect(await screen.findByText('Arrived just now')).toBeInTheDocument()
     fireEvent.click(screen.getAllByTestId('triage-select')[0])
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('1 selected')
+  })
+})
+
+describe('New ticket', () => {
+  beforeEach(() => {
+    m.activeSkills.mockResolvedValue([])
+    m.listWorkflows.mockResolvedValue(BOARDS)
+    m.suggestBoard.mockResolvedValue(SUGGESTION)
+  })
+
+  it('has a New ticket button, also when nothing waits for triage', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([]))
+    open()
+    expect(await screen.findByTestId('triage-new-ticket')).toBeInTheDocument()
+    expect(await screen.findByTestId('triage-empty')).toBeInTheDocument()
+  })
+
+  it('opens the form, which ends with the board step showing Haiku\'s suggestion and the three save buttons', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    m.createIssue.mockResolvedValue({ number: 30, url: '', started: true, workflow: 'default' })
+    const user = userEvent.setup()
+    open('?repo=api')
+    await user.click(await screen.findByTestId('triage-new-ticket'))
+    expect(await screen.findByTestId('new-ticket-dialog')).toBeInTheDocument()
+    await user.type(screen.getByTestId('ticket-title'), 'A new thing')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'It works')
+    await user.click(screen.getByTestId('ticket-choose-board'))
+    expect(await screen.findByTestId('triage-suggested')).toHaveAttribute('aria-checked', 'true')
+    expect(m.suggestBoard).toHaveBeenCalledWith('api', expect.objectContaining({ title: 'A new thing' }))
+    expect(screen.getByTestId('triage-reason')).toHaveTextContent('Fits the default board')
+    for (const id of ['ticket-save-start', 'ticket-save-backlog', 'ticket-save-untriaged']) expect(screen.getByTestId(id)).toBeEnabled()
+    await user.click(screen.getByTestId('ticket-save-start'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalledWith('api', expect.objectContaining({ start: true, workflow: 'default' })))
   })
 })

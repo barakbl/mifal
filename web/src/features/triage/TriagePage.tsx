@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { CheckIcon, FilterXIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckIcon, FilterXIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
@@ -7,7 +7,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { TriageTicket } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
-import { useRepos } from '@/lib/repo'
+import { NewTicketDialog } from '@/features/board/NewTicketDialog'
+import { RepoScope, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useApplyTriage, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
 import { RecentList } from './RecentList'
@@ -61,6 +62,41 @@ function ListError({ message, fetching, onRetry, stale }: { message: string; fet
         <RotateCwIcon className={fetching ? 'animate-spin' : ''} aria-hidden />Retry
       </Button>
     </div>
+  )
+}
+
+/** "New ticket": the form of a new ticket, which ends with the board step. Every ticket a person creates starts here. */
+function NewTicketButton({ filterRepo }: { filterRepo: string | null }) {
+  const repos = useRepos().data?.repos ?? []
+  const [open, setOpen] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
+  const repo = [picked, filterRepo].find((id) => id && repos.some((r) => r.id === id)) ?? repos[0]?.id ?? null
+  if (!repo) return null
+  return (
+    <>
+      <Button data-testid="triage-new-ticket" onClick={() => setOpen(true)} className="max-md:h-11">
+        <PlusIcon aria-hidden />New ticket
+      </Button>
+      <RepoScope repo={repo}>
+        <NewTicketDialog
+          open={open}
+          onOpenChange={setOpen}
+          repoControl={repos.length > 1 && (
+            <label className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+              Repo
+              <select
+                data-testid="new-ticket-repo"
+                value={repo}
+                onChange={(e) => setPicked(e.target.value)}
+                className="h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground max-md:h-11"
+              >
+                {repos.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </label>
+          )}
+        />
+      </RepoScope>
+    </>
   )
 }
 
@@ -197,7 +233,7 @@ export default function TriagePage() {
   }
 
   return (
-    <TriageShell title="Triage" subtitle={subtitle}>
+    <TriageShell title="Triage" subtitle={subtitle} action={<NewTicketButton filterRepo={filters.repo} />}>
       {body}
       {((applied && (live.length > 0 || applied.outcome.skipped.length + applied.outcome.failed.length > 0)) || (selected.size > 0 && !stale)) && (
         <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2', ABOVE_TAB_BAR)}>
