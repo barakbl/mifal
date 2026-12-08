@@ -1553,13 +1553,22 @@ class RunExecutor:
                     earlier.append(list(v.findings))
         return finding_merge.repeat_counts(earlier, findings)
 
-    def _open_findings(self) -> list[Finding]:
+    def _open_findings(self, step: StepRecord | None = None) -> list[Finding]:
         """The open blocking and should-fix findings of every reviewer node: its latest finished verdict, whatever
         edge started this round and even if it arrived after the round was queued. Findings the checker did not
-        confirm stay out. Each carries how often the reviewer raised it (`raised`)."""
+        confirm stay out. Each carries how often the reviewer raised it (`raised`). A verdict that an earlier Coder
+        round (not `step`) started after is stale: that round had it, and the re-review has not answered yet."""
+        started = [
+            t for c in self.record.steps
+            if c.role == "coder" and step is not None and c.index < step.index and c.started_at
+            and (t := _parse_iso(c.started_at)) is not None
+        ]
         latest: dict[str, StepRecord] = {}
         for s in self.record.steps:
             if s.role == "reviewer" and s.node_type == "agent" and s.status == "succeeded":
+                done = _parse_iso(s.finished_at) if s.finished_at else None
+                if done is not None and any(t >= done for t in started):
+                    continue
                 if s.node_id not in latest or s.index > latest[s.node_id].index:
                     latest[s.node_id] = s
         ids = {s.id for s in latest.values()}
@@ -1588,11 +1597,13 @@ class RunExecutor:
             out.append(g.finding.model_copy(update={"raised": raised}))
         return out
 
-    def _with_open_findings(self, reason: str | None, findings: list[Finding]) -> tuple[str | None, list[Finding]]:
+    def _with_open_findings(
+        self, step: StepRecord, reason: str | None, findings: list[Finding],
+    ) -> tuple[str | None, list[Finding]]:
         """The upstream cause and findings of a Coder round plus every open reviewer finding (#521)."""
-        opened = self._open_findings()
+        opened = self._open_findings(step)
         findings = [
-            f.model_copy(update={"raised": n}) if (n := max([o.raised for o in opened if finding_merge.same_problem(o, f)], default=1)) != f.raised else f
+            f.model_copy(update={"raised": max([o.raised for o in opened if finding_merge.same_problem(o, f)], default=1)})
             for f in findings
         ]
         extra = [f for f in opened if not any(finding_merge.same_problem(f, g) for g in findings)]
@@ -2539,7 +2550,7 @@ class RunExecutor:
             step.reviewed_sha = await self._step_head()
         reason, findings = self._upstream(step)
         if role == "coder":
-            reason, findings = self._with_open_findings(reason, findings)
+            reason, findings = self._with_open_findings(step, reason, findings)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None

@@ -144,6 +144,36 @@ def test_the_500_replay_a_finding_raised_again_is_marked_and_first(tmp_path):
     run(main())
 
 
+def test_a_verdict_an_earlier_coder_round_already_had_is_not_sent_again(tmp_path):
+    async def main():
+        h = ci_harness(tmp_path, responses=[should_fix(attempt=1), should_fix(attempt=2)], defaults=FAST)
+        gate = Gated(h.agents, {("Code review", 2)})  # the re-review of round 2 is still out when CI fails again
+        h.ports.agents = gate
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            sha = (await pr_of(h)).head_sha
+            await wait_for(lambda: any(
+                s.node_name == "Code review" and s.status == "succeeded" for s in h.record(n).steps))
+            ci_fails(h, sha, "failure one")
+            await asyncio.wait_for(gate.started[("Code review", 2)].wait(), 60)
+            await wait_for(lambda: len(ci_steps(h, n)) >= 2)
+            ci_fails(h, sha, "failure two")
+            await wait_for(lambda: len(coders(h, n)) >= 3)
+            gate.holds[("Code review", 2)].set()
+            await wait_for(lambda: len(ci_steps(h, n)) >= 3)
+            ci_passes(h, sha)
+
+        await finish(h, n, driver())
+        cs = coders(h, n)
+        assert SUMMARY in requested(prompt_of(h, n, cs[1]))  # round B had it
+        assert SUMMARY not in requested(prompt_of(h, n, cs[2]))  # round C does not get it again
+        await h.rt.stop()
+
+    run(main())
+
+
 def f(summary: str, file: str = "a.py", line: int | None = 10) -> Finding:
     return Finding(severity="should_fix", summary=summary, file=file, line=line)
 

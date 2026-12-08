@@ -126,8 +126,11 @@ verdict is read when the brief is built, so a review that finished after the rou
 finishes while a Coder round runs is not in that round (no channel into a running agent): the engine logs an `info`
 event and the finding goes to the next round (a reviewer that requested changes is never kept as approved, so it
 reviews again). A finding the same reviewer raised in earlier rounds (same file, lines within 3, similar text) carries
-`raised: N`; the brief marks it "raised N times, not addressed" and puts it first. `raised` is set by the brief and
-the step detail API only, never stored in `verdict.json`; the run page shows it as a `raised N×` badge.
+`raised: N`; the brief marks it "raised N times, not addressed" and puts it first. `raised` is computed by the brief and
+the step detail API; a value stored in `verdict.json` (always the default 1) is ignored. The run page shows it as a
+`raised N×` badge on each round's review; a single cross-round list of open findings is deferred. A Coder round skips
+a reviewer verdict that an earlier Coder round already started after (it had it; the re-review has not answered yet).
+A late verdict alone does not start a round: the next round happens when the reviewer's re-run raises the finding again.
 
 The run page shows the outcome next to each finding of a review step (`GET .../steps/{id}` adds `outcome` and
 `outcome_at` to the verdict's findings; `verdict.json` itself is not changed). A one-time background job

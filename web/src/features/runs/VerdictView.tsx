@@ -76,7 +76,9 @@ function FindingCard({ f }: { f: Finding }) {
         <p className="min-w-0 text-[13px] leading-snug font-medium">{f.summary}</p>
         {(f.raised ?? 1) >= 2 && (
           <span
+            role="img"
             data-testid="finding-raised"
+            aria-label={`raised ${f.raised} times in a row, not addressed`}
             title="The reviewer raised this same finding in several rounds in a row; it is still not addressed"
             className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-status-fail/10 px-1.5 text-[10.5px] font-medium text-status-fail-text ring-1 ring-inset ring-status-fail/25"
           >
