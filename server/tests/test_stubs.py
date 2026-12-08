@@ -111,6 +111,25 @@ def test_an_open_owner_gets_a_feedback_run_with_the_stub_text(tmp_path):
     run(main())
 
 
+def test_an_open_owner_whose_pr_merged_gets_a_follow_up_ticket(tmp_path):
+    async def main():
+        blocker = 9002
+        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")])
+        await h.rt.start()
+        await h.run_to_idle()
+        own = h.gh.find_pr(f"mifal/issue-{n}")
+        assert own is not None
+        h.gh.merge_pr(own.number)  # the issue stays open, but its PR is merged
+        merge_blocker(h, blocker)
+        await sync_cleanup(h)
+        [r] = rows(h)
+        assert r.status == "resolved" and r.resolved_ticket is not None
+        assert h.record(n).kind != "feedback"
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_later_round_replaces_the_declared_stubs_of_the_run(tmp_path):
     async def main():
         h, spy, n = make(tmp_path, [coder(handoff(stub(7001), stub(7002, "other")), "src/a.py")])

@@ -145,18 +145,23 @@ async def _resolve(rt: Runtime, gh: GitHub, row: StubRow) -> bool:
         run = s.exec(select(RunRow).where(RunRow.ticket == row.run_ticket, RunRow.seq == row.run_seq)).first()
     workflow_id = (issue.workflow_id if issue is not None else None) or (run.workflow_id if run is not None else None)
     if detail.state == "open":
-        latest = rt.index.latest_for_issue(owner)
-        if latest is not None and is_active(latest.status):
-            return False  # busy: the stub is picked up when its run ends
-        if workflow_id is None or workflow_id not in {m.id for m in rt.active_workflows()}:
-            return False
-        feedback = FeedbackRef(
-            kind="stub", pr_number=(run.pr_number if run is not None and run.pr_number else 0), review_id=0,
-            reviewer="mifal", submitted_at=utcnow().isoformat(), note=_text(row),
-        )
-        record = rt.create_run("feedback", row.run_ticket, detail, workflow_id=workflow_id, feedback=feedback)
-        await _mark(rt, row, f"feedback run #{record.ticket}/{record.seq}", None)
-        return True
+        pr_number = await _open_pr(rt, gh, owner)
+        if pr_number is not None and workflow_id is not None and workflow_id in {m.id for m in rt.active_workflows()}:
+            feedback = FeedbackRef(
+                kind="stub", pr_number=pr_number, review_id=0,
+                reviewer="mifal", submitted_at=utcnow().isoformat(), note=_text(row),
+            )
+            async with rt.issue_guard(owner):
+                latest = rt.index.latest_for_issue(owner)
+                if (latest is not None and is_active(latest.status)) or rt.index.active_review(owner) is not None \
+                        or rt.merge_stage_active(owner):
+                    return False  # busy: the stub is picked up when its run ends
+                record = rt.create_run("feedback", row.run_ticket, detail, workflow_id=workflow_id, feedback=feedback)
+            await _mark(rt, row, f"feedback run #{record.ticket}/{record.seq}", None)
+            return True
+        if pr_number is not None:
+            return False  # its workflow is not active: tried again on the next pass
+        # open issue, but no open PR to send the work back on: a follow-up ticket below
     wf = workflow_id or next((m.id for m in rt.active_workflows()), None)
     meta = next((m for m in rt.active_workflows() if m.id == wf), None)
     labels = [*(meta.filter_labels if meta is not None else []), *([claim_label(wf)] if wf else [])]
@@ -186,3 +191,13 @@ async def _mark(rt: Runtime, row: StubRow, resolution: str, ticket: int | None) 
                 s.commit()
 
     await asyncio.to_thread(write)
+
+
+async def _open_pr(rt: Runtime, gh: GitHub, owner: int) -> int | None:
+    """The number of the owner's open pull request (None: merged, closed or never opened)."""
+    from .paths import issue_branch
+
+    latest = rt.index.latest_for_issue(owner)
+    branch = (latest.branch if latest is not None else None) or issue_branch(owner)
+    pr = await asyncio.to_thread(gh.find_pr, branch)
+    return pr.number if pr is not None and pr.state == "open" else None
