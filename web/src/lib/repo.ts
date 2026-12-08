@@ -12,6 +12,11 @@ export function repoPath(repo: string, sub = ''): string {
   return `/r/${encodeURIComponent(repo)}${sub && !sub.startsWith('/') ? `/${sub}` : sub}`
 }
 
+/** The detail / triage screen of one untriaged ticket. */
+export function triageTicketPath(repo: string, number: number): string {
+  return repoPath(repo, `/triage/${number}`)
+}
+
 /** The repo id in the URL, or null outside `/r/:repo/*`. */
 export function useOptionalRepoId(): string | null {
   return useParams().repo ?? null

@@ -9,7 +9,7 @@ import type {
   CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
   WorkflowChatRequest, WorkflowChatResponse, FollowUpsChatRequest, FollowUpsChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
-  UpdateIssueRequest,
+  UpdateIssueRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, FinishGate, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
@@ -117,6 +117,10 @@ export const api = {
     req<WorkflowType>('PATCH', `/api/workflow-types/${enc(id)}`, body),
   /** 409 {reason: 'type_in_use', used_by: TypeUsage[]} */
   deleteWorkflowType: (id: string) => req<void>('DELETE', `/api/workflow-types/${enc(id)}`),
+
+  // ---- per repo: triage of new tickets (docs/triage.md). 409 = already triaged, 422 = refused, 502 = GitHub failed
+  getRepoTriage: (repo: string) => req<TriageList>('GET', r(repo, '/triage')),
+  triageTicket: (repo: string, number: number, body: TriageRequest) => req<TriageResult>('POST', r(repo, `/triage/${number}`), body),
 
   // ---- per repo: workflows (phase 4, docs/workflows.md §6)
   listWorkflows: (repo: string) => req<WorkflowSummary[]>('GET', r(repo, '/workflows')),
@@ -499,6 +503,7 @@ export const qk = {
   repo: (repo: string) => ['repo', repo] as const,
   // phase 4: workflows
   workflows: (repo: string) => ['repo', repo, 'workflows'] as const,
+  triage: (repo: string) => ['repo', repo, 'triage'] as const,
   /** prefix of everything about one workflow (detail, versions, board) */
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,

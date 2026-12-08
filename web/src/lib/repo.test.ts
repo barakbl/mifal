@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { repoPageOf, repoPagePath } from './repo'
+import { repoPageOf, repoPagePath, triageTicketPath } from './repo'
 
 describe('repoPageOf (switching repos keeps the page kind)', () => {
   it('maps every repo page', () => {
@@ -15,4 +15,8 @@ describe('repoPageOf (switching repos keeps the page kind)', () => {
     expect(repoPagePath('api', repoPageOf('/r/web/knowledge'))).toBe('/r/api/knowledge')
     expect(repoPagePath('api', 'board')).toBe('/r/api')
   })
+})
+
+describe('triageTicketPath', () => {
+  it('is the detail screen of one ticket', () => expect(triageTicketPath('my repo', 7)).toBe('/r/my%20repo/triage/7'))
 })

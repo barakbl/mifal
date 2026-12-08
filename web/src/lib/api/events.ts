@@ -109,6 +109,10 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.runtime(repo))
     return
   }
+  if (e.type === 'triage') {
+    queue(qc, qk.triage(repo))
+    return
+  }
   // overview counts, live runs, switcher dots (step/trace events change none of those)
   if (e.type === 'board' || e.type === 'runtime' || e.type === 'run') queue(qc, qk.repos)
   switch (e.type) {
