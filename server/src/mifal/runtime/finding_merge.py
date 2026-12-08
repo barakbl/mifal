@@ -69,6 +69,16 @@ def same_problem(a: Finding, b: Finding) -> bool:
     return similar(a.summary, b.summary, SIMILARITY if fa else SIMILARITY_NO_FILE)
 
 
+def repeat_count(earlier: list[list[Finding]], current: Finding) -> int:
+    """How many reviews (the earlier ones of one reviewer node, plus this one) raised `current`."""
+    return 1 + sum(1 for findings in earlier if any(same_problem(f, current) for f in findings))
+
+
+def repeat_counts(earlier: list[list[Finding]], current: list[Finding]) -> list[int]:
+    """`repeat_count` of each current finding; `earlier` holds the findings of each earlier verdict of the node."""
+    return [repeat_count(earlier, f) for f in current]
+
+
 def merge(items: list[Item]) -> list[MergedFinding]:
     """The merged findings, blocking first, otherwise in the given order."""
     groups: list[list[Item]] = []

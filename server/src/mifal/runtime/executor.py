@@ -1320,6 +1320,13 @@ class RunExecutor:
         self._save(step)
         if step.role == "reviewer" and status == "succeeded":
             self._record_findings()
+            v = self._load_verdict(step)
+            if v is not None and v.verdict != "approve" and any(f.severity != "nice_to_have" for f in v.findings) and any(
+                s.role == "coder" and s.status == "running" for s in self.record.steps
+            ):
+                self._event(
+                    "info", "Review findings arrived during the Coder round; they go to the next round", step=step.id,
+                )
 
     def _record_findings(self) -> None:
         """Write the finding rows and their outcomes (finding_outcomes). Never fails the run."""
@@ -1535,6 +1542,69 @@ class RunExecutor:
             should_fix = sum(1 for f in findings if f.severity == "should_fix")
             return f"Reviewers requested changes ({blocking} blocking, {should_fix} should fix)", findings
         return f"{parent.node_name} failed: {parent.summary}", []
+
+    def _raised_counts(self, step: StepRecord, findings: list[Finding]) -> list[int]:
+        """How many rounds in a row the reviewer node of `step` raised each finding (earlier succeeded steps of it)."""
+        earlier = []
+        for s in self.record.steps:
+            if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded":
+                v = self._load_verdict(s)
+                if v is not None:
+                    earlier.append(list(v.findings))
+        return finding_merge.repeat_counts(earlier, findings)
+
+    def _open_findings(self) -> list[Finding]:
+        """The open blocking and should-fix findings of every reviewer node: its latest finished verdict, whatever
+        edge started this round and even if it arrived after the round was queued. Findings the checker did not
+        confirm stay out. Each carries how often the reviewer raised it (`raised`)."""
+        latest: dict[str, StepRecord] = {}
+        for s in self.record.steps:
+            if s.role == "reviewer" and s.node_type == "agent" and s.status == "succeeded":
+                if s.node_id not in latest or s.index > latest[s.node_id].index:
+                    latest[s.node_id] = s
+        ids = {s.id for s in latest.values()}
+        rejected: list[Finding] = []
+        for j in self.record.steps:
+            if j.node_type == "join" and any(p in ids for p in j.parents):
+                rejected += [g.finding for g in self._join_groups(j) if not finding_merge.is_active(g)]
+        items: list[finding_merge.Item] = []
+        for s in latest.values():
+            v = self._load_verdict(s)
+            if v is None or v.verdict == "approve":
+                continue
+            kept = [
+                f for f in v.findings
+                if f.severity != "nice_to_have" and not any(finding_merge.same_problem(f, r) for r in rejected)
+            ]
+            counts = self._raised_counts(s, kept)
+            items += [
+                finding_merge.Item(s.node_name, s.id, i, f.model_copy(update={"raised": n}))
+                for i, (f, n) in enumerate(zip(kept, counts))
+            ]
+        out = []
+        for g in finding_merge.merge(items):
+            members = set(g.members)
+            raised = max(it.finding.raised for it in items if (it.step_id, it.ordinal) in members)
+            out.append(g.finding.model_copy(update={"raised": raised}))
+        return out
+
+    def _with_open_findings(self, reason: str | None, findings: list[Finding]) -> tuple[str | None, list[Finding]]:
+        """The upstream cause and findings of a Coder round plus every open reviewer finding (#521)."""
+        opened = self._open_findings()
+        findings = [
+            f.model_copy(update={"raised": n}) if (n := max([o.raised for o in opened if finding_merge.same_problem(o, f)], default=1)) != f.raised else f
+            for f in findings
+        ]
+        extra = [f for f in opened if not any(finding_merge.same_problem(f, g) for g in findings)]
+        if not extra:
+            return reason, findings
+        findings = findings + extra
+        blocking = sum(1 for f in findings if f.severity == "blocking")
+        should_fix = len(findings) - blocking
+        counts = f"{blocking} blocking, {should_fix} should fix"
+        if reason and not reason.startswith("Reviewers requested changes"):
+            return f"{reason}; and open review findings ({counts})", findings
+        return f"Reviewers requested changes ({counts})", findings
 
     def _merge_join(self, join: StepRecord) -> list[finding_merge.MergedFinding]:
         """The findings of the reviewers that arrived at a join, duplicates merged (finding_merge)."""
@@ -2468,6 +2538,8 @@ class RunExecutor:
                 return "done"
             step.reviewed_sha = await self._step_head()
         reason, findings = self._upstream(step)
+        if role == "coder":
+            reason, findings = self._with_open_findings(reason, findings)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
