@@ -372,9 +372,15 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
   const doPick = (id: string) => pick.mutate(id, { onSuccess: () => { setSel(id); setSide(false) } })
   const canRebuild = parked && !busy
 
-  const optionIds = [...active, ...earlier].map((o) => o.id)
-  const optionTabs = rovingTabs(optionIds, current.id, setSel)
-  const tab = (o: PlannedOption) => {
+  // One roving set per tablist: each list holds only its own tabs. A list without the selected tab keeps its first tab in the Tab order.
+  const tabsFor = (list: PlannedOption[]) => {
+    const ids = list.map((o) => o.id)
+    const at = ids.includes(current.id) ? current.id : ids[0]
+    return rovingTabs(ids, at, setSel)
+  }
+  const activeTabs = tabsFor(active)
+  const earlierTabs = tabsFor(earlier)
+  const tab = (o: PlannedOption, optionTabs: ReturnType<typeof rovingTabs>) => {
     const js = optionJobState(state.jobs, o.id)
     const dot = js === 'building' ? 'bg-brand animate-pulse' : js === 'failed' ? 'bg-status-fail-text' : plan.picked === o.id && !archived ? 'bg-status-ok-text' : 'bg-muted-foreground/40'
     return (
@@ -406,7 +412,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {(active.length > 1 || earlier.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options" onKeyDown={optionTabs.onKeyDown}>{active.map(tab)}</div>
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Options" onKeyDown={activeTabs.onKeyDown}>{active.map((o) => tab(o, activeTabs))}</div>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {multi && builtActive.length > 1 && (
@@ -442,7 +448,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
       {earlier.length > 0 && (
         <details data-testid="earlier-rounds" className="rounded-xl border bg-card p-2 text-sm" open={archived}>
           <summary className="cursor-pointer font-medium max-md:py-2">Earlier rounds ({earlier.length})</summary>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Earlier options" onKeyDown={optionTabs.onKeyDown}>{earlier.map(tab)}</div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Earlier options" onKeyDown={earlierTabs.onKeyDown}>{earlier.map((o) => tab(o, earlierTabs))}</div>
         </details>
       )}
       {side && multi ? (

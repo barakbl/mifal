@@ -171,6 +171,35 @@ describe('the keyboard', () => {
     expect(screen.getByTestId('tab-b')).toHaveFocus()
     expect(screen.getByTestId('no-side-by-side-note')).toHaveClass('md:hidden')
   })
+
+  it('roves each option list on its own when Earlier rounds exist, and keeps both reachable with Tab', async () => {
+    m.getDesign.mockResolvedValue({ ...studio(['v1']), options: [{ id: 'a', versions: ['v1'] }, { id: 'b', versions: ['v1'] }] })
+    const opt = (id: string, round: number) => ({ id, name: '', direction: '', round })
+    m.getOptionsPlan.mockResolvedValue({
+      rounds: [{ n: 1, brief_sha: 'x', options: [opt('c', 1), opt('d', 1)] }, { n: 2, brief_sha: 'y', options: [opt('a', 2), opt('b', 2)] }],
+      current: 2, picked: null, brief_changed: false, build_cap_usd: 5,
+    } satisfies OptionsPlan)
+    renderPage()
+    await screen.findByTestId('tab-c')
+    const a = screen.getByTestId('tab-a')
+    // The selected tab is the stop of its list; the other list keeps its first tab in the Tab order.
+    expect(a).toHaveAttribute('tabindex', '0')
+    expect(screen.getByTestId('tab-b')).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByTestId('tab-c')).toHaveAttribute('tabindex', '0')
+    expect(screen.getByTestId('tab-d')).toHaveAttribute('tabindex', '-1')
+    a.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('tab-b')).toHaveFocus()
+    expect(screen.getByTestId('tab-b')).toHaveAttribute('aria-selected', 'true')
+    // Now the selected option is in the active list: arrows in the earlier list move there.
+    screen.getByTestId('tab-c').focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('tab-d')).toHaveFocus()
+    expect(screen.getByTestId('tab-d')).toHaveAttribute('aria-selected', 'true')
+    // The earlier tabs hold the selection now; the active list keeps its first tab in the Tab order.
+    expect(screen.getByTestId('tab-a')).toHaveAttribute('tabindex', '0')
+    expect(screen.getByTestId('tab-b')).toHaveAttribute('tabindex', '-1')
+  })
 })
 
 describe('a pin dropped on a phone', () => {
