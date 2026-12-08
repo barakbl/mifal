@@ -8,6 +8,7 @@ not a terminal; `FORCE_COLOR` turns it on for a pipe (but never against `NO_COLO
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from typing import Any, TextIO
 
@@ -34,8 +35,16 @@ def style(text: str, fg: str | None = None, *, bold: bool = False, color: bool) 
     return f"\033[{';'.join(codes)}m{text}\033[0m"
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def clean(text: object) -> str:
+    """Server text with control characters (ESC and friends) removed: issue titles are written by strangers."""
+    return _CONTROL.sub("", str(text))
+
+
 def one_line(text: str, limit: int = 70) -> str:
-    flat = " ".join(str(text).split())
+    flat = clean(" ".join(str(text).split()))
     return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
@@ -106,19 +115,23 @@ def format_board(board: dict[str, Any], *, color: bool, column: str | None = Non
     return lines or [f"No column matches {column!r}."]
 
 
-def format_triage(listing: dict[str, Any], *, color: bool, recent: bool = False) -> list[str]:
+def format_triage(listing: dict[str, Any], *, color: bool, recent: bool = False, show_repo: bool = False) -> list[str]:
     """`mifal triage list`: untriaged tickets with the stored suggestion, or (`recent`) the recently triaged ones."""
     lines: list[str] = []
+
+    def where_from(row: dict[str, Any]) -> str:
+        return "  " + style(clean(row.get("repo") or "-"), "gray", color=color) if show_repo else ""
+
     if recent:
         for r in listing.get("recent") or []:
             where = f"{r.get('board') or '-'} / {r.get('priority') or '-'}"
             undo = style("undo", "yellow", color=color) if r.get("undo_available") else ""
-            lines.append(f"{style('#' + str(r['number']), 'blue', color=color)} {one_line(r['title'], 50)}  {where}  {ago(r.get('triaged_at'))} {undo}".rstrip())
+            lines.append(f"{style('#' + str(r['number']), 'blue', color=color)} {one_line(r['title'], 50)}  {where}  {ago(r.get('triaged_at'))} {undo}".rstrip() + where_from(r))
         return lines or ["Nothing triaged recently."]
     for t in listing.get("items") or []:
         sug = t.get("suggestion")
         hint = style(f"-> {sug['board']} ({round(sug['confidence'] * 100)}%)", "green", color=color) if sug else style("no suggestion", "gray", color=color)
-        lines.append(f"{style('#' + str(t['number']), 'blue', color=color)} {one_line(t['title'], 50)}  {hint}  {ago(t.get('arrived_at'))}")
+        lines.append(f"{style('#' + str(t['number']), 'blue', color=color)} {one_line(t['title'], 50)}  {hint}  {ago(t.get('arrived_at'))}{where_from(t)}")
     return lines or ["Nothing to triage."]
 
 
@@ -130,6 +143,6 @@ def format_merged(report: dict[str, Any], *, color: bool) -> list[str]:
         num = f"#{t['number']}" if t.get("number") is not None else "-"
         lines.append(
             f"{style(num, 'blue', color=color)} {one_line(t.get('title', ''), 50)}  {style(pr, 'green', color=color)}  "
-            f"{ago(t.get('merged_at'))}  {style(duration(t.get('total_ms')), 'gray', color=color)}  {style(t.get('repo', ''), 'gray', color=color)}"
+            f"{ago(t.get('merged_at'))}  {style(duration(t.get('total_ms')), 'gray', color=color)}  {style(clean(t.get('repo', '')), 'gray', color=color)}"
         )
     return lines or ["No merged tickets yet."]

@@ -965,7 +965,7 @@ def triage_list(
     if as_json:
         _print_json(listing)
         return
-    _print_lines(format_triage(listing, color=_color(), recent=recent))
+    _print_lines(format_triage(listing, color=_color(), recent=recent, show_repo=all_repos))
 
 
 @triage_app.command("set", epilog="Example: mifal triage set 12 --board default --priority high --label bug")
@@ -996,12 +996,14 @@ def triage_apply(
     home: HomeOpt = None,
 ) -> None:
     """Apply the stored suggestion (board, normal priority, no labels) of one or more tickets."""
+    from .cli_style import clean
+
     _refuse_for_agents("triage apply")
     client = _issue_client(repo, url, home)
     result = _issue_call(lambda: client.post("/triage/apply", {"numbers": numbers}))
     typer.echo(f"Applied: {', '.join('#' + str(n) for n in result['applied']) or 'none'}.")
     for skipped in result["skipped"]:
-        typer.echo(f"Skipped #{skipped['number']}: {skipped['reason']}", err=True)
+        typer.echo(f"Skipped #{skipped['number']}: {clean(skipped['reason'])}", err=True)
     if result["skipped"]:
         raise typer.Exit(1)
 

@@ -10,12 +10,13 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, OptionList, Static, TabbedContent, TabPane
 
-from .cli_style import ago, duration, one_line
+from .cli_style import ago, clean, duration, one_line
 
 PRIORITIES = ("low", "normal", "high")
 
@@ -46,6 +47,11 @@ class TuiData:
 
     def triage_undo(self, number: int) -> Any:
         return self.client.post(f"/triage/{number}/undo")
+
+
+def cell(value: object) -> Text:
+    """A table cell that is never parsed as markup: titles come from strangers."""
+    return Text(clean(value))
 
 
 class PickBoard(ModalScreen[str | None]):
@@ -108,12 +114,13 @@ class MifalApp(App[None]):
     # -- loading ------------------------------------------------------------------------------
 
     def say(self, text: str) -> None:
-        self.query_one("#status", Static).update(text)
+        self.query_one("#status", Static).update(Text(clean(text)))
 
     def action_refresh(self) -> None:
         self.run_worker(self._load(), exclusive=True, group="load")
 
     async def _load(self) -> None:
+        self.say("Loading…")
         try:
             workflows = await asyncio.to_thread(self.data.workflows)
             self.workflow_ids = [w["meta"]["id"] for w in workflows if w["meta"].get("active_version")] or [w["meta"]["id"] for w in workflows]
@@ -122,15 +129,18 @@ class MifalApp(App[None]):
             triage = await asyncio.to_thread(self.data.triage)
             merged = await asyncio.to_thread(self.data.merged)
         except Exception as exc:  # the server is down or answered an error: show it, keep the app open
-            self.say(f"Error: {exc}")
+            stale = any(self.query_one(t, DataTable).row_count for t in ("#board-table", "#triage-table", "#merged-table"))
+            self.say(f"Error: {exc}" + (" (showing old data)" if stale else ""))
             return
         self._show_board(board)
         self._show_triage(triage)
         table = self.query_one("#merged-table", DataTable)
         table.clear()
         for t in merged.get("tickets") or []:
-            table.add_row(str(t.get("number") or "-"), one_line(t.get("title", ""), 60), f"#{t['pr']}" if t.get("pr") else "-", ago(t.get("merged_at")), duration(t.get("total_ms")))
-        self.say(f"board {self.workflow_ids[self.workflow] if self.workflow_ids else '-'} · priority {self.priority}")
+            table.add_row(*(cell(v) for v in (t.get("number") or "-", one_line(t.get("title", ""), 60), f"#{t['pr']}" if t.get("pr") else "-", ago(t.get("merged_at")), duration(t.get("total_ms")))))
+        empty = [name for name, rows in (("cards", board and board["cards"]), ("untriaged tickets" if not self.recent else "recently triaged tickets", self.triage_rows), ("merged tickets", merged.get("tickets"))) if not rows]
+        note = f" · none: {', '.join(empty)}" if empty else ""
+        self.say(f"board {self.workflow_ids[self.workflow] if self.workflow_ids else '-'} · priority {self.priority}{note}")
 
     def _show_board(self, board: dict[str, Any] | None) -> None:
         table = self.query_one("#board-table", DataTable)
@@ -141,7 +151,7 @@ class MifalApp(App[None]):
         order = {c["id"]: i for i, c in enumerate(board["columns"])}
         for card in sorted(board["cards"], key=lambda c: order.get(c["column"], 0)):
             run = card.get("run") or {}
-            table.add_row(titles.get(card["column"], card["column"]), str(card["number"]), one_line(card["title"], 60), run.get("status", ""))
+            table.add_row(*(cell(v) for v in (titles.get(card["column"], card["column"]), card["number"], one_line(card["title"], 60), run.get("status", ""))))
 
     def _show_triage(self, listing: dict[str, Any]) -> None:
         self.triage_rows = listing.get("recent" if self.recent else "items") or []
@@ -155,7 +165,7 @@ class MifalApp(App[None]):
                 sug = row.get("suggestion")
                 what = f"{sug['board']} ({round(sug['confidence'] * 100)}%)" if sug else "-"
                 when = ago(row.get("arrived_at"))
-            table.add_row(str(row["number"]), one_line(row["title"], 60), what, when)
+            table.add_row(*(cell(v) for v in (row["number"], one_line(row["title"], 60), what, when)))
 
     # -- actions ------------------------------------------------------------------------------
 
@@ -165,15 +175,18 @@ class MifalApp(App[None]):
             return None
         return self.triage_rows[table.cursor_row]
 
-    def _act(self, label: str, fn, *args: Any) -> None:
+    def _act(self, label: Any, fn, *args: Any) -> None:
+        """Run `fn` in a thread, then show `label` (a text, or a function of the result) and reload."""
+
         async def go() -> None:
             try:
-                await asyncio.to_thread(fn, *args)
+                result = await asyncio.to_thread(fn, *args)
             except Exception as exc:
                 self.say(f"Error: {exc}")
                 return
-            self.say(label)
+            message = label(result) if callable(label) else label
             await self._load()
+            self.say(message)
 
         self.run_worker(go(), group="act")
 
@@ -190,19 +203,43 @@ class MifalApp(App[None]):
         self.recent = not self.recent
         self.action_refresh()
 
+    def _ticket_for(self, recent: bool) -> dict[str, Any] | None:
+        """The selected triage row, or None after telling the user why this key does nothing here."""
+        if self.query_one(TabbedContent).active != "triage":
+            self.say("Switch to the Triage tab first.")
+        elif self.recent != recent:
+            self.say("Press t to list the recently triaged tickets." if recent else "Press t to list the untriaged tickets.")
+        elif (ticket := self._selected_ticket()) is None:
+            self.say("No ticket selected.")
+        else:
+            return ticket
+        return None
+
     def action_apply(self) -> None:
-        ticket = self._selected_ticket()
-        if ticket and not self.recent:
-            self._act(f"Applied the suggestion for #{ticket['number']}", self.data.triage_apply, ticket["number"])
+        ticket = self._ticket_for(False)
+        if ticket is None:
+            return
+        number = ticket["number"]
+
+        def message(result: Any) -> str:
+            skipped = [s for s in (result or {}).get("skipped") or [] if s.get("number") == number]
+            if skipped:
+                return f"Skipped #{number}: {skipped[0].get('reason', '')}"
+            return f"Applied the suggestion for #{number}"
+
+        self._act(message, self.data.triage_apply, number)
 
     def action_undo(self) -> None:
-        ticket = self._selected_ticket()
-        if ticket and self.recent:
+        ticket = self._ticket_for(True)
+        if ticket:
             self._act(f"Undid #{ticket['number']}", self.data.triage_undo, ticket["number"])
 
     def action_pick_board(self) -> None:
-        ticket = self._selected_ticket()
-        if not ticket or self.recent or not self.workflow_ids:
+        ticket = self._ticket_for(False)
+        if not ticket:
+            return
+        if not self.workflow_ids:
+            self.say("This repo has no boards.")
             return
 
         def chosen(board: str | None) -> None:

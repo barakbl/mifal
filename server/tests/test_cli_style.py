@@ -72,3 +72,17 @@ def test_format_triage_and_merged_and_workflows():
     assert cs.format_merged({}, color=False) == ["No merged tickets yet."]
     wf = cs.format_workflows([{"meta": {"id": "default", "name": "Default", "active_version": 2}, "counts": {"ready": 3, "backlog": 0}}], color=False)
     assert wf == ["default  v2  Default  (ready 3)"]
+
+
+def test_control_characters_are_stripped_from_server_text():
+    from mifal.cli_style import one_line
+
+    assert one_line("a\x1b]52;c;x\x07 b\x9bc") == "a]52;c;x bc"
+
+
+def test_triage_lines_name_the_repo_when_asked():
+    from mifal.cli_style import format_triage
+
+    listing = {"items": [{"number": 1, "title": "t", "repo": "o/r", "suggestion": None}]}
+    assert "o/r" in format_triage(listing, color=False, show_repo=True)[0]
+    assert "o/r" not in format_triage(listing, color=False)[0]

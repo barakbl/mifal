@@ -92,3 +92,25 @@ def test_pick_board_sets_the_ticket_and_server_errors_stay_in_the_app():
 
     run(go())
     assert data.calls == [("set", 7, "default", "high")]
+
+
+def test_skipped_apply_is_reported_and_brackets_in_titles_are_literal():
+    data = FakeData()
+    data.triage = lambda: {"items": [{"number": 7, "title": "[BUG] a [/x] b \x1b]52;c;x\x07", "arrived_at": None, "suggestion": None}], "recent": []}
+    data.triage_apply = lambda number: {"applied": [], "skipped": [{"number": number, "reason": "no suggestion"}]}
+
+    async def go():
+        app = MifalApp(data)
+        async with app.run_test() as pilot:
+            await _settled(app, pilot)
+            await pilot.press("a")  # still on the Board tab: says why nothing happens
+            await pilot.pause()
+            assert "Triage tab" in str(app.query_one("#status").render())
+            app.query_one(TabbedContent).active = "triage"
+            await pilot.pause()
+            await pilot.press("a")
+            await _settled(app, pilot)
+            assert "Skipped #7: no suggestion" in str(app.query_one("#status").render())
+            await pilot.press("q")
+
+    run(go())
