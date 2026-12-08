@@ -259,8 +259,13 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
   1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
      (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md` and a README. The body starts with
-     `Closes #<n>`; the run ends with this PR, which the normal merge stage merges (docs only, risk low), and the design issue
-     closes when it merges. Limit 25 MB (409 `too_large`);
+     `Closes #<n>`; the run ends with this PR, which the normal merge stage merges, and the design issue
+     closes when it merges. Limit 25 MB (409 `too_large`). The PR and the issue get `mifal:risk:low` (docs only; `medium`
+     when the PR holds a file outside `docs/design/<ref>/`), so the merge rules of that level apply (`review` shows "waits
+     for you to mark it reviewed"). Ending the run **keeps the issue claimed by the design workflow** (`IssueRow.workflow_id`
+     and the `mifal:wf:` label stay), so the card keeps its run and PR: it shows in Done/merging, never in Backlog, and the
+     merge tick queues the normal merge stage. The design workflow's end node keeps `deliver: false` (Finish bypasses the end
+     node), so existing `design` workflows need no migration. Without a docs PR the issue is closed and unclaimed;
   2. creates the tickets through the batch logic of `POST /issues/batch` (`create_batch`): every ticket is **blocked by the
      design issue** (`NewTask.blocked_by_issues`), so nothing starts before the docs are on main, "start now" included;
      two or more get an umbrella that names the design issue (`CreateBatchOptions.link_issues`, `Design: #<n>`); one ticket

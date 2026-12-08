@@ -578,7 +578,8 @@ class DesignFinisher:
         try:
             await end_run(number, FinishDesignRequest(
                 pr_number=result.pr.number if result.pr else None, pr_url=result.pr.url if result.pr else "",
-                branch=(record.branch or issue_branch(number)) if result.pr else "", base_branch=saved.get("base", ""), note=note,
+                branch=(record.branch or issue_branch(number)) if result.pr else "", base_branch=saved.get("base", ""),
+                docs_path=c.path, note=note,
             ))
         except Exception as exc:  # noqa: BLE001 - everything exists: say so, a retry only ends the run
             log.warning("design finish: could not end the run: %s", exc)

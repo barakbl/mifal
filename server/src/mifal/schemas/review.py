@@ -38,6 +38,7 @@ class FinishDesignRequest(BaseModel):
     pr_url: str = ""
     branch: str = ""
     base_branch: str = ""
+    docs_path: str = ""  # the design folder (`docs/design/<ref>/`): files outside it make the docs PR medium risk
     note: str = Field("", max_length=8000)
 
 
