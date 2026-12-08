@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { BriefState, DesignOptionState, FinishGate, FinishResult, ReviewState, SplitDraft, SplitProposal, StudioState } from '@/lib/api/types'
+import type {
+  BriefState, DesignOptionState, FinishGate, FinishResult, OptionsPlan, ReviewState, SplitDraft, SplitProposal, StudioState,
+} from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 import { buildFinishRequest, moved, wouldCycle } from './FinishDialog'
 
@@ -14,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
     },
   }
 })
@@ -36,6 +38,7 @@ const studio = (): StudioState => ({
 })
 const brief = (over: Partial<BriefState> = {}): BriefState => ({ markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: true, ...over })
 const gate = (over: Partial<FinishGate> = {}): FinishGate => ({ can_finish: true, review_version: 'v1', blockers: [], ...over })
+const plan = (picked: string | null): OptionsPlan => ({ rounds: [], current: 1, picked, brief_changed: false, build_cap_usd: 5 })
 const result = (over: Partial<FinishResult> = {}): FinishResult => ({
   pr: { number: 30, url: 'https://x/pull/30' }, umbrella: { number: 33, url: 'https://x/33' }, notes_written: 2, closed: true, errors: [],
   umbrella_error: null, items: [
@@ -67,6 +70,7 @@ beforeEach(() => {
   m.getDesignShots.mockResolvedValue({ status: 'none', error: '', shots: [], made_at: '' })
   m.getDesignReview.mockResolvedValue({ review: null, findings: [], gate: gate(), shots: { status: 'none', error: '', shots: [], made_at: '' } } satisfies ReviewState)
   m.getFinishGate.mockResolvedValue(gate())
+  m.getOptionsPlan.mockResolvedValue(plan('a'))
   m.proposeDesignSplit.mockResolvedValue(proposal())
   m.finishDesign.mockResolvedValue(result())
 })
@@ -151,6 +155,35 @@ describe('the finish dialog', () => {
     await user.click(await screen.findByTestId('finish-design'))
     await user.click(await screen.findByTestId('finish-create'))
     expect(await screen.findByTestId('finish-error')).toHaveTextContent('not ready')
+  })
+})
+
+describe('several options', () => {
+  beforeEach(() => {
+    m.getDesign.mockResolvedValue({ ...studio(), options: [{ id: 'a', versions: ['v1'] }, { id: 'b', versions: ['v1', 'v2'] }] })
+  })
+
+  it('finishes the picked option, not the first one built (#499)', async () => {
+    m.getOptionsPlan.mockResolvedValue(plan('b'))
+    m.getFinishGate.mockImplementation(async (_repo: string, _n: number, option: string) =>
+      option === 'b' ? gate({ review_version: 'v2' }) : gate({ can_finish: false, review_version: null, blockers: ['No review yet: press Review.'] }))
+    const user = userEvent.setup()
+    renderPage()
+    const btn = await screen.findByTestId('finish-design')
+    await waitFor(() => expect(btn).toBeEnabled())
+    expect(m.getFinishGate).toHaveBeenCalledWith('test', 9, 'b')
+    expect(m.getFinishGate).not.toHaveBeenCalledWith('test', 9, 'a')
+    await user.click(btn)
+    await screen.findByTestId('split-title-t1')
+    expect(m.proposeDesignSplit).toHaveBeenCalledWith('test', 9, 'b')
+  })
+
+  it('asks to pick an option first when none is picked', async () => {
+    m.getOptionsPlan.mockResolvedValue(plan(null))
+    renderPage()
+    expect(await screen.findByText('Pick an option first.')).toBeInTheDocument()
+    expect(screen.getByTestId('finish-design')).toBeDisabled()
+    expect(m.getFinishGate).not.toHaveBeenCalled()
   })
 })
 
