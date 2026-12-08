@@ -4,6 +4,7 @@ import type {
   ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  BulkApplyResult, TriageFilters, UndoBatchResult,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
@@ -56,6 +57,19 @@ export const api = {
   // ---- global (phase 3)
   listRepos: () => req<RepoList>('GET', '/api/repos'),
   getAttention: (repo?: string) => req<AttentionList>('GET', `/api/attention${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`),
+  /** Untriaged tickets of every repo (or `repo`) plus the recently triaged ones (docs/triage.md). */
+  getTriage: (f: TriageFilters = {}) => {
+    const qs = new URLSearchParams()
+    if (f.repo) qs.set('repo', f.repo)
+    if (f.min_age_days != null) qs.set('min_age_days', String(f.min_age_days))
+    if (f.max_age_days != null) qs.set('max_age_days', String(f.max_age_days))
+    const s = qs.toString()
+    return req<TriageList>('GET', `/api/triage${s ? `?${s}` : ''}`)
+  },
+  /** Apply the stored suggestion of each ticket as one batch. */
+  applyTriage: (repo: string, numbers: number[]) => req<BulkApplyResult>('POST', r(repo, '/triage/apply'), { numbers }),
+  undoTriage: (repo: string, number: number) => req<TriageResult>('POST', r(repo, `/triage/${number}/undo`)),
+  undoTriageBatch: (repo: string, batch: string) => req<UndoBatchResult>('POST', r(repo, '/triage/undo-batch'), { batch }),
   /** Every repo's runs in one payload (docs/dashboard.md); `repo` and `workflow` repeat. */
   getDashboard: (p: DashboardParams = {}) => {
     const qs = new URLSearchParams()
@@ -481,6 +495,8 @@ export const qk = {
   // global
   repos: ['repos'] as const,
   attention: ['attention'] as const,
+  /** `['triage']` is the prefix of every filter variant */
+  triageList: (f: TriageFilters = {}) => ['triage', f] as const,
   dashboard: (p: DashboardParams = {}) => ['dashboard', p] as const,
   timeReport: (repo: string | null, last: number) => ['time-report', repo, last] as const,
   globalSettings: ['global-settings'] as const,

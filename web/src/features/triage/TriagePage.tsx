@@ -1,0 +1,240 @@
+import { useMemo, useState } from 'react'
+import { CheckIcon, FilterXIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router'
+import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { usePageTitle } from '@/hooks/use-page-title'
+import type { TriageTicket } from '@/lib/api/types'
+import { useNow } from '@/lib/format-run'
+import { useRepos } from '@/lib/repo'
+import { cn } from '@/lib/utils'
+import { useApplyTriage, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
+import { RecentList } from './RecentList'
+import { TriageRow } from './TriageRow'
+import { TriageShell } from './TriageShell'
+import { TriageSkeleton } from './TriageSkeleton'
+import { UndoBatchBar } from './UndoBatchBar'
+import { AGE_OPTIONS, canApply, groupByRepo, isFiltered, parseFilters, plural, serializeFilters, ticketKey, toApiFilters, UNDO_MINUTES, undoErrorCopy, type AgeId, type TriageUiFilters } from './lib'
+
+const SELECT = 'h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
+
+function Filters({ filters, onChange, disabled, hideClear }: { filters: TriageUiFilters; onChange: (f: TriageUiFilters) => void; disabled?: boolean; hideClear?: boolean }) {
+  const repos = useRepos().data?.repos ?? []
+  return (
+    <div data-testid="triage-filters" role="search" className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
+      <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
+        Repo
+        <select data-testid="filter-repo" className={SELECT} disabled={disabled} value={filters.repo ?? ''} onChange={(e) => onChange({ ...filters, repo: e.target.value || null })}>
+          <option value="">All repos</option>
+          {repos.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          {filters.repo && !repos.some((r) => r.id === filters.repo) && <option value={filters.repo}>{filters.repo}</option>}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
+        Age
+        <select data-testid="filter-age" className={SELECT} disabled={disabled} value={filters.age} onChange={(e) => onChange({ ...filters, age: e.target.value as AgeId })}>
+          {AGE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+      </label>
+      {isFiltered(filters) && !hideClear && (
+        <Button variant="ghost" size="sm" data-testid="filters-clear" disabled={disabled} className="col-span-2 justify-self-start max-md:h-11 sm:col-span-1" onClick={() => onChange({ repo: null, age: 'any' })}>
+          <FilterXIcon aria-hidden />Clear filters
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function ListError({ message, fetching, onRetry, stale }: { message: string; fetching: boolean; onRetry: () => void; stale: boolean }) {
+  return (
+    <div role="alert" data-testid="triage-error" className="mb-4 flex flex-col gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4 sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <TriangleAlertIcon className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden />
+        <div className="min-w-0 text-sm">
+          <p className="font-semibold">Couldn’t load untriaged issues</p>
+          <p className="mt-0.5 break-words text-muted-foreground">{message || 'The server did not respond.'}</p>
+          {stale && <p className="mt-0.5 text-xs text-muted-foreground">Showing the last loaded list below. Nothing in it can be changed until it loads again.</p>}
+        </div>
+      </div>
+      <Button data-testid="triage-retry" variant="outline" className="max-md:h-11 max-md:w-full" onClick={onRetry} disabled={fetching}>
+        <RotateCwIcon className={fetching ? 'animate-spin' : ''} aria-hidden />Retry
+      </Button>
+    </div>
+  )
+}
+
+/** Untriaged tickets of every repo: filters, select and apply the stored suggestions in bulk, undo the batch in one click. */
+export default function TriagePage() {
+  usePageTitle(['Triage'])
+  const [params, setParams] = useSearchParams()
+  const filters = useMemo(() => parseFilters(params), [params])
+  const q = useTriage(useMemo(() => toApiFilters(filters), [filters]))
+  const repoName = useRepoName()
+  const now = useNow(true, 30_000)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const apply = useApplyTriage()
+  const undoBatches = useUndoBatches()
+  const [applied, setApplied] = useState<{ outcome: ApplyOutcome; batches: AppliedBatch[] } | null>(null)
+  const [undoError, setUndoError] = useState<string | null>(null)
+
+  const items: TriageTicket[] = useMemo(() => q.data?.items ?? [], [q.data])
+  // a ticket that left the list (triaged elsewhere, closed) leaves the selection
+  const selected = useMemo(() => new Set(items.filter((t) => picked.has(ticketKey(t)) && canApply(t)).map(ticketKey)), [items, picked])
+  const applicable = useMemo(() => items.filter(canApply), [items])
+  const stale = q.isError && q.data !== undefined
+  const live = batchesLive(applied?.batches ?? [], now)
+
+  const setFilters = (f: TriageUiFilters) => setParams(serializeFilters(f), { replace: true })
+  const toggle = (t: TriageTicket) => setPicked((s) => {
+    const next = new Set(s)
+    if (!next.delete(ticketKey(t))) next.add(ticketKey(t))
+    return next
+  })
+  const allSelected = applicable.length > 0 && applicable.every((t) => selected.has(ticketKey(t)))
+  const toggleAll = () => setPicked(allSelected ? new Set() : new Set(applicable.map(ticketKey)))
+
+  const onApply = () => {
+    const groups = groupByRepo(items, selected)
+    setUndoError(null)
+    apply.mutate(groups, {
+      onSuccess: (outcome) => {
+        setPicked(new Set())
+        setApplied({ outcome, batches: outcome.batches })
+      },
+    })
+  }
+  const onUndoAll = () => {
+    if (!applied) return
+    setUndoError(null)
+    undoBatches.mutate(applied.batches, {
+      onSuccess: (r) => {
+        if (r.skipped > 0) setUndoError(`${plural(r.undone, 'ticket')} back in the list; ${r.skipped} could not be undone (the window passed or the ticket moved on).`)
+        else setApplied(null)
+      },
+      onError: (e) => setUndoError(undoErrorCopy(e)),
+    })
+  }
+
+  const subtitle = q.isSuccess
+    ? `${q.data.untriaged_count === 0 ? 'No new issues to triage.' : `${plural(q.data.untriaged_count, 'new issue')} to triage.`} Each one has a board suggestion from Haiku; nothing is assigned until you confirm.`
+    : 'New GitHub issues from your connected repos. Nothing is assigned until you confirm.'
+
+  let body: React.ReactNode
+  if (q.isPending) {
+    body = (
+      <>
+        <div aria-hidden className="mb-4 grid grid-cols-2 gap-2 sm:flex"><Skeleton className="h-[3.25rem] sm:w-40" /><Skeleton className="h-[3.25rem] sm:w-40" /></div>
+        <TriageSkeleton />
+      </>
+    )
+  } else if (q.isError && !q.data) {
+    body = <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale={false} />
+  } else if (items.length === 0 && !isFiltered(filters)) {
+    body = (
+      <>
+        <section data-testid="triage-empty" className="mb-8 flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
+          <div className="mb-4 grid size-11 place-items-center rounded-full bg-status-ok/15 text-status-ok"><CheckIcon className="size-5" aria-hidden /></div>
+          <h2 className="text-base font-semibold">All triaged</h2>
+          <p className="mt-1 max-w-sm text-sm text-muted-foreground">No untriaged issues in your connected repos. New issues show up here, and you get a notification when they arrive.</p>
+        </section>
+        <section data-testid="empty-recent">
+          <div className="mb-2 flex items-baseline justify-between gap-3">
+            <h2 className="text-base font-semibold">Recently triaged</h2>
+            <Link to="/triage/recent" data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">See all</Link>
+          </div>
+          <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} limit={4} />
+        </section>
+      </>
+    )
+  } else if (items.length === 0) {
+    body = (
+      <>
+        <Filters filters={filters} onChange={setFilters} hideClear />
+        <div data-testid="triage-no-match" className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
+          <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchXIcon className="size-5" aria-hidden /></div>
+          <h2 className="text-base font-semibold">No issues match these filters</h2>
+          <Button variant="outline" className="mt-4 max-md:h-11" onClick={() => setFilters({ repo: null, age: 'any' })}>Clear filters</Button>
+        </div>
+      </>
+    )
+  } else {
+    body = (
+      <>
+        {stale && <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale />}
+        <Filters filters={filters} onChange={setFilters} disabled={stale} />
+        {/* stale: still readable (checkboxes and chips shown), deliberately dimmed and inert */}
+        <div
+          data-testid="triage-list"
+          data-stale={stale}
+          aria-disabled={stale || undefined}
+          inert={stale}
+          className={cn('overflow-hidden rounded-xl border bg-card transition-opacity', stale && 'opacity-60')}
+        >
+          <div className="flex items-center gap-3 border-b px-3 py-2 text-xs text-muted-foreground sm:px-4">
+            <label className="-m-2.5 grid size-11 place-items-center md:-m-2 md:size-9">
+              <input
+                type="checkbox"
+                data-testid="triage-select-all"
+                aria-label="Select all with a suggestion"
+                checked={allSelected}
+                disabled={applicable.length === 0}
+                onChange={toggleAll}
+                className="size-4 accent-[var(--brand)] disabled:opacity-40"
+              />
+            </label>
+            <span className="flex-1">{plural(items.length, 'issue')}{applicable.length < items.length && ` · ${applicable.length} with a suggestion`}</span>
+            <span className="hidden md:inline">Suggestion</span>
+          </div>
+          <ul className="divide-y">
+            {items.map((t) => (
+              <TriageRow key={ticketKey(t)} ticket={t} repoName={repoName(t.repo)} selected={selected.has(ticketKey(t))} onToggle={() => toggle(t)} now={now} />
+            ))}
+          </ul>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <TriageShell title="Triage" subtitle={subtitle}>
+      {body}
+      {((applied && (live.length > 0 || applied.outcome.skipped.length + applied.outcome.failed.length > 0)) || (selected.size > 0 && !stale)) && (
+        <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2', ABOVE_TAB_BAR)}>
+      {applied && live.length > 0 && (
+        <UndoBatchBar
+          outcome={applied.outcome}
+          batches={live}
+          undoing={undoBatches.isPending}
+          undoError={undoError}
+          onUndo={onUndoAll}
+          onDismiss={() => setApplied(null)}
+        />
+      )}
+      {applied && live.length === 0 && applied.outcome.skipped.length + applied.outcome.failed.length > 0 && (
+        <UndoBatchBar outcome={applied.outcome} batches={[]} undoing={false} undoError={null} onUndo={onUndoAll} onDismiss={() => setApplied(null)} />
+      )}
+      {selected.size > 0 && !stale && (
+        <div
+          role="region"
+          aria-label="Bulk actions"
+          data-testid="bulk-bar"
+          className="flex items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5"
+        >
+          <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
+          <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
+          <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending} onClick={onApply}>
+            {apply.isPending ? 'Applying…' : `Apply suggestions (${selected.size})`}
+          </Button>
+        </div>
+      )}
+        </div>
+      )}
+    </TriageShell>
+  )
+}
+
+/** The batches whose undo window is still open. */
+function batchesLive(batches: AppliedBatch[], now: number): AppliedBatch[] {
+  return batches.filter((b) => now - b.at < UNDO_MINUTES * 60_000)
+}

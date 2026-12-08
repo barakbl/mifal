@@ -13,6 +13,16 @@ type TraceListener = (e: TraceEvent) => void
 
 const traceListeners = new Set<TraceListener>()
 
+type TriageNewEvent = Extract<ServerEvent, { type: 'triage_new' }>
+type TriageNewListener = (e: TriageNewEvent) => void
+const triageNewListeners = new Set<TriageNewListener>()
+
+/** Subscribe to `triage_new` events (a new issue arrived to triage). Returns an unsubscribe function. */
+export function onTriageNew(listener: TriageNewListener): () => void {
+  triageNewListeners.add(listener)
+  return () => triageNewListeners.delete(listener)
+}
+
 /** Subscribe to `trace` events (new trace lines for a running step; check `e.repo`). Returns an unsubscribe function. */
 export function onTrace(listener: TraceListener): () => void {
   traceListeners.add(listener)
@@ -89,6 +99,12 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.attention) // the inbox, its nav count and the home section refetch `GET /api/attention`
     return
   }
+  if (e.type === 'triage' || e.type === 'triage_new') {
+    queue(qc, ['triage']) // the triage list, its nav count and the board entry (every filter variant)
+    queue(qc, qk.triage(e.repo)) // the ticket detail screen of that repo
+    if (e.type === 'triage_new') for (const l of triageNewListeners) l(e)
+    return
+  }
   if (e.type === 'update') {
     queue(qc, qk.update)
     return
@@ -107,10 +123,6 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
   // the sync heartbeat: only "last synced" moved, so only the runtime status needs a refetch
   if (e.type === 'runtime' && e.light) {
     queue(qc, qk.runtime(repo))
-    return
-  }
-  if (e.type === 'triage') {
-    queue(qc, qk.triage(repo))
     return
   }
   // overview counts, live runs, switcher dots (step/trace events change none of those)

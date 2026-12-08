@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { GitBranchIcon, GitMergeIcon, LoaderCircleIcon, PencilIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
+import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useTriageCount } from '@/features/triage/hooks'
 import { useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
 import type { Board, WorkflowSummary } from '@/lib/api/types'
@@ -35,6 +36,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
   const [mergeOpen, setMergeOpen] = useState(false)
   const repo = useRepoId()
   const now = useNow(true, 15_000)
+  const untriaged = useTriageCount(repo)
   const workflow = board.workflow
   const version = board.workflow_version ?? summary?.meta.active_version ?? null
   return (
@@ -67,6 +69,20 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           Synced {formatRelative(board.synced_at, now)}
         </span>
       )}
+      <Link
+        to={`/triage?repo=${encodeURIComponent(repo)}`}
+        data-testid="board-triage"
+        aria-label={untriaged > 0 ? `Triage, ${untriaged} new` : 'Triage'}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:size-11 max-md:px-0')}
+      >
+        <ListChecksIcon aria-hidden />
+        <span className="max-md:sr-only">Triage</span>
+        {untriaged > 0 && (
+          <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground max-md:absolute max-md:-top-1.5 max-md:-right-1.5">
+            {untriaged > 99 ? '99+' : untriaged}
+          </span>
+        )}
+      </Link>
       <Button
         variant="outline"
         size="sm"

@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router'
-import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, usePendingKnowledge } from '@/components/app-nav'
+import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, useTriageCount, usePendingKnowledge } from '@/components/app-nav'
 import { MoreSheet } from '@/components/more-sheet'
 import { cn } from '@/lib/utils'
 
@@ -21,8 +21,9 @@ export function MobileTabBar() {
   const last = useLastRepoInfo()
   const pending = usePendingKnowledge(repo)
   const inbox = useInboxCount()
+  const triage = useTriageCount()
   if (hasOwnMobileChrome(pathname)) return null
-  const { tabs, sheet } = tabBarNav(repo, last, pending, inbox)
+  const { tabs, sheet } = tabBarNav(repo, last, pending, inbox, triage)
   return (
     <nav
       aria-label="Primary"

@@ -11,6 +11,7 @@ import { UpdateBanner } from '@/components/update-banner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AttentionSignals } from '@/features/attention/AttentionSignals'
+import { TriageSignals } from '@/features/triage/TriageSignals'
 import { ActivationIssuesDialog, DeactivateDialog } from '@/features/workflows/activation'
 import { ImportWorkflowDialog } from '@/features/workflows/ImportWorkflowDialog'
 import { NewWorkflowDialog } from '@/features/workflows/NewWorkflowDialog'
@@ -36,6 +37,8 @@ const ManagerPage = lazy(() => import('@/features/manager/ManagerPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
 const TicketTriagePage = lazy(() => import('@/features/triage/TicketTriagePage'))
 const InboxPage = lazy(() => import('@/features/inbox/InboxPage'))
+const TriagePage = lazy(() => import('@/features/triage/TriagePage'))
+const RecentTriagePage = lazy(() => import('@/features/triage/RecentPage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
 const TimeReportPage = lazy(() => import('@/features/time/TimeReportPage'))
 const TogglesPage = lazy(() => import('@/features/toggles/TogglesPage'))
@@ -58,6 +61,7 @@ function RootLayout() {
   return (
     <>
       <AttentionSignals />
+      <TriageSignals />
       <UpdateBanner />
       {/* reserve room for the mobile tab bar (the editor has its own chrome) */}
       <div className={cn(!hasOwnMobileChrome(pathname) && TAB_BAR_PAD)}>
@@ -96,6 +100,8 @@ const router = createBrowserRouter([
     children: [
       { path: '/', element: <Suspense fallback={<PageFallback label="Loading repos" />}><OverviewPage /></Suspense> },
       { path: '/inbox', element: <Suspense fallback={<PageFallback label="Loading inbox" />}><InboxPage /></Suspense> },
+      { path: '/triage', element: <Suspense fallback={<PageFallback label="Loading triage" />}><TriagePage /></Suspense> },
+      { path: '/triage/recent', element: <Suspense fallback={<PageFallback label="Loading recently triaged" />}><RecentTriagePage /></Suspense> },
       { path: '/time', element: <Suspense fallback={<PageFallback label="Loading time report" />}><TimeReportPage /></Suspense> },
       { path: '/dashboard', element: <Suspense fallback={<PageFallback label="Loading dashboard" />}><DashboardPage /></Suspense> },
       { path: '/toggles', element: <Suspense fallback={<PageFallback label="Loading toggles" />}><TogglesPage /></Suspense> },

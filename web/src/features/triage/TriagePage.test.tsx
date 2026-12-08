@@ -1,0 +1,180 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api, HttpError } from '@/lib/api/client'
+import { applyServerEvent } from '@/lib/api/events'
+import { makeRecent, makeTicket, makeTriage } from './fixtures'
+import TriagePage from './TriagePage'
+
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { getTriage: vi.fn(), applyTriage: vi.fn(), undoTriage: vi.fn(), undoTriageBatch: vi.fn(), listRepos: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const three = [
+  makeTicket({ number: 1, title: 'Refund webhook loops' }),
+  makeTicket({ number: 2, title: 'Grid jumps on slow 3G', suggestion: { board: 'storefront', reason: '', confidence: 0.78, runner_ups: [] } }),
+  makeTicket({ number: 3, title: 'Biometric prompt twice', suggestion: null }),
+]
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  stubMatchMedia()
+  m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'widgets', name: 'Widgets' }), makeRepo({ id: 'api', name: 'API' })]))
+})
+
+const open = (search = '') => renderApp(<TriagePage />, { path: `/triage${search}`, route: '/triage' })
+
+describe('Triage list', () => {
+  it('shows a skeleton with the loaded row\'s checkbox and chip slots while loading', () => {
+    m.getTriage.mockReturnValue(new Promise(() => {}))
+    open()
+    const rows = screen.getAllByTestId('triage-skeleton-row')
+    expect(rows.length).toBeGreaterThan(3)
+    for (const r of rows) {
+      expect(within(r).getByTestId('skeleton-checkbox')).toBeInTheDocument()
+      expect(within(r).getByTestId('skeleton-chip')).toBeInTheDocument()
+    }
+  })
+
+  it('lists title, repo, issue link, age and the suggestion chip; a ticket without one gets a compact chip that explains the threshold', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    open()
+    const rows = await screen.findAllByTestId('triage-row')
+    expect(rows).toHaveLength(3)
+    expect(within(rows[0]).getByTestId('triage-title')).toHaveTextContent('Refund webhook loops')
+    expect(within(rows[0]).getByText('Widgets')).toBeInTheDocument()
+    expect(within(rows[0]).getByTestId('triage-issue-link')).toHaveAttribute('href', 'https://github.com/acme/widgets/issues/11')
+    expect(within(rows[0]).getByTestId('suggestion-chip')).toHaveTextContent('checkout91%')
+    const none = within(rows[2]).getByTestId('no-suggestion-chip')
+    expect(none).toHaveTextContent('No suggestion')
+    expect(within(rows[2]).getByTestId('triage-select')).toBeDisabled()
+    await userEvent.click(none)
+    expect(await screen.findByText(/less than 50% sure/)).toBeInTheDocument()
+  })
+
+  it('filters by repo and age through the API', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    const { router } = open()
+    await screen.findAllByTestId('triage-row')
+    expect(m.getTriage).toHaveBeenLastCalledWith({})
+    await userEvent.selectOptions(screen.getByTestId('filter-repo'), 'api')
+    await waitFor(() => expect(m.getTriage).toHaveBeenLastCalledWith({ repo: 'api' }))
+    await userEvent.selectOptions(screen.getByTestId('filter-age'), 'older-week')
+    await waitFor(() => expect(m.getTriage).toHaveBeenLastCalledWith({ repo: 'api', min_age_days: 7 }))
+    expect(router.state.location.search).toBe('?repo=api&age=older-week')
+  })
+
+  it('starts from the filters in the URL (the board entry opens /triage?repo=)', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    open('?repo=widgets')
+    await screen.findAllByTestId('triage-row')
+    expect(m.getTriage).toHaveBeenCalledWith({ repo: 'widgets' })
+    expect(screen.getByTestId('filter-repo')).toHaveValue('widgets')
+  })
+
+  it('selects, applies the suggestions per repo and offers one click to undo the whole batch', async () => {
+    const items = [makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 }), makeTicket({ repo: 'widgets', number: 3, suggestion: null })]
+    m.getTriage.mockResolvedValue(makeTriage(items))
+    m.applyTriage.mockImplementation((repo: string, numbers: number[]) => Promise.resolve({ batch: `b-${repo}`, applied: numbers, skipped: [] }))
+    m.undoTriageBatch.mockImplementation((_r: string, batch: string) => Promise.resolve({ batch, undone: [1], skipped: [] }))
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected') // the one without a suggestion is not selectable
+    await userEvent.click(screen.getByTestId('bulk-apply'))
+    await waitFor(() => expect(m.applyTriage).toHaveBeenCalledTimes(2))
+    expect(m.applyTriage).toHaveBeenCalledWith('widgets', [1])
+    expect(m.applyTriage).toHaveBeenCalledWith('api', [2])
+    const bar = await screen.findByTestId('undo-batch-bar')
+    expect(bar).toHaveTextContent('2 tickets triaged')
+    expect(bar).toHaveAttribute('aria-live', 'polite')
+    await userEvent.click(screen.getByTestId('undo-all'))
+    await waitFor(() => expect(m.undoTriageBatch).toHaveBeenCalledTimes(2))
+    expect(m.undoTriageBatch).toHaveBeenCalledWith('widgets', 'b-widgets')
+    expect(m.undoTriageBatch).toHaveBeenCalledWith('api', 'b-api')
+    await waitFor(() => expect(screen.queryByTestId('undo-batch-bar')).toBeNull())
+  })
+
+  it('says why a ticket was skipped and when a repo failed', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 })]))
+    m.applyTriage.mockImplementation((repo: string) => repo === 'api'
+      ? Promise.reject(new HttpError(502, 'GitHub is down'))
+      : Promise.resolve({ batch: 'b1', applied: [], skipped: [{ number: 1, reason: 'already triaged' }] }))
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-apply'))
+    const notes = await screen.findByTestId('apply-notes')
+    expect(notes).toHaveTextContent('#1 skipped: already triaged')
+    expect(notes).toHaveTextContent('api: GitHub is down')
+    expect(screen.getByTestId('undo-batch-bar')).toHaveTextContent('Nothing was triaged')
+    expect(screen.queryByTestId('undo-all')).toBeNull()
+  })
+
+  it('keeps the stale list readable (checkboxes and chips) but dimmed and inert on a failed refresh, and Retry refetches', async () => {
+    m.getTriage.mockResolvedValueOnce(makeTriage(three))
+    const { qc } = open()
+    await screen.findAllByTestId('triage-row')
+    m.getTriage.mockRejectedValueOnce(new HttpError(500, 'boom'))
+    applyServerEvent(qc, { type: 'triage', repo: 'widgets' })
+    const alert = await screen.findByTestId('triage-error')
+    expect(alert).toHaveTextContent('boom')
+    const list = screen.getByTestId('triage-list')
+    expect(list).toHaveAttribute('data-stale', 'true')
+    expect(list.className).toContain('opacity-60')
+    expect(list).toHaveAttribute('aria-disabled', 'true')
+    expect(list).toHaveAttribute('inert')
+    expect(within(list).getAllByTestId('triage-select')).toHaveLength(3)
+    expect(within(list).getAllByTestId('suggestion-chip')).toHaveLength(2)
+    expect(screen.queryByTestId('bulk-bar')).toBeNull()
+
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    await userEvent.click(screen.getByTestId('triage-retry'))
+    await waitFor(() => expect(screen.queryByTestId('triage-error')).toBeNull())
+    expect(screen.getByTestId('triage-list')).toHaveAttribute('data-stale', 'false')
+  })
+
+  it('shows only the error and Retry when there is no list to keep', async () => {
+    m.getTriage.mockRejectedValueOnce(new HttpError(500, 'boom'))
+    open()
+    expect(await screen.findByTestId('triage-error')).toHaveTextContent('boom')
+    expect(screen.queryByTestId('triage-list')).toBeNull()
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    await userEvent.click(screen.getByTestId('triage-retry'))
+    expect(await screen.findAllByTestId('triage-row')).toHaveLength(3)
+  })
+
+  it('empty: says everything is triaged and lists the recent tickets with undo', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([], [makeRecent({ number: 21 }), makeRecent({ number: 22, title: 'Second one' })]))
+    m.undoTriage.mockResolvedValue({})
+    open()
+    expect(await screen.findByTestId('triage-empty')).toHaveTextContent('All triaged')
+    const rows = within(screen.getByTestId('empty-recent')).getAllByTestId('recent-row')
+    expect(rows).toHaveLength(2)
+    await userEvent.click(within(rows[0]).getByTestId('undo-button'))
+    await waitFor(() => expect(m.undoTriage).toHaveBeenCalledWith('widgets', 21))
+  })
+
+  it('a filter with no match offers to clear it', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([]))
+    open('?age=day')
+    expect(await screen.findByTestId('triage-no-match')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(m.getTriage).toHaveBeenLastCalledWith({}))
+  })
+
+  it('refetches when the server says the list changed', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    const { qc } = open()
+    await screen.findAllByTestId('triage-row')
+    m.getTriage.mockResolvedValue(makeTriage([...three, makeTicket({ number: 4, title: 'Arrived just now' })]))
+    act(() => applyServerEvent(qc, { type: 'triage_new', repo: 'widgets', number: 4, title: 'Arrived just now' }))
+    expect(await screen.findByText('Arrived just now')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByTestId('triage-select')[0])
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('1 selected')
+  })
+})
