@@ -20,7 +20,11 @@ from .home import HOME_ENV, Home, load_global_settings, open_home
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
 from .schemas import AddRepoRequest, UpdateRepoRequest
 
-app = typer.Typer(help="mifal: a factory that builds and manages AI workflows.", no_args_is_help=True)
+app = typer.Typer(
+    help="mifal: a factory that builds and manages AI workflows.",
+    epilog="Tab completion: `mifal completion zsh` or `mifal completion fish` (docs/cli.md). `mifal tui` opens the full-screen app.",
+    no_args_is_help=True,
+)
 
 
 def _active_workflow_labels(project, ids: list[str]) -> list[str]:
@@ -47,6 +51,12 @@ app.add_typer(issue_app, name="issue")
 
 report_app = typer.Typer(help="Reports on how the factory spends its time.", no_args_is_help=True)
 app.add_typer(report_app, name="report")
+
+board_app = typer.Typer(help="View the kanban boards of a repo's workflows (talks to a running `mifal ui`).", no_args_is_help=True)
+app.add_typer(board_app, name="board")
+
+triage_app = typer.Typer(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal ui`).", no_args_is_help=True)
+app.add_typer(triage_app, name="triage")
 
 HomeOpt = Annotated[
     Optional[Path],
@@ -659,7 +669,18 @@ EXIT_NOT_WAITING = 2
 EXIT_AGENT_REFUSED = 3
 
 IssueArg = Annotated[int, typer.Argument(metavar="N", help="Issue number.")]
-IssueRepoOpt = Annotated[Optional[str], typer.Option("--repo", "-r", help="Repo id (default: the registered repo containing the current directory).")]
+def _complete_repo(incomplete: str) -> list[str]:
+    """Shell completion of `--repo`: the registered repo ids. Never raises or prints."""
+    try:
+        return [r.id for r in Hub(open_home(None), mode="headless", start_runtime=False).summaries().repos if r.id.startswith(incomplete)]
+    except Exception:  # a completer must stay silent whatever is wrong with the home
+        return []
+
+
+IssueRepoOpt = Annotated[
+    Optional[str],
+    typer.Option("--repo", "-r", help="Repo id (default: the registered repo containing the current directory).", autocompletion=_complete_repo),
+]
 UrlOpt = Annotated[Optional[str], typer.Option("--url", help="Server URL (default: http://127.0.0.1:<port from the global settings>).")]
 
 
@@ -719,6 +740,13 @@ def _issue_client(repo: str | None, url: str | None, home: Path | None):
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
+
+
+def _server_client(url: str | None, home: Path | None):
+    """A client for the server-wide `/api/...` endpoints (no repo needed)."""
+    from . import issue_client as ic
+
+    return ic.Client(ic.server_url(load_global_settings(_open_home(home)).port, url), "")
 
 
 def _issue_call(fn):
@@ -850,3 +878,189 @@ def issue_retry(
     client = _issue_client(repo, url, home)
     summary = _issue_call(lambda: client.post(f"/issues/{number}/retry", {"mode": mode}))
     typer.echo(f"Retry started. {_status_line(summary)}")
+
+
+# -- mifal board / triage / merged / completion / tui ----------------------------------------------
+
+
+JsonOpt = Annotated[bool, typer.Option("--json", help="Print the raw JSON instead of formatted text.")]
+
+
+def _color() -> bool:
+    from .cli_style import use_color
+
+    return use_color(typer.get_text_stream("stdout"))
+
+
+def _print_lines(lines: list[str]) -> None:
+    # `typer.echo` strips ANSI itself on a non-TTY; `_color()` already decided, so print as is
+    typer.echo("\n".join(lines), color=_color())
+
+
+def _print_json(data: Any) -> None:
+    import json
+
+    typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+@board_app.command("list", epilog="Example: mifal board list --repo owner-name")
+def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """List the workflows of the repo, each with its active version and card counts."""
+    client = _issue_client(repo, url, home)
+    workflows = _issue_call(lambda: client.get("/workflows"))
+    if as_json:
+        _print_json(workflows)
+        return
+    from .cli_style import format_workflows
+
+    _print_lines(format_workflows(workflows, color=_color()))
+
+
+@board_app.command("show", epilog="Example: mifal board show default --column ready")
+def board_show(
+    workflow: Annotated[Optional[str], typer.Argument(help="Workflow id (default: the only workflow with an active version).")] = None,
+    column: Annotated[Optional[str], typer.Option("--column", "-c", help="Show only this column (id or title, e.g. ready).")] = None,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Show a workflow's board: its columns with the cards in each."""
+    from .cli_style import format_board
+
+    client = _issue_client(repo, url, home)
+    if workflow is None:
+        workflows = _issue_call(lambda: client.get("/workflows"))
+        active = [w["meta"]["id"] for w in workflows if w["meta"].get("active_version")]
+        if len(active) != 1:
+            names = ", ".join(w["meta"]["id"] for w in workflows) or "none"
+            typer.echo(f"Pass a workflow id (workflows: {names}).", err=True)
+            raise typer.Exit(2)
+        workflow = active[0]
+    board = _issue_call(lambda: client.get(f"/workflows/{workflow}/board"))
+    if as_json:
+        _print_json(board)
+        return
+    _print_lines(format_board(board, color=_color(), column=column))
+
+
+@triage_app.command("list", epilog="Example: mifal triage list --all-repos")
+def triage_list(
+    recent: Annotated[bool, typer.Option("--recent", help="List the recently triaged tickets (with undo) instead of the untriaged ones.")] = False,
+    all_repos: Annotated[bool, typer.Option("--all-repos", help="Every open repo, not just one.")] = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """List the tickets waiting for triage, with the stored board suggestion."""
+    from .cli_style import format_triage
+
+    if all_repos:
+        client = _server_client(url, home)
+        listing = _issue_call(lambda: client.get_global("/api/triage" + (f"?repo={repo}" if repo else "")))
+    else:
+        client = _issue_client(repo, url, home)
+        listing = _issue_call(lambda: client.get("/triage"))
+    if as_json:
+        _print_json(listing)
+        return
+    _print_lines(format_triage(listing, color=_color(), recent=recent, show_repo=all_repos))
+
+
+@triage_app.command("set", epilog="Example: mifal triage set 12 --board default --priority high --label bug")
+def triage_set(
+    number: IssueArg,
+    board: Annotated[str, typer.Option("--board", "-b", help="Workflow (board) id the ticket goes to.")],
+    priority: Annotated[str, typer.Option("--priority", "-p", help="low, normal or high.")] = "normal",
+    label: Annotated[Optional[list[str]], typer.Option("--label", "-l", help="A label to add (repeatable).")] = None,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Triage a ticket: send it to a board with a priority and labels."""
+    _refuse_for_agents("triage set")
+    if priority not in ("low", "normal", "high"):
+        typer.echo("--priority must be low, normal or high.", err=True)
+        raise typer.Exit(2)
+    client = _issue_client(repo, url, home)
+    _issue_call(lambda: client.post(f"/triage/{number}", {"board": board, "priority": priority, "labels": label or []}))
+    typer.echo(f"Triaged #{number} -> {board} ({priority}).")
+
+
+@triage_app.command("apply", epilog="Example: mifal triage apply 12 13 14")
+def triage_apply(
+    numbers: Annotated[list[int], typer.Argument(metavar="N...", help="Issue numbers whose stored suggestion to apply.")],
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Apply the stored suggestion (board, normal priority, no labels) of one or more tickets."""
+    from .cli_style import clean
+
+    _refuse_for_agents("triage apply")
+    client = _issue_client(repo, url, home)
+    result = _issue_call(lambda: client.post("/triage/apply", {"numbers": numbers}))
+    typer.echo(f"Applied: {', '.join('#' + str(n) for n in result['applied']) or 'none'}.")
+    for skipped in result["skipped"]:
+        typer.echo(f"Skipped #{skipped['number']}: {clean(skipped['reason'])}", err=True)
+    if result["skipped"]:
+        raise typer.Exit(1)
+
+
+@triage_app.command("undo", epilog="Example: mifal triage undo 12")
+def triage_undo(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Undo the triage of a ticket (while the undo window is open)."""
+    _refuse_for_agents("triage undo")
+    client = _issue_client(repo, url, home)
+    _issue_call(lambda: client.post(f"/triage/{number}/undo"))
+    typer.echo(f"Undid the triage of #{number}.")
+
+
+@app.command("merged", epilog="Example: mifal merged --last 5 --repo owner-name")
+def merged(
+    last: Annotated[int, typer.Option("--last", "-n", min=1, max=200, help="How many tickets.")] = 10,
+    repo: Annotated[Optional[list[str]], typer.Option("--repo", "-r", help="Repo id (repeatable; default: all repos).", autocompletion=_complete_repo)] = None,
+    as_json: JsonOpt = False,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """List the latest merged tickets, newest first: PR, when it merged and how long it took."""
+    from .cli_style import format_merged
+
+    client = _server_client(url, home)
+    query = f"?last={last}" + "".join(f"&repo={r}" for r in repo or [])
+    report = _issue_call(lambda: client.get_global("/api/time-report" + query))
+    if as_json:
+        _print_json(report["tickets"])
+        return
+    _print_lines(format_merged(report, color=_color()))
+
+
+@app.command("completion", epilog="Example: mifal completion fish > ~/.config/fish/completions/mifal.fish")
+def completion(shell: Annotated[str, typer.Argument(help="zsh or fish.")]) -> None:
+    """Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps."""
+    from typer._completion_shared import get_completion_script
+
+    if shell not in ("zsh", "fish"):
+        typer.echo("Shell must be zsh or fish.", err=True)
+        raise typer.Exit(2)
+    typer.echo(get_completion_script(prog_name="mifal", complete_var="_MIFAL_COMPLETE", shell=shell))
+
+
+@app.command("tui")
+def tui(
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Open the full-screen app: board, triage and merged tickets (needs `mifal ui` running)."""
+    import sys
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        typer.echo("`mifal tui` needs a terminal (stdin and stdout must be a TTY).", err=True)
+        raise typer.Exit(1)
+    from .tui import MifalApp, TuiData
+
+    client = _issue_client(repo, url, home)
+    MifalApp(TuiData(client)).run()
