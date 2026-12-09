@@ -249,6 +249,23 @@ describe('Triage list', () => {
   })
 })
 
+describe('Repo from the URL', () => {
+  it('?repo= puts the combo on that repo and asks only for its tickets; without it the combo is All repos', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    open('?repo=api')
+    await screen.findAllByTestId('triage-row')
+    expect(screen.getByTestId('filter-repo')).toHaveValue('api')
+    expect(m.getTriage).toHaveBeenCalledWith({ repo: 'api' })
+  })
+
+  it('without ?repo= the combo shows All repos', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    open()
+    await screen.findAllByTestId('triage-row')
+    expect(screen.getByTestId('filter-repo')).toHaveValue('')
+  })
+})
+
 describe('New ticket', () => {
   beforeEach(() => {
     m.activeSkills.mockResolvedValue([])
@@ -261,6 +278,19 @@ describe('New ticket', () => {
     open()
     expect(await screen.findByTestId('triage-new-ticket')).toBeInTheDocument()
     expect(await screen.findByTestId('triage-empty')).toBeInTheDocument()
+  })
+
+  it('starts on the repo of ?repo=, and on the last repo from All repos', async () => {
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ id: 'widgets', name: 'Widgets' }), makeRepo({ id: 'api', name: 'API' })], { last_repo: 'api' }))
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    const user = userEvent.setup()
+    const { unmount } = open('?repo=widgets')
+    await user.click(await screen.findByTestId('triage-new-ticket'))
+    expect(await screen.findByTestId('new-ticket-repo')).toHaveValue('widgets')
+    unmount()
+    open()
+    await user.click(await screen.findByTestId('triage-new-ticket'))
+    expect(await screen.findByTestId('new-ticket-repo')).toHaveValue('api')
   })
 
   it('opens the form, which ends with the board step showing Haiku\'s suggestion and the three save buttons', async () => {

@@ -85,7 +85,7 @@ function dest(id: DefId, repo: string | null, badge = 0): NavDestination {
   const r = repo
   switch (id) {
     case 'inbox': d.to = '/inbox'; if (badge > 0) d.badge = badge; break
-    case 'triage': d.to = '/triage'; if (badge > 0) d.badge = badge; break
+    case 'triage': d.to = r ? `/triage?repo=${encodeURIComponent(r)}` : '/triage'; if (badge > 0) d.badge = badge; break
     case 'repos': d.to = '/'; break
     case 'board': d.to = repoPath(r!); break
     case 'dashboard': d.to = r ? `/dashboard?repo=${encodeURIComponent(r)}` : '/dashboard'; d.scope = r ? 'repo' : 'global'; break
@@ -119,7 +119,7 @@ const GLOBAL_MORE: DefId[] = ['toggles', 'skills', 'global-settings']
 export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null, inbox = 0, triage = 0): { primary: NavDestination[]; more: NavDestination[] } {
   if (repo) {
     return {
-      primary: [dest('inbox', null, inbox), dest('triage', null, triage), dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo)],
+      primary: [dest('inbox', null, inbox), dest('triage', repo, triage), dest('board', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo)],
       more: REPO_MORE.map((id) => dest(id, repo)),
     }
   }
@@ -138,7 +138,7 @@ export function tabBarNav(repo: string | null, last: LastRepo | null = null, pen
   if (repo) {
     return {
       tabs: [dest('inbox', null, inbox), dest('repos', null), dest('board', repo), dest('dashboard', repo)],
-      sheet: [dest('triage', null, triage), dest('knowledge', repo, pending), dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
+      sheet: [dest('triage', repo, triage), dest('knowledge', repo, pending), dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
     }
   }
   return {

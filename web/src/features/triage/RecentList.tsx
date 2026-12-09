@@ -8,7 +8,7 @@ import { RecentRow } from './RecentRow'
 import { UNDO_MINUTES } from './lib'
 
 /** Recently triaged tickets; the first-use empty state when there are none. `fetchedAt` is when the list arrived. */
-export function RecentList({ items, now, fetchedAt, limit }: { items: RecentTriage[]; now: number; fetchedAt: number; limit?: number }) {
+export function RecentList({ items, now, fetchedAt, limit, listTo = '/triage' }: { items: RecentTriage[]; now: number; fetchedAt: number; limit?: number; listTo?: string }) {
   const repoName = useRepoName()
   if (items.length === 0) {
     return (
@@ -16,7 +16,7 @@ export function RecentList({ items, now, fetchedAt, limit }: { items: RecentTria
         <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><InboxIcon className="size-5" aria-hidden /></div>
         <h2 className="text-base font-semibold">Nothing triaged yet</h2>
         <p className="mt-1 max-w-sm text-sm text-muted-foreground">Issues you triage show up here. You can undo a triage for {UNDO_MINUTES} minutes after it.</p>
-        <Link to="/triage" className={cn(buttonVariants({ variant: 'default' }), 'mt-5 max-md:h-11')} data-testid="recent-go-list">Go to the triage list</Link>
+        <Link to={listTo} className={cn(buttonVariants({ variant: 'default' }), 'mt-5 max-md:h-11')} data-testid="recent-go-list">Go to the triage list</Link>
       </div>
     )
   }

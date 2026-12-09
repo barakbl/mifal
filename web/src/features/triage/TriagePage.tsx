@@ -70,7 +70,8 @@ function NewTicketButton({ filterRepo }: { filterRepo: string | null }) {
   const repos = useRepos().data?.repos ?? []
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
-  const repo = [picked, filterRepo].find((id) => id && repos.some((r) => r.id === id)) ?? repos[0]?.id ?? null
+  const lastRepo = useRepos().data?.last_repo ?? null
+  const repo = [picked, filterRepo, lastRepo].find((id) => id && repos.some((r) => r.id === id)) ?? repos[0]?.id ?? null
   if (!repo) return null
   return (
     <>
@@ -194,7 +195,7 @@ export default function TriagePage() {
         <section data-testid="empty-recent">
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <h2 className="text-base font-semibold">Recently triaged</h2>
-            <Link to="/triage/recent" data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">See all</Link>
+            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">See all</Link>
           </div>
           <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} limit={4} />
         </section>

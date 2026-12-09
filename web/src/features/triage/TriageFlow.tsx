@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHotkey } from '@/hooks/use-hotkey'
@@ -9,6 +9,7 @@ import { ActionBar } from './ActionBar'
 import { BoardStep } from './BoardStep'
 import { LabelsStep } from './LabelsStep'
 import { actionLabels, activeBoards, boardName, draftFromTicket, PRIORITIES, suggestedOptions, type Draft, type Step, willSave } from './lib'
+import { useTriageAge } from './hooks'
 import { PriorityStep } from './PriorityStep'
 import { ShortcutHint } from './ShortcutHint'
 import { Stepper } from './Stepper'
@@ -45,7 +46,7 @@ export interface FlowProps {
 /** One ticket. Keyed by its number by the page, so every ticket starts from its own draft. */
 export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: FlowProps) {
   const navigate = useNavigate()
-  const age = (useLocation().state as { age?: string } | null)?.age
+  const age = useTriageAge()
   const exit = triageExitPath(repo, age)
   const save = useTriageSave(repo)
   const [step, setStep] = useState<Step>('board')

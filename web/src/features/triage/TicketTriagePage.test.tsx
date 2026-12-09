@@ -198,6 +198,14 @@ describe('leaving the wizard', () => {
     expect(router.state.location.search).toBe('?repo=widgets&age=week')
   })
 
+  it('Esc keeps the age filter from ?age= when the state has none', async () => {
+    const { router } = renderApp(<TicketTriagePage />, { path: '/r/widgets/triage/7?age=week', route: '/r/:repo/triage/:number' })
+    await loaded()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=widgets&age=week')
+  })
+
   it('Skip on the last ticket returns to the list', async () => {
     const { router } = open(8)
     await loaded(8)
