@@ -6,8 +6,12 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Request
 
-from .. import deploy_manager
-from ..schemas import DeployJob, DeployManagerView, DeployRelease, DeployRollbackRequest, DeployStartRequest
+from .. import deploy_manager, deployment_agent
+from ..run_chat import RunChatError
+from ..schemas import (
+    DeployAgentRequest, DeployAgentResult, DeployChatRequest, DeployChatResponse, DeployJob, DeployManagerView,
+    DeployRelease, DeployRollbackRequest, DeployStartRequest,
+)
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}/deploy", dependencies=[Depends(resolve_ctx)])
@@ -33,9 +37,33 @@ async def get_release(sha: str, request: Request) -> DeployRelease:
 async def _start(kind: str, body: DeployStartRequest, request: Request) -> DeployJob:
     hub = get_hub(request)
     try:
-        return await asyncio.to_thread(deploy_manager.start, ctx_of(request), kind, body.sha, hub.chat.notify_text)
+        return await asyncio.to_thread(
+            deploy_manager.start, ctx_of(request), kind, body.sha, hub.chat.notify_text, body.exclude, body.confirm,
+        )
     except deploy_manager.DeployError as exc:
         raise _error(exc) from exc
+
+
+@router.post("/agent")
+async def run_agent(body: DeployAgentRequest, request: Request) -> DeployAgentResult:
+    """One task of the deployment-agent (read-only analysis; it never deploys)."""
+    try:
+        return await deployment_agent.run_task(ctx_of(request), body)
+    except deploy_manager.DeployError as exc:
+        raise _error(exc) from exc
+    except RunChatError as exc:
+        raise ApiError(502, str(exc), "agent_failed") from exc
+
+
+@router.post("/chat")
+async def chat(body: DeployChatRequest, request: Request) -> DeployChatResponse:
+    """The chat with the deployment-agent about one pending deployment."""
+    try:
+        return await deployment_agent.run_chat(ctx_of(request), body)
+    except deploy_manager.DeployError as exc:
+        raise _error(exc) from exc
+    except RunChatError as exc:
+        raise ApiError(502, str(exc), "agent_failed") from exc
 
 
 @router.post("/verify", status_code=202)

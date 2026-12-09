@@ -33,6 +33,7 @@ const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
 const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
 const DeployPage = lazy(() => import('@/features/deploy/DeployPage'))
+const DeploymentPage = lazy(() => import('@/features/deploy/DeploymentPage'))
 const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const ManagerPage = lazy(() => import('@/features/manager/ManagerPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
@@ -152,6 +153,10 @@ const router = createBrowserRouter([
           {
             path: 'deploy',
             element: <Suspense fallback={<PageFallback label="Loading deploy" />}><DeployPage /></Suspense>,
+          },
+          {
+            path: 'deploy/:sha',
+            element: <Suspense fallback={<PageFallback label="Loading deployment" />}><DeploymentPage /></Suspense>,
           },
           {
             path: 'settings',

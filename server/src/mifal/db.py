@@ -636,8 +636,25 @@ class ManagerEventRow(SQLModel, table=True):
     data_json: str = "{}"
 
 
+class DeploymentRow(SQLModel, table=True):
+    """A commit that was deployed (Deploy manager, docs/prod.md). The newest row is "the last deployed commit"; the
+    first row is the `baseline` one: the commit that was live when the table was created."""
+
+    __tablename__ = "deployments"
+
+    id: int | None = Field(default=None, primary_key=True)
+    sha: str = Field(index=True)
+    subject: str = ""
+    source: str = "deploy"  # baseline | deploy
+    included_json: str = "[]"  # the first-parent commits that deployment shipped
+    excluded_json: str = "[]"  # the commits the person switched off on the deployment page
+    job_id: str = ""
+    release: str = ""
+    at: str = ""
+
+
 REPO_TABLES = [
-    ManagerProblemRow.__table__, ManagerEventRow.__table__,
+    DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,

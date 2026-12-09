@@ -551,6 +551,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _retro_default(req)
     if req.role == "librarian":
         return _librarian_default(req)
+    if req.role == "orchestrator" and req.node_name == "Deployment agent":
+        return _Base(text="", structured=_deployer_default(req))
     if req.role == "orchestrator":
         return _Base(text="", structured=_orchestrator_default(req))
     if req.role == "triager":
@@ -858,6 +860,25 @@ def _prod_setup_default(req: AgentRequest) -> dict[str, Any]:
     else:
         reply = "I explored the repo. What is the public URL of your production app?"
     return {"reply": reply, "items": items, "settings": settings, "ready": ready}
+
+
+def _deployer_default(req: AgentRequest) -> dict[str, Any]:
+    """The deployment-agent (`Task: <name>` in the prompt): a fixed answer per task; the first commit is the risky one."""
+    m = re.search(r"^Task: (\w+)", req.prompt, re.MULTILINE)
+    task = m.group(1) if m else "chat"
+    shas = re.findall(r"^- commit ([0-9a-f]{40})", req.prompt, re.MULTILINE)
+    out: dict[str, Any] = {"reply": f"Fake deployment agent: {task}."}
+    if task == "summary":
+        out.update(features=["Fake feature"], fixes=["Fake fix"])
+    elif task == "risk":
+        out["overall_risk"] = "high" if shas else "low"
+        out["risky"] = [{"sha": shas[0], "why": "Fake: touches a critical path", "mitigation": "Fake: ship it behind a toggle",
+                         "level": "high"}] if shas else []
+    elif task == "rollback":
+        out["rollback_gaps"] = ["Fake: no database backup is mentioned"]
+    elif task == "monitor":
+        out["monitor"] = ["Fake: error rate", "Fake: latency of the main endpoints"]
+    return out
 
 
 def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:

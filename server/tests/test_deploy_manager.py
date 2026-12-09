@@ -29,6 +29,7 @@ def repo(tmp_path: Path, web_dist: Path):
     root = make_git_repo(tmp_path / "repo")
     project = load_project(root)
     with app_client(project, web_dist) as c:
+        assert c.get(f"{R}/deploy").status_code == 200  # the first read records the baseline: what is live now
         yield c
         dm.wait_idle(ctx_of(c).project, 30)
         dm._running.clear()
@@ -66,25 +67,117 @@ def root_of(client) -> Path:
     return ctx_of(client).project.root
 
 
-def start(client, kind: str, sha: str):
-    return client.post(f"{R}/deploy/{kind}", json={"sha": sha})
+def start(client, kind: str, sha: str, **extra):
+    return client.post(f"{R}/deploy/{kind}", json={"sha": sha, "confirm": "yes", **extra})
 
 
-def test_lists_ten_newest_first_and_marks_prod(repo, tmp_path, smoke):
+def commit_files(root: Path, subject: str, files: dict[str, str]) -> str:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    sh("git", "add", "-A", cwd=root)
+    sh("git", "commit", "-m", subject, cwd=root)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_lists_only_commits_after_the_last_deployed_one(repo, tmp_path, smoke):
     root = root_of(repo)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
     shas = [commit(root, f"change {i} (#{100 + i})") for i in range(12)]
     state = setup_prod(ctx_of(repo).project, tmp_path / "st")
     body = repo.get(f"{R}/deploy").json()
-    assert body["configured"] and [c["sha"] for c in body["commits"]] == shas[::-1][:10]
-    assert not any(c["in_prod"] for c in body["commits"]) and body["in_prod_sha"] is None
+    # the baseline (the commit that was live when the table was made) is history, not selectable
+    assert body["last_deployed"]["sha"] == head and body["last_deployed"]["source"] == "baseline"
+    assert body["configured"] and [c["sha"] for c in body["commits"]] == shas[::-1]
+    assert body["in_prod_sha"] is None
+    assert start(repo, "deploy", head).json()["reason"] == "unknown_commit"
+    assert repo.get(f"{R}/deploy/release/{head}").status_code == 422
 
     job = start(repo, "deploy", shas[5]).json()
     assert wait_job(repo, job["id"])["state"] == "passed"
     assert calls(state)[0] == f"deploy {shas[5]}"
     body = repo.get(f"{R}/deploy").json()
     assert body["in_prod_sha"] == shas[5]
-    assert [c["in_prod"] for c in body["commits"]] == [False] * 6 + [True] * 4  # shas[5] and older
+    assert body["last_deployed"]["sha"] == shas[5] and body["last_deployed"]["source"] == "deploy"
+    assert body["last_deployed"]["commits"] == 6 and body["last_deployed"]["job"] == job["id"]
+    assert [d["sha"] for d in body["deployments"]] == [shas[5], head]  # the history, newest first
+    assert [c["sha"] for c in body["commits"]] == shas[6:][::-1]  # only what is newer than what was deployed
+    assert start(repo, "deploy", shas[5]).json()["reason"] == "unknown_commit"  # already deployed: not selectable
     assert smoke.calls == [(shas[5], None)]  # the post-deploy smoke ran against prod, from that commit
+
+
+def test_the_deployment_records_what_was_included_and_switched_off(repo, tmp_path, smoke):
+    from sqlmodel import select
+
+    from mifal.db import DeploymentRow
+
+    root = root_of(repo)
+    a, b, c = commit(root, "a (#1)"), commit(root, "b (#2)"), commit(root, "c (#3)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    job = wait_job(repo, start(repo, "deploy", c, exclude=[b]).json()["id"])
+    with Session(ctx_of(repo).engine) as s:
+        row = s.exec(select(DeploymentRow).order_by(DeploymentRow.id.desc())).first()
+    assert (row.sha, row.source, row.job_id, row.release) == (c, "deploy", job["id"], job["release"])
+    import json
+
+    assert json.loads(row.included_json) == [c, a] and json.loads(row.excluded_json) == [b]
+
+
+def test_a_failed_deploy_is_not_recorded(repo, tmp_path, smoke):
+    sha = commit(root_of(repo), "one (#1)")
+    state = setup_prod(ctx_of(repo).project, tmp_path / "st")
+    set_mode(state, "nojson")
+    assert wait_job(repo, start(repo, "deploy", sha).json()["id"])["state"] == "failed"
+    assert repo.get(f"{R}/deploy").json()["last_deployed"]["source"] == "baseline"
+
+
+def test_an_unverified_deploy_needs_the_typed_yes(repo, tmp_path, smoke):
+    root = root_of(repo)
+    first, second, third = commit(root, "one (#1)"), commit(root, "two (#2)"), commit(root, "three (#3)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    for confirm in ("", "no", "yess", "y"):
+        r = start(repo, "deploy", first, confirm=confirm)
+        assert r.status_code == 422 and r.json()["reason"] == "confirm"
+    assert repo.get(f"{R}/deploy").json()["job"] is None  # nothing started
+    assert wait_job(repo, start(repo, "deploy", first, confirm="  YES ").json()["id"])["state"] == "passed"
+    # a commit that was verified in the sandbox needs no confirmation
+    dm._mark_verified(ctx_of(repo).project, second, "20260101T000000Z")
+    r = repo.post(f"{R}/deploy/deploy", json={"sha": second})
+    assert r.status_code == 202, r.text
+    assert wait_job(repo, r.json()["id"])["state"] == "passed"
+    # verify never needs it
+    assert third  # (verify has no sandbox here: the confirm rule is not what refuses it)
+    assert repo.post(f"{R}/deploy/verify", json={"sha": third}).json()["reason"] == "no_sandbox"
+
+
+def test_risk_rules_name_the_path_and_how_to_lower_the_risk():
+    risks = dm.risk_rules("a" * 40, ["server/migrations/001.sql", "deploy.sh", "uv.lock", "README.md", "web/config.yaml"])
+    by = {r.why.split(":")[0]: r for r in risks}
+    assert by["Changes the database schema"].level == "high" and "migrations/001.sql" in by["Changes the database schema"].why
+    assert by["Changes the database schema"].mitigation  # the red line suggests how to lower it
+    assert by["Changes how the app is deployed"].level == "high"
+    assert by["Changes the dependencies"].level == "medium" and by["Changes configuration"].level == "medium"
+    assert dm.risk_rules("a" * 40, ["README.md", "web/src/app.tsx"]) == []
+    assert dm.overall_level(risks) == "high" and dm.overall_level([]) == "low"
+
+
+def test_release_lists_risky_commits_summary_and_overall_risk(repo):
+    ctx = ctx_of(repo)
+    root = root_of(repo)
+    add_issue(ctx.engine, 5, title="Fix the login redirect")
+    add_issue(ctx.engine, 6, title="Add invoices")
+    safe = commit_files(root, "mifal(#5): fix the login redirect (#50)", {"app.py": "x"})
+    risky = commit_files(root, "mifal(#6): add invoices (#60)", {"migrations/002_invoices.sql": "create table t(x int);"})
+    body = repo.get(f"{R}/deploy/release/{risky}").json()
+    assert [c["sha"] for c in body["commits"]] == [risky, safe]
+    assert body["overall_risk"] == "high"
+    assert [(r["sha"], r["level"], r["source"]) for r in body["risks"]] == [(risky, "high", "rule")]
+    assert "002_invoices.sql" in body["risks"][0]["why"] and body["risks"][0]["mitigation"]
+    assert body["summary"] == {"features": ["Add invoices"], "fixes": ["Fix the login redirect"]}
+    assert body["last_deployed"]["source"] == "baseline"
+    # picking the older commit leaves out the newer one: its risk is not in that deployment
+    only = repo.get(f"{R}/deploy/release/{safe}").json()
+    assert only["risks"] == [] and only["overall_risk"] == "low"
 
 
 def test_not_configured_disables_deploy_and_links_settings(repo):
@@ -273,3 +366,33 @@ def test_verify_fails_when_the_sandbox_never_answers(repo, tmp_path, smoke):
     assert job["state"] == "failed" and "exited with code 3" in job["summary"] and "crashing" in job["log"]
     assert smoke.calls == []
     assert repo.get(f"{R}/deploy/release/{sha}").json()["verified"] is False
+
+
+def test_the_last_deployed_commit_follows_prod_when_it_moves_outside_the_screen(repo, tmp_path, smoke):
+    import asyncio
+
+    from mifal.prod import ProdService
+
+    root = root_of(repo)
+    shas = [commit(root, f"change {i} (#{200 + i})") for i in range(3)]
+    project = ctx_of(repo).project
+    setup_prod(project, tmp_path / "st")
+    asyncio.run(ProdService(project).deploy(shas[2]))  # a CLI deploy: only the prod history knows
+    body = repo.get(f"{R}/deploy").json()
+    assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[2], "external")
+    assert body["commits"] == []
+    asyncio.run(ProdService(project).deploy(shas[0]))  # prod goes back (a rollback): its commits are pending again
+    body = repo.get(f"{R}/deploy").json()
+    assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[0], "rollback")
+    assert [c["sha"] for c in body["commits"]] == [shas[2], shas[1]]
+    assert repo.get(f"{R}/deploy").json()["deployments"][0]["sha"] == shas[0]  # one row, not one per read
+
+
+def test_a_list_cut_at_the_limit_says_older_commits_are_pending(repo, monkeypatch):
+    root = root_of(repo)
+    for i in range(4):
+        commit(root, f"change {i} (#{300 + i})")
+    assert repo.get(f"{R}/deploy").json()["more"] is False
+    monkeypatch.setattr(dm, "RANGE_LIMIT", 3)
+    body = repo.get(f"{R}/deploy").json()
+    assert body["more"] is True and len(body["commits"]) == 3

@@ -86,6 +86,12 @@ export interface DeployTicket { number: number; title: string; sha: string; umbr
 export interface DeployToggle { name: string; state: string; ticket: number | null; in_release: boolean }
 export type DeployWarningKind = 'unverified' | 'partial_umbrella' | 'toggle_on' | 'high_risk' | 'not_newer' | 'toggles_unavailable'
 export interface DeployWarning { kind: DeployWarningKind; text: string }
+export type DeployRiskLevel = 'low' | 'medium' | 'high'
+/** why one commit is risky, and how to lower the risk when there is a way */
+export interface DeployRisk { sha: string; why: string; mitigation: string; level: DeployRiskLevel; source: 'rule' | 'run' | 'agent' }
+export interface DeploySummary { features: string[]; fixes: string[] }
+/** a commit that was deployed: history only, never selectable */
+export interface DeployedCommit { sha: string; subject: string; at: string; source: 'baseline' | 'deploy' | 'rollback' | 'external'; release: string; job: string; commits: number }
 export interface DeployRelease {
   commit: DeployCommit
   commits: DeployCommit[]
@@ -94,7 +100,26 @@ export interface DeployRelease {
   toggles_available: boolean
   warnings: DeployWarning[]
   verified: boolean
+  last_deployed: DeployedCommit | null
+  summary: DeploySummary
+  risks: DeployRisk[]
+  overall_risk: DeployRiskLevel
 }
+export type DeployAgentTask = 'summary' | 'risk' | 'diff' | 'rollback' | 'monitor'
+export interface DeployFile { path: string; added: number; deleted: number }
+export interface DeployAgentResult {
+  task: DeployAgentTask
+  reply: string
+  summary: DeploySummary | null
+  risks: DeployRisk[]
+  overall_risk: DeployRiskLevel | null
+  rollback_gaps: string[]
+  monitor: string[]
+  files: DeployFile[]
+  patch: string
+  truncated: boolean
+}
+export interface DeployChatMessage { role: 'user' | 'assistant'; content: string }
 export interface DeployJob {
   id: string
   kind: 'verify' | 'deploy'
@@ -120,7 +145,13 @@ export interface DeployManagerView {
   deploys_paused: boolean
   base: string
   in_prod_sha: string | null
+  /** the last deployed commit (history only) and the deployments before it, newest first */
+  last_deployed: DeployedCommit | null
+  deployments: DeployedCommit[]
+  /** the commits newer than `last_deployed`: the only ones that can be picked */
   commits: DeployCommit[]
+  /** older pending commits exist that are not listed */
+  more?: boolean
   job: DeployJob | null
   locked: boolean
 }

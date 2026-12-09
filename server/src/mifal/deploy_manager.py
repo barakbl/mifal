@@ -25,19 +25,21 @@ import urllib.request
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from . import envvars, prod_verify, toggles
 from .config import Project
-from .db import IssueRow, RunRow
+from .db import DeploymentRow, IssueRow, RunRow
 from .prod import CONFIG, ProdBusy, ProdError, ProdService, load_config, prod_dir
 from .repo_base import base_branch_of
 from .runtime.paths import SMOKE_JSON
 from .schemas import (
-    DeployCommit, DeployJob, DeployManagerView, DeployRelease, DeployTicket, DeployToggle, DeployWarning,
+    DeployCommit, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
+    DeployToggle, DeployWarning,
 )
 from .smoke.runner import run_smoke
 from .toggles_setup import sources_of
@@ -50,7 +52,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.deploy_manager")
 
-LIST_LIMIT = 10
+HISTORY_LIMIT = 10
 RANGE_LIMIT = 60
 LOG_CAP = 20000
 JOB_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z(?:-[0-9]{1,3})?$")
@@ -156,8 +158,78 @@ def _is_in(git: GitCli, sha: str, prod: str | None) -> bool:
         return False
 
 
-def list_commits(ctx: RepoContext, refresh: bool = False) -> tuple[str, str | None, list[DeployCommit]]:
-    """(base branch, the commit in prod, the latest commits newest first). Blocking."""
+class Listing(NamedTuple):
+    """What the Deploy screen lists: the commit in prod, the last deployed commit, and the commits after it."""
+
+    base: str
+    prod: str | None
+    last: DeployedCommit | None
+    history: list[DeployedCommit]
+    commits: list[DeployCommit]
+    more: bool = False
+
+
+_seed_lock = threading.Lock()
+
+
+def _deployed(row: DeploymentRow) -> DeployedCommit:
+    try:
+        n = len(json.loads(row.included_json))
+    except ValueError:
+        n = 0
+    return DeployedCommit(sha=row.sha, subject=row.subject, at=row.at, source=row.source,  # type: ignore[arg-type]
+                          release=row.release, job=row.job_id, commits=n)
+
+
+def _ensure_baseline(ctx: RepoContext, git: GitCli, ref: str, prod: str | None) -> None:
+    """The first read records what is live as the baseline deployment: the newest ok prod deploy, else `ref`'s head.
+    (`db.create_tables` makes the table empty; git is needed for the commit, so the row is seeded here.)"""
+    with _seed_lock, Session(ctx.engine) as s:
+        if s.exec(select(DeploymentRow.id).limit(1)).first() is not None:
+            return
+        row: tuple[str, str, str] | None = None
+        for target in (prod, ref):
+            if not target:
+                continue
+            try:
+                found = git.recent_first_parent(target, 1)
+            except GitError:
+                continue
+            if found:
+                row = found[0]
+                break
+        if row is None:
+            return
+        s.add(DeploymentRow(sha=row[0], subject=row[2], source="baseline", at=row[1] or _now()))
+        s.commit()
+
+
+def _follow_prod(ctx: RepoContext, git: GitCli, prod: str | None) -> None:
+    """Keep the newest row on what prod runs: a rollback, or a deploy made outside this screen (CLI, verify run)."""
+    if not prod:
+        return
+    with _seed_lock, Session(ctx.engine) as s:
+        newest = s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(1)).first()
+        if newest is None or newest.sha == prod:
+            return
+        try:
+            if git.is_ancestor(prod, newest.sha):
+                source = "rollback"
+            elif git.is_ancestor(newest.sha, prod):
+                source = "external"
+            else:
+                return  # not on one line of history: leave the record alone
+            found = git.recent_first_parent(prod, 1)
+        except GitError:
+            return
+        if not found or found[0][0] != prod:
+            return
+        s.add(DeploymentRow(sha=prod, subject=found[0][2], source=source, at=_now()))
+        s.commit()
+
+
+def list_commits(ctx: RepoContext, refresh: bool = False) -> Listing:
+    """The last deployed commit and the commits newer than it, newest first. Blocking."""
     project = ctx.project
     github = ctx.runtime.ports.github if ctx.runtime is not None else None
     base = base_branch_of(project, github)
@@ -166,19 +238,95 @@ def list_commits(ctx: RepoContext, refresh: bool = False) -> tuple[str, str | No
     git, ref = _ref_of(project, github)
     prod = _prod_sha(ProdService(project))
     if not ref:
-        return base, prod, []
+        return Listing(base, prod, None, [], [])
+    _ensure_baseline(ctx, git, ref, prod)
+    _follow_prod(ctx, git, prod)
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(HISTORY_LIMIT)).all())
+    history = [_deployed(r) for r in rows]
+    last = history[0] if history else None
     try:
-        rows = git.recent_first_parent(ref, LIST_LIMIT)
+        recent = git.recent_first_parent(ref, RANGE_LIMIT)
     except GitError:
-        return base, prod, []
+        return Listing(base, prod, last, history, [])
     verified = verified_shas(project)
     out: list[DeployCommit] = []
+    reached = last is None
     with Session(ctx.engine) as s:
-        for sha, at, subject in rows:
-            c = _commit(s, sha, at, subject, verified)
-            c.in_prod = _is_in(git, sha, prod)
-            out.append(c)
-    return base, prod, out
+        for sha, at, subject in recent:
+            if last is not None and sha == last.sha:
+                reached = True
+                break
+            out.append(_commit(s, sha, at, subject, verified))
+    # the last deployed commit is older than the newest RANGE_LIMIT: those are all pending, but older ones are not listed
+    more = not reached and len(recent) >= RANGE_LIMIT
+    return Listing(base, prod, last, history, out, more)
+
+
+def _pick(commits: list[DeployCommit], sha: str) -> tuple[int, DeployCommit] | None:
+    for i, c in enumerate(commits):
+        if c.sha.startswith(sha) or sha.startswith(c.sha):
+            return i, c
+    return None
+
+
+# -- risk ---------------------------------------------------------------------------------------
+
+#: (path pattern, level, why, how to lower the risk)
+_RISK_RULES: list[tuple[re.Pattern[str], str, str, str]] = [
+    (re.compile(r"(^|/)(migrations?|alembic)/|\.sql$|(^|/)schema[^/]*\.py$"), "high", "Changes the database schema",
+     "Make the migration backward compatible (add, do not drop or rename), take a database backup first and keep a downgrade."),
+    (re.compile(r"(^|/)\.mifal/prod/|(^|/)deploy\.sh$"), "high", "Changes how the app is deployed",
+     "Run the dry-run from the production settings and verify the commit in a sandbox first."),
+    (re.compile(r"(^|/)(Dockerfile[^/]*|docker-compose[^/]*|compose\.ya?ml)$"), "medium", "Changes the container setup",
+     "Build and start it in the sandbox before deploying."),
+    (re.compile(r"(^|/)\.env[^/]*$|(^|/)config\.(ya?ml|json|toml|ini)$|(^|/)settings\.py$"), "medium", "Changes configuration",
+     "Check that every new setting exists in prod before deploying, or give it a safe default."),
+    (re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock|Cargo\.lock|go\.sum)$"), "medium",
+     "Changes the dependencies", "Verify the build in a sandbox and keep the previous lockfile for a rollback."),
+    (re.compile(r"(^|/)(db|models?)\.py$"), "medium", "Changes the database models",
+     "Make new columns nullable or give them defaults, so the previous release still works after a rollback."),
+]
+_LEVELS = {"low": 0, "medium": 1, "high": 2}
+
+
+def risk_rules(sha: str, files: list[str]) -> list[DeployRisk]:
+    """The fixed rules: one risk per rule that matches a changed path, with the paths named."""
+    out: list[DeployRisk] = []
+    for pattern, level, why, mitigation in _RISK_RULES:
+        hit = [f for f in files if pattern.search(f)]
+        if hit:
+            shown = ", ".join(hit[:3]) + (f" and {len(hit) - 3} more" if len(hit) > 3 else "")
+            out.append(DeployRisk(sha=sha, why=f"{why}: {shown}", mitigation=mitigation, level=level, source="rule"))  # type: ignore[arg-type]
+    return out
+
+
+def overall_level(risks: list[DeployRisk]) -> str:
+    return max((r.level for r in risks), key=lambda x: _LEVELS[x], default="low")
+
+
+def commit_files(git: GitCli, root: Path, sha: str) -> list[str]:
+    try:
+        return [name for name, _, _ in git.diff_stat(root, f"{sha}^", sha)]
+    except GitError:
+        return []  # the first commit of a repo has no parent
+
+
+_FIX_RE = re.compile(r"\b(fix(es|ed)?|bug|hotfix|regression|crash)\b", re.IGNORECASE)
+_PREFIX_RE = re.compile(r"^\s*mifal\(#\d+\):\s*|\s*\(#\d+\)\s*$")
+
+
+def summarize(commits: list[DeployCommit], titles: dict[int, str]) -> DeploySummary:
+    """New features and bug fixes of the commits, from the ticket titles and the subjects (no agent needed)."""
+    out = DeploySummary()
+    seen: set[str] = set()
+    for c in commits:
+        text = _PREFIX_RE.sub("", titles.get(c.ticket or -1) or c.subject).strip() or c.subject
+        if text in seen:
+            continue
+        seen.add(text)
+        (out.fixes if _FIX_RE.search(text) else out.features).append(text)
+    return out
 
 
 def _risk_level(run: RunRow | None) -> str:
@@ -194,20 +342,14 @@ def _risk_level(run: RunRow | None) -> str:
 def describe(ctx: RepoContext, sha: str) -> DeployRelease:
     """What shipping `sha` puts in prod. 422 `DeployError` when it is not one of the listed commits. Blocking."""
     project = ctx.project
-    _, prod, commits = list_commits(ctx)
-    chosen = next((c for c in commits if c.sha.startswith(sha) or sha.startswith(c.sha)), None)
-    if chosen is None:
-        raise DeployError(422, "that commit is not one of the latest commits on the default branch", "unknown_commit")
+    listing = list_commits(ctx)
+    prod = listing.prod
+    found = _pick(listing.commits, sha)
+    if found is None:
+        raise DeployError(422, "that commit is not one of the commits waiting to be deployed", "unknown_commit")
+    chosen = found[1]
     git = GitCli(project.root)
-    in_range: list[DeployCommit] = [chosen]
-    if prod and prod != chosen.sha and _is_in(git, prod, chosen.sha):
-        try:
-            rows = git.log_first_parent(project.root, prod, chosen.sha)[:RANGE_LIMIT]
-        except GitError:
-            rows = []
-        verified = verified_shas(project)
-        with Session(ctx.engine) as s:
-            in_range = [_commit(s, sha_, "", subject, verified) for sha_, subject in rows] or in_range
+    in_range: list[DeployCommit] = listing.commits[found[0]:]  # the picked commit and every pending commit before it
     tickets: list[DeployTicket] = []
     warnings: list[DeployWarning] = []
     included: set[int] = set()
@@ -252,9 +394,8 @@ def describe(ctx: RepoContext, sha: str) -> DeployRelease:
             warnings.append(DeployWarning(
                 kind="high_risk", text=f"High-risk changes in this release: {', '.join('#' + str(n) for n in sorted(high))}.",
             ))
-    if chosen.in_prod:
-        warnings.append(DeployWarning(kind="not_newer", text="This commit is already in prod."))
-    elif prod and not _is_in(git, prod, chosen.sha):
+    risks = _commit_risks(git, project.root, in_range, runs)
+    if prod and not _is_in(git, prod, chosen.sha):
         warnings.append(DeployWarning(kind="not_newer", text="Prod is on a commit that is not an ancestor of this one."))
     toggle_views, available = _toggles(ctx, included)
     for t in toggle_views:
@@ -269,8 +410,30 @@ def describe(ctx: RepoContext, sha: str) -> DeployRelease:
         t.toggle_names = [x.name for x in toggle_views if x.ticket == t.number]
     return DeployRelease(
         commit=chosen, commits=in_range, tickets=tickets, toggles=toggle_views, toggles_available=available,
-        warnings=warnings, verified=verified_ok,
+        warnings=warnings, verified=verified_ok, last_deployed=listing.last,
+        summary=summarize(in_range, {t.number: t.title for t in tickets}), risks=risks,
+        overall_risk=overall_level(risks),  # type: ignore[arg-type]
     )
+
+
+def _commit_risks(git: GitCli, root: Path, commits: list[DeployCommit], runs: dict[int, RunRow]) -> list[DeployRisk]:
+    """The fixed rules per commit (changed paths) and the risk check's `high` of the commit's ticket run."""
+    out: list[DeployRisk] = []
+    for c in commits:
+        out += risk_rules(c.sha, commit_files(git, root, c.sha))
+        run = runs.get(c.ticket) if c.ticket is not None else None
+        if _risk_level(run) == "high":
+            note = ""
+            try:
+                note = str((json.loads(run.risk_json or "{}") or {}).get("note") or "")  # type: ignore[union-attr]
+            except ValueError:
+                pass
+            out.append(DeployRisk(
+                sha=c.sha, level="high", source="run",
+                why=f"Ticket #{c.ticket} was rated high risk by the risk check" + (f": {note}" if note else "."),
+                mitigation="Ship it with its feature toggle off, or leave this commit out of this deployment.",
+            ))
+    return out
 
 
 def _toggles(ctx: RepoContext, tickets: set[int]) -> tuple[list[DeployToggle], bool]:
@@ -365,19 +528,21 @@ def view(ctx: RepoContext, refresh: bool = False) -> DeployManagerView:
     project = ctx.project
     svc = ProdService(project)
     problems = svc.problems()
-    base, prod, commits = list_commits(ctx, refresh)
+    listing = list_commits(ctx, refresh)
     job = latest_job(project)
     with _state_lock:
         running = str(project.root) in _running
     return DeployManagerView(
         configured=not problems, problems=problems, settings_link="" if not problems else f"/r/{ctx.id}/settings",
         sandbox_configured=sandbox_configured(project), deploys_paused=prod_verify.deploys_paused(project),
-        base=base, in_prod_sha=prod, commits=commits, job=job, locked=running or svc.busy(),
+        base=listing.base, in_prod_sha=listing.prod, last_deployed=listing.last, deployments=listing.history,
+        commits=listing.commits, more=listing.more, job=job, locked=running or svc.busy(),
     )
 
 
-def _check_can_start(ctx: RepoContext, kind: str, sha: str) -> str:
-    """The full sha of a listed commit; raises DeployError when the action may not start now."""
+def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "") -> tuple[DeployCommit, list[DeployCommit]]:
+    """The listed commit (not yet deployed) and the commits that go with it; raises DeployError when the action may
+    not start now. A deploy of a commit that was not verified in the sandbox needs `confirm` to be "yes"."""
     project = ctx.project
     svc = ProdService(project)
     if kind == "deploy":
@@ -387,22 +552,31 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str) -> str:
             raise DeployError(409, "all deploys are paused (Settings → Pause all deploys)", "paused")
     elif not sandbox_configured(project):
         raise DeployError(409, "no sandbox command is configured: add `sandbox_start` to .mifal/prod/prod.yaml", "no_sandbox")
-    _, _, commits = list_commits(ctx)
-    chosen = next((c for c in commits if c.sha.startswith(sha) or sha.startswith(c.sha)), None)
-    if chosen is None:
-        raise DeployError(422, "that commit is not one of the latest commits on the default branch", "unknown_commit")
+    commits = list_commits(ctx).commits
+    found = _pick(commits, sha)
+    if found is None:
+        raise DeployError(422, "that commit is not one of the commits waiting to be deployed", "unknown_commit")
+    chosen = found[1]
+    if kind == "deploy" and not chosen.verified and confirm.strip().lower() != "yes":
+        raise DeployError(422, 'this commit was not verified in the sandbox: type "yes" to deploy it anyway', "confirm")
     if svc.busy():
         raise DeployError(409, "another production action is running: wait for it to finish", "busy")
     index = sources_of(ctx).index
     if index is not None and any(r.kind == "verify" for r in index.active()):
         raise DeployError(409, "a prod verify run is open: wait for it to finish", "busy")
-    return chosen.sha
+    return chosen, commits[found[0]:]
 
 
-def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None) -> DeployJob:
-    """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started."""
+def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, exclude: list[str] | None = None,
+          confirm: str = "") -> DeployJob:
+    """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started.
+    `exclude` are the commits the person switched off: they are kept with the deployment record (the range up to `sha`
+    is still what ships)."""
     project = ctx.project
-    full = _check_can_start(ctx, kind, sha)
+    chosen, in_range = _check_can_start(ctx, kind, sha, confirm)
+    full = chosen.sha
+    off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]
+    plan = _Plan(subject=chosen.subject, included=[c.sha for c in in_range if c.sha not in off], excluded=off)
     key = str(project.root)
     with _state_lock:
         if key in _running:
@@ -414,7 +588,8 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None) -
         _job_dir(project, job.id).mkdir(parents=True)
         _save(project, job)
         target = _verify_job if kind == "verify" else _deploy_job
-        thread = threading.Thread(target=target, args=(project, job, notify), name=f"mifal-deploy-{job.id}", daemon=True)
+        args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan)
+        thread = threading.Thread(target=target, args=args, name=f"mifal-deploy-{job.id}", daemon=True)
         with _state_lock:
             _threads[key] = thread
         thread.start()
@@ -588,7 +763,33 @@ def _previous_release(svc: ProdService, release: str) -> str | None:
     return None
 
 
-def _deploy_job(project: Project, job: DeployJob, notify: Notify | None) -> None:
+class _Plan(NamedTuple):
+    """What a deploy job records once prod is on the commit."""
+
+    subject: str
+    included: list[str]
+    excluded: list[str]
+
+
+def _record_deployment(engine: Engine, job: DeployJob, plan: _Plan) -> None:
+    with Session(engine) as s:
+        newest = s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(1)).first()
+        if newest is not None and newest.sha == job.sha and newest.source in ("external", "rollback"):
+            # a read of the screen saw prod move first and recorded it: this row is the same deployment
+            newest.source, newest.job_id, newest.release = "deploy", job.id, job.release
+            newest.included_json, newest.excluded_json = json.dumps(plan.included), json.dumps(plan.excluded)
+            s.add(newest)
+            s.commit()
+            return
+        s.add(DeploymentRow(
+            sha=job.sha, subject=plan.subject, source="deploy", included_json=json.dumps(plan.included),
+            excluded_json=json.dumps(plan.excluded), job_id=job.id, release=job.release, at=_now(),
+        ))
+        s.commit()
+
+
+def _deploy_job(project: Project, job: DeployJob, notify: Notify | None, engine: Engine | None = None,
+                plan: _Plan | None = None) -> None:
     git = GitCli(project.root)
     svc = ProdService(project)
     try:
@@ -610,6 +811,8 @@ def _deploy_job(project: Project, job: DeployJob, notify: Notify | None) -> None
             _finish(project, job, "failed", f"The deploy failed: {result.summary or 'deploy.sh reported a failure'}")
             return
         _append(project, job, f"Deployed as release {job.release or '(unnamed)'}: {result.summary}")
+        if engine is not None and plan is not None:  # prod is on this commit now, whatever the smoke says
+            _record_deployment(engine, job, plan)
         job.phase = "post_smoke"
         _save(project, job)
         _append(project, job, "Running the smoke tests against prod")
