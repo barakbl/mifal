@@ -253,6 +253,71 @@ def default_owners(drafts: list[SplitDraft], flows: list[Flow]) -> None:
             owner.flows.append(f.id)
 
 
+def _blocks(drafts: list[SplitDraft], a: str, b: str) -> bool:
+    """True when ticket `a` is (transitively) blocked by ticket `b`."""
+    by_key = {d.key: d for d in drafts}
+    seen, todo = set(), [a]
+    while todo:
+        x = todo.pop()
+        for k in by_key[x].blocked_by if x in by_key else []:
+            if k == b:
+                return True
+            if k not in seen:
+                seen.add(k)
+                todo.append(k)
+    return False
+
+
+def order_by_flows(drafts: list[SplitDraft], flows: list[Flow]) -> None:
+    """Block a ticket whose screens link to another ticket's screens by that ticket, and give the second one both directions.
+
+    Call after `default_owners`. The target ticket runs first, so its route exists when the owner of the link is built.
+    Two tickets that link both ways: the one with more outgoing transitions runs second (a tie: the earlier in the list).
+    Edges the split already has win; an edge that would close a cycle is dropped.
+    """
+    def ticket_of(screen: str) -> SplitDraft | None:
+        return next((d for d in drafts if screen and any(s.screen == screen for s in d.screens)), None)
+
+    # (from ticket, to ticket) -> transition ids, in the order of the map
+    links: dict[tuple[str, str], list[str]] = {}
+    for f in flows:
+        a, b = ticket_of(f.from_.screen), ticket_of(f.to.screen)
+        if a is not None and b is not None and a.key != b.key:
+            links.setdefault((a.key, b.key), []).append(f.id)
+    index = {d.key: i for i, d in enumerate(drafts)}
+    by_key = {d.key: d for d in drafts}
+    pairs = sorted({tuple(sorted(p, key=index.__getitem__)) for p in links}, key=lambda p: (index[p[0]], index[p[1]]))
+    for first_listed, later_listed in pairs:
+        out_a = len(links.get((first_listed, later_listed), []))
+        out_b = len(links.get((later_listed, first_listed), []))
+        # `second` waits for `first`; one direction only: the owner of the link (its `from`) is second
+        if out_a and out_b:
+            second, first = (later_listed, first_listed) if out_b > out_a else (first_listed, later_listed)
+        elif out_a:
+            second, first = first_listed, later_listed
+        else:
+            second, first = later_listed, first_listed
+        if _blocks(drafts, first, second) or _blocks(drafts, second, first):
+            pass  # already ordered (by the agent, or an earlier pair): keep it
+        else:
+            by_key[second].blocked_by.append(first)
+    # the ticket that waits owns both directions of a pair
+    for first_listed, later_listed in pairs:
+        if not (links.get((first_listed, later_listed)) and links.get((later_listed, first_listed))):
+            continue
+        if _blocks(drafts, first_listed, later_listed):
+            second = by_key[first_listed]
+        elif _blocks(drafts, later_listed, first_listed):
+            second = by_key[later_listed]
+        else:
+            continue
+        moved = set(links[(first_listed, later_listed)]) | set(links[(later_listed, first_listed)])
+        for d in drafts:
+            if d is not second:
+                d.flows = [i for i in d.flows if i not in moved]
+        second.flows = [f.id for f in flows if f.id in moved or f.id in second.flows]
+
+
 def render_flows(drafts: list[SplitDraft], flows: list[Flow]) -> None:
     """Put each draft's `## Flows this ticket wires` section into its body."""
     if not flows:  # a design of one screen: nothing changes
@@ -520,6 +585,7 @@ class DesignFinisher:
             workflows=self.workflows, default_workflow=self.default_workflow, flows=c.flows, flows_note=c.flows_note,
         )
         default_owners(proposal.tickets, c.flows)
+        order_by_flows(proposal.tickets, c.flows)
         render_flows(proposal.tickets, c.flows)
         turns, timeout, cap = SPLIT_LIMITS
         prompt = self._split_prompt(c)
@@ -547,6 +613,7 @@ class DesignFinisher:
             proposal.fallback = True
             return proposal
         default_owners(drafts, c.flows)
+        order_by_flows(drafts, c.flows)
         render_flows(drafts, c.flows)
         proposal.tickets = drafts
         return proposal
