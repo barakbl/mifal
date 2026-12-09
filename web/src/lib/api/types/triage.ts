@@ -29,7 +29,16 @@ export interface TriageTicket {
 
 /** A ticket triaged lately; undo works while `undo_available`. */
 /** where a decision made outside the Triage page came from */
-export type TriageVia = 'board' | 'run' | 'github'
+export type TriageVia = 'board' | 'run' | 'github' | 'closed'
+
+/** GitHub's reason for closing an issue */
+export type CloseReason = 'not_planned' | 'completed' | 'duplicate'
+
+export interface CloseRequest {
+  reason: CloseReason
+  comment?: string | null
+  duplicate_of?: number | null
+}
 
 export interface RecentTriage {
   repo: string

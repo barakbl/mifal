@@ -10,7 +10,7 @@ import type {
   SuggestBoardRequest, SuggestBoardResponse, CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
   WorkflowChatRequest, WorkflowChatResponse, FollowUpsChatRequest, FollowUpsChatResponse,
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
-  UpdateIssueRequest, TriageList, TriageRequest, TriageResult,
+  UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
@@ -68,6 +68,7 @@ export const api = {
   },
   /** Apply the stored suggestion of each ticket as one batch. */
   applyTriage: (repo: string, numbers: number[]) => req<BulkApplyResult>('POST', r(repo, '/triage/apply'), { numbers }),
+  closeTriage: (repo: string, number: number, body: CloseRequest) => req<TriageResult>('POST', r(repo, `/triage/${number}/close`), body),
   undoTriage: (repo: string, number: number) => req<TriageResult>('POST', r(repo, `/triage/${number}/undo`)),
   undoTriageBatch: (repo: string, batch: string) => req<UndoBatchResult>('POST', r(repo, '/triage/undo-batch'), { batch }),
   /** Every repo's runs in one payload (docs/dashboard.md); `repo` and `workflow` repeat. */

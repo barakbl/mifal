@@ -22,6 +22,18 @@ afterEach(() => vi.useRealTimers())
 
 const open = (search = '') => renderApp(<RecentPage />, { path: `/triage/recent${search}`, route: '/triage/recent' })
 
+describe('Recently triaged: closed tickets', () => {
+  it('a ticket closed from Triage can be undone, which reopens it', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([], [makeRecent({ number: 5, board: null, priority: null, labels: [], via: 'closed' })]))
+    m.undoTriage.mockResolvedValue({ number: 5, state: 'untriaged' })
+    open()
+    const row = await screen.findByTestId('recent-row')
+    expect(within(row).getByTestId('recent-via')).toHaveTextContent('closed from Triage')
+    await userEvent.click(within(row).getByTestId('undo-button'))
+    await waitFor(() => expect(m.undoTriage).toHaveBeenCalledWith('widgets', 5))
+  })
+})
+
 describe('Recently triaged', () => {
   it('first use: explains the undo window and links back to the list', async () => {
     m.getTriage.mockResolvedValue(makeTriage([]))

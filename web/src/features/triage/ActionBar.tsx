@@ -1,4 +1,5 @@
-import { Loader2Icon } from 'lucide-react'
+import { Loader2Icon, EllipsisIcon, XCircleIcon } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
@@ -26,6 +27,7 @@ export function ActionBar(p: {
   canBack: boolean
   onPrimary: () => void
   onSkip: () => void
+  onClose: () => void
   onCustomise: () => void
   onBack: () => void
 }) {
@@ -43,6 +45,20 @@ export function ActionBar(p: {
           ) : (
             <Button type="button" variant="ghost" disabled={p.saving} onClick={p.onSkip} className="max-md:h-11">Skip</Button>
           )}
+          <Button type="button" variant="ghost" data-testid="triage-close" disabled={p.saving} onClick={p.onClose} className="text-muted-foreground max-md:hidden">Close</Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              data-testid="triage-more" aria-label="More actions" disabled={p.saving}
+              className="inline-flex size-11 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 md:hidden"
+            >
+              <EllipsisIcon className="size-5" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top">
+              <DropdownMenuItem data-testid="triage-close-menu" className="gap-2 py-2.5" onClick={p.onClose}>
+                <XCircleIcon aria-hidden />Close ticket
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <div className="flex-1" />
           {labels.customise && (
             <Tip tip={labels.customise.tip}>

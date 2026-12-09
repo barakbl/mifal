@@ -265,7 +265,7 @@ async def suggest(rt: Any, number: int) -> None:
 
 # ---- decisions made elsewhere -------------------------------------------------------------------------------
 
-_VIA_TEXT = {"board": "on the board", "run": "by a run", "github": "on GitHub"}
+_VIA_TEXT = {"board": "on the board", "run": "by a run", "github": "on GitHub", "closed": "closed from Triage"}
 
 
 def decided_elsewhere(
@@ -400,8 +400,9 @@ def _seconds_left(row: TriageRow, now: datetime) -> int:
 
 
 def _moved_on(rt: Any, row: TriageRow, issue: IssueRow | None) -> str | None:
-    """Why an undo would be wrong: the ticket has been worked on since (a run, Ready, another board)."""
-    if issue is None or issue.state != "open":
+    """Why an undo would be wrong: the ticket has been worked on since (a run, Ready, another board). A ticket closed
+    from Triage (`via == "closed"`) is closed on purpose: only a run or a board claim since then blocks the undo."""
+    if issue is None or (issue.state != "open" and row.via != "closed"):
         return "the ticket is closed"
     if issue.workflow_id != row.board:
         return "the ticket was moved to another board"
@@ -459,7 +460,7 @@ def list_tickets(
                 ))
             elif row.triaged_at is not None and now - _aware(row.triaged_at) <= RECENT_WINDOW:
                 left = _seconds_left(row, now)
-                if row.via:
+                if row.via and row.via != "closed":
                     left, blocked = 0, f"decided {_VIA_TEXT.get(row.via, 'elsewhere')}"
                 else:
                     blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
@@ -467,7 +468,7 @@ def list_tickets(
                     repo=repo, number=row.number, title=issue.title if issue else "", board=row.board,
                     priority=row.priority, labels=json.loads(row.labels_json), triaged_at=_aware(row.triaged_at),
                     batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
-                    via=row.via if row.via in ("board", "run", "github") else None,  # type: ignore[arg-type]
+                    via=row.via if row.via in ("board", "run", "github", "closed") else None,  # type: ignore[arg-type]
                 ))
     recent.sort(key=lambda r: r.triaged_at, reverse=True)
     return TriageList(untriaged_count=waiting, items=items, recent=recent)
@@ -490,11 +491,11 @@ def _clean_labels(labels: list[str]) -> list[str]:
 
 
 def _result(row: TriageRow, now: datetime) -> TriageResult:
-    left = _seconds_left(row, now) if row.state == "triaged" and not row.via else 0
+    left = _seconds_left(row, now) if row.state == "triaged" and (not row.via or row.via == "closed") else 0
     return TriageResult(
         number=row.number, state="triaged" if row.state == "triaged" else "untriaged", board=row.board,
         priority=row.priority, labels=json.loads(row.labels_json), batch=row.batch, undo_available=left > 0,
-        seconds_left=left, via=row.via if row.via in ("board", "run", "github") else None,  # type: ignore[arg-type]
+        seconds_left=left, via=row.via if row.via in ("board", "run", "github", "closed") else None,  # type: ignore[arg-type]
     )
 
 
@@ -556,6 +557,52 @@ async def triage_one(
     return result
 
 
+async def close_one(
+    rt: Any, number: int, reason: str, comment: str | None = None, duplicate_of: int | None = None,
+) -> TriageResult:
+    """Close an untriaged ticket on GitHub with `reason` (and the comment, if any); it leaves Triage at once
+    (`via == "closed"`) and can be undone for `UNDO_WINDOW`. A GitHub failure changes nothing locally. GitHub's API
+    has no link field for a duplicate, so the link goes into the comment."""
+    gh = rt.ports.github
+    if gh is None:
+        raise TriageError(409, "GitHub is not configured for this repo", "no_github")
+    if duplicate_of is not None and duplicate_of == number:
+        raise TriageError(422, f"#{number} cannot be a duplicate of itself", "bad_duplicate")
+    with Session(rt.engine) as s:
+        row, issue = s.get(TriageRow, number), s.get(IssueRow, number)
+        if row is None or issue is None:
+            raise TriageError(404, f"#{number} is not a ticket to triage", "not_found")
+        if row.state != "untriaged":
+            raise TriageError(409, f"#{number} is already triaged", "already_triaged")
+        if issue.state != "open" or issue.workflow_id is not None or rt.index.latest_for_issue(number) is not None:
+            raise TriageError(409, f"#{number} has moved on: it is closed, claimed or has a run", "moved_on")
+    parts = [(comment or "").strip()]
+    if reason == "duplicate" and duplicate_of is not None:
+        parts.append(f"Duplicate of #{duplicate_of}")
+    text = "\n\n".join(p for p in parts if p) or None
+    try:
+        await asyncio.to_thread(gh.close_issue, number, text, reason)
+    except Exception as exc:  # noqa: BLE001 - reported to the caller; the ticket stays untriaged
+        log.warning("triage: could not close #%s: %s", number, exc)
+        raise TriageError(502, f"Could not close #{number}: {exc}", "github_failed") from exc
+    now = rt.triage_clock()
+    with Session(rt.engine) as s:
+        row, issue = s.get(TriageRow, number), s.get(IssueRow, number)
+        if row is None:
+            raise TriageError(404, f"#{number} is not a ticket to triage", "not_found")
+        if issue is not None:
+            issue.state = "closed"
+            s.add(issue)
+        row.state, row.triaged_at, row.undone_at, row.via = "triaged", _aware(now), None, "closed"
+        row.board = row.priority = row.batch = None
+        row.undo_json = json.dumps({"reason": reason, "comment": text})
+        s.add(row)
+        s.commit()
+        result = _result(row, now)
+    rt.bus.triage()
+    return result
+
+
 async def apply_suggestions(rt: Any, numbers: list[int]) -> BulkApplyResult:
     """Triage each ticket onto its stored suggestion (priority normal, no labels), as one batch. A ticket without a
     suggestion, or one that is refused, is skipped with its reason."""
@@ -594,15 +641,19 @@ async def undo_one(rt: Any, number: int) -> TriageResult:
             raise TriageError(409, f"#{number} is not triaged", "not_triaged")
         if _seconds_left(row, now) <= 0:
             raise TriageError(409, f"The undo window of #{number} has passed", "undo_expired")
-        if row.via:
+        if row.via and row.via != "closed":
             raise TriageError(409, f"Cannot undo #{number}: decided {_VIA_TEXT.get(row.via, 'elsewhere')}", "moved_on")
         blocked = _moved_on(rt, row, issue)
         if blocked:
             raise TriageError(409, f"Cannot undo #{number}: {blocked}", "moved_on")
         undo = json.loads(row.undo_json or "{}")
+        was_closed = row.via == "closed"
     added = list(undo.get("added_labels") or [])
     try:
-        await rt.move_issue(number, MoveIssueRequest(to="backlog"))
+        if was_closed:  # the comment stays on GitHub
+            await asyncio.to_thread(gh.reopen_issue, number)
+        else:
+            await rt.move_issue(number, MoveIssueRequest(to="backlog"))
         if added:
             await asyncio.to_thread(gh.remove_labels, number, added)
     except Exception as exc:  # noqa: BLE001 - reported; the ticket stays triaged and can be undone again
@@ -613,7 +664,10 @@ async def undo_one(rt: Any, number: int) -> TriageResult:
         if row is None:
             raise TriageError(404, f"#{number} is not a triaged ticket", "not_found")
         if issue is not None:
-            issue.low_priority = bool(undo.get("low_priority", False))
+            if was_closed:
+                issue.state = "open"
+            else:
+                issue.low_priority = bool(undo.get("low_priority", False))
             issue.labels_json = json.dumps([x for x in json.loads(issue.labels_json) if x not in added])
             s.add(issue)
         row.state, row.undone_at = "untriaged", _aware(now)

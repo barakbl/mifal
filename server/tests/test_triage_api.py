@@ -123,6 +123,83 @@ def test_undo_after_the_window_is_a_409_with_a_reason(api, stub):
     assert item["undo_available"] is False and item["seconds_left"] == 0
 
 
+def _remote(stub, number):
+    return next(i for i in stub[0].ports.github._state.issues if i.number == number)
+
+
+def _comments(stub, number):
+    return [c.body for c in _remote(stub, number).comments]
+
+
+def test_close_comments_closes_with_the_reason_and_leaves_triage(api, stub):
+    r = api.post(f"{R}/triage/1/close", json={"reason": "completed", "comment": "done elsewhere"})
+    assert r.status_code == 200
+    assert r.json()["state"] == "triaged" and r.json()["via"] == "closed" and r.json()["undo_available"] is True
+    remote = _remote(stub, 1)
+    assert remote.state == "closed" and remote.state_reason == "completed"
+    assert _comments(stub, 1) == ["done elsewhere"]
+    body = api.get(f"{R}/triage").json()
+    assert [t["number"] for t in body["items"]] == [2] and body["untriaged_count"] == 1
+    assert body["recent"][0]["via"] == "closed" and body["recent"][0]["undo_available"] is True
+
+
+def test_close_as_duplicate_links_the_original_in_the_comment(api, stub):
+    assert api.post(f"{R}/triage/1/close", json={"reason": "duplicate", "duplicate_of": 1}).status_code == 422
+    assert api.post(f"{R}/triage/1/close", json={"reason": "completed", "duplicate_of": 2}).status_code == 422
+    done = api.post(f"{R}/triage/1/close", json={"reason": "duplicate", "comment": "same", "duplicate_of": 2})
+    assert done.status_code == 200
+    assert _remote(stub, 1).state_reason == "duplicate"
+    assert _comments(stub, 1) == ["same\n\nDuplicate of #2"]
+
+
+def test_close_defaults_to_not_planned_without_a_comment(api, stub):
+    assert api.post(f"{R}/triage/2/close", json={}).status_code == 200
+    assert _remote(stub, 2).state_reason == "not_planned"
+    assert _comments(stub, 2) == []
+
+
+def test_close_of_a_ticket_triaged_or_started_meanwhile_is_a_409_and_nothing_closes(api, stub):
+    assert api.post(f"{R}/triage/1", json={"board": "default"}).status_code == 200
+    r = api.post(f"{R}/triage/1/close", json={"comment": "x"})
+    assert r.status_code == 409 and r.json()["reason"] == "already_triaged"
+    stub[0]._set(2, "default")  # claimed (a run or a board took it)
+    r = api.post(f"{R}/triage/2/close", json={"comment": "x"})
+    assert r.status_code == 409 and r.json()["reason"] == "moved_on"
+    assert api.post(f"{R}/triage/99/close", json={}).status_code == 404
+    assert _remote(stub, 1).state == "open" and _remote(stub, 2).state == "open"
+    assert _comments(stub, 1) == [] and _comments(stub, 2) == []
+
+
+def test_close_refused_by_github_is_a_502_and_changes_nothing(api, stub, monkeypatch):
+    def boom(number, comment=None, reason="completed"):
+        raise RuntimeError("GitHub said no")
+
+    monkeypatch.setattr(stub[0].ports.github, "close_issue", boom)
+    r = api.post(f"{R}/triage/1/close", json={})
+    assert r.status_code == 502 and "GitHub said no" in r.json()["detail"]
+    body = api.get(f"{R}/triage").json()
+    assert [t["number"] for t in body["items"]] == [1, 2] and body["recent"] == []
+
+
+def test_undo_of_a_close_reopens_the_issue_and_keeps_the_suggestion_and_the_comment(api, stub):
+    api.post(f"{R}/triage/1/close", json={"reason": "completed", "comment": "why"})
+    r = api.post(f"{R}/triage/1/undo")
+    assert r.status_code == 200 and r.json()["state"] == "untriaged"
+    assert _remote(stub, 1).state == "open"
+    assert _comments(stub, 1) == ["why"]
+    body = api.get(f"{R}/triage").json()
+    assert [t["number"] for t in body["items"]] == [1, 2] and body["items"][0]["suggestion"]["board"] == "default"
+    assert body["recent"] == []
+
+
+def test_undo_of_a_close_after_the_window_is_a_409(api, stub):
+    api.post(f"{R}/triage/1/close", json={})
+    stub[0].triage_clock = lambda: NOW + timedelta(minutes=10, seconds=1)
+    r = api.post(f"{R}/triage/1/undo")
+    assert r.status_code == 409 and r.json()["reason"] == "undo_expired"
+    assert _remote(stub, 1).state == "closed"
+
+
 def test_the_triage_table_is_created_on_an_existing_database(tmp_path):
     """The migration is additive: `create_tables` adds `triage` to a database that has none, and is repeatable."""
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")

@@ -11,7 +11,7 @@ import { BOARDS, SUGGESTION } from '@/features/board/newTicketTestKit'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getTriage: vi.fn(), applyTriage: vi.fn(), undoTriage: vi.fn(), undoTriageBatch: vi.fn(), listRepos: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), createIssue: vi.fn(), activeSkills: vi.fn() } }
+  return { ...mod, api: { getTriage: vi.fn(), applyTriage: vi.fn(), undoTriage: vi.fn(), closeTriage: vi.fn(), undoTriageBatch: vi.fn(), listRepos: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), createIssue: vi.fn(), activeSkills: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -28,6 +28,40 @@ beforeEach(() => {
 })
 
 const open = (search = '') => renderApp(<TriagePage />, { path: `/triage${search}`, route: '/triage' })
+
+describe('Triage list: Close', () => {
+  it('closes one ticket from its row action', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    m.closeTriage.mockResolvedValue({ number: 1, state: 'triaged', via: 'closed' })
+    open()
+    const rows = await screen.findAllByTestId('triage-row')
+    await userEvent.click(within(rows[0]).getByRole('button', { name: 'Close #1' }))
+    await userEvent.click(within(await screen.findByTestId('close-dialog')).getByTestId('close-confirm'))
+    await waitFor(() => expect(m.closeTriage).toHaveBeenCalledWith('widgets', 1, { reason: 'not_planned', comment: null, duplicate_of: null }))
+    expect(m.closeTriage).toHaveBeenCalledTimes(1)
+  })
+
+  it('bulk close: a ticket that fails keeps its row and shows the error, the others still close', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    m.closeTriage.mockImplementation(async (_repo: string, n: number) => {
+      if (n === 2) throw new HttpError(502, 'Could not close #2: GitHub said no')
+      return { number: n, state: 'triaged', via: 'closed' }
+    })
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-close'))
+    const dialog = await screen.findByTestId('close-dialog')
+    expect(within(dialog).queryByRole('radio', { name: /Duplicate/ })).toBeNull()
+    await userEvent.type(within(dialog).getByTestId('close-comment'), 'old samples')
+    await userEvent.click(within(dialog).getByTestId('close-confirm'))
+    await waitFor(() => expect(m.closeTriage).toHaveBeenCalledTimes(3))
+    for (const n of [1, 2, 3]) expect(m.closeTriage).toHaveBeenCalledWith('widgets', n, { reason: 'not_planned', comment: 'old samples', duplicate_of: null })
+    const err = await screen.findByTestId('close-row-error')
+    expect(err).toHaveTextContent('GitHub said no')
+    expect(screen.getByTestId('close-summary')).toHaveTextContent('2 tickets closed, 1 failed')
+  })
+})
 
 describe('Triage list: opening the wizard', () => {
   const items = [

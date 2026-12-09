@@ -5,12 +5,13 @@ import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
-import type { TriageTicket } from '@/lib/api/types'
+import type { CloseRequest, TriageTicket } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { NewTicketDialog } from '@/features/board/NewTicketDialog'
 import { RepoScope, triageTicketPath, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { useApplyTriage, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
+import { CloseDialog } from './CloseDialog'
+import { useApplyTriage, useCloseTickets, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
 import { RecentList } from './RecentList'
 import { TriageRow } from './TriageRow'
 import { TriageShell } from './TriageShell'
@@ -115,6 +116,11 @@ export default function TriagePage() {
   const undoBatches = useUndoBatches()
   const [applied, setApplied] = useState<{ outcome: ApplyOutcome; batches: AppliedBatch[] } | null>(null)
   const [undoError, setUndoError] = useState<string | null>(null)
+  const closer = useCloseTickets()
+  const [closing, setClosing] = useState<TriageTicket[] | null>(null)
+  /** why a ticket could not be closed, by ticket: it keeps its row and shows this */
+  const [closeErrors, setCloseErrors] = useState<ReadonlyMap<string, string>>(new Map())
+  const [closedCount, setClosedCount] = useState<number | null>(null)
 
   const items: TriageTicket[] = useMemo(() => q.data?.items ?? [], [q.data])
   // a ticket that left the list (triaged elsewhere, closed) leaves the selection
@@ -155,6 +161,21 @@ export default function TriagePage() {
       onSuccess: (outcome) => {
         setPicked(new Set())
         setApplied({ outcome, batches: outcome.batches })
+      },
+    })
+  }
+  const onClose = (body: CloseRequest) => {
+    if (!closing) return
+    const tickets = closing
+    closer.mutate({ tickets: tickets.map((t) => ({ repo: t.repo, number: t.number })), body }, {
+      onSuccess: (out) => {
+        const errors = new Map(closeErrors)
+        for (const t of tickets) errors.delete(ticketKey(t))
+        for (const f of out.failed) errors.set(ticketKey(f), f.message)
+        setCloseErrors(errors)
+        setClosedCount(out.closed.length)
+        setPicked((s) => new Set([...s].filter((k) => !out.closed.some((c) => ticketKey(c) === k))))
+        setClosing(null)
       },
     })
   }
@@ -245,7 +266,7 @@ export default function TriagePage() {
           </div>
           <ul className="divide-y">
             {items.map((t) => (
-              <TriageRow key={ticketKey(t)} ticket={t} repoName={repoName(t.repo)} selected={selected.has(ticketKey(t))} onToggle={() => toggle(t)} now={now} queue={rowQueue(t)} age={filters.age} />
+              <TriageRow key={ticketKey(t)} ticket={t} repoName={repoName(t.repo)} selected={selected.has(ticketKey(t))} onToggle={() => toggle(t)} onClose={() => { setClosedCount(null); setClosing([t]) }} error={closeErrors.get(ticketKey(t))} now={now} queue={rowQueue(t)} age={filters.age} />
             ))}
           </ul>
         </div>
@@ -256,6 +277,17 @@ export default function TriagePage() {
   return (
     <TriageShell title="Triage" subtitle={subtitle} action={<NewTicketButton filterRepo={filters.repo} />}>
       {body}
+      {closedCount !== null && (
+        <p role="status" data-testid="close-summary" className="mt-3 text-sm text-muted-foreground">
+          {plural(closedCount, 'ticket')} closed{closeErrors.size > 0 ? `, ${closeErrors.size} failed (see the rows)` : ''}. You can undo it from Recently triaged.
+        </p>
+      )}
+      <CloseDialog
+        open={closing !== null} count={closing?.length ?? 0}
+        title={closing && closing.length === 1 ? String(closing[0].number) : (closing ?? []).map((t) => `#${t.number}`).join(', ')}
+        pending={closer.isPending} error={closer.isError ? 'The server could not be reached.' : null}
+        onConfirm={onClose} onCancel={() => setClosing(null)}
+      />
       {((applied && (live.length > 0 || applied.outcome.skipped.length + applied.outcome.failed.length > 0)) || (selected.size > 0 && !stale)) && (
         <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2', ABOVE_TAB_BAR)}>
       {applied && live.length > 0 && (
@@ -281,6 +313,7 @@ export default function TriagePage() {
           <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
           <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>{(() => { const p = partial(items.filter((t) => selected.has(ticketKey(t)))); return p ? `Triage ${p}` : 'Triage selected' })()}</Button>
+          <Button variant="outline" size="sm" data-testid="bulk-close" className="max-md:h-11" onClick={() => { setClosedCount(null); setClosing(items.filter((t) => selected.has(ticketKey(t)))) }}>Close selected</Button>
           <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={onApply}>
             {apply.isPending ? 'Applying…' : `Apply suggestions (${applicableSelected.length})`}
           </Button>
