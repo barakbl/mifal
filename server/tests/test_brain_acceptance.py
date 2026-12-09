@@ -71,3 +71,26 @@ def test_run_to_brain_to_next_run(tmp_path, web_dist):
     assert path_denial("Write", {"file_path": str(vault.path / "index.md")}, cwd, coder.read_dirs) is not None
     lib = next(r for r in seen if r.role == "librarian")
     assert lib.cwd == vault.worktree and lib.read_dirs == [vault.path / "raw"]
+
+
+def test_wait_idle_ignores_tasks_and_locks_of_a_finished_loop():
+    """Module state outlives each `asyncio.run`: a task or lock of an earlier loop must not hang a later wait_idle."""
+
+    async def leave_behind():
+        async def never():
+            await asyncio.Event().wait()
+
+        for mod in (librarian, retro):
+            mod._tasks.add(asyncio.get_running_loop().create_task(never()))  # abandoned when this loop closes
+        await librarian.repo_lock("acme/widgets").acquire()  # never released
+
+    run(leave_behind())
+
+    async def later():
+        async with asyncio.timeout(10):
+            await librarian.wait_idle()
+            await retro.wait_idle()
+            async with librarian.repo_lock("acme/widgets"):
+                pass
+
+    run(later())
