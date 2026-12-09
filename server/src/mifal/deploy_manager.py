@@ -209,7 +209,9 @@ def _follow_prod(ctx: RepoContext, git: GitCli, prod: str | None) -> None:
     if not prod:
         return
     with _seed_lock, Session(ctx.engine) as s:
-        newest = s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(1)).first()
+        # a commit marked as deployed by hand says nothing about what prod runs: follow the newest real record
+        newest = s.exec(select(DeploymentRow).where(DeploymentRow.source != "manual")
+                        .order_by(col(DeploymentRow.id).desc()).limit(1)).first()
         if newest is None or newest.sha == prod:
             return
         try:
@@ -598,6 +600,34 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
             _running.pop(key, None)
         raise
     return job
+
+
+def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, confirm: str = "") -> DeployedCommit:
+    """Record a listed commit as deployed without deploying it (no deploy command, job, smoke or sandbox run), for
+    projects that need no real deploy or a deploy made by hand. Blocking."""
+    if confirm.strip().lower() != "yes":
+        raise DeployError(422, 'marking a commit as deployed needs a confirmation: type "yes"', "confirm")
+    project = ctx.project
+    with _state_lock:
+        if str(project.root) in _running:
+            raise DeployError(409, "a deploy manager job is already running for this repo", "busy")
+    if ProdService(project).busy():
+        raise DeployError(409, "another production action is running: wait for it to finish", "busy")
+    commits = list_commits(ctx).commits
+    found = _pick(commits, sha)
+    if found is None:
+        raise DeployError(422, "that commit is not one of the commits waiting to be deployed", "unknown_commit")
+    index, chosen = found
+    in_range = commits[index:]
+    off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]
+    included = [c.sha for c in in_range if c.sha not in off]
+    with _seed_lock, Session(ctx.engine) as s:
+        row = DeploymentRow(sha=chosen.sha, subject=chosen.subject, source="manual", included_json=json.dumps(included),
+                            excluded_json=json.dumps(off), at=_now())
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return _deployed(row)
 
 
 def wait_idle(project: Project, timeout_s: float = 60.0) -> bool:

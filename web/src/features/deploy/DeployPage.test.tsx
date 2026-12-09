@@ -48,6 +48,12 @@ describe('DeployPage', () => {
     expect(screen.queryByTestId('deploy-commit-1111111')).toBeNull()
   })
 
+  it('labels a commit that was marked as deployed by hand', async () => {
+    m.getDeploy.mockResolvedValue(view({ last_deployed: deployed(1, { source: 'manual' }) }))
+    open()
+    expect(await screen.findByTestId('deploy-manual')).toHaveTextContent('Marked as deployed')
+  })
+
   it('marks the starting point and picks the newest commit by default; Review links to its deployment page', async () => {
     m.getDeploy.mockResolvedValue(view({ last_deployed: deployed(1, { source: 'baseline' }) }))
     open()

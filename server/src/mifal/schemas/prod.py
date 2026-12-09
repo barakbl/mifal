@@ -289,7 +289,7 @@ class DeployedCommit(BaseModel):
     sha: str
     subject: str = ""
     at: str = ""
-    source: Literal["baseline", "deploy", "rollback", "external"] = "deploy"
+    source: Literal["baseline", "deploy", "rollback", "external", "manual"] = "deploy"
     release: str = ""
     job: str = ""
     commits: int = 0  # how many commits that deployment shipped

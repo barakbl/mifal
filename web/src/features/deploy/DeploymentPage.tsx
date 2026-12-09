@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftIcon, BugIcon, FileDiffIcon, LoaderCircleIcon, RocketIcon, ShieldAlertIcon, ShieldCheckIcon, SparklesIcon, TriangleAlertIcon, UndoIcon, ActivityIcon } from 'lucide-react'
+import { ArrowLeftIcon, BugIcon, FileDiffIcon, LoaderCircleIcon, RocketIcon, ShieldAlertIcon, ShieldCheckIcon, SparklesIcon, TriangleAlertIcon, UndoIcon, ActivityIcon, CheckCheckIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
@@ -132,6 +132,7 @@ export default function DeploymentPage() {
   const { sha = '' } = useParams<{ sha: string }>()
   usePageTitle([`Deploy ${short(sha)}`, repo])
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const q = useQuery<DeployManagerView>({
     queryKey: qk.deploy(repo),
     queryFn: () => api.getDeploy(repo),
@@ -157,6 +158,7 @@ export default function DeploymentPage() {
   const exclude = [...off]
   const [results, setResults] = useState<Partial<Record<DeployAgentTask, DeployAgentResult>>>({})
   const [confirming, setConfirming] = useState(false)
+  const [marking, setMarking] = useState(false)
 
   const agent = useMutation({
     mutationFn: (task: DeployAgentTask) => api.runDeployAgent(repo, sha, task, exclude),
@@ -173,6 +175,17 @@ export default function DeploymentPage() {
     mutationFn: (typed: string) => api.startDeploy(repo, sha, exclude, typed),
     onSuccess: after,
     onError: (e: Error) => { setConfirming(false); toast.error('Could not start the deploy', { description: e.message }) },
+  })
+
+  const mark = useMutation({
+    mutationFn: () => api.markDeployed(repo, sha, exclude),
+    onSuccess: () => {
+      setMarking(false)
+      toast.success(`${short(sha)} is marked as deployed`)
+      void qc.invalidateQueries({ queryKey: qk.deploy(repo) })
+      navigate(repoPath(repo, '/deploy'))
+    },
+    onError: (e: Error) => { setMarking(false); toast.error('Could not mark the commit as deployed', { description: e.message }) },
   })
 
   // the agent's risk report replaces the fixed rules' list (it carries them too)
@@ -293,7 +306,20 @@ export default function DeploymentPage() {
                     <Button type="button" variant="ghost" onClick={() => setConfirming(false)} className="max-md:min-h-11">Cancel</Button>
                   </>
                 ) : null}
+                <Button type="button" variant="outline" data-testid="deploy-mark" disabled={locked || !rel || mark.isPending || marking} onClick={() => setMarking(true)} className="max-md:min-h-11">
+                  <CheckCheckIcon className="size-4" aria-hidden />Mark as deployed
+                </Button>
               </div>
+              {marking ? (
+                <div role="alertdialog" aria-label="Mark as deployed" data-testid="deploy-mark-confirm" className="space-y-2 rounded-xl border p-3 text-sm">
+                  <p className="font-medium">Are you sure?</p>
+                  <p className="text-muted-foreground">This only records {short(sha)} as deployed. Nothing is deployed and no command runs.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" data-testid="deploy-mark-yes" disabled={mark.isPending} onClick={() => mark.mutate()} className="max-md:min-h-11">Yes, mark as deployed</Button>
+                    <Button type="button" variant="ghost" data-testid="deploy-mark-cancel" onClick={() => setMarking(false)} className="max-md:min-h-11">Cancel</Button>
+                  </div>
+                </div>
+              ) : null}
               {confirming && !verified ? (
                 <DeployConfirm sha={sha} busy={deploy.isPending} disabled={!canDeploy} onConfirm={(typed) => deploy.mutate(typed)} onCancel={() => setConfirming(false)} />
               ) : null}
