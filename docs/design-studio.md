@@ -322,6 +322,13 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
     its `from` screen (the first when none does). Unassigned and doubly assigned transitions are listed in red and the
     Create button stays off; the server enforces the same: 422 `bad_flows` names each transition (`Triage list · row →
     Ticket detail`) before anything is created. Removing a ticket hands its transitions to the first one left.
+  - **Order** (#534): a ticket whose screens link to another ticket's screens is blocked by that ticket (`order_by_flows`),
+    so the target route is on main when the link is built. Two tickets that link both ways: the one with more outgoing
+    transitions runs second (a tie: the earlier in the list), and it owns both directions (Esc/Back included). Blocked-by
+    links the split already has win, and a link that would close a cycle is dropped. Tickets whose screens do not link get
+    no blocked-by. The editor's **Building order** panel lists the waves and has a "Swap order" button per two-way pair
+    (it moves both directions to the new second ticket); a swap that would close a loop is disabled, and the server
+    still answers 422 for a cycle.
   - **In the tickets**: on Create the server writes into each body a `## Flows this ticket wires` section (`from · label →
     to (kind)` and the element) and, in the acceptance criteria, `Clicking <label> on <screen> opens <screen>` (`returns to`
     for a back, `starts the queue and opens` for a queue, `Pressing Esc …` for Escape). The ticket that owns the receiving

@@ -56,6 +56,59 @@ export function flowProblems(flows: Flow[], tickets: SplitDraft[]): { unassigned
   return { unassigned: flows.filter((f) => count(f.id) === 0), doubled: flows.filter((f) => count(f.id) > 1) }
 }
 
+/** The tickets in building order, as waves: the first wave waits for nothing, each next one for the waves before it. */
+export function buildingOrder(tickets: SplitDraft[]): string[][] {
+  const depth = new Map<string, number>()
+  const by = new Map(tickets.map((t) => [t.key, t]))
+  const of = (key: string, trail: Set<string>): number => {
+    const known = depth.get(key)
+    if (known !== undefined) return known
+    if (trail.has(key)) return 0
+    trail.add(key)
+    const d = Math.max(-1, ...(by.get(key)?.blocked_by ?? []).filter((k) => by.has(k)).map((k) => of(k, trail))) + 1
+    trail.delete(key)
+    depth.set(key, d)
+    return d
+  }
+  const waves: string[][] = []
+  for (const t of tickets) (waves[of(t.key, new Set())] ??= []).push(t.key)
+  return waves.filter(Boolean)
+}
+
+/** The ticket that shows `screen` (the first one, as on the server). */
+function ticketOfScreen(tickets: SplitDraft[], screen: string): string | null {
+  if (!screen) return null
+  return tickets.find((t) => t.screens.some((s) => s.screen === screen))?.key ?? null
+}
+
+/** The transitions between tickets `a` and `b`, with the count that leaves each of them. */
+export function pairFlows(flows: Flow[], tickets: SplitDraft[], a: string, b: string): { ids: string[]; fromA: number; fromB: number } {
+  const out = { ids: [] as string[], fromA: 0, fromB: 0 }
+  for (const f of flows) {
+    const from = ticketOfScreen(tickets, f.from.screen)
+    const to = ticketOfScreen(tickets, f.to.screen)
+    if (from === a && to === b) { out.ids.push(f.id); out.fromA++ }
+    else if (from === b && to === a) { out.ids.push(f.id); out.fromB++ }
+  }
+  return out
+}
+
+/** `first` now runs before `second` (which owns both directions); null when the swap would close a loop. */
+export function swapPair(tickets: SplitDraft[], flows: Flow[], first: string, second: string): SplitDraft[] | null {
+  const without = tickets.map((t) => (t.key === first ? { ...t, blocked_by: t.blocked_by.filter((k) => k !== second) } : t))
+  return wouldCycle(without, second, first) ? null : reorderPair(without, flows, first, second)
+}
+
+/** Make `second` wait for `first` and give it every transition between the two (the second ticket owns both directions). */
+export function reorderPair(tickets: SplitDraft[], flows: Flow[], first: string, second: string): SplitDraft[] {
+  const { ids } = pairFlows(flows, tickets, first, second)
+  return tickets.map((t) => {
+    if (t.key === first) return { ...t, blocked_by: t.blocked_by.filter((k) => k !== second), flows: t.flows.filter((id) => !ids.includes(id)) }
+    if (t.key === second) return { ...t, blocked_by: [...new Set([...t.blocked_by, first])], flows: [...new Set([...t.flows, ...ids])] }
+    return t
+  })
+}
+
 const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
 function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onMove, onRemove }: {
@@ -195,6 +248,43 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
   )
 }
 
+function OrderPanel({ tickets, flows, onSwap }: { tickets: SplitDraft[]; flows: Flow[]; onSwap: (first: string, second: string) => void }) {
+  const waves = buildingOrder(tickets)
+  const title = (key: string) => tickets.find((t) => t.key === key)?.title || 'Untitled'
+  const pairs = tickets.flatMap((a, i) => tickets.slice(i + 1).map((b) => ({ a, b, p: pairFlows(flows, tickets, a.key, b.key) })))
+    .filter(({ p }) => p.fromA > 0 && p.fromB > 0)
+  return (
+    <section aria-label="Order" data-testid="split-order" className="space-y-2 rounded-xl border p-3.5">
+      <div>
+        <h3 className="text-sm font-medium">Building order</h3>
+        <p className="text-xs text-muted-foreground">
+          A ticket whose screens link to another ticket's screens waits for it, so the target exists on main when the link is built.
+          Change it with the blocked-by boxes on each ticket.
+        </p>
+      </div>
+      <ol className="space-y-1 text-sm">
+        {waves.map((w, i) => (
+          <li key={w.join('|')} data-testid={`split-order-${i + 1}`}>{i + 1}. {w.map(title).join(', ')}{i > 0 && <span className="text-muted-foreground"> (after the ones above)</span>}</li>
+        ))}
+      </ol>
+      {pairs.map(({ a, b }) => {
+        const [first, second] = tickets.some((t) => t.key === a.key && t.blocked_by.includes(b.key)) ? [b, a] : [a, b]
+        const stuck = swapPair(tickets, flows, second.key, first.key) === null
+        return (
+          <div key={`${a.key}-${b.key}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5 text-sm">
+            <p className="break-words">{title(a.key)} and {title(b.key)} link to each other. {title(second.key)} runs second and wires both directions.</p>
+            <Button
+              variant="outline" size="sm" className="max-md:min-h-11" data-testid={`split-swap-${a.key}-${b.key}`}
+              onClick={() => onSwap(second.key, first.key)} disabled={stuck}
+            >Swap order</Button>
+            {stuck && <p role="status" className="text-xs text-status-fail-text">The order cannot be swapped: another ticket depends on it.</p>}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
 function Result({ result }: { result: FinishResult }) {
   return (
     <div className="space-y-3 text-sm" data-testid="finish-result">
@@ -261,6 +351,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   const toggleFlow = (id: string, key: string, on: boolean) => setTickets((all) => all.map((t) => (
     t.key !== key ? t : { ...t, flows: on ? [...new Set([...t.flows, id])] : t.flows.filter((f) => f !== id) }
   )))
+  const swapOrder = (first: string, second: string) => setTickets((all) => swapPair(all, flowList, first, second) ?? all)
   const submit = () => finish.mutate(request, { onSuccess: (r) => setResult(r) })
 
   return (
@@ -297,6 +388,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}
+            {tickets.some((t) => t.blocked_by.length > 0) && <OrderPanel tickets={tickets} flows={flowList} onSwap={swapOrder} />}
             {flowList.length > 0 && <FlowsPanel flows={flowList} note={proposal.flows_note} tickets={tickets} onToggle={toggleFlow} />}
             {tickets.length > 1 && (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">

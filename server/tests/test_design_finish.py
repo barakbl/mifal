@@ -539,6 +539,85 @@ def test_default_owners_follow_the_from_screen():
     assert [d.flows for d in drafts] == [["f1", "f3"], ["f2"]]  # a transition from no known screen goes to the first ticket
 
 
+# -- #534: tickets whose screens link to each other are built in order --------------------------------------------
+
+
+def _flow(i, frm, to):
+    from mifal.schemas import Flow
+
+    return Flow.model_validate({"id": i, "from": {"screen": frm, "element": {"label": "x"}}, "to": {"screen": to}})
+
+
+def _ordered(screens: dict[str, str], flows):
+    from mifal.schemas import SplitDraft, SplitScreen
+
+    drafts = [SplitDraft(key=k, title=k, screens=[SplitScreen(screen=s)]) for k, s in screens.items()]
+    df.default_owners(drafts, flows)
+    df.order_by_flows(drafts, flows)
+    return {d.key: d for d in drafts}
+
+
+def test_a_list_and_detail_linking_both_ways_are_ordered_and_the_second_owns_both_directions():
+    screens = {"list": "List", "detail": "Detail"}
+    # a tie: the earlier ticket (the list) runs second
+    got = _ordered(screens, [_flow("f1", "List", "Detail"), _flow("f2", "Detail", "List")])
+    assert got["list"].blocked_by == ["detail"] and got["detail"].blocked_by == []
+    assert got["list"].flows == ["f1", "f2"] and got["detail"].flows == []
+    # more transitions out of the detail: the detail runs second and owns both
+    got = _ordered(screens, [_flow("f1", "List", "Detail"), _flow("f2", "Detail", "List"), _flow("f3", "Detail", "List")])
+    assert got["detail"].blocked_by == ["list"] and got["list"].blocked_by == []
+    assert got["detail"].flows == ["f1", "f2", "f3"] and got["list"].flows == []
+
+
+def test_a_one_way_link_blocks_the_owner_of_the_link_by_the_target_ticket():
+    got = _ordered({"list": "List", "detail": "Detail"}, [_flow("f1", "List", "Detail")])
+    assert got["list"].blocked_by == ["detail"] and got["detail"].blocked_by == []
+    assert got["list"].flows == ["f1"]
+
+
+def test_no_blocked_by_between_tickets_whose_screens_do_not_link():
+    got = _ordered({"a": "A", "b": "B", "c": "C"}, [_flow("f1", "A", "B")])
+    assert got["c"].blocked_by == [] and got["b"].blocked_by == [] and got["a"].blocked_by == ["b"]
+    got = _ordered({"a": "A", "b": "B"}, [])
+    assert got["a"].blocked_by == [] and got["b"].blocked_by == []
+
+
+def test_same_ticket_transitions_and_unknown_screens_add_nothing():
+    got = _ordered({"a": "A"}, [_flow("f1", "A", "A"), _flow("f2", "", "A"), _flow("f3", "A", "Nowhere")])
+    assert got["a"].blocked_by == [] and got["a"].flows == ["f1", "f2", "f3"]
+
+
+def test_a_cycle_across_three_tickets_drops_the_edge_that_would_close_it():
+    got = _ordered({"a": "A", "b": "B", "c": "C"}, [_flow("f1", "A", "B"), _flow("f2", "B", "C"), _flow("f3", "C", "A")])
+    # a -> b stays, c -> a is added; b -> c would close the loop and is dropped
+    assert got["a"].blocked_by == ["b"] and got["c"].blocked_by == ["a"] and got["b"].blocked_by == []
+
+
+def test_a_split_with_a_blocked_by_cycle_is_refused():
+    with pytest.raises(df.BadSplit, match="cycle"):
+        df.check_split([
+            FinishTicket(key="a", title="A", body="x", blocked_by=["b"]),
+            FinishTicket(key="b", title="B", body="x", blocked_by=["a"]),
+        ])
+
+
+def test_finish_creates_the_blocked_by_link_of_an_ordered_proposal(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await with_flows(tmp_path)
+        calls = Calls(h.gh)
+        req = FinishRequest(tickets=[
+            FinishTicket(key="t1", title="List", body="## Goal\n\nx\n", flows=["f1", "f2"], blocked_by=["t2"]),
+            FinishTicket(key="t2", title="Detail", body="## Goal\n\ny\n"),
+        ])
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed
+        first = {t.key: t for t in calls.calls[0][0]}
+        assert first["t1"].blocked_by == ["t2"]
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_finish_is_refused_while_a_transition_is_unassigned_and_names_it(tmp_path):
     async def main():
         h, studio, rv, fin, n = await with_flows(tmp_path)

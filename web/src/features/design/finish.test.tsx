@@ -8,7 +8,7 @@ import type {
   BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, ReviewState, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
-import { buildFinishRequest, moved, wouldCycle } from './FinishDialog'
+import { buildFinishRequest, buildingOrder, moved, pairFlows, swapPair, wouldCycle } from './FinishDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -295,5 +295,61 @@ describe('the no-UI path', () => {
     renderPage()
     expect(await screen.findByTestId('split-into-tickets')).toBeDisabled()
     expect(screen.getByTestId('finish-blockers')).toHaveTextContent('Approve the brief first')
+  })
+})
+
+describe('the building order', () => {
+  const flows = [
+    flow('f1', 'Triage list', 'row', 'Ticket detail', { kind: 'open' }),
+    flow('f2', 'Ticket detail', 'Esc', 'Triage list', { kind: 'back' }),
+  ]
+  const screens = (name: string) => [{ screen: name, state: '' }]
+  const both = () => [
+    draft('t1', { title: 'List', screens: screens('Triage list'), blocked_by: ['t2'], flows: ['f1', 'f2'] }),
+    draft('t2', { title: 'Detail', screens: screens('Ticket detail') }),
+  ]
+
+  it('groups the tickets into waves and finds the transitions between two of them', () => {
+    expect(buildingOrder(both())).toEqual([['t2'], ['t1']])
+    expect(buildingOrder([draft('a'), draft('b')])).toEqual([['a', 'b']])
+    expect(pairFlows(flows, both(), 't1', 't2')).toEqual({ ids: ['f1', 'f2'], fromA: 1, fromB: 1 })
+    expect(pairFlows(flows, [draft('a'), draft('b')], 'a', 'b').ids).toEqual([])
+  })
+
+  it('swaps the pair, moves both directions to the new second ticket and refuses a loop', () => {
+    const swapped = swapPair(both(), flows, 't1', 't2') as SplitDraft[]
+    expect(swapped.map((t) => [t.blocked_by, t.flows])).toEqual([[[], []], [['t1'], ['f1', 'f2']]])
+    // t3 sits between: t2 waits for t3, t3 waits for t1, so t2 cannot run before t1... and t1 waiting for t2 is the loop
+    const chain = [
+      draft('t1', { screens: screens('Triage list'), blocked_by: ['t2'] }),
+      draft('t2', { screens: screens('Ticket detail') }),
+      draft('t3', { blocked_by: ['t1'] }),
+    ]
+    chain[1] = { ...chain[1], blocked_by: ['t3'] }
+    expect(swapPair(chain, flows, 't2', 't1')).toBeNull()
+  })
+
+  it('shows the order and swaps it from the editor', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: both() }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('split-order-1')).toHaveTextContent('1. Detail')
+    expect(screen.getByTestId('split-order-2')).toHaveTextContent('2. List')
+    await user.click(screen.getByTestId('split-swap-t1-t2'))
+    expect(screen.getByTestId('split-order-1')).toHaveTextContent('1. List')
+    expect(screen.getByTestId('flow-owner-f1-t2')).toBeChecked()
+    expect(screen.getByTestId('flow-owner-f2-t2')).toBeChecked()
+    expect(screen.getByTestId('flow-owner-f1-t1')).not.toBeChecked()
+    expect(screen.getByTestId('split-block-t1-t2')).toBeDisabled() // the loop is refused
+  })
+
+  it('has no order panel when no ticket waits for another', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: [draft('t1'), draft('t2')] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await screen.findByTestId('split-title-t1')
+    expect(screen.queryByTestId('split-order')).not.toBeInTheDocument()
   })
 })
