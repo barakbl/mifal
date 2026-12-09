@@ -139,6 +139,7 @@ def test_a_rebase_conflict_goes_back_to_the_coder_with_the_files_and_does_not_fa
         assert not stack_events(h, B, "stack.retargeted")
         assert len(hook.prompts) >= 2  # the Coder ran again
         assert "shared.txt" in hook.prompts[1] and "resolve the conflicts" in hook.prompts[1]
+        assert sum(rb.retries.values()) == 0  # a conflict is not a CI failure (#579)
         assert not [p for p in h.gh.state.prs if p.head == f"mifal/issue-{B}"]  # nothing was opened on the merged base
         await h.rt.stop()
 
@@ -156,9 +157,25 @@ def test_after_the_coder_resolved_the_conflict_the_next_ci_round_opens_the_pr_on
         rb = h.record(B)
         assert rb.status == "succeeded", rb.error
         assert ci_outcomes(rb) == ["fail", "pass"] and len(hook.prompts) == 2
+        assert sum(rb.retries.values()) == 0  # the conflict used up no retry (#579)
         assert rb.stack_on is None and rb.base_branch == "main"
         assert pr_of(h, B).base == "main"
         assert len(stack_events(h, B, "stack.retargeted")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_same_files_conflicting_after_the_coders_round_stop_the_run_with_the_files_named(tmp_path):
+    async def main():
+        h = stacked_ci(tmp_path, responses=[coder(A, "shared.txt", "A\n"), coder(B, "shared.txt", "B\n")])
+        h.ports.agents = MergeWhenCoderStarts(h, delete_branch=True, main_edit=("shared.txt", "A2\n"))  # type: ignore[assignment]
+        await h.rt.start()
+        await run_with_green_ci(h)
+        rb = h.record(B)
+        assert rb.status == "failed" and rb.error is not None and rb.error.reason == "git_error", (rb.status, rb.error)
+        assert "shared.txt" in rb.error.message and "again after the Coder's round" in rb.error.message
+        assert sum(rb.retries.values()) == 0
         await h.rt.stop()
 
     asyncio.run(main())

@@ -460,6 +460,8 @@ class RunRecord(BaseModel):
     ci_red_heads: list[str] = Field(default_factory=list)
     #: main shas already merged into the branch because its failing tests pass on main (#370): once per sha per run
     main_merges: list[str] = Field(default_factory=list)
+    # #579: conflicted file set (sorted, comma-joined) -> times the CI step sent it to the Coder
+    conflict_rounds: dict[str, int] = Field(default_factory=dict)
     retro: RetroRecord | None = None
     #: `verify` runs only
     verify: VerifyInfo | None = None

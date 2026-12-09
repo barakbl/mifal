@@ -329,3 +329,14 @@ GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflict
   carry its blocker's commits. Before the PR opens, when the blocker has merged (its branch is gone or its PR merged),
   the CI step drops them with `git rebase --onto origin/<base> <last carried commit>`, as the Stacker's bottom-up move does,
   and keeps the old head at `refs/mifal/replaced/<ticket>-<sha>`. A conflict goes to the Coder.
+
+### Stacked runs and conflicts (#579)
+
+- **Restack before CI.** A run stacked on a ticket whose PR was squash-merged is moved onto the base branch before its next
+  CI step pushes: `git rebase --onto origin/<base> <parent head>`. Only its own commits remain, the stack is dropped, and
+  the PR opens on (or is retargeted to) the base branch. No conflict is needed to trigger it.
+- **A conflict is not a CI failure.** A conflict found by the CI step goes to the Coder on the `fail` edge but does not
+  count toward that edge's retry limit (`max_retries`), so conflicts cannot use up the CI retries.
+- **No loop.** When the same set of files conflicts a second time after the Coder's round, the run stops with `git_error`
+  ("... again after the Coder's round in <files>: resolve it by hand, then resume") instead of going round again. The count
+  is `conflict_rounds` on the run record, keyed by the sorted file list.
