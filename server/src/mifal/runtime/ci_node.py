@@ -207,6 +207,9 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
     return "moved"
 
 
+_CONFLICT_ROUNDS_MAX = 3  # conflicts sent to the Coder in one run, over all heads and file sets
+
+
 class _ConflictLoop(RunFailure):
     """The same files conflict again after the Coder's round. The callers' "could not check: go on" handlers re-raise it."""
 
@@ -222,7 +225,10 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
     sig = f"{head}:{','.join(sorted(files))}"  # a Coder round that committed changes the head: only an unchanged one is a loop
     rounds = ex.record.conflict_rounds.get(sig, 0) + 1
     ex.record.conflict_rounds[sig] = rounds
-    if rounds >= 2:  # #579: the Coder's round did not clear it: stop rather than loop
+    total = sum(ex.record.conflict_rounds.values())
+    # #579: the Coder's round did not clear it (same head, same files), or conflicts keep coming (a hard cap across all
+    # heads, as conflicts use no retry): stop rather than loop
+    if rounds >= 2 or total >= _CONFLICT_ROUNDS_MAX:
         msg = f"{why} again after the Coder's round in {', '.join(sorted(files))}: resolve it by hand, then resume"
         step.summary = msg
         _write(ex, step, CheckRunResult(status="fail", summary=msg, details={"conflicts": files}))

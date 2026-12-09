@@ -337,6 +337,8 @@ GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflict
   the PR opens on (or is retargeted to) the base branch. No conflict is needed to trigger it.
 - **A conflict is not a CI failure.** A conflict found by the CI step goes to the Coder on the `fail` edge but does not
   count toward that edge's retry limit (`max_retries`), so conflicts cannot use up the CI retries.
-- **No loop.** When the same set of files conflicts a second time after the Coder's round, the run stops with `git_error`
-  ("... again after the Coder's round in <files>: resolve it by hand, then resume") instead of going round again. The count
-  is `conflict_rounds` on the run record, keyed by the sorted file list.
+- **No loop.** When the same set of files conflicts a second time on the same branch head (the Coder's round committed
+  nothing), the run stops with `git_error` ("... again after the Coder's round in <files>: resolve it by hand, then
+  resume") instead of going round again. A round that commits changes the head and starts that count again, but the run
+  stops at the third conflict of any kind, since conflicts use no retry. The count is `conflict_rounds` on the run record,
+  keyed by `<head sha>:<sorted file list>`. A run resumed after the stop keeps the count.
