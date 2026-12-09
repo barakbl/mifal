@@ -20,7 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-const open = () => renderApp(<RecentPage />, { path: '/triage/recent', route: '/triage/recent' })
+const open = (search = '') => renderApp(<RecentPage />, { path: `/triage/recent${search}`, route: '/triage/recent' })
 
 describe('Recently triaged', () => {
   it('first use: explains the undo window and links back to the list', async () => {
@@ -30,6 +30,16 @@ describe('Recently triaged', () => {
     expect(empty).toHaveTextContent('Nothing triaged yet')
     expect(empty).toHaveTextContent('10 minutes')
     expect(screen.getByTestId('recent-go-list')).toHaveAttribute('href', '/triage')
+  })
+
+  it('?repo= filters the list, and the tabs and the empty state keep it', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([]))
+    open('?repo=widgets')
+    expect(await screen.findByTestId('recent-empty')).toBeInTheDocument()
+    expect(m.getTriage).toHaveBeenCalledWith({ repo: 'widgets' })
+    expect(screen.getByTestId('recent-go-list')).toHaveAttribute('href', '/triage?repo=widgets')
+    expect(screen.getByTestId('triage-tab-list')).toHaveAttribute('href', '/triage?repo=widgets')
+    expect(screen.getByTestId('triage-tab-recent')).toHaveAttribute('href', '/triage/recent?repo=widgets')
   })
 
   it('populated: one layout for every row, a full-width control each (undo, expired, moved on) and the undoable count on the tab', async () => {

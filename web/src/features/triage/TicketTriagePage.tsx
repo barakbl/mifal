@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useCurrentRepo, useRepoId, triageExitPath } from '@/lib/repo'
+import { useTriageAge } from './hooks'
 import { queueAfter } from './lib'
 import { TriageFlow } from './TriageFlow'
 import { useRepoBoards, useRepoTriage } from './useTriage'
@@ -37,13 +38,14 @@ export default function TicketTriagePage() {
   const location = useLocation()
   const state = location.state as { queue?: number[]; age?: string } | null
   const queue = state?.queue ?? null
+  const age = useTriageAge()
   const list = useRepoTriage(repo)
   const boards = useRepoBoards(repo)
   const repoName = useCurrentRepo()?.name ?? repo
   const ticket = list.data?.items.find((t) => t.number === number)
   usePageTitle(['Triage', Number.isFinite(number) && `#${number}`, ticket?.title])
 
-  const listLink = triageExitPath(repo, state?.age)
+  const listLink = triageExitPath(repo, age)
   let body: React.ReactNode
   if (list.isError || boards.isError) {
     const e = list.error ?? boards.error

@@ -31,7 +31,7 @@ describe('navKeyOf', () => {
 describe('headerNav', () => {
   it('in a repo: Inbox and Triage first, then four more primary links, the rest in More with Toggles, Skills and Global settings under "All repos"', () => {
     const { primary, more } = headerNav('web')
-    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/triage', '/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
+    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/triage?repo=web', '/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
     expect(more.map((i) => [i.label, i.to])).toEqual([
       ['Workflows', '/r/web/workflows'], ['Logs', '/r/web/logs'], ['Manager', '/r/web/manager'], ['Repo settings', '/r/web/settings'],
       ['Toggles', '/toggles'], ['Skills', '/skills'], ['Global settings', '/settings'],
@@ -59,7 +59,7 @@ describe('headerNav', () => {
 
   it('carries the untriaged count on Triage, in and out of a repo, and no badge at 0', () => {
     for (const repo of ['web', null]) {
-      expect(headerNav(repo, 0, null, 0, 6).primary[1]).toMatchObject({ id: 'triage', to: '/triage', badge: 6 })
+      expect(headerNav(repo, 0, null, 0, 6).primary[1]).toMatchObject({ id: 'triage', to: repo ? '/triage?repo=web' : '/triage', badge: 6 })
       expect(headerNav(repo, 0, null, 0, 0).primary[1].badge).toBeUndefined()
     }
   })
@@ -80,7 +80,7 @@ describe('tabBarNav', () => {
     expect(tabs.length + 1).toBe(5)
     expect(ids(sheet!)).toEqual(['triage', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'settings', 'toggles', 'skills', 'global-settings'])
     expect(sheet!.find((i) => i.id === 'knowledge')?.badge).toBe(2)
-    expect(sheet!.find((i) => i.id === 'triage')).toMatchObject({ to: '/triage', badge: 5 })
+    expect(sheet!.find((i) => i.id === 'triage')).toMatchObject({ to: '/triage?repo=web', badge: 5 })
     // same order as the desktop More menu, plus Knowledge and Follow-ups
     expect(ids(sheet!).slice(3)).toEqual(ids(headerNav('web').more))
   })
@@ -108,6 +108,15 @@ describe('paletteNav', () => {
     for (const d of dests) expect(inRepo.find((c) => c.to === d.to), d.id).toBeTruthy()
     expect(inRepo.find((c) => c.id === 'nav.settings')).toMatchObject({ title: 'Go to Repo settings', to: '/r/web/settings', scope: 'repo' })
     expect(inRepo.find((c) => c.id === 'nav.global-settings')).toMatchObject({ title: 'Global settings', to: '/settings', scope: 'global' })
+  })
+
+  it('Go to Triage carries the repo inside a repo, and not outside', () => {
+    expect(paletteNav('web').find((c) => c.id === 'nav.triage')?.to).toBe('/triage?repo=web')
+    expect(paletteNav('a b').find((c) => c.id === 'nav.triage')?.to).toBe('/triage?repo=a%20b')
+    expect(paletteNav(null).find((c) => c.id === 'nav.triage')?.to).toBe('/triage')
+    expect(headerNav('web').primary[1].to).toBe('/triage?repo=web')
+    expect(headerNav(null).primary[1].to).toBe('/triage')
+    expect(tabBarNav(null, { id: 'web', name: 'Web' }).sheet!.find((i) => i.id === 'triage')?.to).toBe('/triage')
   })
 
   it('outside a repo: the global destinations', () => {

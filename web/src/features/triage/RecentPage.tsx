@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -11,7 +12,8 @@ import { UNDO_MINUTES } from './lib'
 /** Recently triaged: the last 24 hours, undo while the window is open. */
 export default function RecentPage() {
   usePageTitle(['Recently triaged'])
-  const q = useTriage()
+  const repo = useSearchParams()[0].get('repo') || null
+  const q = useTriage(repo ? { repo } : {})
   const now = useNow(true, 15_000)
   return (
     <TriageShell
@@ -30,7 +32,7 @@ export default function RecentPage() {
           </Button>
         </div>
       ) : (
-        <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} />
+        <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} listTo={repo ? `/triage?repo=${encodeURIComponent(repo)}` : '/triage'} />
       )}
     </TriageShell>
   )

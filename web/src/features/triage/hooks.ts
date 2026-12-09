@@ -1,6 +1,8 @@
+import { useLocation, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { useRepos } from '@/lib/repo'
+import { parseFilters } from './lib'
 import type { BulkApplyResult, TriageFilters, UndoBatchResult } from '@/lib/api/types'
 
 /** THE triage list: the page, the Recently triaged screen, the nav counts and the board entry read it. `['triage']` is the
@@ -20,9 +22,18 @@ export function useTriageCount(repo?: string | null): number {
   return useTriage(repo ? { repo } : {}).data?.untriaged_count ?? 0
 }
 
+/** The age filter the ticket screen came from: the list's navigation state, else `?age=`; undefined when none. */
+export function useTriageAge(): string | undefined {
+  const state = useLocation().state as { age?: string } | null
+  const [params] = useSearchParams()
+  if (state?.age) return state.age
+  const age = parseFilters(params).age
+  return age === 'any' ? undefined : age
+}
+
 /** Tickets whose undo still works (0 while unknown): the marker on the Recently triaged tab. */
-export function useUndoableCount(): number {
-  return useTriage().data?.recent.filter((r) => r.undo_available).length ?? 0
+export function useUndoableCount(repo?: string | null): number {
+  return useTriage(repo ? { repo } : {}).data?.recent.filter((r) => r.undo_available).length ?? 0
 }
 
 export interface AppliedBatch { repo: string; batch: string; numbers: number[]; at: number }
