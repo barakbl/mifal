@@ -14,7 +14,7 @@ from .manager import (
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
 )
 from .triage import (
-    BulkApplyRequest, BulkApplyResult, RecentTriage, TriageList, TriagePriority, TriageRequest, TriageResult,
+    BulkApplyRequest, BulkApplyResult, RecentTriage, TriageList, TriagePriority, TriageRequest, TriageResult, TriageVia,
     TriageRunnerUp, TriageSkipped, TriageSuggestion, TriageTicket, UndoBatchRequest, UndoBatchResult,
 )
 from .attention import (
@@ -141,7 +141,7 @@ from .workflow import (
 )
 
 __all__ = [
-    "BulkApplyRequest", "BulkApplyResult", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult",
+    "BulkApplyRequest", "BulkApplyResult", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",
     "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
     "ManagerDaySummary", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",

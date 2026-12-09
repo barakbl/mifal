@@ -2463,6 +2463,9 @@ class Runtime:
             await asyncio.to_thread(release_issue, gh, number, node, detail.labels)
             remove += [x for x in detail.labels if x.startswith(NODE_PREFIX)]
         self._set_claim(number, None, remove=remove, ready=False)
+        from .. import triage  # it imports this package's ports
+
+        triage.reopen(self, number)  # no board now: back on the Triage page
         self.bus.board()
         return previous
 

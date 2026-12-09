@@ -17,6 +17,7 @@ from mifal import features
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime.runindex import now_iso, save_record
 from mifal.schemas import RunError
+from mifal.workflows import WorkflowStore
 
 UMBRELLA = 1  # the umbrella is the first issue of every test; its sub-tickets are #2, #3, #4
 
@@ -34,6 +35,7 @@ def make(tmp_path: Path, *, stack: bool = True, responses: list[dict[str, Any]] 
     home = open_home()
     object.__setattr__(h.project, "home", home.root)
     features.set_feature(home, "mifal-167-umbrellas", "on", by="test")
+    WorkflowStore(h.project).update_meta("default", backlog="all")  # the unclaimed umbrella stays on the board
     return h
 
 

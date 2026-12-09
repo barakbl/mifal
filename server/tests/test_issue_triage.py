@@ -129,3 +129,14 @@ def test_suggest_board_returns_the_suggestion_or_null(live, monkeypatch):  # noq
 
     monkeypatch.setattr(triage_mod, "suggest_text", unsure)
     assert live.post(f"{R}/issues/suggest-board", json={"title": "x"}).json() == {"suggestion": None}
+
+
+def test_returning_to_backlog_puts_the_ticket_back_on_the_triage_page(two_boards, suggested):
+    n = two_boards.post(f"{R}/issues", json={"title": "Fix it", "workflow": "default"}).json()["number"]
+    assert two_boards.get(f"{R}/triage").json()["untriaged_count"] == 0
+    res = two_boards.post(f"{R}/issues/{n}/move", json={"to": "backlog"})
+    assert res.status_code == 200, res.text
+    row = _row(two_boards, n)
+    assert row is not None and row.state == "untriaged" and row.board is None and row.via is None
+    assert [t["number"] for t in two_boards.get(f"{R}/triage").json()["items"]] == [n]
+    assert n not in _on_board(two_boards, "default")

@@ -7,6 +7,19 @@ test.describe.configure({ mode: 'serial' })
 test.describe('workflows (boards, claims, drain)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
 
+  // A board's Backlog lists only claimed tickets (#522); these specs use unclaimed fake issues, so both boards list
+  // every open ticket (`backlog: all`) for the duration.
+  const BOARDS = ['default', 'security']
+  test.beforeAll(async ({ request }) => {
+    for (const id of BOARDS) {
+      const res = await request.patch(`${api()}/workflows/${id}`, { data: { backlog: 'all' } })
+      expect(res.status(), await res.text()).toBe(200)
+    }
+  })
+  test.afterAll(async ({ request }) => {
+    for (const id of BOARDS) await request.patch(`${api()}/workflows/${id}`, { data: { backlog: 'labeled' } })
+  })
+
   test('the tab strip switches between the boards of the active workflows', async ({ page }) => {
     await page.goto(wp('default'))
     const tabs = page.getByTestId('workflow-tabs')
@@ -21,7 +34,7 @@ test.describe('workflows (boards, claims, drain)', () => {
     await expect(page.getByTestId('workflow-tab-security')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('active-workflow-chip')).toContainText('Security')
     await expect(page.getByTestId('column-backlog')).toBeVisible()
-    await expect(card(page, 2)).toBeVisible() // unclaimed issues show in every backlog
+    await expect(card(page, 2)).toBeVisible() // `backlog: all` lists unclaimed issues in the board's backlog
 
     await page.getByTestId('workflow-tab-default').click()
     await expect(page).toHaveURL(/\/r\/alpha\/w\/default$/)

@@ -288,6 +288,31 @@ def decided_elsewhere(
     return True
 
 
+def reopen(rt: Any, number: int) -> None:
+    """A ticket returned to Backlog has no board again: it goes back on the Triage page (a settled row is reset to
+    untriaged, a missing one is created) so it is never on no list. Never raises."""
+    try:
+        with Session(rt.engine) as s:
+            row = s.get(TriageRow, number)
+            if row is None:
+                changed = False
+            elif row.state == "triaged":
+                row.state, row.board, row.via, row.batch = "untriaged", None, None, None
+                row.triaged_at = row.undo_json = row.priority = row.undone_at = None
+                row.arrived_at = _aware(rt.triage_clock())
+                s.add(row)
+                s.commit()
+                changed = True
+            else:
+                return
+        if row is None or not changed:
+            open_untriaged(rt, number)
+        else:
+            rt.bus.triage()
+    except Exception:  # noqa: BLE001 - never fail the move
+        log.warning("triage: could not reopen #%s", number, exc_info=True)
+
+
 def settle(rt: Any, number: int, board: str | None, source: str) -> None:
     """`decided_elsewhere` for the runtime: publishes the event, and never raises (a triage record must not fail a
     claim, a move or a run start)."""
