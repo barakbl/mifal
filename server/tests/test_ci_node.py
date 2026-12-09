@@ -205,7 +205,10 @@ def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(
     run(main())
 
 
-def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path):
+def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path, monkeypatch):
+    # the driver waits 0.2 s of real time while a check is pending: a slower clock keeps that well inside `wait_max_min`
+    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
+
     async def main():
         h = ci_harness(tmp_path)
         flaky.record_flake(h.engine, "tests/test_a.py::test_race", pr=1, head="old", run_url="", source="retry")
