@@ -1,19 +1,9 @@
 import { LoaderCircleIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
-import { HttpError } from '@/lib/api/client'
-import type { CreatedNotPlacedBody } from '@/lib/api/types'
+import type { CreatedNotPlaced } from '@/lib/api/created-not-placed'
 
-/** The ticket exists on GitHub, but placing it failed: what the dialog shows instead of a way to create it again. */
-export interface CreatedNotPlaced { number: number; url: string; board: string | null; message: string }
-
-/** The answer of a create that made the issue but could not place or start it (`reason: created_not_placed`), or null. */
-export function createdNotPlacedOf(e: unknown): CreatedNotPlaced | null {
-  if (!(e instanceof HttpError)) return null
-  const b = e.body as Partial<CreatedNotPlacedBody> | undefined
-  if (!b || b.reason !== 'created_not_placed' || typeof b.number !== 'number') return null
-  return { number: b.number, url: b.url ?? '', board: b.board ?? null, message: b.detail ?? e.message }
-}
+export type { CreatedNotPlaced }
 
 export function CreatedNotPlacedAlert({ placed, triageTo, onLeave, onRetry, retrying, retryError }: {
   placed: CreatedNotPlaced
@@ -44,7 +34,7 @@ export function CreatedNotPlacedAlert({ placed, triageTo, onLeave, onRetry, retr
         <Link to={triageTo} onClick={onLeave} data-testid="created-triage" className={link}>
           Triage it
         </Link>
-        {placed.board && (
+        {placed.board && placed.stage === 'assign' && (
           <Button type="button" size="sm" variant="outline" onClick={onRetry} disabled={retrying} data-testid="created-retry">
             {retrying && <LoaderCircleIcon className="animate-spin" />}
             Retry assign

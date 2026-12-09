@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
+import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import type { CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, DraftChatRequest, GrillFinishRequest, GrillQuestionsRequest, GrillResearchRequest, RuntimeStatus, SuggestBoardRequest, UpdateIssueRequest, WorkflowChatRequest } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -41,7 +42,14 @@ export function useCreateIssue() {
             : `Ticket #${issue.number} saved, waiting for triage`,
       )
     },
-    onError: (e: Error) => toast.error('Could not create the ticket', { description: e.message }),
+    onError: (e: Error) => {
+      const placed = createdNotPlacedOf(e)
+      if (!placed) return toast.error('Could not create the ticket', { description: e.message })
+      // the ticket exists: say so and refresh the lists it is (or will be) on
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      void qc.invalidateQueries({ queryKey: ['triage'] })
+      toast.warning(`Ticket #${placed.number} created, but couldn't assign it`, { description: e.message })
+    },
   })
 }
 

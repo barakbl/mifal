@@ -50,8 +50,9 @@ class CreatedNotPlaced(HTTPException):
     """The issue was created on GitHub but placing or starting it failed. The body says so
     (`reason: "created_not_placed"`, number, url, board), so a client never creates it a second time."""
 
-    def __init__(self, status: int, detail: str, number: int, url: str, board: str | None) -> None:
+    def __init__(self, status: int, detail: str, number: int, url: str, board: str | None, stage: str = "assign") -> None:
         super().__init__(status, detail)
         self.body: dict[str, object] = {
             "detail": detail, "reason": "created_not_placed", "number": number, "url": url, "board": board,
+            "stage": stage,  # "assign": placing failed (retry assign can work); "start": it is placed, starting failed
         }

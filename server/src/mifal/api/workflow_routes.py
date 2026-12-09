@@ -691,7 +691,7 @@ async def _start_issue(ctx: RepoContext, number: int, url: str, workflow: str) -
         # the issue exists: say so, the person can still start it from the board
         raise CreatedNotPlaced(
             getattr(resp, "status_code", None) or getattr(resp, "status", 409),
-            f"Created issue #{number}, but could not start it: {resp.detail}", number, url, workflow,
+            f"Created issue #{number}, but could not start it: {resp.detail}", number, url, workflow, "start",
         ) from exc
 
 
