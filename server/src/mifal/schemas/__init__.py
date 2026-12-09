@@ -75,6 +75,8 @@ from .risk import (
     RiskPreviewItem, RiskPreviewRequest, RiskRules, default_risk_paths,
 )
 from .prod import (
+    DeployCommit, DeployJob, DeployManagerView, DeployRelease, DeployRollbackRequest, DeployStartRequest,
+    DeployTicket, DeployToggle, DeployWarning,
     PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdActionResult, ProdConfig, ProdDryRunRequest,
     ProdRelease, ProdRestoreRequest, ProdResult, ProdSetupApplyRequest, ProdSetupApplyResult,
     ProdSetupChatRequest, ProdSetupChatResponse, ProdSetupItem, ProdSetupSettings, ProdStatus,
@@ -188,7 +190,8 @@ __all__ = [
     "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
     "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
     "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",
-    "PlannerNext", "PlannerOutput", "Position", "PrRef", "ProdActionResult", "ProdConfig",
+    "DeployCommit", "DeployJob", "DeployManagerView", "DeployRelease", "DeployRollbackRequest", "DeployStartRequest",
+    "DeployTicket", "DeployToggle", "DeployWarning", "PlannerNext", "PlannerOutput", "Position", "PrRef", "ProdActionResult", "ProdConfig",
     "ProdDryRunRequest", "ProdRelease", "ProdRestoreRequest", "ProdResult", "ProdSetupApplyRequest",
     "ProdSetupApplyResult", "ProdSetupChatRequest", "ProdSetupChatResponse", "ProdSetupItem",
     "ProdSetupSettings", "ProdStatus", "ProdVerifyMode", "ProdVerifyModeBody", "ProdVerifyNode",

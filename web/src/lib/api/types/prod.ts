@@ -70,3 +70,57 @@ export interface ProdSetupChatRequest { messages: DraftChatMessage[]; settings: 
 export interface ProdSetupChatResponse { reply: string; items: ProdSetupItem[]; settings: ProdSetupSettings; ready: boolean }
 export interface ProdSetupApplyRequest { settings: ProdSetupSettings; overwrite?: boolean }
 export interface ProdSetupApplyResult { written: string[]; env_allow: string[] }
+
+// -- Deploy manager (docs/prod.md "Deploy manager") ---------------------------------------------
+
+export interface DeployCommit {
+  sha: string
+  subject: string
+  at: string
+  ticket: number | null
+  pr: number | null
+  in_prod: boolean
+  verified: boolean
+}
+export interface DeployTicket { number: number; title: string; sha: string; umbrella: boolean; parent: number | null; toggle_names: string[] }
+export interface DeployToggle { name: string; state: string; ticket: number | null; in_release: boolean }
+export type DeployWarningKind = 'unverified' | 'partial_umbrella' | 'toggle_on' | 'high_risk' | 'not_newer' | 'toggles_unavailable'
+export interface DeployWarning { kind: DeployWarningKind; text: string }
+export interface DeployRelease {
+  commit: DeployCommit
+  commits: DeployCommit[]
+  tickets: DeployTicket[]
+  toggles: DeployToggle[]
+  toggles_available: boolean
+  warnings: DeployWarning[]
+  verified: boolean
+}
+export interface DeployJob {
+  id: string
+  kind: 'verify' | 'deploy'
+  state: 'running' | 'passed' | 'failed' | 'interrupted'
+  phase: string
+  sha: string
+  started_at: string
+  finished_at: string | null
+  summary: string
+  log: string
+  smoke: { summary: { total: number; passed: number; failed: number }; errors: string[] } | null
+  smoke_ok: boolean | null
+  release: string
+  rollback_suggested: boolean
+  rollback_to: string | null
+  rolled_back: boolean
+}
+export interface DeployManagerView {
+  configured: boolean
+  problems: string[]
+  settings_link: string
+  sandbox_configured: boolean
+  deploys_paused: boolean
+  base: string
+  in_prod_sha: string | null
+  commits: DeployCommit[]
+  job: DeployJob | null
+  locked: boolean
+}

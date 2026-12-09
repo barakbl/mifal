@@ -163,6 +163,14 @@ class ChatManager:
             return
         loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(reply)))
 
+    def notify_text(self, text: str) -> None:
+        """A plain message to every allowed person on every running service. Callable from any thread; never raises."""
+        loop = self._loop
+        if loop is None or not self._running:
+            return
+        reply = Reply(text=text, plain=True)
+        loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(reply)))
+
     async def on_attention(self, lst: AttentionList) -> None:
         """A rebuilt attention list: push what is new, edit what was handled (chat/notify.py). Never raises."""
         if not self._running:

@@ -258,3 +258,20 @@ A destructive change (drop, rename, type narrowing) does not ship in the same re
 - **Migration review** (`agent-migration.md`, in the `dev` template) runs only when files under `migrations/`, `alembic/` or `versions/` change. It blocks on a missing or empty downgrade, a missing round-trip test, a missing Rollback plan, and a destructive change in the same release as the code that stops using it.
 
 Seed agent prompts are written only when absent, so a repo that was set up earlier keeps its old `agent-reviewer.md`; the toggle and migration briefs come from the runtime and work for every repo. Copy `agent-migration.md` and the Migration review node into an existing workflow by hand.
+
+## Deploy manager
+
+The **Deploy** screen (`/r/<repo>/deploy`, More menu) is where you ship a chosen commit by hand. It reads everything from git, the issue table and the prod toggle service each time; the only state it keeps is the jobs under `.mifal/runtime/deploy-manager/<id>/` (`state.json`, `log.txt`, `smoke/`) and `verified.json` (the commits whose sandbox verify passed).
+
+- **Commits.** The newest 10 first-parent commits of `origin/<base>`, newest first. A commit is *in prod* when it is, or is an ancestor of, the commit of the newest ok `deploy`/`rollback` in the release log. A squash commit maps to its ticket through the trailing `(#PR)` and the run's PR, else through a `#N` in the subject that is a known ticket.
+- **Release.** Everything between what is in prod and the chosen commit: its tickets, the live toggle states (from the prod toggle service, `toggles.service_of`; the *current* state in prod, not per commit; "unavailable" when the service is not set up or does not answer) and the warnings below.
+- **Warnings.** `unverified` (no passed sandbox verify for exactly this commit), `partial_umbrella` (a ticket in the release has a parent umbrella and some sibling sub-tickets are not merged at or before the chosen commit), `toggle_on` (a toggle of a release ticket is already On), `high_risk` (a release ticket's run had risk `high`), `not_newer` (already in prod, or prod is on a commit that is not an ancestor), `toggles_unavailable`.
+- **Verify** needs `sandbox_start` in `prod.yaml`; without it the button is disabled (deploy still works). mifal checks the commit out into a temporary detached worktree, runs the command there in its own process group with `PORT` and `MIFAL_SANDBOX_URL` set (plus the repo's `env_allow` values), waits for the URL to answer (any HTTP status) for up to `sandbox_ready_timeout_s`, runs the smoke suite of that commit against it (the same suite as after a deploy; `toggles_base` is dropped so the sandbox never touches prod's toggles), then stops the process group and removes the worktree. It passes when every smoke check passes.
+- **Deploy** does not need a verify. It calls `deploy.sh deploy <sha>` (one prod action at a time; refused while all deploys are paused or a prod verify run is open). A failed deploy shows `summary`, `logs_hint` and the output of the `logs` command. On success the smoke suite runs against prod at once.
+- **Rollback is never automatic.** When the post-deploy smoke fails, the job records `rollback_suggested` with `rollback_to` (the release live before), a chat notification goes out, and the screen offers a rollback that needs the release name typed to confirm.
+- **Lock.** One verify or deploy per repo at a time; the screen is locked to the running job's commit. A job that was running when mifal restarted reads as `interrupted`.
+
+`prod.yaml` fields (all optional): `sandbox_start` (shell command), `sandbox_url` (default `http://127.0.0.1:{port}`), `sandbox_ready_timeout_s` (default 60).
+
+Routes under `/api/repos/{repo}/deploy`: `GET ""` (the view; `?refresh=1` fetches the default branch first), `GET /release/{sha}`, `POST /verify {sha}` and `POST /deploy {sha}` (202, 409 `busy`/`paused`/`not_configured`/`no_sandbox`, 422 `unknown_commit`), `GET /jobs/{id}`, `POST /rollback {job, confirm}`.
+

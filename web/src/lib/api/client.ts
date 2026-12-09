@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   BulkApplyResult, TriageFilters, UndoBatchResult,
@@ -404,6 +404,13 @@ export const api = {
   revealTogglesToken: (repo: string, which: 'admin' | 'smoke') =>
     req<TogglesSetupReveal>('POST', r(repo, '/prod/toggles-setup/reveal'), { which }),
   /** the Smoke tests card: status from the default branch, the setup ticket, run now (docs/smoke.md) */
+  /** the Deploy manager: latest commits, what a commit ships, verify / deploy jobs, the suggested rollback */
+  getDeploy: (repo: string, refresh = false) => req<DeployManagerView>('GET', r(repo, `/deploy${refresh ? '?refresh=1' : ''}`)),
+  getDeployRelease: (repo: string, sha: string) => req<DeployRelease>('GET', r(repo, `/deploy/release/${enc(sha)}`)),
+  startDeployVerify: (repo: string, sha: string) => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha }),
+  startDeploy: (repo: string, sha: string) => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha }),
+  getDeployJob: (repo: string, id: string) => req<DeployJob>('GET', r(repo, `/deploy/jobs/${enc(id)}`)),
+  deployRollback: (repo: string, job: string, confirm: string) => req<DeployJob>('POST', r(repo, '/deploy/rollback'), { job, confirm }),
   getSmokeCard: (repo: string) => req<SmokeCardView>('GET', r(repo, '/prod/smoke')),
   startSmokeSetup: (repo: string) => req<SmokeCardView>('POST', r(repo, '/prod/smoke/setup')),
   runSmokeNow: (repo: string) => req<SmokeRunView>('POST', r(repo, '/prod/smoke/run')),
@@ -549,6 +556,8 @@ export const qk = {
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
   riskRules: (repo: string) => ['repo', repo, 'risk-rules'] as const,
   togglesSetup: (repo: string) => ['repo', repo, 'prod', 'toggles-setup'] as const,
+  deploy: (repo: string) => ['repo', repo, 'deploy'] as const,
+  deployRelease: (repo: string, sha: string) => ['repo', repo, 'deploy', 'release', sha] as const,
   smokeCard: (repo: string) => ['repo', repo, 'prod', 'smoke'] as const,
   smokeRun: (repo: string, id: string) => ['repo', repo, 'prod', 'smoke', 'run', id] as const,
   issue: (repo: string, n: number) => ['repo', repo, 'issue', n] as const,
