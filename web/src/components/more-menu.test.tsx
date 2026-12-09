@@ -30,8 +30,8 @@ describe('MoreMenu', () => {
     trigger.focus()
     await user.keyboard('{Enter}')
     const items = await screen.findAllByRole('menuitem')
-    expect(items.map((i) => i.textContent)).toEqual(['Workflows', 'Logs', 'Manager', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
-    expect(items.map((i) => i.getAttribute('href'))).toEqual(['/r/widgets/workflows', '/r/widgets/logs', '/r/widgets/manager', '/r/widgets/settings', '/toggles', '/skills', '/settings'])
+    expect(items.map((i) => i.textContent)).toEqual(['Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
+    expect(items.map((i) => i.getAttribute('href'))).toEqual(['/r/widgets/workflows', '/r/widgets/logs', '/r/widgets/manager', '/r/widgets/deploy', '/r/widgets/settings', '/toggles', '/skills', '/settings'])
     expect(screen.getByText('All repos')).toBeInTheDocument()
   })
 

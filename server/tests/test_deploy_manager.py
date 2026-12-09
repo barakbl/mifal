@@ -1,0 +1,257 @@
+"""Issue #584: the Deploy manager: the commit list, the release view, verify in a sandbox, deploy, post-deploy smoke
+and the suggested (never automatic) rollback. Every repo lives under `tmp_path`."""
+
+from __future__ import annotations
+
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from api_helpers import R, add_issue, app_client, ctx_of
+from cli_helpers import make_git_repo, sh
+from prod_helpers import calls, set_mode, setup_prod
+from sqlmodel import Session
+
+from mifal import deploy_manager as dm
+from mifal.config import load_project
+from mifal.db import IssueRow
+
+OK_REPORT = {"summary": {"total": 3, "passed": 3, "failed": 0}, "errors": []}
+BAD_REPORT = {"summary": {"total": 3, "passed": 1, "failed": 2}, "errors": []}
+
+
+@pytest.fixture
+def repo(tmp_path: Path, web_dist: Path):
+    root = make_git_repo(tmp_path / "repo")
+    project = load_project(root)
+    with app_client(project, web_dist) as c:
+        yield c
+        dm.wait_idle(ctx_of(c).project, 30)
+        dm._running.clear()
+
+
+@pytest.fixture
+def smoke(monkeypatch):
+    """Replace the smoke run: records (sha, url) and answers with `result`."""
+    box = SimpleNamespace(result=OK_REPORT, calls=[], gate=None, entered=threading.Event())
+
+    def fake(project, git, sha, out_dir, url):
+        box.calls.append((sha, url))
+        box.entered.set()
+        if box.gate is not None:
+            assert box.gate.wait(30)
+        return box.result
+
+    monkeypatch.setattr(dm, "_smoke_suite", fake)
+    return box
+
+
+def commit(root: Path, subject: str) -> str:
+    (root / "f.txt").write_text(subject)
+    sh("git", "add", "-A", cwd=root)
+    sh("git", "commit", "-m", subject, cwd=root)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def wait_job(client, job_id: str) -> dict:
+    assert dm.wait_idle(ctx_of(client).project, 30)
+    return client.get(f"{R}/deploy/jobs/{job_id}").json()
+
+
+def root_of(client) -> Path:
+    return ctx_of(client).project.root
+
+
+def start(client, kind: str, sha: str):
+    return client.post(f"{R}/deploy/{kind}", json={"sha": sha})
+
+
+def test_lists_ten_newest_first_and_marks_prod(repo, tmp_path, smoke):
+    root = root_of(repo)
+    shas = [commit(root, f"change {i} (#{100 + i})") for i in range(12)]
+    state = setup_prod(ctx_of(repo).project, tmp_path / "st")
+    body = repo.get(f"{R}/deploy").json()
+    assert body["configured"] and [c["sha"] for c in body["commits"]] == shas[::-1][:10]
+    assert not any(c["in_prod"] for c in body["commits"]) and body["in_prod_sha"] is None
+
+    job = start(repo, "deploy", shas[5]).json()
+    assert wait_job(repo, job["id"])["state"] == "passed"
+    assert calls(state)[0] == f"deploy {shas[5]}"
+    body = repo.get(f"{R}/deploy").json()
+    assert body["in_prod_sha"] == shas[5]
+    assert [c["in_prod"] for c in body["commits"]] == [False] * 6 + [True] * 4  # shas[5] and older
+    assert smoke.calls == [(shas[5], None)]  # the post-deploy smoke ran against prod, from that commit
+
+
+def test_not_configured_disables_deploy_and_links_settings(repo):
+    root = root_of(repo)
+    sha = commit(root, "one (#1)")
+    body = repo.get(f"{R}/deploy").json()
+    assert body["configured"] is False and body["settings_link"] == "/r/test/settings" and body["problems"]
+    r = start(repo, "deploy", sha)
+    assert r.status_code == 409 and r.json()["reason"] == "not_configured"
+
+
+def test_unknown_commit_is_refused(repo, tmp_path):
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    commit(root_of(repo), "one (#1)")
+    assert start(repo, "deploy", "a" * 40).status_code == 422
+    assert repo.get(f"{R}/deploy/release/{'a' * 40}").status_code == 422
+
+
+def test_release_warns_for_part_of_an_umbrella_and_unverified(repo, tmp_path):
+    ctx = ctx_of(repo)
+    root = root_of(repo)
+    for n in (10, 11, 12):
+        add_issue(ctx.engine, n)
+    with Session(ctx.engine) as s:
+        s.get(IssueRow, 10).umbrella = True
+        for n in (11, 12):
+            s.get(IssueRow, n).parent = 10
+        s.commit()
+    commit(root, "mifal(#11): first half (#90)")
+    sha = commit(root, "mifal(#11): fix (#91)")
+    body = repo.get(f"{R}/deploy/release/{sha}").json()
+    kinds = {w["kind"] for w in body["warnings"]}
+    assert {"partial_umbrella", "unverified"} <= kinds
+    umbrella = next(w for w in body["warnings"] if w["kind"] == "partial_umbrella")
+    assert "#10" in umbrella["text"] and "#12" in umbrella["text"]
+    assert [t["number"] for t in body["tickets"]] == [11] and body["verified"] is False
+
+
+def test_release_shows_toggle_states(repo, monkeypatch):
+    ctx = ctx_of(repo)
+    add_issue(ctx.engine, 7, title="New thing")
+    sha = commit(root_of(repo), "mifal(#7): new thing (#70)")
+    views = [SimpleNamespace(name="new_thing", state="on", ticket=7), SimpleNamespace(name="other", state="off", ticket=3)]
+    monkeypatch.setattr(dm.toggles, "service_of", lambda c: SimpleNamespace(toggles=lambda: views))
+    body = repo.get(f"{R}/deploy/release/{sha}").json()
+    assert body["toggles_available"] is True
+    assert [(t["name"], t["state"], t["in_release"]) for t in body["toggles"]] == [("new_thing", "on", True), ("other", "off", False)]
+    assert "toggle_on" in {w["kind"] for w in body["warnings"]}
+    assert body["tickets"][0]["toggle_names"] == ["new_thing"]
+
+
+def test_toggle_service_down_is_a_note_not_an_error(repo, monkeypatch):
+    sha = commit(root_of(repo), "one (#1)")
+
+    def boom():
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(dm.toggles, "service_of", lambda c: SimpleNamespace(toggles=boom))
+    body = repo.get(f"{R}/deploy/release/{sha}")
+    assert body.status_code == 200 and body.json()["toggles_available"] is False
+    assert "toggles_unavailable" in {w["kind"] for w in body.json()["warnings"]}
+
+
+def test_failed_deploy_keeps_the_failure_log_and_skips_smoke(repo, tmp_path, smoke):
+    sha = commit(root_of(repo), "one (#1)")
+    state = setup_prod(ctx_of(repo).project, tmp_path / "st")
+    set_mode(state, "nojson")
+    job = wait_job(repo, start(repo, "deploy", sha).json()["id"])
+    assert job["state"] == "failed" and "boom: something broke" in job["log"] and "deploy failed" in job["summary"]
+    assert job["rollback_suggested"] is False and smoke.calls == []
+
+
+def test_failed_post_deploy_smoke_notifies_and_suggests_but_never_rolls_back(repo, tmp_path, smoke, monkeypatch):
+    root = root_of(repo)
+    first, second = commit(root, "one (#1)"), commit(root, "two (#2)")
+    state = setup_prod(ctx_of(repo).project, tmp_path / "st")
+    sent: list[str] = []
+    monkeypatch.setattr(type(repo.app.state.hub.chat), "notify_text", lambda self, text: sent.append(text))
+    assert wait_job(repo, start(repo, "deploy", first).json()["id"])["state"] == "passed"
+    smoke.result = BAD_REPORT
+    job = wait_job(repo, start(repo, "deploy", second).json()["id"])
+    assert job["state"] == "failed" and job["smoke_ok"] is False and job["release"] == f"r{second[:7]}"
+    assert job["rollback_suggested"] and job["rollback_to"] == f"r{first[:7]}" and len(sent) == 1
+    assert not any(c.startswith("rollback") for c in calls(state))  # suggested, not done
+
+    bad = repo.post(f"{R}/deploy/rollback", json={"job": job["id"], "confirm": "nope"})
+    assert bad.status_code == 422
+    ok = repo.post(f"{R}/deploy/rollback", json={"job": job["id"], "confirm": job["rollback_to"]})
+    assert ok.status_code == 200 and ok.json()["rolled_back"] is True
+    assert f"rollback r{first[:7]}" in calls(state)
+    again = repo.post(f"{R}/deploy/rollback", json={"job": job["id"], "confirm": job["rollback_to"]})
+    assert again.status_code == 409
+
+
+def test_screen_is_locked_while_a_job_runs(repo, tmp_path, smoke):
+    root = root_of(repo)
+    first, second = commit(root, "one (#1)"), commit(root, "two (#2)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    smoke.gate = threading.Event()
+    job = start(repo, "deploy", first).json()
+    assert smoke.entered.wait(30)
+    try:
+        view = repo.get(f"{R}/deploy").json()
+        assert view["locked"] is True and view["job"]["id"] == job["id"] and view["job"]["state"] == "running"
+        assert start(repo, "deploy", second).status_code == 409
+        assert start(repo, "verify", second).status_code == 409
+    finally:
+        smoke.gate.set()
+    assert wait_job(repo, job["id"])["state"] == "passed"
+    assert repo.get(f"{R}/deploy").json()["locked"] is False
+
+
+def test_a_job_that_was_running_at_restart_reads_as_interrupted(repo):
+    project = ctx_of(repo).project
+    job = dm.DeployJob(id="20260101T000000Z", kind="deploy", state="running", sha="a" * 40, started_at="x")
+    dm._job_dir(project, job.id).mkdir(parents=True)
+    dm._save(project, job)
+    assert dm.get_job(project, job.id).state == "interrupted"
+
+
+def test_verify_needs_a_sandbox_command(repo, tmp_path):
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    r = start(repo, "verify", sha)
+    assert r.status_code == 409 and r.json()["reason"] == "no_sandbox"
+    assert repo.get(f"{R}/deploy").json()["sandbox_configured"] is False
+
+
+def sandbox_yaml(project, extra: str) -> None:
+    p = project.mifal_dir / "prod" / "prod.yaml"
+    p.write_text(p.read_text() + extra)
+
+
+def test_verify_runs_the_commit_in_a_sandbox_and_remembers_it(repo, tmp_path, smoke, monkeypatch):
+    project = ctx_of(repo).project
+    root = root_of(repo)
+    (root / "index.html").write_text("hello sandbox")
+    sha = commit(root, "one (#1)")
+    state = setup_prod(project, tmp_path / "st")
+    sandbox_yaml(project, "sandbox_start: exec python3 -m http.server $PORT --bind 127.0.0.1\nsandbox_ready_timeout_s: 30\n")
+    seen: list[str] = []
+
+    def fake(project_, git, sha_, out_dir, url):
+        smoke.calls.append((sha_, url))
+        with urllib.request.urlopen(url, timeout=5) as resp:  # the sandbox is really serving that commit
+            seen.append(resp.read().decode())
+        return OK_REPORT
+
+    monkeypatch.setattr(dm, "_smoke_suite", fake)
+    job = wait_job(repo, start(repo, "verify", sha).json()["id"])
+    assert job["state"] == "passed" and job["smoke_ok"] is True, job["log"]
+    assert "hello sandbox" in seen[0] or "Directory listing" in seen[0]
+    url = smoke.calls[0][1]
+    with pytest.raises(urllib.error.URLError):  # the sandbox was stopped
+        urllib.request.urlopen(url, timeout=2)
+    assert not (state / "log").exists()  # verify never calls deploy.sh
+    release = repo.get(f"{R}/deploy/release/{sha}").json()
+    assert release["verified"] is True and "unverified" not in {w["kind"] for w in release["warnings"]}
+    assert repo.get(f"{R}/deploy").json()["commits"][0]["verified"] is True
+
+
+def test_verify_fails_when_the_sandbox_never_answers(repo, tmp_path, smoke):
+    project = ctx_of(repo).project
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(project, tmp_path / "st")
+    sandbox_yaml(project, "sandbox_start: echo crashing >&2; exit 3\n")
+    job = wait_job(repo, start(repo, "verify", sha).json()["id"])
+    assert job["state"] == "failed" and "exited with code 3" in job["summary"] and "crashing" in job["log"]
+    assert smoke.calls == []
+    assert repo.get(f"{R}/deploy/release/{sha}").json()["verified"] is False

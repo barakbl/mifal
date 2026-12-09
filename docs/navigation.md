@@ -10,7 +10,7 @@ One row that never wraps, at any width from 1024 px up, on every page (one width
 
 - **Primary links** inside a repo: Inbox, Board, Dashboard, Knowledge, Follow-ups. Outside a repo: Inbox, Repos, Dashboard.
   Inbox is always first and carries the attention count as a badge (no badge at 0, "99+" above 99).
-- **More** menu, in this order: Workflows, Logs, Repo settings, then under an **All repos** heading Toggles, Skills and
+- **More** menu, in this order: Workflows, Logs, Manager, Deploy, Repo settings, then under an **All repos** heading Toggles, Skills and
   Global settings. Outside a repo it holds Toggles, Skills and Global settings, and "Back to <last repo>" first when
   there is a last repo (one click away).
 - **When the links do not fit**, the last ones move into More (they sit first in the menu), never onto a second line.
@@ -29,7 +29,7 @@ Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area ins
 
 - In a repo: **Inbox, Repos, Board, Dashboard, More**. The Inbox tab carries the same count as the header. The current page's tab, or More, is highlighted.
 - **More** opens a bottom sheet with the rest in the same order as the desktop menu, plus Knowledge and Follow-ups first:
-  Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
+  Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
   the sheet; Esc closes it and focus returns to the tab.
 - Outside a repo: Inbox, Repos, Dashboard, Toggles and More, holding "Back to <last repo>" (when there is a last repo),
   Skills and Global settings.
@@ -44,7 +44,7 @@ Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area ins
 
 ## Command palette
 
-`paletteNav` lists every destination: Go to Inbox, Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Repo settings,
+`paletteNav` lists every destination: Go to Inbox, Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings,
 Toggles, Skills, and Global settings (plus "All repos" from the repos commands).
 
 ## Tests

@@ -26,6 +26,10 @@ class ProdConfig(BaseModel):
     smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
     deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
     logs: str | None = None  # optional command that prints recent production logs
+    #: the Deploy manager's verify: a shell command that starts the app from a checkout (gets PORT and MIFAL_SANDBOX_URL)
+    sandbox_start: str | None = None
+    sandbox_url: str | None = None  # default `http://127.0.0.1:<port>`
+    sandbox_ready_timeout_s: int = Field(default=60, ge=1, le=900)
 
 
 class ProdResult(BaseModel):
@@ -223,3 +227,93 @@ class ProdVerifySettings(BaseModel):
     #: the workflow has a Prod verify node, and the repo has `.mifal/prod/`
     available: bool = False
     paused: bool = False
+
+
+# -- Deploy manager (docs/prod.md "Deploy manager") ---------------------------------------------
+
+
+class DeployCommit(BaseModel):
+    """One of the latest commits on the default branch."""
+
+    sha: str
+    subject: str
+    at: str = ""
+    ticket: int | None = None
+    pr: int | None = None
+    in_prod: bool = False
+    verified: bool = False
+
+
+class DeployTicket(BaseModel):
+    number: int
+    title: str = ""
+    sha: str = ""
+    umbrella: bool = False
+    parent: int | None = None
+    toggle_names: list[str] = Field(default_factory=list)
+
+
+class DeployToggle(BaseModel):
+    name: str
+    state: str
+    ticket: int | None = None
+    in_release: bool = False
+
+
+class DeployWarning(BaseModel):
+    kind: Literal["unverified", "partial_umbrella", "toggle_on", "high_risk", "not_newer", "toggles_unavailable"]
+    text: str
+
+
+class DeployRelease(BaseModel):
+    """What shipping one commit puts in prod (everything on the default branch after what is live, up to it)."""
+
+    commit: DeployCommit
+    commits: list[DeployCommit] = Field(default_factory=list)
+    tickets: list[DeployTicket] = Field(default_factory=list)
+    toggles: list[DeployToggle] = Field(default_factory=list)
+    toggles_available: bool = False
+    warnings: list[DeployWarning] = Field(default_factory=list)
+    verified: bool = False
+
+
+class DeployJob(BaseModel):
+    """A verify or deploy started from the Deploy manager (`.mifal/runtime/deploy-manager/<id>/`)."""
+
+    id: str
+    kind: Literal["verify", "deploy"]
+    state: Literal["running", "passed", "failed", "interrupted"]
+    phase: str = ""  # what it is doing now: sandbox | smoke | deploy | post_smoke
+    sha: str
+    started_at: str
+    finished_at: str | None = None
+    summary: str = ""
+    log: str = ""
+    smoke: dict[str, Any] | None = None  # the smoke report (verify, or after the deploy)
+    smoke_ok: bool | None = None
+    release: str = ""
+    rollback_suggested: bool = False
+    rollback_to: str | None = None
+    rolled_back: bool = False
+
+
+class DeployManagerView(BaseModel):
+    configured: bool
+    problems: list[str] = Field(default_factory=list)
+    settings_link: str = ""
+    sandbox_configured: bool = False
+    deploys_paused: bool = False
+    base: str = ""
+    in_prod_sha: str | None = None
+    commits: list[DeployCommit] = Field(default_factory=list)
+    job: DeployJob | None = None  # the running job, else the latest one
+    locked: bool = False  # a verify/deploy/prod action is running: nothing else can start
+
+
+class DeployStartRequest(BaseModel):
+    sha: str = Field(pattern=PROD_SHA_PATTERN)
+
+
+class DeployRollbackRequest(BaseModel):
+    job: str
+    confirm: str

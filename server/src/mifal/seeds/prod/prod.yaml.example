@@ -17,3 +17,10 @@ deploy_timeout_s: 900
 
 # Optional: a command that prints recent production logs (run by you or a later step; not by deploy.sh).
 # logs: ssh deploy@app.example.com 'docker compose -f /srv/app/compose.yaml logs --tail 200 app'
+
+# Optional: lets the Deploy screen verify a commit before it ships. A shell command that starts the app from a
+# checkout of that commit (cwd = the checkout). It gets PORT and MIFAL_SANDBOX_URL and must keep running.
+# sandbox_start: PORT=$PORT npm start
+# sandbox_url: http://127.0.0.1:{port}
+# sandbox_ready_timeout_s: 60
+

@@ -1,0 +1,660 @@
+"""The Deploy manager (issue #584, docs/prod.md "Deploy manager"): pick one of the latest commits on the default
+branch, see what shipping it puts in prod, verify it in a sandbox, deploy it with `.mifal/prod/deploy.sh`.
+
+Everything is worked out from git, the issue table and the prod toggle service each time; the only state kept is the
+jobs under `.mifal/runtime/deploy-manager/<id>/` (`state.json`, `log.txt`, `smoke/`) and `verified.json` (the commits
+whose sandbox verify passed). One job per repo at a time; a deploy never waits for a verify and a rollback is never
+automatic: a failed post-deploy smoke only notifies and suggests it."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import yaml
+from sqlmodel import Session, col, select
+
+from . import envvars, prod_verify, toggles
+from .config import Project
+from .db import IssueRow, RunRow
+from .prod import CONFIG, ProdBusy, ProdError, ProdService, load_config, prod_dir
+from .repo_base import base_branch_of
+from .runtime.paths import SMOKE_JSON
+from .schemas import (
+    DeployCommit, DeployJob, DeployManagerView, DeployRelease, DeployTicket, DeployToggle, DeployWarning,
+)
+from .smoke.runner import run_smoke
+from .toggles_setup import sources_of
+from .smoke_card import _fetch, _ref_of, _report_run, snapshot
+from .util import atomic_write
+from .vcs.git import GitCli, GitError
+
+if TYPE_CHECKING:
+    from .hub import RepoContext
+
+log = logging.getLogger("mifal.deploy_manager")
+
+LIST_LIMIT = 10
+RANGE_LIMIT = 60
+LOG_CAP = 20000
+JOB_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z(?:-[0-9]{1,3})?$")
+_PR_RE = re.compile(r"\(#(\d+)\)\s*$")
+_REF_RE = re.compile(r"#(\d+)")
+_ENV_BASE = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
+
+Notify = Callable[[str], None]
+
+
+class DeployError(Exception):
+    """A request the Deploy manager refuses; `status` is the HTTP status, `reason` a machine-readable code."""
+
+    def __init__(self, status: int, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.reason = reason
+
+
+def manager_dir(project: Project) -> Path:
+    return project.mifal_dir / "runtime" / "deploy-manager"
+
+
+_state_lock = threading.Lock()
+_running: dict[str, str] = {}  # str(project.root) -> id of the job in flight
+_threads: dict[str, threading.Thread] = {}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+# -- verified commits ---------------------------------------------------------------------------
+
+
+def _verified_path(project: Project) -> Path:
+    return manager_dir(project) / "verified.json"
+
+
+def verified_shas(project: Project) -> dict[str, str]:
+    try:
+        data = json.loads(_verified_path(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _mark_verified(project: Project, sha: str, job_id: str) -> None:
+    with _state_lock:
+        data = verified_shas(project)
+        data[sha] = job_id
+        atomic_write(_verified_path(project), json.dumps(data, indent=2) + "\n")
+
+
+# -- the commits --------------------------------------------------------------------------------
+
+
+def _prod_sha(svc: ProdService) -> str | None:
+    """The commit of the newest ok deploy (a rollback puts back an older release: its own sha when it has one)."""
+    for e in svc.history(200):
+        if e.action in ("deploy", "rollback") and e.result == "ok" and e.sha:
+            return e.sha
+    return None
+
+
+def _ticket_of(session: Session, subject: str) -> tuple[int | None, int | None]:
+    """(ticket, pr) of a squash commit: `(#PR)` at the end maps through the run's PR; else a `#N` that is a ticket."""
+    pr_m = _PR_RE.search(subject)
+    pr = int(pr_m.group(1)) if pr_m else None
+    if pr is not None:
+        run = session.exec(select(RunRow).where(RunRow.pr_number == pr, col(RunRow.issue_number).is_not(None))
+                           .order_by(col(RunRow.seq).desc())).first()
+        if run is not None and run.issue_number is not None:
+            return run.issue_number, pr
+    for m in _REF_RE.finditer(subject):
+        n = int(m.group(1))
+        if n != pr and session.get(IssueRow, n) is not None:
+            return n, pr
+    return None, pr
+
+
+def _commit(session: Session, sha: str, at: str, subject: str, verified: dict[str, str]) -> DeployCommit:
+    ticket, pr = _ticket_of(session, subject)
+    return DeployCommit(sha=sha, subject=subject, at=at, ticket=ticket, pr=pr, verified=sha in verified)
+
+
+def _is_in(git: GitCli, sha: str, prod: str | None) -> bool:
+    if prod is None:
+        return False
+    try:
+        return sha == prod or git.is_ancestor(sha, prod)
+    except GitError:
+        return False
+
+
+def list_commits(ctx: RepoContext, refresh: bool = False) -> tuple[str, str | None, list[DeployCommit]]:
+    """(base branch, the commit in prod, the latest commits newest first). Blocking."""
+    project = ctx.project
+    github = ctx.runtime.ports.github if ctx.runtime is not None else None
+    base = base_branch_of(project, github)
+    if refresh:
+        _fetch(project, base)
+    git, ref = _ref_of(project, github)
+    prod = _prod_sha(ProdService(project))
+    if not ref:
+        return base, prod, []
+    try:
+        rows = git.recent_first_parent(ref, LIST_LIMIT)
+    except GitError:
+        return base, prod, []
+    verified = verified_shas(project)
+    out: list[DeployCommit] = []
+    with Session(ctx.engine) as s:
+        for sha, at, subject in rows:
+            c = _commit(s, sha, at, subject, verified)
+            c.in_prod = _is_in(git, sha, prod)
+            out.append(c)
+    return base, prod, out
+
+
+def _risk_level(run: RunRow | None) -> str:
+    if run is None or not run.risk_json:
+        return ""
+    try:
+        data = json.loads(run.risk_json)
+    except ValueError:
+        return ""
+    return str(data.get("level") or "") if isinstance(data, dict) else ""
+
+
+def describe(ctx: RepoContext, sha: str) -> DeployRelease:
+    """What shipping `sha` puts in prod. 422 `DeployError` when it is not one of the listed commits. Blocking."""
+    project = ctx.project
+    _, prod, commits = list_commits(ctx)
+    chosen = next((c for c in commits if c.sha.startswith(sha) or sha.startswith(c.sha)), None)
+    if chosen is None:
+        raise DeployError(422, "that commit is not one of the latest commits on the default branch", "unknown_commit")
+    git = GitCli(project.root)
+    in_range: list[DeployCommit] = [chosen]
+    if prod and prod != chosen.sha and _is_in(git, prod, chosen.sha):
+        try:
+            rows = git.log_first_parent(project.root, prod, chosen.sha)[:RANGE_LIMIT]
+        except GitError:
+            rows = []
+        verified = verified_shas(project)
+        with Session(ctx.engine) as s:
+            in_range = [_commit(s, sha_, "", subject, verified) for sha_, subject in rows] or in_range
+    tickets: list[DeployTicket] = []
+    warnings: list[DeployWarning] = []
+    included: set[int] = set()
+    with Session(ctx.engine) as s:
+        runs: dict[int, RunRow] = {}
+        for c in in_range:
+            if c.ticket is None or c.ticket in included:
+                continue
+            included.add(c.ticket)
+            issue = s.get(IssueRow, c.ticket)
+            run = s.exec(select(RunRow).where(RunRow.issue_number == c.ticket, col(RunRow.pr_number).is_not(None))
+                         .order_by(col(RunRow.seq).desc())).first()
+            if run is not None:
+                runs[c.ticket] = run
+            tickets.append(DeployTicket(
+                number=c.ticket, title=issue.title if issue else c.subject, sha=c.sha,
+                umbrella=bool(issue and issue.umbrella), parent=issue.parent if issue else None,
+            ))
+        # a partial umbrella: some sub-tickets of the same umbrella are not merged at (or before) this commit
+        cut = _parse(chosen.at)
+        for parent in sorted({t.parent for t in tickets if t.parent is not None}):
+            siblings = list(s.exec(select(IssueRow).where(IssueRow.parent == parent)).all())
+            missing: list[int] = []
+            for sib in siblings:
+                if sib.number in included:
+                    continue
+                run = s.exec(select(RunRow).where(RunRow.issue_number == sib.number, RunRow.pr_state == "merged")
+                             .order_by(col(RunRow.seq).desc())).first()
+                merged_at = _parse(run.pr_merged_at) if run is not None else None
+                if merged_at is None or (cut is not None and merged_at > cut):
+                    missing.append(sib.number)
+            if missing:
+                total = len(siblings)
+                done = total - len(missing)
+                warnings.append(DeployWarning(
+                    kind="partial_umbrella",
+                    text=f"Only part of umbrella #{parent} is included ({done} of {total} sub-tickets); "
+                         f"not in this commit: {', '.join('#' + str(n) for n in missing)}.",
+                ))
+        high = [n for n, r in runs.items() if _risk_level(r) == "high"]
+        if high:
+            warnings.append(DeployWarning(
+                kind="high_risk", text=f"High-risk changes in this release: {', '.join('#' + str(n) for n in sorted(high))}.",
+            ))
+    if chosen.in_prod:
+        warnings.append(DeployWarning(kind="not_newer", text="This commit is already in prod."))
+    elif prod and not _is_in(git, prod, chosen.sha):
+        warnings.append(DeployWarning(kind="not_newer", text="Prod is on a commit that is not an ancestor of this one."))
+    toggle_views, available = _toggles(ctx, included)
+    for t in toggle_views:
+        if t.in_release and t.state == "on":
+            warnings.append(DeployWarning(kind="toggle_on", text=f"Toggle {t.name} (#{t.ticket}) is already On in prod."))
+    if toggles.service_of(ctx) is not None and not available:
+        warnings.append(DeployWarning(kind="toggles_unavailable", text="The toggle service did not answer: toggle states are unknown."))
+    verified_ok = chosen.sha in verified_shas(project)
+    if not verified_ok:
+        warnings.insert(0, DeployWarning(kind="unverified", text="This commit has not been verified in the sandbox."))
+    for t in tickets:
+        t.toggle_names = [x.name for x in toggle_views if x.ticket == t.number]
+    return DeployRelease(
+        commit=chosen, commits=in_range, tickets=tickets, toggles=toggle_views, toggles_available=available,
+        warnings=warnings, verified=verified_ok,
+    )
+
+
+def _toggles(ctx: RepoContext, tickets: set[int]) -> tuple[list[DeployToggle], bool]:
+    """The live toggle states from the prod toggle service: those of the release's tickets, then the rest."""
+    service = toggles.service_of(ctx)
+    if service is None:
+        return [], False
+    try:
+        items = service.toggles()
+    except Exception as exc:  # noqa: BLE001 - an unreachable service is a note on the screen, not an error
+        log.info("deploy manager: toggle states unavailable: %s", type(exc).__name__)
+        return [], False
+    out = [DeployToggle(name=t.name, state=t.state, ticket=t.ticket, in_release=t.ticket in tickets) for t in items]
+    out.sort(key=lambda t: (not t.in_release, t.name))
+    return out, True
+
+
+# -- jobs ---------------------------------------------------------------------------------------
+
+
+def _job_dir(project: Project, job_id: str) -> Path:
+    return manager_dir(project) / job_id
+
+
+def _save(project: Project, job: DeployJob) -> None:
+    data = job.model_dump(exclude={"log", "smoke"})
+    atomic_write(_job_dir(project, job.id) / "state.json", json.dumps(data))
+
+
+def _append(project: Project, job: DeployJob, text: str) -> None:
+    text = ProdService(project).redactor().text(text)
+    with (_job_dir(project, job.id) / "log.txt").open("a", encoding="utf-8") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def get_job(project: Project, job_id: str) -> DeployJob | None:
+    if not JOB_ID_RE.match(job_id):
+        return None
+    d = _job_dir(project, job_id)
+    try:
+        job = DeployJob.model_validate(json.loads((d / "state.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+    with _state_lock:
+        live = _running.get(str(project.root)) == job_id
+    if job.state == "running" and not live:
+        job.state = "interrupted"  # a restart killed it
+    job.log = _read(d / "log.txt")[-LOG_CAP:]
+    try:
+        smoke = json.loads((d / "smoke" / SMOKE_JSON).read_text(encoding="utf-8"))
+        job.smoke = smoke if isinstance(smoke, dict) else None
+    except (OSError, ValueError):
+        job.smoke = None
+    return job
+
+
+def latest_job(project: Project) -> DeployJob | None:
+    base = manager_dir(project)
+    if not base.is_dir():
+        return None
+    for d in sorted((p for p in base.iterdir() if p.is_dir() and JOB_ID_RE.match(p.name)), reverse=True):
+        job = get_job(project, d.name)
+        if job is not None:
+            return job
+    return None
+
+
+def _new_id(project: Project) -> str:
+    base = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    job_id, n = base, 1
+    while _job_dir(project, job_id).exists():
+        job_id, n = f"{base}-{n}", n + 1
+    return job_id
+
+
+def sandbox_configured(project: Project) -> bool:
+    try:
+        return bool((load_config(project).sandbox_start or "").strip())
+    except ProdError:
+        return False
+
+
+def view(ctx: RepoContext, refresh: bool = False) -> DeployManagerView:
+    """Blocking."""
+    project = ctx.project
+    svc = ProdService(project)
+    problems = svc.problems()
+    base, prod, commits = list_commits(ctx, refresh)
+    job = latest_job(project)
+    with _state_lock:
+        running = str(project.root) in _running
+    return DeployManagerView(
+        configured=not problems, problems=problems, settings_link="" if not problems else f"/r/{ctx.id}/settings",
+        sandbox_configured=sandbox_configured(project), deploys_paused=prod_verify.deploys_paused(project),
+        base=base, in_prod_sha=prod, commits=commits, job=job, locked=running or svc.busy(),
+    )
+
+
+def _check_can_start(ctx: RepoContext, kind: str, sha: str) -> str:
+    """The full sha of a listed commit; raises DeployError when the action may not start now."""
+    project = ctx.project
+    svc = ProdService(project)
+    if kind == "deploy":
+        if not svc.configured():
+            raise DeployError(409, "no deployment is configured for this repo: set it up in the repo settings", "not_configured")
+        if prod_verify.deploys_paused(project):
+            raise DeployError(409, "all deploys are paused (Settings → Pause all deploys)", "paused")
+    elif not sandbox_configured(project):
+        raise DeployError(409, "no sandbox command is configured: add `sandbox_start` to .mifal/prod/prod.yaml", "no_sandbox")
+    _, _, commits = list_commits(ctx)
+    chosen = next((c for c in commits if c.sha.startswith(sha) or sha.startswith(c.sha)), None)
+    if chosen is None:
+        raise DeployError(422, "that commit is not one of the latest commits on the default branch", "unknown_commit")
+    if svc.busy():
+        raise DeployError(409, "another production action is running: wait for it to finish", "busy")
+    index = sources_of(ctx).index
+    if index is not None and any(r.kind == "verify" for r in index.active()):
+        raise DeployError(409, "a prod verify run is open: wait for it to finish", "busy")
+    return chosen.sha
+
+
+def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None) -> DeployJob:
+    """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started."""
+    project = ctx.project
+    full = _check_can_start(ctx, kind, sha)
+    key = str(project.root)
+    with _state_lock:
+        if key in _running:
+            raise DeployError(409, "a deploy manager job is already running for this repo", "busy")
+        job = DeployJob(id=_new_id(project), kind=kind, state="running", sha=full, started_at=_now(),  # type: ignore[arg-type]
+                        phase="sandbox" if kind == "verify" else "deploy")
+        _running[key] = job.id
+    try:
+        _job_dir(project, job.id).mkdir(parents=True)
+        _save(project, job)
+        target = _verify_job if kind == "verify" else _deploy_job
+        thread = threading.Thread(target=target, args=(project, job, notify), name=f"mifal-deploy-{job.id}", daemon=True)
+        with _state_lock:
+            _threads[key] = thread
+        thread.start()
+    except BaseException:
+        with _state_lock:
+            _running.pop(key, None)
+        raise
+    return job
+
+
+def wait_idle(project: Project, timeout_s: float = 60.0) -> bool:
+    """Wait for the repo's job thread to end (tests, shutdown). True when none is running."""
+    with _state_lock:
+        thread = _threads.get(str(project.root))
+    if thread is not None:
+        thread.join(timeout_s)
+        return not thread.is_alive()
+    return True
+
+
+def _finish(project: Project, job: DeployJob, state: str, summary: str) -> None:
+    job.state = state  # type: ignore[assignment]
+    job.summary = ProdService(project).redactor().text(summary)
+    job.phase = ""
+    job.finished_at = _now()
+    _save(project, job)
+    _release(project, job)
+
+
+def _release(project: Project, job: DeployJob) -> None:
+    """The repo may start another job (only if the running one is this job)."""
+    with _state_lock:
+        if _running.get(str(project.root)) == job.id:
+            del _running[str(project.root)]
+
+
+def _crash(project: Project, job: DeployJob, exc: BaseException) -> None:
+    log.exception("deploy manager job %s crashed", job.id)
+    with contextlib.suppress(Exception):
+        _append(project, job, f"The job crashed: {type(exc).__name__}: {exc}")
+    _finish(project, job, "failed", f"The job crashed: {type(exc).__name__}: {exc}")
+
+
+def _smoke_suite(project: Project, git: GitCli, sha: str, out_dir: Path, url: str | None) -> dict[str, Any]:
+    """Run the smoke suite of commit `sha` against `url` (None: prod's own url); returns the report as a dict."""
+    with tempfile.TemporaryDirectory(prefix="mifal-deploy-smoke-") as tmp:
+        root = Path(tmp)
+        snapshot(git, sha, root)
+        src = prod_dir(project) / CONFIG
+        raw: dict[str, Any] = {}
+        if src.is_file():
+            loaded = yaml.safe_load(src.read_text(encoding="utf-8"))
+            raw = {k: v for k, v in loaded.items() if v is not None} if isinstance(loaded, dict) else {}
+        if url is not None:
+            raw["url"] = url
+            raw.pop("toggles_base", None)  # the sandbox is not prod: smoke must not touch prod's toggles
+        (root / ".mifal" / "prod").mkdir(parents=True)
+        (root / ".mifal" / "prod" / CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
+        from .runtime.executor import load_allowed_env
+
+        report = run_smoke(root, out_dir, repo=project.root.name, ticket=None, toggle=None, env=load_allowed_env(project))
+    return report.model_dump(mode="json")
+
+
+def _smoke_ok(report: dict[str, Any]) -> tuple[bool, str]:
+    run = _report_run(report, id="", source="manual", at="")
+    if run is None:
+        return False, "the smoke report is unreadable"
+    if report.get("errors"):
+        return False, "smoke tests could not run: " + "; ".join(str(e) for e in report["errors"])[:300]
+    return run.ok, f"{run.passed} of {run.total} smoke checks passed"
+
+
+# -- verify -------------------------------------------------------------------------------------
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _wait_ready(url: str, proc: subprocess.Popen[bytes], deadline_s: float) -> str:
+    """"" when the sandbox answers HTTP (any status), else why not."""
+    import time
+
+    stop = threading.Event()
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return f"the sandbox command exited with code {proc.returncode} before it answered"
+        try:
+            with urllib.request.urlopen(url, timeout=2):  # noqa: S310 - the repo's own sandbox url
+                return ""
+        except urllib.error.HTTPError:
+            return ""
+        except (urllib.error.URLError, OSError):
+            stop.wait(0.2)
+    return f"the sandbox did not answer at {url} within {deadline_s:g}s"
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        try:
+            proc.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _verify_job(project: Project, job: DeployJob, notify: Notify | None) -> None:
+    out_dir = _job_dir(project, job.id)
+    git = GitCli(project.root)
+    tmp = Path(tempfile.mkdtemp(prefix="mifal-deploy-sandbox-"))
+    work = tmp / "src"
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        cfg = load_config(project)
+        _append(project, job, f"Checking out {job.sha[:7]} into a sandbox")
+        git.ensure_detached_worktree(work, job.sha)
+        port = _free_port()
+        url = (cfg.sandbox_url or "http://127.0.0.1:{port}").replace("{port}", str(port))
+        env = {k: v for k, v in os.environ.items() if k in _ENV_BASE}
+        env.update(envvars.allowed_env(project))
+        env.update(PORT=str(port), MIFAL_SANDBOX_URL=url, MIFAL_SANDBOX=str(work))
+        _append(project, job, f"Starting: {cfg.sandbox_start}")
+        with (out_dir / "sandbox.log").open("wb") as sandbox_log:
+            proc = subprocess.Popen(
+                ["bash", "-c", cfg.sandbox_start or "true"], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                stdout=sandbox_log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+            why = _wait_ready(url, proc, cfg.sandbox_ready_timeout_s)
+            if why:
+                _append(project, job, why)
+                _append(project, job, _read(out_dir / "sandbox.log")[-4000:])
+                _finish(project, job, "failed", f"Verify failed: {why}")
+                return
+            job.phase = "smoke"
+            _save(project, job)
+            _append(project, job, f"The sandbox answers at {url}: running the smoke tests")
+            report = _smoke_suite(project, git, job.sha, out_dir / "smoke", url)
+            _kill_group(proc)
+            proc = None
+        ok, text = _smoke_ok(report)
+        job.smoke_ok = ok
+        _append(project, job, text)
+        if ok:
+            _mark_verified(project, job.sha, job.id)
+        _finish(project, job, "passed" if ok else "failed", f"Verify {'passed' if ok else 'failed'}: {text}")
+    except Exception as exc:  # noqa: BLE001
+        _crash(project, job, exc)
+    finally:
+        if proc is not None:
+            _kill_group(proc)
+        with contextlib.suppress(Exception):
+            git.remove_worktree(work)
+        shutil.rmtree(tmp, ignore_errors=True)
+        _release(project, job)
+
+
+# -- deploy -------------------------------------------------------------------------------------
+
+
+def _previous_release(svc: ProdService, release: str) -> str | None:
+    """The release that was live before `release` (the newest other ok deploy or rollback)."""
+    for e in svc.history(200):
+        if e.action in ("deploy", "rollback") and e.result == "ok" and e.release and e.release != release:
+            return e.release
+    return None
+
+
+def _deploy_job(project: Project, job: DeployJob, notify: Notify | None) -> None:
+    git = GitCli(project.root)
+    svc = ProdService(project)
+    try:
+        _append(project, job, f"Deploying {job.sha[:7]} with deploy.sh")
+        try:
+            entry, result = asyncio.run(svc.deploy(job.sha))
+        except ProdError as exc:
+            _append(project, job, str(exc))
+            _finish(project, job, "failed", f"The deploy could not start: {exc}")
+            return
+        job.release = result.release or entry.release
+        if result.status != "ok":
+            _append(project, job, result.summary or "deploy.sh reported a failure")
+            if result.logs_hint:
+                _append(project, job, result.logs_hint)
+            logs = asyncio.run(svc.logs())
+            if logs:
+                _append(project, job, "Recent production logs:\n" + logs)
+            _finish(project, job, "failed", f"The deploy failed: {result.summary or 'deploy.sh reported a failure'}")
+            return
+        _append(project, job, f"Deployed as release {job.release or '(unnamed)'}: {result.summary}")
+        job.phase = "post_smoke"
+        _save(project, job)
+        _append(project, job, "Running the smoke tests against prod")
+        report = _smoke_suite(project, git, job.sha, _job_dir(project, job.id) / "smoke", None)
+        ok, text = _smoke_ok(report)
+        job.smoke_ok = ok
+        _append(project, job, text)
+        if ok:
+            _finish(project, job, "passed", f"Deployed {job.sha[:7]} as {job.release}; {text}")
+            return
+        job.rollback_to = _previous_release(svc, job.release)
+        job.rollback_suggested = job.rollback_to is not None
+        _finish(project, job, "failed", f"Deployed {job.sha[:7]} as {job.release}, but the smoke tests failed: {text}")
+        if notify is not None:
+            advice = f"Roll back to {job.rollback_to}?" if job.rollback_to else "There is no earlier release to roll back to."
+            with contextlib.suppress(Exception):
+                notify(f"🚨 Smoke tests failed after deploying {job.sha[:7]} ({project.root.name}). {advice} "
+                       "Nothing was rolled back: open the Deploy screen to decide.")
+    except Exception as exc:  # noqa: BLE001
+        _crash(project, job, exc)
+    finally:
+        _release(project, job)
+
+
+async def rollback(ctx: RepoContext, job_id: str, confirm: str) -> DeployJob:
+    """The suggested rollback of a failed post-deploy smoke, after the user confirmed it by typing the release."""
+    project = ctx.project
+    job = get_job(project, job_id)
+    if job is None:
+        raise DeployError(404, "no such job", "not_found")
+    if not job.rollback_suggested or not job.rollback_to or job.rolled_back:
+        raise DeployError(409, "no rollback is suggested for this job", "no_rollback")
+    if confirm != job.rollback_to:
+        raise DeployError(422, "type the release name to confirm the rollback", "confirm")
+    with _state_lock:
+        if str(project.root) in _running:
+            raise DeployError(409, "a deploy manager job is running: wait for it to finish", "busy")
+    svc = ProdService(project)
+    try:
+        entry, result = await svc.rollback(job.rollback_to)
+    except ProdError as exc:
+        raise DeployError(409 if isinstance(exc, ProdBusy) else 422, str(exc), "prod") from exc
+    if result.status != "ok":
+        raise DeployError(502, f"the rollback failed: {result.summary}", "rollback_failed")
+    job.rolled_back = True
+    _save(project, job)
+    _append(project, job, f"Rolled back to {entry.release}: {result.summary}")
+    return get_job(project, job_id) or job

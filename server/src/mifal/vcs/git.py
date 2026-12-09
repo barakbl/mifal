@@ -471,6 +471,17 @@ class GitCli:
                 commits.append((sha, subject))
         return commits
 
+    def recent_first_parent(self, ref: str, limit: int) -> list[tuple[str, str, str]]:
+        """The newest `limit` first-parent commits of `ref` as (sha, committed-at ISO, subject), newest first."""
+        out = self._out(["log", "--first-parent", f"-n{int(limit)}", "--format=%H%x00%cI%x00%s", ref])
+        rows: list[tuple[str, str, str]] = []
+        for line in out.splitlines():
+            sha, _, rest = line.partition("\0")
+            at, _, subject = rest.partition("\0")
+            if sha:
+                rows.append((sha, at, subject))
+        return rows
+
     def diff_patch_paths(self, worktree: Path, base: str, head: str, paths: list[str]) -> str:
         if not paths:
             return ""
