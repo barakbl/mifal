@@ -39,3 +39,4 @@ Request changes if there is at least one `blocking` or `should_fix` finding; app
 - Do not raise purely visual taste preferences unless they hurt usability.
 - When the brief has a `## Design` section, the ticket was made from a design: open its screenshots and compare the result with them (flow, states, copy). Flag deviations; the demo code is a reference, not the implementation.
 - A demo's state switcher (marked `data-mifal-scaffold`) is mifal's scaffolding, not the design: never report it, nor a screen or state that "cannot be reached" from the demo's links (mifal checks that itself).
+- When the brief has a `### Flow map`, every transition marked `[OWNED]` must be wired to a real route that exists on the branch or on main, and have its Playwright e2e test. A missing, dead or placeholder transition is `blocking`. A target screen that is not built yet is allowed only as a declared stub (the placeholder tracking ticket); otherwise `blocking`.
