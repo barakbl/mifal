@@ -179,6 +179,24 @@ def test_failed_post_deploy_smoke_notifies_and_suggests_but_never_rolls_back(rep
     assert again.status_code == 409
 
 
+def test_a_crashing_post_deploy_smoke_still_notifies_and_suggests_a_rollback(repo, tmp_path, smoke, monkeypatch):
+    root = root_of(repo)
+    first, second = commit(root, "one (#1)"), commit(root, "two (#2)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    sent: list[str] = []
+    monkeypatch.setattr(type(repo.app.state.hub.chat), "notify_text", lambda self, text: sent.append(text))
+    assert wait_job(repo, start(repo, "deploy", first).json()["id"])["state"] == "passed"
+
+    def boom(*a, **k):
+        raise RuntimeError("bad prod.yaml")
+
+    monkeypatch.setattr(dm, "_smoke_suite", boom)
+    job = wait_job(repo, start(repo, "deploy", second).json()["id"])
+    assert job["state"] == "failed" and job["smoke_ok"] is False and job["release"] == f"r{second[:7]}"
+    assert "smoke could not run" in job["summary"]
+    assert job["rollback_suggested"] and job["rollback_to"] == f"r{first[:7]}" and len(sent) == 1
+
+
 def test_screen_is_locked_while_a_job_runs(repo, tmp_path, smoke):
     root = root_of(repo)
     first, second = commit(root, "one (#1)"), commit(root, "two (#2)")

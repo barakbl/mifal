@@ -226,6 +226,9 @@ export default function DeployPage() {
   const canVerify = !!view && view.sandbox_configured && !locked && !!selected && !verify.isPending
   const chosen = view?.commits.find((c) => c.sha === selected)
   const unverified = !!chosen && !chosen.verified
+  // the paragraphs that say why a button is disabled (only those on screen)
+  const deployWhy = !view ? undefined : !configured ? 'deploy-not-configured' : view.deploys_paused ? 'deploy-paused' : locked ? 'deploy-locked' : undefined
+  const verifyWhy = !view ? undefined : locked ? 'deploy-locked' : !view.sandbox_configured ? 'deploy-no-sandbox' : undefined
 
   return (
     <div className="min-h-dvh">
@@ -249,8 +252,8 @@ export default function DeployPage() {
               The latest {view.commits.length} commits on <code className="font-mono">{view.base}</code>, newest first. Pick the one to ship.
               {view.in_prod_sha ? <> Prod is on <code className="font-mono">{short(view.in_prod_sha)}</code>.</> : null}
             </p>
-            {view.deploys_paused ? <p role="alert" data-testid="deploy-paused" className="text-sm text-status-warn-text">All deploys are paused (Global settings).</p> : null}
-            {locked ? <p role="status" data-testid="deploy-locked" className="text-sm text-muted-foreground">A {view.job?.kind ?? 'deploy'} is running: the screen is locked to it until it finishes.</p> : null}
+            {view.deploys_paused ? <p role="alert" id="deploy-paused" data-testid="deploy-paused"className="text-sm text-status-warn-text">All deploys are paused (Global settings).</p> : null}
+            {locked ? <p role="status" id="deploy-locked" data-testid="deploy-locked"className="text-sm text-muted-foreground">A {view.job?.kind ?? 'deploy'} is running: the screen is locked to it until it finishes.</p> : null}
             <CommitList commits={view.commits} selected={selected} locked={locked} onPick={(sha) => { setPicked(sha); setConfirming(false) }} />
             {selected ? (
               release.isPending ? <Skeleton className="h-40 w-full rounded-xl" /> : release.isError || !release.data ? (
@@ -260,31 +263,36 @@ export default function DeployPage() {
             {selected ? (
               <div data-testid="deploy-actions" className="space-y-2">
                 {unverified && configured ? <p data-testid="deploy-unverified" className="flex items-start gap-1.5 text-xs text-status-warn-text"><TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />This commit has not been verified. You can still deploy it.</p> : null}
+                {!configured ? (
+                  <div data-testid="deploy-not-configured" id="deploy-not-configured" className="space-y-1 text-sm text-muted-foreground">
+                    <p>No deployment is configured for this repo.</p>
+                    {view.problems.length > 0 ? (
+                      <ul data-testid="deploy-problems" className="list-disc space-y-0.5 pl-5">
+                        {view.problems.map((p) => <li key={p} className="break-words">{p}</li>)}
+                      </ul>
+                    ) : null}
+                    <Link to={`${repoPath(repo, '/settings')}#production`} data-testid="deploy-settings-link" className="inline-block font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Set it up in the repo settings</Link>
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} onClick={() => verify.mutate()} className="max-md:min-h-11">
+                  <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} aria-describedby={verifyWhy} onClick={() => verify.mutate()} className="max-md:min-h-11">
                     <ShieldCheckIcon className="size-4" aria-hidden />Verify in a sandbox
                   </Button>
                   {confirming ? (
                     <>
-                      <Button type="button" data-testid="deploy-confirm" disabled={!canDeploy} onClick={() => deploy.mutate()} className="max-md:min-h-11">
+                      <Button type="button" data-testid="deploy-confirm" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => deploy.mutate()} className="max-md:min-h-11">
                         <RocketIcon className="size-4" aria-hidden />Deploy {chosen ? short(chosen.sha) : ''} to prod
                       </Button>
                       <Button type="button" variant="ghost" onClick={() => setConfirming(false)} className="max-md:min-h-11">Cancel</Button>
                     </>
                   ) : (
-                    <Button type="button" data-testid="deploy-go" disabled={!canDeploy} onClick={() => setConfirming(true)} className="max-md:min-h-11">
+                    <Button type="button" data-testid="deploy-go" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => setConfirming(true)} className="max-md:min-h-11">
                       <RocketIcon className="size-4" aria-hidden />Deploy
                     </Button>
                   )}
                 </div>
-                {!configured ? (
-                  <p data-testid="deploy-not-configured" className="text-sm text-muted-foreground">
-                    No deployment is configured for this repo.{' '}
-                    <Link to={`${repoPath(repo, '/settings')}#production`} data-testid="deploy-settings-link" className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Set it up in the repo settings</Link>
-                  </p>
-                ) : null}
                 {!view.sandbox_configured ? (
-                  <p data-testid="deploy-no-sandbox" className="text-xs text-muted-foreground">Verify needs <code className="font-mono">sandbox_start</code> in <code className="font-mono">prod.yaml</code>.</p>
+                  <p data-testid="deploy-no-sandbox" id="deploy-no-sandbox" className="text-xs text-muted-foreground">Verify needs <code className="font-mono">sandbox_start</code> in <code className="font-mono">prod.yaml</code>.</p>
                 ) : null}
               </div>
             ) : null}

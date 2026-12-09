@@ -613,8 +613,12 @@ def _deploy_job(project: Project, job: DeployJob, notify: Notify | None) -> None
         job.phase = "post_smoke"
         _save(project, job)
         _append(project, job, "Running the smoke tests against prod")
-        report = _smoke_suite(project, git, job.sha, _job_dir(project, job.id) / "smoke", None)
-        ok, text = _smoke_ok(report)
+        try:
+            report = _smoke_suite(project, git, job.sha, _job_dir(project, job.id) / "smoke", None)
+            ok, text = _smoke_ok(report)
+        except Exception as exc:  # noqa: BLE001 - prod is already on the new release: a crash here still suggests a rollback
+            log.exception("post-deploy smoke of job %s crashed", job.id)
+            ok, text = False, f"deployed, smoke could not run: {type(exc).__name__}: {exc}"
         job.smoke_ok = ok
         _append(project, job, text)
         if ok:
