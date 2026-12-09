@@ -25,6 +25,7 @@ function LastDeployed({ last, count }: { last: DeployedCommit; count: number }) 
         {last.at ? <span>{formatRelative(last.at)}</span> : null}
         {last.release ? <span>release {last.release}</span> : null}
         {last.source === 'baseline' ? <Pill tone="muted" testId="deploy-baseline">Starting point</Pill> : null}
+        {last.source === 'manual' ? <Pill tone="muted" testId="deploy-manual">Marked as deployed</Pill> : null}
         {count > 1 ? <span>{count - 1} earlier deployment{count > 2 ? 's' : ''} recorded</span> : null}
       </p>
     </section>

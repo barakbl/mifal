@@ -396,3 +396,47 @@ def test_a_list_cut_at_the_limit_says_older_commits_are_pending(repo, monkeypatc
     monkeypatch.setattr(dm, "RANGE_LIMIT", 3)
     body = repo.get(f"{R}/deploy").json()
     assert body["more"] is True and len(body["commits"]) == 3
+
+
+def mark(client, sha: str, **extra):
+    return client.post(f"{R}/deploy/mark", json={"sha": sha, "confirm": "yes", **extra})
+
+
+def test_mark_as_deployed_records_the_commit_without_running_a_deploy(repo):
+    root = root_of(repo)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    a, b, c = commit(root, "a (#1)"), commit(root, "b (#2)"), commit(root, "c (#3)")
+    assert repo.get(f"{R}/deploy").json()["configured"] is False  # no deploy needed
+    r = mark(repo, b, exclude=[a])
+    assert r.status_code == 200 and (r.json()["sha"], r.json()["source"], r.json()["commits"]) == (b, "manual", 1)
+    body = repo.get(f"{R}/deploy").json()
+    assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (b, "manual")
+    assert [d["sha"] for d in body["deployments"]] == [b, head]
+    assert [x["sha"] for x in body["commits"]] == [c]
+    assert body["job"] is None  # no job was created
+
+
+def test_mark_as_deployed_needs_the_confirmation_and_a_listed_commit(repo):
+    sha = commit(root_of(repo), "one (#1)")
+    r = repo.post(f"{R}/deploy/mark", json={"sha": sha})
+    assert r.status_code == 422 and r.json()["reason"] == "confirm"
+    assert mark(repo, "a" * 40).json()["reason"] == "unknown_commit"
+    body = repo.get(f"{R}/deploy").json()
+    assert body["last_deployed"]["source"] == "baseline" and [c["sha"] for c in body["commits"]] == [sha]
+
+
+def test_a_marked_commit_is_not_undone_by_following_prod(repo, tmp_path, smoke):
+    import asyncio
+
+    from mifal.prod import ProdService
+
+    root = root_of(repo)
+    shas = [commit(root, f"change {i} (#{300 + i})") for i in range(3)]
+    project = ctx_of(repo).project
+    setup_prod(project, tmp_path / "st")
+    asyncio.run(ProdService(project).deploy(shas[0]))  # prod runs an older commit than the one marked
+    assert mark(repo, shas[2]).status_code == 200
+    for _ in range(2):
+        body = repo.get(f"{R}/deploy").json()
+        assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[2], "manual")
+    assert [d["source"] for d in body["deployments"]] == ["manual", "external", "baseline"]

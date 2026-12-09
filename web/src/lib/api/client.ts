@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   BulkApplyResult, TriageFilters, UndoBatchResult,
@@ -411,6 +411,8 @@ export const api = {
   startDeployVerify: (repo: string, sha: string, exclude: string[] = []) => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude }),
   /** `confirm` is "yes" typed by the person: the server needs it for a commit that was not verified in a sandbox */
   startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm }),
+  /** record a commit as deployed without deploying it (the page asks "Are you sure?" first) */
+  markDeployed: (repo: string, sha: string, exclude: string[] = []) => req<DeployedCommit>('POST', r(repo, '/deploy/mark'), { sha, exclude, confirm: 'yes' }),
   /** the deployment-agent: one read-only analysis task of a pending deployment */
   runDeployAgent: (repo: string, sha: string, task: DeployAgentTask, exclude: string[] = []) => req<DeployAgentResult>('POST', r(repo, '/deploy/agent'), { sha, task, exclude }),
   deployChat: (repo: string, sha: string, messages: DeployChatMessage[], exclude: string[] = []) => req<{ reply: string }>('POST', r(repo, '/deploy/chat'), { sha, messages, exclude }),

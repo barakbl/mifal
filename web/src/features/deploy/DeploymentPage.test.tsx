@@ -13,7 +13,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDeploy: vi.fn(), getDeployRelease: vi.fn(), startDeploy: vi.fn(), startDeployVerify: vi.fn(), deployRollback: vi.fn(),
-      runDeployAgent: vi.fn(), deployChat: vi.fn(), listRepos: vi.fn(), getAttention: vi.fn(),
+      markDeployed: vi.fn(), runDeployAgent: vi.fn(), deployChat: vi.fn(), listRepos: vi.fn(), getAttention: vi.fn(),
     },
   }
 })
@@ -161,6 +161,20 @@ describe('DeploymentPage', () => {
     expect(screen.queryByTestId('deploy-sure')).toBeNull()
     await userEvent.click(screen.getByTestId('deploy-confirm'))
     await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], ''))
+  })
+
+  it('marks a commit as deployed only after the Are you sure? confirmation', async () => {
+    m.markDeployed.mockResolvedValue({ sha: SHA3, subject: '', at: '', source: 'manual', release: '', job: '', commits: 2 })
+    open()
+    await userEvent.click(await screen.findByTestId('deploy-mark'))
+    expect(screen.getByTestId('deploy-mark-confirm')).toHaveTextContent('Are you sure?')
+    expect(m.markDeployed).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('deploy-mark-cancel'))
+    expect(screen.queryByTestId('deploy-mark-confirm')).toBeNull()
+    expect(m.markDeployed).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('deploy-mark'))
+    await userEvent.click(screen.getByTestId('deploy-mark-yes'))
+    await waitFor(() => expect(m.markDeployed).toHaveBeenCalledWith('test', SHA3, []))
   })
 
   it('runs the verify on a sandbox', async () => {

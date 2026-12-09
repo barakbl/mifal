@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from .. import deploy_manager, deployment_agent
 from ..run_chat import RunChatError
 from ..schemas import (
-    DeployAgentRequest, DeployAgentResult, DeployChatRequest, DeployChatResponse, DeployJob, DeployManagerView,
+    DeployAgentRequest, DeployAgentResult, DeployChatRequest, DeployChatResponse, DeployedCommit, DeployJob, DeployManagerView,
     DeployRelease, DeployRollbackRequest, DeployStartRequest,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
@@ -74,6 +74,15 @@ async def start_verify(body: DeployStartRequest, request: Request) -> DeployJob:
 @router.post("/deploy", status_code=202)
 async def start_deploy(body: DeployStartRequest, request: Request) -> DeployJob:
     return await _start("deploy", body, request)
+
+
+@router.post("/mark")
+async def mark_deployed(body: DeployStartRequest, request: Request) -> DeployedCommit:
+    """Record a commit as deployed without deploying it (the page asks "Are you sure?" first)."""
+    try:
+        return await asyncio.to_thread(deploy_manager.mark_deployed, ctx_of(request), body.sha, body.exclude, body.confirm)
+    except deploy_manager.DeployError as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/jobs/{job_id}")
