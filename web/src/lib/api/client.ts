@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   BulkApplyResult, TriageFilters, UndoBatchResult,
@@ -408,8 +408,12 @@ export const api = {
   /** the Deploy manager: latest commits, what a commit ships, verify / deploy jobs, the suggested rollback */
   getDeploy: (repo: string, refresh = false) => req<DeployManagerView>('GET', r(repo, `/deploy${refresh ? '?refresh=1' : ''}`)),
   getDeployRelease: (repo: string, sha: string) => req<DeployRelease>('GET', r(repo, `/deploy/release/${enc(sha)}`)),
-  startDeployVerify: (repo: string, sha: string) => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha }),
-  startDeploy: (repo: string, sha: string) => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha }),
+  startDeployVerify: (repo: string, sha: string, exclude: string[] = []) => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude }),
+  /** `confirm` is "yes" typed by the person: the server needs it for a commit that was not verified in a sandbox */
+  startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm }),
+  /** the deployment-agent: one read-only analysis task of a pending deployment */
+  runDeployAgent: (repo: string, sha: string, task: DeployAgentTask, exclude: string[] = []) => req<DeployAgentResult>('POST', r(repo, '/deploy/agent'), { sha, task, exclude }),
+  deployChat: (repo: string, sha: string, messages: DeployChatMessage[], exclude: string[] = []) => req<{ reply: string }>('POST', r(repo, '/deploy/chat'), { sha, messages, exclude }),
   getDeployJob: (repo: string, id: string) => req<DeployJob>('GET', r(repo, `/deploy/jobs/${enc(id)}`)),
   deployRollback: (repo: string, job: string, confirm: string) => req<DeployJob>('POST', r(repo, '/deploy/rollback'), { job, confirm }),
   getSmokeCard: (repo: string) => req<SmokeCardView>('GET', r(repo, '/prod/smoke')),

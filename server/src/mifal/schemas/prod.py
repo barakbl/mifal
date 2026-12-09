@@ -265,6 +265,36 @@ class DeployWarning(BaseModel):
     text: str
 
 
+DeployRiskLevel = Literal["low", "medium", "high"]
+
+
+class DeployRisk(BaseModel):
+    """Why one commit is risky, and (when there is one) how to lower the risk."""
+
+    sha: str
+    why: str
+    mitigation: str = ""
+    level: DeployRiskLevel = "medium"
+    source: Literal["rule", "run", "agent"] = "rule"
+
+
+class DeploySummary(BaseModel):
+    features: list[str] = Field(default_factory=list)
+    fixes: list[str] = Field(default_factory=list)
+
+
+class DeployedCommit(BaseModel):
+    """A commit that was deployed (a row of the `deployments` table): history, never selectable."""
+
+    sha: str
+    subject: str = ""
+    at: str = ""
+    source: Literal["baseline", "deploy"] = "deploy"
+    release: str = ""
+    job: str = ""
+    commits: int = 0  # how many commits that deployment shipped
+
+
 class DeployRelease(BaseModel):
     """What shipping one commit puts in prod (everything on the default branch after what is live, up to it)."""
 
@@ -275,6 +305,10 @@ class DeployRelease(BaseModel):
     toggles_available: bool = False
     warnings: list[DeployWarning] = Field(default_factory=list)
     verified: bool = False
+    last_deployed: DeployedCommit | None = None
+    summary: DeploySummary = Field(default_factory=DeploySummary)
+    risks: list[DeployRisk] = Field(default_factory=list)
+    overall_risk: DeployRiskLevel = "low"
 
 
 class DeployJob(BaseModel):
@@ -305,6 +339,10 @@ class DeployManagerView(BaseModel):
     deploys_paused: bool = False
     base: str = ""
     in_prod_sha: str | None = None
+    #: the last deployed commit (history only) and the deployments before it, newest first
+    last_deployed: DeployedCommit | None = None
+    deployments: list[DeployedCommit] = Field(default_factory=list)
+    #: the commits newer than `last_deployed`, newest first: the only ones that can be picked
     commits: list[DeployCommit] = Field(default_factory=list)
     job: DeployJob | None = None  # the running job, else the latest one
     locked: bool = False  # a verify/deploy/prod action is running: nothing else can start
@@ -312,6 +350,55 @@ class DeployManagerView(BaseModel):
 
 class DeployStartRequest(BaseModel):
     sha: str = Field(pattern=PROD_SHA_PATTERN)
+    #: commits the person switched off on the deployment page (kept with the deployment; the range is still shipped)
+    exclude: list[Annotated[str, Field(pattern=PROD_SHA_PATTERN)]] = Field(default_factory=list, max_length=200)
+    #: a deploy of a commit that was not verified needs the person to type "yes"
+    confirm: str = Field("", max_length=50)
+
+
+DeployAgentTask = Literal["summary", "risk", "diff", "rollback", "monitor"]
+
+
+class DeployAgentRequest(BaseModel):
+    sha: str = Field(pattern=PROD_SHA_PATTERN)
+    task: DeployAgentTask
+    exclude: list[Annotated[str, Field(pattern=PROD_SHA_PATTERN)]] = Field(default_factory=list, max_length=200)
+
+
+class DeployFile(BaseModel):
+    path: str
+    added: int = 0
+    deleted: int = 0
+
+
+class DeployAgentResult(BaseModel):
+    """The deployment-agent's answer to one task. Only the fields of that task are filled."""
+
+    task: DeployAgentTask
+    reply: str = ""
+    summary: DeploySummary | None = None
+    risks: list[DeployRisk] = Field(default_factory=list)
+    overall_risk: DeployRiskLevel | None = None
+    rollback_gaps: list[str] = Field(default_factory=list)
+    monitor: list[str] = Field(default_factory=list)
+    files: list[DeployFile] = Field(default_factory=list)
+    patch: str = ""
+    truncated: bool = False
+
+
+class DeployChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class DeployChatRequest(BaseModel):
+    sha: str = Field(pattern=PROD_SHA_PATTERN)
+    messages: list[DeployChatMessage] = Field(min_length=1, max_length=30)
+    exclude: list[Annotated[str, Field(pattern=PROD_SHA_PATTERN)]] = Field(default_factory=list, max_length=200)
+
+
+class DeployChatResponse(BaseModel):
+    reply: str
 
 
 class DeployRollbackRequest(BaseModel):
