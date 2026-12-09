@@ -344,6 +344,19 @@ describe('the building order', () => {
     expect(screen.getByTestId('split-block-t1-t2')).toBeDisabled() // the loop is refused
   })
 
+  it('moves both directions to the ticket that waits when a blocked-by box is ticked by hand', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ flows, tickets: both() }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('split-block-t1-t2')) // untick: no order
+    await user.click(screen.getByTestId('split-block-t2-t1')) // Detail now waits for List
+    expect(screen.getByTestId('flow-owner-f1-t2')).toBeChecked()
+    expect(screen.getByTestId('flow-owner-f2-t2')).toBeChecked()
+    expect(screen.getByTestId('flow-owner-f1-t1')).not.toBeChecked()
+    expect(screen.getByTestId('split-order-1')).toHaveTextContent('1. List')
+  })
+
   it('has no order panel when no ticket waits for another', async () => {
     m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: [draft('t1'), draft('t2')] }))
     const user = userEvent.setup()

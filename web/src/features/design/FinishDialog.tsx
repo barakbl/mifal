@@ -111,9 +111,9 @@ export function reorderPair(tickets: SplitDraft[], flows: Flow[], first: string,
 
 const selectClass = 'h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
-function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onMove, onRemove }: {
+function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onBlock, onMove, onRemove }: {
   t: SplitDraft; index: number; all: SplitDraft[]; workflows: string[]; waits: boolean; flowCount: number
-  onChange: (patch: Partial<SplitDraft>) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
+  onChange: (patch: Partial<SplitDraft>) => void; onBlock: (blocker: string, on: boolean) => void; onMove: (delta: number) => void; onRemove: (() => void) | null
 }) {
   const others = all.filter((o) => o.key !== t.key)
   return (
@@ -150,7 +150,7 @@ function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onMo
                 <label key={o.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
                   <input
                     type="checkbox" checked={on} disabled={!on && wouldCycle(all, t.key, o.key)} data-testid={`split-block-${t.key}-${o.key}`}
-                    onChange={(e) => onChange({ blocked_by: e.target.checked ? [...t.blocked_by, o.key] : t.blocked_by.filter((k) => k !== o.key) })}
+                    onChange={(e) => onBlock(o.key, e.target.checked)}
                   />
                   <span>#{n} {o.title || 'Untitled'}</span>
                 </label>
@@ -259,7 +259,7 @@ function OrderPanel({ tickets, flows, onSwap }: { tickets: SplitDraft[]; flows: 
         <h3 className="text-sm font-medium">Building order</h3>
         <p className="text-xs text-muted-foreground">
           A ticket whose screens link to another ticket's screens waits for it, so the target exists on main when the link is built.
-          Change it with the blocked-by boxes on each ticket.
+          Change it with the blocked-by boxes on each ticket or the swap button. For tickets that link both ways, the one that waits wires both directions.
         </p>
       </div>
       <ol className="space-y-1 text-sm">
@@ -351,6 +351,12 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   const toggleFlow = (id: string, key: string, on: boolean) => setTickets((all) => all.map((t) => (
     t.key !== key ? t : { ...t, flows: on ? [...new Set([...t.flows, id])] : t.flows.filter((f) => f !== id) }
   )))
+  // Ticking a box for a pair that links both ways moves its transitions too, like the swap button, so the second ticket owns both directions.
+  const blockBy = (key: string, blocker: string, on: boolean) => setTickets((all) => {
+    const { fromA, fromB } = pairFlows(flowList, all, key, blocker)
+    if (on && fromA > 0 && fromB > 0) return reorderPair(all, flowList, blocker, key)
+    return all.map((t) => (t.key === key ? { ...t, blocked_by: on ? [...t.blocked_by, blocker] : t.blocked_by.filter((k) => k !== blocker) } : t))
+  })
   const swapOrder = (first: string, second: string) => setTickets((all) => swapPair(all, flowList, first, second) ?? all)
   const submit = () => finish.mutate(request, { onSuccess: (r) => setResult(r) })
 
@@ -384,7 +390,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             )}
             {tickets.map((t, i) => (
               <TicketCard
-                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} flowCount={flowList.length} onChange={(p) => patch(t.key, p)}
+                key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} flowCount={flowList.length} onChange={(p) => patch(t.key, p)} onBlock={(blocker, on) => blockBy(t.key, blocker, on)}
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}
