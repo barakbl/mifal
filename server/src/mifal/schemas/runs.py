@@ -309,8 +309,7 @@ class StepRecord(BaseModel):
 
 
 class Handoff(BaseModel):
-    """The Coder's optional handover (issue #249): what it did differently from the plan and what it is unsure about,
-    and the stubs that wait on another ticket (issue #532)."""
+    """The Coder's optional handover (#249): deviations, doubts and the stubs that wait on another ticket (#532)."""
 
     deviations: list[str] = Field(default_factory=list)
     unsure: list[str] = Field(default_factory=list)

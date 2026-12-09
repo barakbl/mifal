@@ -147,7 +147,9 @@ def _no_change_coder(h: Harness) -> None:
     h.responses.insert(0, {"match": {"role": "coder", "attempt": 2}, "edits": [], "text": "It does not reproduce."})
 
 
-def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_flake_is_recorded(tmp_path):
+def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_flake_is_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
+
     async def main():
         h = ci_harness(tmp_path)
         _no_change_coder(h)
