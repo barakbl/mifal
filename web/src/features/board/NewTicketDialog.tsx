@@ -15,12 +15,13 @@ import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
-import { useRepoId } from '@/lib/repo'
+import { triageTicketPath, useRepoId } from '@/lib/repo'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useCreateIssues, useDraftChat, useSuggestBoard, useUpdateIssue } from '@/hooks/use-runtime'
-import { useRepoBoards } from '@/features/triage/useTriage'
+import { useRepoBoards, useTriageSave } from '@/features/triage/useTriage'
 import { NewTicketBoardStep } from './NewTicketBoardStep'
+import { CreatedNotPlacedAlert, createdNotPlacedOf, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -93,12 +94,16 @@ export function NewTicketDialog({
   const [board, setBoard] = useState<string | null>(null)
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
+  // the issue exists on GitHub but placing it failed: this draft is never created again (Save is gone)
+  const [placed, setPlaced] = useState<CreatedNotPlaced | null>(null)
+  const savingRef = useRef(false) // set at once on a click: `busy` only follows after the next render
   const create = useCreateIssue()
   const createMany = useCreateIssues()
   const update = useUpdateIssue()
   const chat = useDraftChat()
   const suggest = useSuggestBoard()
   const repo = useRepoId()
+  const triageSave = useTriageSave(repo)
   const boards = useRepoBoards(repo)
   const skills = useActiveSkills(repo, 'ticket')
   const [skill, setSkill] = useState<LoadedSkill | null>(null)
@@ -127,6 +132,9 @@ export function NewTicketDialog({
       setTasks([first])
       setActiveId(first.id)
       setSaveReport(null)
+      setPlaced(null)
+      savingRef.current = false
+      triageSave.reset()
       setAcceptanceError(false)
       setToggle('auto')
       setStep('form')
@@ -190,7 +198,7 @@ export function NewTicketDialog({
 
   // the form's last move: check it, then ask Haiku for the board (the answer preselects it)
   const chooseBoard = () => {
-    if (!titleOk || busy) return
+    if (!titleOk || busy || placed) return
     const invalid = tasks.find((t) => !t.draft.acceptance.some((a) => a.trim()))
     if (invalid) {
       selectTask(invalid.id)
@@ -207,11 +215,16 @@ export function NewTicketDialog({
 
   // `workflow` null = untriaged: the server makes a triage entry with a suggestion instead of putting it on a board
   const save = (start: boolean, workflow: string | null) => {
-    if (!titleOk || busy) return
+    if (!titleOk || busy || placed || savingRef.current) return
+    savingRef.current = true
     if (tasks.length === 1) {
       create.mutate(
         { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
-        { onSuccess: close },
+        {
+          onSuccess: close,
+          onError: (e) => setPlaced(createdNotPlacedOf(e)),
+          onSettled: () => { savingRef.current = false },
+        },
       )
       return
     }
@@ -221,6 +234,7 @@ export function NewTicketDialog({
         start, workflow, toggle,
       },
       {
+        onSettled: () => { savingRef.current = false },
         onSuccess: (res) => {
           const failed = res.items.filter((i) => i.number === null)
           if (failed.length === 0) return close()
@@ -253,6 +267,11 @@ export function NewTicketDialog({
     setItems((cur) => cur.map((it, i) => (i === index ? { ...it, splitApplied: true } : it)))
     setSaveReport(null)
     setPane('form')
+  }
+
+  const retryAssign = () => {
+    if (!placed?.board || triageSave.isPending) return
+    triageSave.mutate({ number: placed.number, body: { board: placed.board, priority: 'normal', labels: [] } }, { onSuccess: close })
   }
 
   const saveChanges = () => {
@@ -383,7 +402,7 @@ export function NewTicketDialog({
               e.preventDefault()
               if (editing) saveChanges()
               else if (step === 'form') chooseBoard()
-              else if (board) save(true, board)
+              else if (board && !placed) save(true, board)
             }
           }}
         >
@@ -432,6 +451,16 @@ export function NewTicketDialog({
 
           {step === 'board' && (
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+              {placed && (
+                <CreatedNotPlacedAlert
+                  placed={placed}
+                  triageTo={triageTicketPath(repo, placed.number)}
+                  onLeave={close}
+                  onRetry={retryAssign}
+                  retrying={triageSave.isPending}
+                  retryError={triageSave.isError ? triageSave.error.message : null}
+                />
+              )}
               <NewTicketBoardStep
                 suggestion={suggest.data?.suggestion ?? null}
                 pending={suggest.isPending}
@@ -587,7 +616,7 @@ export function NewTicketDialog({
               >
                 Choose board <ArrowRightIcon />
               </Button>
-            ) : (
+            ) : placed ? null : (
               <>
                 <Button type="button" variant="ghost" onClick={() => setStep('form')} disabled={busy} data-testid="ticket-board-back" className="max-sm:h-11">
                   <ArrowLeftIcon /> Back

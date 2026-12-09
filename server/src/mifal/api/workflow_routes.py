@@ -26,6 +26,7 @@ from ..skill_runner import SkillRefused
 from ..runtime.design_state import design_marker
 from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
+from ..runtime.sync import seed_issue
 from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..runtime.status_comment import UMBRELLA_MARKER
@@ -91,7 +92,7 @@ from ..workflows import (
     WorkflowNotFound,
     WorkflowStore,
 )
-from .deps import ApiError, ctx_of, get_hub, resolve_ctx
+from .deps import ApiError, CreatedNotPlaced, ctx_of, get_hub, resolve_ctx
 from .runtime_routes import _runtime, issue_error_response, refuse_stale
 
 WorkflowParam = Annotated[str, PathParam(pattern=WORKFLOW_ID_PATTERN)]
@@ -643,6 +644,7 @@ async def _open_issue(
         issue = await asyncio.to_thread(remote.create_issue, title, body.strip(), labels)
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
+    seed_issue(runtime.engine, issue)  # the list lags behind a create: the placing below needs the card now
     triage_mod.mark_mifal_created(runtime.engine, issue.number)
     if workflow is not None and not start:  # made for a board: claimed for it (its Backlog), not left for the Triage page
         try:
@@ -651,14 +653,15 @@ async def _open_issue(
             resp = issue_error_response(exc, issue.number)
             if resp is None:
                 raise
-            raise HTTPException(
+            raise CreatedNotPlaced(
                 getattr(resp, "status_code", None) or getattr(resp, "status", 409),
                 f"Created issue #{issue.number}, but could not put it on the board: {resp.detail}",
+                issue.number, issue.url, workflow,
             ) from exc
     return issue, workflow
 
 
-async def _place(ctx: RepoContext, number: int, board: str | None, *, machine: bool = False) -> None:
+async def _place(ctx: RepoContext, number: int, url: str, board: str | None, *, machine: bool = False) -> None:
     """A person's new ticket gets its board decision (docs/triage.md): triaged onto `board` (normal priority, shows on
     that board only), or untriaged with Haiku's suggestion when there is none. Machine-made tickets skip triage.
     The card must be in the cache. Raises HTTPException saying the issue exists (it stays untriaged)."""
@@ -671,10 +674,12 @@ async def _place(ctx: RepoContext, number: int, board: str | None, *, machine: b
     try:
         await triage_mod.triage_one(ctx.runtime, number, board, "normal", [])
     except triage_mod.TriageError as exc:
-        raise HTTPException(exc.status, f"Created issue #{number}, but could not assign it to {board}: {exc.detail}") from exc
+        raise CreatedNotPlaced(
+            exc.status, f"Created issue #{number}, but could not assign it to {board}: {exc.detail}", number, url, board,
+        ) from exc
 
 
-async def _start_issue(ctx: RepoContext, number: int, workflow: str) -> None:
+async def _start_issue(ctx: RepoContext, number: int, url: str, workflow: str) -> None:
     """Claims an opened issue for the workflow (it lands in Ready). Raises HTTPException saying the issue exists."""
     assert ctx.runtime is not None
     try:
@@ -684,9 +689,9 @@ async def _start_issue(ctx: RepoContext, number: int, workflow: str) -> None:
         if resp is None:
             raise
         # the issue exists: say so, the person can still start it from the board
-        raise HTTPException(
+        raise CreatedNotPlaced(
             getattr(resp, "status_code", None) or getattr(resp, "status", 409),
-            f"Created issue #{number}, but could not start it: {resp.detail}",
+            f"Created issue #{number}, but could not start it: {resp.detail}", number, url, workflow,
         ) from exc
 
 
@@ -697,10 +702,10 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest, *, machine: 
     issue, workflow = await _open_issue(ctx, body.title, body.body, body.workflow, body.start, body.toggle)
     assert ctx.runtime is not None
     await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
-    await _place(ctx, issue.number, workflow, machine=machine)
+    await _place(ctx, issue.number, issue.url, workflow, machine=machine)
     if body.start:
         assert workflow is not None
-        await _start_issue(ctx, issue.number, workflow)
+        await _start_issue(ctx, issue.number, issue.url, workflow)
     return CreatedIssue(number=issue.number, url=issue.url, started=body.start, workflow=workflow)
 
 
@@ -801,7 +806,7 @@ async def create_batch(
         if me.number is None or machine:
             continue
         try:
-            await _place(ctx, me.number, starts[t.key][1])
+            await _place(ctx, me.number, me.url, starts[t.key][1])
             placed.add(t.key)
         except HTTPException as exc:
             me.warning = str(exc.detail)
@@ -813,7 +818,7 @@ async def create_batch(
         if not machine and t.key not in placed:
             continue
         try:
-            await _start_issue(ctx, me.number, wf)
+            await _start_issue(ctx, me.number, me.url, wf)
             me.started = True
         except HTTPException as exc:
             me.warning = str(exc.detail)
@@ -852,7 +857,7 @@ async def create_batch(
         await runtime.sync_now()
     if made is not None and not machine:  # the umbrella goes to the board of its tasks, else it is untriaged too
         try:
-            await _place(ctx, made.number, workflow)
+            await _place(ctx, made.number, made.url, workflow)
         except HTTPException as exc:
             umbrella_error = str(exc.detail)
     return CreatedIssues(items=[items[t.key] for t in tasks], umbrella=made, umbrella_error=umbrella_error)
