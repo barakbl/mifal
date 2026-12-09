@@ -140,7 +140,7 @@ async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: A
         head = await _call(git.rev_parse, "HEAD", worktree)
         outcome, files = await move_onto_base(git, worktree, base, r.stack_base_sha, head, in_run=True)
         if outcome == "conflict":
-            return _conflict_to_coder(ex, step, base, files, _MOVE_LEAD, f"Moving onto {base} conflicts in {', '.join(files[:5])}")
+            return _conflict_to_coder(ex, step, base, files, head, _MOVE_LEAD, f"Moving onto {base} conflicts in {', '.join(files[:5])}")
         new_base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
         new_head = await _call(git.rev_parse, "HEAD", worktree)
     except (RunFailure, GitError) as exc:
@@ -188,7 +188,7 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
             await _call(git.rebase_abort, worktree)
             await _call(git.reset_hard, worktree, old)
             return _conflict_to_coder(
-                ex, step, base, list(conflicted), _MOVE_LEAD, f"Dropping #{other}'s commits conflicts in {', '.join(conflicted[:5])}",
+                ex, step, base, list(conflicted), old, _MOVE_LEAD, f"Dropping #{other}'s commits conflicts in {', '.join(conflicted[:5])}",
             )
         new_head = await _call(git.rev_parse, "HEAD", worktree)
         await _call(git.keep_ref, f"refs/mifal/replaced/{r.ticket}-{old[:7]}", old)
@@ -211,7 +211,7 @@ class _ConflictLoop(RunFailure):
     """The same files conflict again after the Coder's round. The callers' "could not check: go on" handlers re-raise it."""
 
 
-def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: list[str], lead: str, why: str) -> str:
+def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: list[str], head: str, lead: str, why: str) -> str:
     """The branch conflicts with the base: back to the Coder on the step's `fail` edge, with the files. `lead` is the
     task's first paragraph (`{base}` is filled in), `why` the step's summary. No Coder after the step: the run fails."""
     found = ex._fail_coder(step.node_id)
@@ -219,7 +219,7 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
         raise RunFailure("git_error", f"{why} and no Coder follows {step.node_name}")
     coder = found[0]
     names = "\n".join(f"- `{f}`" for f in files)
-    sig = ",".join(sorted(files))
+    sig = f"{head}:{','.join(sorted(files))}"  # a Coder round that committed changes the head: only an unchanged one is a loop
     rounds = ex.record.conflict_rounds.get(sig, 0) + 1
     ex.record.conflict_rounds[sig] = rounds
     if rounds >= 2:  # #579: the Coder's round did not clear it: stop rather than loop
@@ -345,7 +345,7 @@ async def _wait(
             files = await _pr_conflicts(ex, pr.base or r.base_branch or "main")
             if files:
                 return _conflict_to_coder(
-                    ex, step, pr.base or r.base_branch or "main", files, _PR_LEAD.format(number=number, base="{base}"),
+                    ex, step, pr.base or r.base_branch or "main", files, local_head, _PR_LEAD.format(number=number, base="{base}"),
                     f"PR #{number} conflicts with {pr.base or r.base_branch or 'main'} in: {', '.join(files[:10])}",
                 )
             conflict_checked = True

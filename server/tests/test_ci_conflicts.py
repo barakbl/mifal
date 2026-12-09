@@ -77,7 +77,7 @@ def test_a_conflicting_pr_with_no_coder_after_the_step_fails_the_run_with_git_er
     step = SimpleNamespace(node_id="ci", node_name="GitHub CI")
     with pytest.raises(RunFailure) as err:
         ci_node._conflict_to_coder(
-            Ex(), step, "main", ["a.txt", "b.txt"], ci_node._PR_LEAD.format(number=7, base="{base}"),  # type: ignore[arg-type]
+            Ex(), step, "main", ["a.txt", "b.txt"], "abc123", ci_node._PR_LEAD.format(number=7, base="{base}"),  # type: ignore[arg-type]
             "PR #7 conflicts with main in: a.txt, b.txt",
         )
     assert err.value.reason == "git_error" and str(err.value).startswith("PR #7 conflicts with main in: a.txt, b.txt")
