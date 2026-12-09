@@ -10,7 +10,7 @@ from fastapi import Path as PathParam
 
 from .. import triage
 from ..schemas import (
-    BulkApplyRequest, BulkApplyResult, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
+    BulkApplyRequest, BulkApplyResult, CloseRequest, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
 from .runtime_routes import _runtime
@@ -63,6 +63,14 @@ async def triage_ticket(number: NumberParam, body: TriageRequest, request: Reque
 async def undo_ticket(number: NumberParam, request: Request) -> TriageResult:
     try:
         return await triage.undo_one(_runtime(request), number)
+    except triage.TriageError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{number}/close")
+async def close_ticket(number: NumberParam, body: CloseRequest, request: Request) -> TriageResult:
+    try:
+        return await triage.close_one(_runtime(request), number, body.reason, body.comment, body.duplicate_of)
     except triage.TriageError as exc:
         raise _refused(exc) from exc
 

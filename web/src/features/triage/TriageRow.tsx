@@ -1,4 +1,4 @@
-import { ClockIcon, ExternalLinkIcon, GitBranchIcon } from 'lucide-react'
+import { ClockIcon, ExternalLinkIcon, GitBranchIcon, TriangleAlertIcon, XCircleIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import type { TriageTicket } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
@@ -10,7 +10,7 @@ import { SuggestionChip } from './SuggestionChip'
 export const ROW_GRID = 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-3 md:grid-cols-[auto_minmax(0,1fr)_minmax(0,14rem)] md:items-center sm:px-4'
 export const CHIP_SLOT = 'col-start-2 min-w-0 md:col-start-3 md:justify-self-end'
 
-export function TriageRow({ ticket, repoName, selected, onToggle, now, queue, age }: { ticket: TriageTicket; repoName: string; selected: boolean; onToggle: () => void; now: number; queue: number[]; age: string }) {
+export function TriageRow({ ticket, repoName, selected, onToggle, onClose, error, now, queue, age }: { ticket: TriageTicket; onClose: () => void; error?: string; repoName: string; selected: boolean; onToggle: () => void; now: number; queue: number[]; age: string }) {
   return (
     <li data-testid="triage-row" data-selected={selected} className={cn(ROW_GRID, 'relative transition-colors hover:bg-muted/40 max-md:min-h-11', selected && 'bg-brand/5')}>
       <label className="relative z-10 -m-2.5 grid size-11 place-items-center md:-m-2 md:size-9" onClick={(e) => e.stopPropagation()}>
@@ -49,8 +49,22 @@ export function TriageRow({ ticket, repoName, selected, onToggle, now, queue, ag
           ) : <span>#{ticket.number}</span>}
           <span className="inline-flex items-center gap-1 tabular-nums"><ClockIcon className="size-3 shrink-0" aria-hidden />{formatRelative(ticket.arrived_at, now)}</span>
         </p>
+        {error && (
+          <p role="alert" data-testid="close-row-error" className="relative z-10 mt-1 flex items-start gap-1.5 break-words text-xs text-status-fail-text">
+            <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden /><span>{error}</span>
+          </p>
+        )}
       </div>
-      <div className={cn(CHIP_SLOT, 'relative z-10')}><SuggestionChip suggestion={ticket.suggestion} /></div>
+      <div className={cn(CHIP_SLOT, 'relative z-10 flex items-center gap-2 md:justify-end')}>
+        <SuggestionChip suggestion={ticket.suggestion} />
+        <button
+          type="button" data-testid="triage-row-close" aria-label={`Close #${ticket.number}`} title="Close ticket"
+          onClick={onClose}
+          className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
+        >
+          <XCircleIcon className="size-4" aria-hidden />
+        </button>
+      </div>
     </li>
   )
 }

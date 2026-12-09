@@ -12,9 +12,10 @@ export function ShortcutHint({ step }: { step: Step }) {
         <span><Kbd>1</Kbd>–<Kbd>9</Kbd> {PICK[step]}</span>
         <span><Kbd>Enter</Kbd> save or continue</span>
         <span><Kbd>S</Kbd> skip</span>
+        <span><Kbd>X</Kbd> close ticket</span>
         <span><Kbd>Esc</Kbd> back to the list</span>
       </p>
-      <p className="text-xs text-muted-foreground md:hidden">Tap an option to pick it, then Save. Skip moves on to the next ticket.</p>
+      <p className="text-xs text-muted-foreground md:hidden">Tap an option to pick it, then Save. Skip moves on to the next ticket; Close ticket is in the ⋯ menu.</p>
     </div>
   )
 }

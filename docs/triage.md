@@ -82,6 +82,28 @@ One time on update (`triage.backfill`, guarded by the setting `triage_backfill_d
 label, no run and no row gets an untriaged row and a suggestion job; every untriaged row whose issue is already claimed
 or has a run is marked `triaged via board`.
 
+## Close (#587)
+
+A ticket that should not be done (a duplicate, a stale sample, something no longer wanted) can be closed from Triage
+instead of skipped: **Close** in the wizard (next to Skip, key `X`; on a phone in the `⋯` menu of the action bar) and a
+row action on the list, which also works on a selection (**Close selected**, one reason and comment for all).
+
+The dialog asks for a reason (**Not planned** by default, **Completed**, **Duplicate**), an optional comment ("why we
+close it") and, for Duplicate, an optional "Duplicate of #N" (single ticket only). `Enter` confirms (`Ctrl/Cmd+Enter` in
+the comment); `Cancel` closes it. A refusal stays in the dialog. In the wizard the next ticket opens afterwards, as with
+Skip. In a bulk close a ticket that fails keeps its row and shows the error; the others still close.
+
+`triage.close_one(rt, number, reason, comment, duplicate_of)` posts the comment (if any) and closes the issue on GitHub
+with `state_reason` `not_planned | completed | duplicate` (`ports.github.close_issue(number, comment, reason)`). GitHub's
+API has no link field, so "Duplicate of #N" is added to the comment. The row becomes `state=triaged`, `via="closed"`,
+so the ticket leaves Triage at once and shows in *Recently triaged* as "closed from Triage". Refused with 409 when the
+ticket was triaged (`already_triaged`) or has a claim, a run or is closed (`moved_on`), and 502 with GitHub's message
+when GitHub refuses (nothing changes locally, the ticket stays untriaged).
+
+`via="closed"` is the one `via` that is undoable: for 10 minutes `undo_one` reopens the issue on GitHub and puts the
+ticket back as untriaged with its suggestion. The comment stays on GitHub. It is refused (409) after the window or once a
+run or a board claim exists.
+
 ## API
 
 | Method and path | Purpose |
@@ -91,7 +113,8 @@ or has a run is marked `triaged via board`.
 | `POST /api/repos/{repo}/issues/suggest-board` | `{title, body}`: Haiku's suggestion for a ticket not created yet -> `{suggestion}` (null when unsure) |
 | `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels}` -> triaged (404, 409 already triaged, 422 bad board/label) |
 | `POST /api/repos/{repo}/triage/apply` | `{numbers}`: apply each stored suggestion as one batch -> `{batch, applied, skipped}` |
-| `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on) |
+| `POST /api/repos/{repo}/triage/{number}/close` | `{reason, comment, duplicate_of}`: close on GitHub -> triaged `via: "closed"` (404, 409 triaged / moved on, 422, 502 GitHub refused) |
+| `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on); reopens a closed ticket |
 | `POST /api/repos/{repo}/triage/undo-batch` | `{batch}`: undo every ticket of the batch that still can be -> `{undone, skipped}` |
 
 ## Detail screen (web)

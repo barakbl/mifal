@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 TriagePriority = Literal["low", "normal", "high"]
 #: where a decision made outside the Triage page came from
-TriageVia = Literal["board", "run", "github"]
+TriageVia = Literal["board", "run", "github", "closed"]
+CloseReason = Literal["not_planned", "completed", "duplicate"]
 
 
 class TriageRunnerUp(BaseModel):
@@ -68,6 +69,20 @@ class TriageRequest(BaseModel):
     board: str = Field(min_length=1, max_length=100)
     priority: TriagePriority = "normal"
     labels: list[str] = Field(default_factory=list, max_length=20)
+
+
+class CloseRequest(BaseModel):
+    """Close an untriaged ticket on GitHub. `duplicate_of` only goes with the reason `duplicate`."""
+
+    reason: CloseReason = "not_planned"
+    comment: str | None = Field(default=None, max_length=2000)
+    duplicate_of: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _duplicate_only_with_duplicate(self) -> CloseRequest:
+        if self.duplicate_of is not None and self.reason != "duplicate":
+            raise ValueError("duplicate_of needs the reason 'duplicate'")
+        return self
 
 
 class BulkApplyRequest(BaseModel):

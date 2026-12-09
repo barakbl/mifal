@@ -8,7 +8,7 @@ import { minutesLeft, UNDO_MINUTES, undoDeadline, undoErrorCopy } from './lib'
 
 const PRIORITY_LABEL: Record<string, string> = { low: 'Low', normal: 'Normal', high: 'High' }
 
-const VIA_LABEL: Record<string, string> = { board: 'board', run: 'run', github: 'GitHub' }
+const VIA_LABEL: Record<string, string> = { board: 'board', run: 'run', github: 'GitHub', closed: 'closed from Triage' }
 
 function Pill({ children, title, className }: { children: React.ReactNode; title?: string; className?: string }) {
   return <span title={title} className={cn('inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80', className)}>{children}</span>
@@ -28,7 +28,7 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
   const expired = item.undo_available ? left === 0 : item.seconds_left <= 0
 
   let control: React.ReactNode
-  if (item.via) {
+  if (item.via && item.via !== 'closed') {
     control = null // decided on the board, by a run or on GitHub: there is nothing to undo
   } else if (undo.isPending) {
     control = <Button data-testid="undo-button" variant="outline" disabled aria-busy="true" className="w-full max-md:h-11"><LoaderCircleIcon className="animate-spin" aria-hidden />Undoing…</Button>
@@ -49,14 +49,14 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
   }
 
   return (
-    <li data-testid="recent-row" data-state={item.via ? 'closed' : undo.isPending ? 'undoing' : failed ? 'failed' : live ? 'undoable' : 'closed'} className="flex flex-col gap-2.5 px-3 py-3 sm:px-4">
+    <li data-testid="recent-row" data-state={item.via && item.via !== 'closed' ? 'closed' : undo.isPending ? 'undoing' : failed ? 'failed' : live ? 'undoable' : 'closed'} className="flex flex-col gap-2.5 px-3 py-3 sm:px-4">
       <div className="min-w-0">
         <p className="truncate text-sm font-medium" title={item.title}>{item.title}</p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1"><GitBranchIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{repoName}</span></span>
           <span>#{item.number}</span>
-          <span>triaged {formatRelative(item.triaged_at, now)}</span>
-          {item.via && <span data-testid="recent-via" className="font-medium text-foreground/80">via {VIA_LABEL[item.via]}</span>}
+          <span>{item.via === 'closed' ? 'closed' : 'triaged'} {formatRelative(item.triaged_at, now)}</span>
+          {item.via && <span data-testid="recent-via" className="font-medium text-foreground/80">{item.via === 'closed' ? VIA_LABEL.closed : `via ${VIA_LABEL[item.via]}`}</span>}
         </p>
         <div className="mt-1.5 flex min-w-0 flex-wrap gap-1.5">
           {item.board && <Pill title={item.board}><LayersIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{item.board}</span></Pill>}

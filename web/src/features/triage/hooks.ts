@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { useRepos } from '@/lib/repo'
 import { parseFilters } from './lib'
-import type { BulkApplyResult, TriageFilters, UndoBatchResult } from '@/lib/api/types'
+import type { BulkApplyResult, CloseRequest, TriageFilters, UndoBatchResult } from '@/lib/api/types'
 
 /** THE triage list: the page, the Recently triaged screen, the nav counts and the board entry read it. `['triage']` is the
  * prefix every filter variant is invalidated by (the `triage` server event). */
@@ -101,5 +101,31 @@ export function useUndoBatches() {
       return { undone, skipped }
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['triage'] }),
+  })
+}
+
+export interface CloseOutcome {
+  closed: { repo: string; number: number }[]
+  failed: { repo: string; number: number; message: string }[]
+}
+
+/** Close tickets on GitHub, one call per ticket; a ticket that fails keeps its row and does not stop the others. */
+export function useCloseTickets() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (v: { tickets: { repo: string; number: number }[]; body: CloseRequest }): Promise<CloseOutcome> => {
+      const results = await Promise.allSettled(v.tickets.map((t) => api.closeTriage(t.repo, t.number, v.body)))
+      const out: CloseOutcome = { closed: [], failed: [] }
+      results.forEach((res, i) => {
+        const t = v.tickets[i]
+        if (res.status === 'fulfilled') out.closed.push(t)
+        else out.failed.push({ ...t, message: res.reason instanceof Error && res.reason.message ? res.reason.message : 'The server refused.' })
+      })
+      return out
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['triage'] })
+      void qc.invalidateQueries({ queryKey: ['repos'] })
+    },
   })
 }

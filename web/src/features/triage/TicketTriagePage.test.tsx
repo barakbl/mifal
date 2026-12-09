@@ -10,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), closeTriage: vi.fn(), listRepos: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -212,6 +212,47 @@ describe('leaving the wizard', () => {
     await userEvent.keyboard('s')
     await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
     expect(router.state.location.search).toBe('?repo=widgets')
+  })
+})
+
+describe('Close', () => {
+  beforeEach(() => m.closeTriage.mockResolvedValue({ number: 7, state: 'triaged', via: 'closed' }))
+
+  it('the Close button opens the dialog (Not planned by default); confirming sends reason and comment, then opens the next ticket', async () => {
+    const { router } = open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-close'))
+    const dialog = await screen.findByTestId('close-dialog')
+    expect(within(dialog).getByRole('radio', { name: /Not planned/ })).toBeChecked()
+    expect(within(dialog).queryByTestId('close-duplicate-of')).toBeNull()
+    await userEvent.type(within(dialog).getByTestId('close-comment'), 'stale sample')
+    await userEvent.click(within(dialog).getByTestId('close-confirm'))
+    await waitFor(() => expect(m.closeTriage).toHaveBeenCalledWith('widgets', 7, { reason: 'not_planned', comment: 'stale sample', duplicate_of: null }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/triage/8'))
+  })
+
+  it('X opens the dialog, Duplicate asks for the number, Enter confirms', async () => {
+    open()
+    await loaded()
+    await userEvent.keyboard('x')
+    const dialog = await screen.findByTestId('close-dialog')
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await userEvent.type(within(dialog).getByTestId('close-duplicate-of'), '#3{enter}')
+    await waitFor(() => expect(m.closeTriage).toHaveBeenCalledWith('widgets', 7, { reason: 'duplicate', comment: null, duplicate_of: 3 }))
+  })
+
+  it('Cancel closes nothing; a refusal stays in the dialog', async () => {
+    m.closeTriage.mockRejectedValueOnce(new HttpError(502, 'Could not close #7: GitHub said no'))
+    const { router } = open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-close'))
+    await userEvent.click(within(await screen.findByTestId('close-dialog')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('close-dialog')).toBeNull())
+    expect(m.closeTriage).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('triage-close'))
+    await userEvent.click(within(await screen.findByTestId('close-dialog')).getByTestId('close-confirm'))
+    expect(await screen.findByTestId('close-error')).toHaveTextContent('GitHub said no')
+    expect(router.state.location.pathname).toBe('/r/widgets/triage/7')
   })
 })
 

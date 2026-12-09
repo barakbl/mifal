@@ -3,13 +3,14 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHotkey } from '@/hooks/use-hotkey'
-import type { TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { CloseRequest, TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import { triageExitPath, triageTicketPath } from '@/lib/repo'
 import { ActionBar } from './ActionBar'
 import { BoardStep } from './BoardStep'
 import { LabelsStep } from './LabelsStep'
 import { actionLabels, activeBoards, boardName, draftFromTicket, PRIORITIES, suggestedOptions, type Draft, type Step, willSave } from './lib'
-import { useTriageAge } from './hooks'
+import { CloseDialog } from './CloseDialog'
+import { useCloseTickets, useTriageAge } from './hooks'
 import { PriorityStep } from './PriorityStep'
 import { ShortcutHint } from './ShortcutHint'
 import { Stepper } from './Stepper'
@@ -52,6 +53,9 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
   const [step, setStep] = useState<Step>('board')
   const [draft, setDraft] = useState<Draft>(() => draftFromTicket(ticket))
   const alertRef = useRef<HTMLDivElement>(null)
+  const [closeOpen, setCloseOpen] = useState(false)
+  const [closeError, setCloseError] = useState<string | null>(null)
+  const closer = useCloseTickets()
   const next = upNext[0]
   const saving = save.isPending
   const options = useMemo(() => suggestedOptions(ticket.suggestion), [ticket.suggestion])
@@ -63,6 +67,18 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
   }, [save.isError])
 
   const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : exit, next ? { state: { queue, age } } : undefined)
+
+  const doClose = (body: CloseRequest) => {
+    setCloseError(null)
+    closer.mutate({ tickets: [{ repo, number: ticket.number }], body }, {
+      onSuccess: (out) => {
+        if (out.failed.length) { setCloseError(out.failed[0].message); return }
+        setCloseOpen(false)
+        toast.success(`Closed #${ticket.number}`, { description: 'You can undo it from Recently triaged.' })
+        goNext()
+      },
+    })
+  }
 
   const doSave = () => {
     if (!draft.board || saving) return
@@ -96,9 +112,10 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
       if (id) setDraft((d) => ({ ...d, board: id }))
     }
   }
-  const keys = !saving
+  const keys = !saving && !closeOpen
   useHotkey('enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
   useHotkey('s', (e) => { if (!popupOpen(e)) goNext() }, { enabled: keys })
+  useHotkey('x', (e) => { if (!popupOpen(e)) setCloseOpen(true) }, { enabled: keys })
   useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(exit) }, { enabled: keys, preventDefault: false })
 
   const values: Record<Step, string> = {
@@ -140,6 +157,10 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
           <ShortcutHint step={step} />
         </div>
       </div>
+      <CloseDialog
+        open={closeOpen} title={String(ticket.number)} count={1} pending={closer.isPending} error={closeError}
+        onConfirm={doClose} onCancel={() => setCloseOpen(false)}
+      />
       <ActionBar
         labels={labels}
         summary={willSave(label, draft)}
@@ -148,6 +169,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
         canBack={step !== 'board'}
         onPrimary={primary}
         onSkip={goNext}
+        onClose={() => { setCloseError(null); setCloseOpen(true) }}
         onCustomise={() => setStep('priority')}
         onBack={() => setStep(step === 'labels' ? 'priority' : 'board')}
       />
