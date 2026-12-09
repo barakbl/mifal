@@ -13,6 +13,9 @@ A queued sub-ticket whose only open blocker is a sibling that passed review star
   it (directly or further up) pauses with a `StackHold`. Three actions follow: retry the blocker, unstack, cancel the
   stack.
 
+A run's GitHub CI step also restacks (#579, docs/ci.md): once the parent's PR is squash-merged it moves only the run's own
+commits onto the base branch before it pushes, and a conflict there goes to the Coder without using a CI retry.
+
 Every step compares the stored shas with the real ones first, so a restart in the middle of one repeats it safely.
 The tick runs from the merge loop and whenever a run or a merge stage ends; it never touches a run whose own executor
 or merge stage is active (the agent may be writing in the worktree)."""

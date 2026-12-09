@@ -535,6 +535,7 @@ class RunExecutor:
         self._label_lock = asyncio.Lock()
         self._feedback: FeedbackBrief | None = None
         self._conflict_files: list[str] | None = None
+        self._uncounted_fail: str | None = None  # #579: a CI conflict sent to the Coder is not a CI failure
         self._issue: GhIssueDetail | None = None
         #: issue #205: when the issue was last read (or loaded), the issue and its criteria as the Coder last saw them
         self._issue_checked_at: float | None = None
@@ -1487,8 +1488,10 @@ class RunExecutor:
             if r.soft_fix.get(step.node_id, 0) >= 1:  # the one fix round is used up: deliver
                 return await self._traverse_pass_after_retries(step)
             r.soft_fix[step.node_id] = 1  # take the one fix round on the normal fail edge
+        uncounted = outcome == "fail" and self._uncounted_fail == step.id
+        self._uncounted_fail = None
         for e in edges:
-            if e.max_retries is None:
+            if e.max_retries is None or uncounted:
                 continue
             taken = r.retries.get(e.id, 0) + 1
             r.retries[e.id] = taken

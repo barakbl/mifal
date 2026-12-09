@@ -77,10 +77,37 @@ def test_a_conflicting_pr_with_no_coder_after_the_step_fails_the_run_with_git_er
     step = SimpleNamespace(node_id="ci", node_name="GitHub CI")
     with pytest.raises(RunFailure) as err:
         ci_node._conflict_to_coder(
-            Ex(), step, "main", ["a.txt", "b.txt"], ci_node._PR_LEAD.format(number=7, base="{base}"),  # type: ignore[arg-type]
+            Ex(), step, "main", ["a.txt", "b.txt"], "abc123", ci_node._PR_LEAD.format(number=7, base="{base}"),  # type: ignore[arg-type]
             "PR #7 conflicts with main in: a.txt, b.txt",
         )
     assert err.value.reason == "git_error" and str(err.value).startswith("PR #7 conflicts with main in: a.txt, b.txt")
+
+
+def test_conflicts_on_new_heads_stop_the_run_at_the_third_round(monkeypatch):
+    class Ex:
+        def __init__(self) -> None:
+            self.record = SimpleNamespace(conflict_rounds={})
+            self.saved = 0
+            self._node_change: dict[str, str] = {}
+
+        def _fail_coder(self, node_id):
+            return (SimpleNamespace(id="coder"),)
+
+        def _save(self):
+            self.saved += 1
+
+        def _event(self, *a, **kw):
+            pass
+
+    ex = Ex()
+    step = SimpleNamespace(id="s", node_id="ci", node_name="GitHub CI", summary="")
+    lead = ci_node._PR_LEAD.format(number=7, base="{base}")
+    monkeypatch.setattr(ci_node, "_write", lambda *a, **kw: None)
+    for head in ("h1", "h2"):  # each Coder round committed: a new head, a new count
+        assert ci_node._conflict_to_coder(ex, step, "main", ["a.txt"], head, lead, "PR #7 conflicts with main in: a.txt") == "fail"  # type: ignore[arg-type]
+    with pytest.raises(RunFailure) as err:
+        ci_node._conflict_to_coder(ex, step, "main", ["a.txt"], "h3", lead, "PR #7 conflicts with main in: a.txt")  # type: ignore[arg-type]
+    assert err.value.reason == "git_error" and "a.txt" in str(err.value)
 
 
 def test_a_mergeable_that_is_not_computed_yet_is_waited_out(tmp_path):
