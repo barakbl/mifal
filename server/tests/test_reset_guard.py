@@ -11,6 +11,7 @@ from engine_stubs import Harness
 
 from mifal.runtime.engine import MoveRefused
 from mifal.runtime.paths import issue_branch
+from mifal.runtime.ports import GitError, GitHubError
 from mifal.runtime.runindex import save_record
 from mifal.schemas import MoveIssueRequest as Move
 
@@ -139,6 +140,89 @@ def test_a_confirmed_scratch_retry_keeps_the_old_head_and_comments(tmp_path):
         assert rec.discarded is True and rec.replaced is not None
         assert rec.replaced.pr == pr and rec.replaced.old_head == head and rec.replaced.ref == ref
         assert rec.replaced.new_head == remote_head(h, issue_branch(n)) != head  # delivery saw the replaced head
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failing_pr_comment_still_replaces_the_work_and_warns(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n, pr, head = await delivered(h)
+        mark(h, n, "failed")
+        post = h.gh.create_comment
+
+        def comment(number, body):
+            if "replaces the work" in body:
+                raise GitHubError("comment refused")
+            return post(number, body)
+
+        h.gh.create_comment = comment  # type: ignore[method-assign]
+        await h.rt.retry_issue(n, "scratch", confirm_replace=True)
+        await h.run_to_idle()
+        rec = h.record(n, 2)
+        assert rec.status == "succeeded", rec.error
+        assert rec.discarded is True and rec.replaced is not None and rec.replaced.old_head == head
+        assert remote_head(h, rec.replaced.ref) == head  # the ref was kept
+        warnings = [e for e in h.events(n, 2) if e["type"] == "warning" and "comment on PR" in e["message"]]
+        assert len(warnings) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failing_ref_save_stops_the_run_before_the_reset(tmp_path):
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n, pr, head = await delivered(h)
+        mark(h, n, "failed")
+
+        def refuse(sha, ref):
+            raise GitError("push refused")
+
+        h.git.save_ref = refuse  # type: ignore[method-assign]
+        await h.rt.retry_issue(n, "scratch", confirm_replace=True)
+        await h.run_to_idle()
+        rec = h.record(n, 2)
+        assert rec.status == "failed" and rec.error is not None and rec.error.reason == "git_error"
+        assert remote_head(h, issue_branch(n)) == head  # never reset without the ref
+        assert pr_comments(h, pr) == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_planner_continuing_on_a_branch_gets_the_files_of_the_branch_diff(tmp_path, monkeypatch):
+    from mifal.runtime.executor import RunExecutor
+
+    seen: list[tuple[str, list[str]]] = []
+    real = RunExecutor._relevance_text
+
+    def spy(self, names):
+        if any(st.role == "planner" and st.status == "running" for st in self.record.steps):
+            seen.append((self.record.ticket, list(names)))
+        return real(self, names)
+
+    monkeypatch.setattr(RunExecutor, "_relevance_text", spy)
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n, pr, head = await delivered(h)
+        first = [names for t, names in seen if t == str(n)]
+        assert first and all(names == [] for names in first[:1])  # a fresh branch: nothing yet
+        seen.clear()
+        h.gh.add_labels(n, ["mifal:ready"])  # run 2 continues on the branch run 1 built
+        await h.run_to_idle()
+        assert h.paths.list_seqs(str(n)) == [1, 2]
+        changed = sorted(subprocess.run(
+            ["git", "--git-dir", str(h.bare), "diff", "--name-only", f"main...{issue_branch(n)}"],
+            check=True, capture_output=True, text=True,
+        ).stdout.split())
+        assert changed
+        assert any(set(changed) <= set(names) for t, names in seen if t == str(n)), seen
         await h.rt.stop()
 
     run(main())

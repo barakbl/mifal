@@ -274,6 +274,29 @@ def test_a_blocker_push_restacks_the_branch_without_a_new_review(tmp_path):
     asyncio.run(main())
 
 
+def test_a_scratch_retry_of_a_stacked_ticket_starts_at_the_blockers_current_head_and_its_diff_is_only_its_own(tmp_path):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        old = h.record(b)
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")  # the blocker moved; no restack yet
+        assert new_head != old.stack_base_sha
+        rec = h.record(b)
+        rec.status = "failed"  # type: ignore[assignment]
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        await h.rt.retry_issue(b, "scratch", confirm_replace=True)
+        await h.run_to_idle()
+        rb = h.record(b, 2)
+        assert rb.status == "succeeded", rb.error
+        assert rb.discarded is True
+        assert rb.stack_base_sha == rb.base_sha == new_head  # not the head the first run was stacked on
+        assert branch_files(h, f"mifal/issue-{b}", f"mifal/issue-{a}") == [f"f-{b}.txt"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_restack_conflict_goes_to_the_coder_and_back_through_review(tmp_path):
     async def main():
         h = make(tmp_path, responses=[coder(2, "shared.txt", "A\n"), coder(3, "shared.txt", "B\n")])

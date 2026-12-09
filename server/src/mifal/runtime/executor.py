@@ -439,7 +439,7 @@ def _final_text(result: AgentResult, parsed: Any) -> str:
     """The text saved as the step's output.md: the rendered verdict or plan for a structured step, else the agent's text."""
     if isinstance(parsed, VerdictOutput):
         return render_verdict_md(parsed)
-    for field in ("plan_md", "answer_md", "summary_md"):
+    for field in ("plan_md", "answer_md", "summary_md", "diagnosis_md"):
         value = getattr(parsed, field, None)
         if isinstance(value, str) and value:
             return value
@@ -723,10 +723,13 @@ class RunExecutor:
         await self._git(git.fetch, branch)
         old = await self._git(git.rev_parse, f"origin/{branch}")
         await self._git(git.save_ref, old, ref)  # never reset without the ref
-        await self._gh(
-            hub.create_comment, pr.number,
-            f"mifal run {r.seq} replaces the work on this PR. The previous head `{old[:7]}` is kept at `{ref}`.",
-        )
+        try:  # the ref is what makes the reset safe; the comment is a courtesy
+            await self._gh(
+                hub.create_comment, pr.number,
+                f"mifal run {r.seq} replaces the work on this PR. The previous head `{old[:7]}` is kept at `{ref}`.",
+            )
+        except RunFailure as exc:
+            self._event("warning", f"Could not comment on PR #{pr.number} ({exc}): replacing its work anyway")
         r.replaced = ReplacedPr(pr=pr.number, old_head=old, ref=ref)
         self._event("info", f"Replacing the work on PR #{pr.number}: its head {old[:7]} is kept at {ref}")
         return True
@@ -808,7 +811,9 @@ class RunExecutor:
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
                 if stacked:
                     # a fresh start and a conflict run begin from the blocker's head; any other rerun keeps the head
-                    # the branch was stacked on (the restack moves it), so its diff is still only this ticket's
+                    # the branch was stacked on (the restack moves it), so its diff is still only this ticket's.
+                    # A reset run never carries a recorded `stack_base_sha`: only a fresh issue run resets, and it
+                    # decides its stack at start (the carry-over in `Runtime.create_run` is for resume/feedback/review)
                     conflict = r.feedback is not None and r.feedback.kind == "conflict"
                     if r.stack_base_sha is None or conflict:
                         r.stack_base_sha = r.base_sha
@@ -904,6 +909,8 @@ class RunExecutor:
                 elif review.target:
                     note = review.note.strip()
                     found = self._fail_coder(review.target) if note else None
+                    if found is not None and not self._reaches(found[0].id, review.target):
+                        found = None  # the Coder has no way back to the check: run the check again, as without a note
                     if found is not None:  # a note is for the Coder: a fix round; its edges run the check again
                         coder, _edge = found
                         self._node_change[coder.id] = (
@@ -1194,15 +1201,25 @@ class RunExecutor:
         tickets = [o.ticket for o in review.overlaps]
         if answer == "wait":
             hub = self.env.ports.github
+            waits = list(tickets)
             if hub is not None and r.issue is not None:
                 for n in tickets:
+                    try:  # a ticket that already waits for this one would make the two wait for each other
+                        if any(b.number == r.issue.number for b in hub.list_blocked_by(n)):
+                            self._event("warning", f"#{n} already waits for #{r.issue.number}: not waiting for it")
+                            waits.remove(n)
+                            continue
+                    except GitHubError as exc:
+                        log.info("could not read what blocks #%s: %s", n, exc)
                     try:
                         hub.add_blocked_by(r.issue.number, n)
                     except GitHubError as exc:
                         self._event("error", f"Could not mark #{r.issue.number} as blocked by #{n}: {exc}")
-            self._blocked_wait = tickets[0] if tickets else None
-            self._event("info", "Waiting for " + ", ".join(f"#{n}" for n in tickets) + ": the ticket goes back to Ready")
-            raise RunFailure("cancelled", "Waiting for " + ", ".join(f"#{n}" for n in tickets))
+            if waits:
+                self._blocked_wait = waits[0]
+                self._event("info", "Waiting for " + ", ".join(f"#{n}" for n in waits) + ": the ticket goes back to Ready")
+                raise RunFailure("cancelled", "Waiting for " + ", ".join(f"#{n}" for n in waits))
+            answer = "go"  # every one of them waits for this ticket: going on is the only way out
         r.overlap_answered = sorted({*r.overlap_answered, *tickets})
         if answer == "drop":
             planner = next((s for s in r.steps if s.id == review.source_step), None)
@@ -2562,7 +2579,7 @@ class RunExecutor:
         after_failed_check = (
             role == "coder" and bool(reason) and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
         )
-        stat_names = [n for n, _, _ in stat or []]
+        stat_names = [n for n, _, _ in (branch_stat if role == "planner" else stat) or []]
         pack_on = features.is_on(FEATURE_BRAIN_PACK, env.project.home)
         brain_ctx: dict[str, Any] = (
             self._brain_context(
@@ -3221,6 +3238,20 @@ class RunExecutor:
             timeout=self.record.limits.check_timeout_s,
         )
 
+    def _reaches(self, src: str, dst: str) -> bool:
+        """Whether the graph has a path from node `src` to node `dst`."""
+        if self.graph is None:
+            return False
+        seen, todo = {src}, [src]
+        while todo:
+            for e in self.graph.out.get(todo.pop(), []):
+                if e.target == dst:
+                    return True
+                if e.target not in seen:
+                    seen.add(e.target)
+                    todo.append(e.target)
+        return False
+
     def _fail_coder(self, node_id: str) -> tuple[AgentNode, Any] | None:
         """The Coder that the fail edge of check `node_id` leads to, with that edge."""
         if self.graph is None:
@@ -3288,10 +3319,14 @@ class RunExecutor:
         if found is None:
             self._event("warning", f"Merging {base} conflicts in {len(conflicted)} file(s) and no Coder follows "
                                    f"{step.node_name}", step=step.id)
-            await asyncio.to_thread(git.reset_hard, self.worktree, "HEAD")
+            try:
+                await asyncio.to_thread(git.reset_hard, self.worktree, "HEAD")
+            except GitError as exc:
+                self._event("warning", f"Could not undo the conflicted merge of {base}: {exc}", step=step.id)
             return False
         coder, edge = found
         self._conflict_files = list(conflicted)
+        # moves now, before the Coder commits the merge: if the Coder fails or is parked, the diff shows main's changes
         r.base_sha = main_sha
         self._diff_snap = None
         self._node_change[coder.id] = self._merge_main_task(base, behind, conflicted, run_ids)
@@ -4315,6 +4350,7 @@ class RunExecutor:
                 r.error.step = next((s.id for s in sorted(r.steps, key=lambda s: s.index) if s.error), None)
         r.waiting_step = None
         r.status = status  # type: ignore[assignment]
+        self._record_findings()  # settles open_at_delivery / not_reached; before the label calls, which can raise
         end_wait(r)
         r.finished_at = now_iso()
         r.duration_ms = run_duration_ms(r)
@@ -4333,7 +4369,6 @@ class RunExecutor:
             await self._apply_labels(_requeue)
         else:
             await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
-        self._record_findings()  # settles open_at_delivery / not_reached
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)
         self._save()
         if self.comment is not None:

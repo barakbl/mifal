@@ -243,3 +243,11 @@ def test_cited_text_is_the_rendered_verdict_for_a_reviewer() -> None:
     result = SimpleNamespace(text="")
     assert "[[topics/pytest]]" in _final_text(result, verdict)  # type: ignore[arg-type]
     assert _final_text(SimpleNamespace(text="plain"), None) == "plain"  # type: ignore[arg-type]
+
+
+def test_cited_text_is_the_diagnosis_for_a_repair_step() -> None:
+    from mifal.runtime.executor import _final_text
+    from mifal.schemas import RepairOutput
+
+    out = RepairOutput(diagnosis_md="The pin is stale, see [[topics/pytest]].")
+    assert _final_text(SimpleNamespace(text="chatter"), out) == "The pin is stale, see [[topics/pytest]]."  # type: ignore[arg-type]

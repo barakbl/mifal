@@ -100,6 +100,42 @@ def test_a_failed_run_leaves_findings_not_reached(tmp_path):
     asyncio.run(main())
 
 
+def test_the_findings_are_recorded_before_the_labels_are_touched_at_the_end_of_a_run(tmp_path, monkeypatch):
+    """A label update that raises must not skip the record (the backfill is one-time): `_finish` records first."""
+    from mifal.runtime.executor import RunExecutor
+
+    order: list[str] = []
+    real_labels, real_record = RunExecutor._apply_labels, fo.record_run
+
+    async def labels(self, make_change):
+        if self.record.status == "failed":  # `_finish` has set the final status
+            order.append("labels")
+        await real_labels(self, make_change)
+
+    def record(engine, paths, rec):
+        if rec.status == "failed":
+            order.append("record")
+        return real_record(engine, paths, rec)
+
+    monkeypatch.setattr(RunExecutor, "_apply_labels", labels)
+    monkeypatch.setattr(fo, "record_run", record)
+
+    async def main():
+        h = Harness(tmp_path, responses=[
+            _review(1, [_f("blocking", "Never fixed")]),
+            {"match": {"node": "Coder", "attempt": 2}, "error": "boom"},
+        ])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "failed"
+        assert order and order[0] == "record" and "labels" in order
+        assert ("Never fixed", "not_reached") in [(r.summary, r.outcome) for r in rows_of(h.engine)]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def make_run(tmp_path, status: str, steps: list[tuple[str, str, str, list[dict]]]) -> tuple[RunRecord, RuntimePaths]:
     """steps: (id, role, node, items). A reviewer's items are its findings, a coder's the files its diff changed."""
     project = load_project(make_git_repo(tmp_path / "repo", origin=True))

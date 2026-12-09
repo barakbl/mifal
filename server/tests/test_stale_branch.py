@@ -92,6 +92,33 @@ def test_a_conflicting_merge_goes_to_the_coder(tmp_path):
     run(main())
 
 
+def test_a_conflict_with_no_coder_and_a_failing_reset_warns_instead_of_raising(tmp_path, monkeypatch):
+    from mifal.runtime.executor import RunExecutor
+    from mifal.runtime.ports import GitError
+
+    monkeypatch.setattr(RunExecutor, "_fail_coder", lambda self, node_id: None)
+
+    async def main():
+        plan = {"run-tests.sh": [failing("t.py::a"), "pass"]}
+        h = stale_harness(tmp_path, plan, StubBaseline(make_result("pass")), path="MIFAL_FAKE.md", content="main\n")
+
+        def refuse(*args, **kwargs):
+            raise GitError("reset refused")
+
+        h.git.reset_hard = refuse  # type: ignore[method-assign]
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.main_merges == [h.checks.pushed]
+        events = [e["message"] for e in h.events(n) if e["type"] == "warning"]
+        assert any("no Coder follows" in m for m in events), events
+        assert any("Could not undo the conflicted merge" in m and "reset refused" in m for m in events), events
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_one_merge_per_main_sha(tmp_path):
     async def main():
         plan = {"run-tests.sh": [failing("t.py::a"), failing("t.py::a"), "pass"]}
@@ -152,6 +179,32 @@ def test_an_environment_answer_with_a_note_starts_a_coder_round(tmp_path):
         coders = steps(rec, "Coder")
         assert len(coders) == 2
         assert "the lock file is stale: run uv sync" in (h.paths.step_dir(str(n), 1, coders[1].id) / "prompt.md").read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_environment_answer_with_a_note_reruns_the_check_when_the_coder_has_no_way_back_to_it(tmp_path):
+    from mifal.workflows import WorkflowStore
+
+    async def main():
+        h = harness(tmp_path, {"run-tests.sh": ["env", "pass"]})
+        store = WorkflowStore(h.project)
+        graph = store.latest("default").graph.model_copy(deep=True)
+        coder = next(n for n in graph.nodes if n.name == "Coder").model_copy(update={"id": "fixer", "name": "Fixer"})
+        graph.nodes.append(coder)  # a Coder with no outgoing edge: it can never lead back to Run tests
+        next(e for e in graph.edges if e.id == "e_tests_code").target = "fixer"
+        store.set_active("default", store.publish("default", graph).version)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "waiting"
+        await h.rt.answer_review(n, AnswerReviewRequest(note="the lock file is stale: run uv sync"))
+        await h.rt.run_until_idle(30)
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert steps(rec, "Fixer") == [] and len(steps(rec, "Coder")) == 1
+        assert len(steps(rec, "Run tests")) == 2 and steps(rec, "Run tests")[-1].status == "succeeded"
         await h.rt.stop()
 
     run(main())
