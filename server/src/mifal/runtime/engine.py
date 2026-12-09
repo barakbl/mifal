@@ -40,6 +40,7 @@ from .. import prod_verify
 from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
+    AcceptDesignRequest,
     AnswerReviewRequest,
     CloseFailedRequest,
     CloseReviewRequest,
@@ -1912,6 +1913,8 @@ class Runtime:
             await self.finish_design(req.number, FinishDesignRequest.model_validate(req.payload or {}))
         elif req.action == "close_failed" and req.number is not None:
             await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
+        elif req.action == "accept_design" and req.number is not None:
+            await self.accept_design(req.number, AcceptDesignRequest.model_validate(req.payload or {}))
         elif req.action == "approve_deploy" and req.number is not None:
             seq = (req.payload or {}).get("seq")
             await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
@@ -2750,6 +2753,19 @@ class Runtime:
             t.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def accept_design(self, number: int, req: AcceptDesignRequest) -> None:
+        """"Accept as is" on a design umbrella (issue #533): keep the reason, comment it and close the umbrella.
+        `ValueError` when it is not a design umbrella."""
+        from .. import design_acceptance
+
+        if self._external is not None:
+            write_request(self.paths, "accept_design", number=number, payload={"reason": req.reason})
+            return
+        client = self.ports.github
+        if client is None:
+            raise GitHubNotConfigured()
+        await design_acceptance.accept_as_is(self, client, number, req.reason)
 
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None:
         """Close a failed (or cancelled) task: log the optional reason, close the GitHub issue and delete every local

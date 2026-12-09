@@ -72,6 +72,13 @@ class RuntimeSettings(BaseModel):
     #: follow-up triage (docs/phase2.md): one cleanup ticket a week from the pending follow-ups, on this weekday
     follow_up_cleanup: bool = True
     follow_up_cleanup_day: Weekday = "mon"
+    #: design acceptance (docs/workflows.md, "Design acceptance"): the walk of a design umbrella's flow map before it closes
+    design_acceptance: bool = True
+    acceptance_command: str = ""
+    acceptance_url: str = ""
+    acceptance_timeout_s: int = 600
+    acceptance_max_cost_usd: float = 2.0
+    acceptance_max_rounds: int = 3
 
 
 #: files whose change can change what any server test does: the test map then selects everything (#255). Test helpers
@@ -332,6 +339,14 @@ class RepoSettings(BaseModel):
     follow_up_cleanup: bool | None = None
     #: the weekday of the cleanup ticket; None = the default, Monday
     follow_up_cleanup_day: Weekday | None = None
+    #: design acceptance of a design umbrella; None = the defaults (on; no command, so the walk is unavailable;
+    #: 600 s, $2 for the visual review, 3 rounds)
+    design_acceptance: bool | None = None
+    acceptance_command: str | None = Field(None, max_length=500)
+    acceptance_url: str | None = Field(None, max_length=300)
+    acceptance_timeout_s: int | None = Field(None, ge=10, le=7200)
+    acceptance_max_cost_usd: float | None = Field(None, gt=0, le=100)
+    acceptance_max_rounds: int | None = Field(None, ge=1, le=10)
     #: the board manager (docs/manager.md)
     manager: ManagerSettings = Field(default_factory=ManagerSettings)
 

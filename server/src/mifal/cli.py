@@ -881,6 +881,24 @@ def issue_retry(
     typer.echo(f"Retry started. {_status_line(summary)}")
 
 
+@issue_app.command("accept-design")
+def issue_accept_design(
+    number: IssueArg,
+    reason: Annotated[str, typer.Option("--reason", help="Why the design is accepted as it is (required).")],
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason."""
+    _refuse_for_agents("accept-design")
+    if not reason.strip():
+        typer.echo("--reason must say why.", err=True)
+        raise typer.Exit(2)
+    client = _issue_client(repo, url, home)
+    _issue_call(lambda: client.post(f"/issues/{number}/design-acceptance/accept", {"reason": reason}))
+    typer.echo(f"Accepted #{number} as it is.")
+
+
 # -- mifal board / triage / merged / completion / tui ----------------------------------------------
 
 

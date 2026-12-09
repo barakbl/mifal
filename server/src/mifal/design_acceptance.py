@@ -1,0 +1,620 @@
+"""Design acceptance (docs/workflows.md, "Design acceptance"): the check of a design umbrella's *result* before it closes.
+
+Each ticket of a design is checked against its own ticket; the clicks between the screens and the look of the whole fall
+between them (issue #533: umbrella #506 closed with a wizard nobody could reach). When the last sub-ticket of a design
+umbrella is closed, `runtime/umbrella.py::_maybe_close` calls `decide` instead of closing:
+
+    walk      every transition of `docs/design/<ref>/flows.json` is tried in the app on fake data: open the `from`
+              screen, activate the element, see the `to` screen. Every state of the brief is shot at 360 and desktop,
+              light and dark (`WALKER`; tests swap it for a function that needs no browser)
+    review    a vision reviewer compares the app's shots with the design's (same screen, state, viewport, theme) and
+              answers with findings, `blocking` | `should_fix` | `nice_to_have` (`REVIEWER`)
+    pass      every flow reached and no blocking finding: the umbrella closes, its comment links the screenshots
+    fail      one fix ticket (broken flows, blocking findings, both screenshots) is claimed for the umbrella's board and
+              added as a sub-issue; the umbrella stays open, and when that ticket closes the check runs again
+
+The state lives in the setting `design_acceptance:<umbrella>`. The owner can accept the umbrella as it is, with a reason."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import signal
+import tempfile
+import urllib.request
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from sqlmodel import Session
+
+from .db import IssueRow, SettingRow
+from .design_brief import parse_brief_markdown
+from .design_flows import FLOWS_JSON, flow_title
+from .design_shots import PAGE_TIMEOUT_MS, ChromiumMissing, ShotItem, launched_browser, plan_shots
+from .runtime.design_wiring import load_map
+from .runtime import design_state as ds
+from .schemas.studio import Flow
+from .workflows import claim_label
+
+if TYPE_CHECKING:
+    from .runtime.engine import Runtime
+    from .runtime.ports import GhSubIssue, GitHub
+
+log = logging.getLogger("mifal.design_acceptance")
+
+ACCEPTANCE_MARKER = "<!-- mifal:design-acceptance -->"
+FIX_TITLE = "Fix design acceptance of #{n}"
+SEVERITIES = ("blocking", "should_fix", "nice_to_have")
+#: a check that failed on its own (not a verdict) is tried again on a later sync this many times
+MAX_ERRORS = 3
+REVIEW_MODEL = "claude-sonnet-5-5"
+REVIEW_TURNS = 40
+MAX_FINDINGS = 30
+APP_START_TIMEOUT_S = 90.0
+
+# states
+RUNNING, FAILED, PASSED, ACCEPTED, UNAVAILABLE, ERROR, EXHAUSTED, BLOCKED = (
+    "running", "failed", "passed", "accepted", "unavailable", "error", "exhausted", "blocked",
+)
+CLOSEABLE = frozenset({PASSED, ACCEPTED, UNAVAILABLE})
+#: PASSED / UNAVAILABLE belong to the sub-tickets they were made for: a changed set of them is checked again
+SIGNED = frozenset({PASSED, UNAVAILABLE})
+#: the repo that has a `scripts/dev.sh` (mifal's own layout) is walked on its fake-data dev server unless it sets a command
+DEFAULT_COMMAND = "scripts/dev.sh --fake"
+DEFAULT_URL = "http://127.0.0.1:5173"
+
+
+@dataclass
+class FlowResult:
+    flow_id: str
+    title: str
+    reached: bool
+    note: str = ""
+
+
+@dataclass
+class Finding:
+    severity: str
+    screen: str
+    state: str
+    text: str
+    shot_app: str = ""
+    shot_design: str = ""
+
+
+@dataclass
+class Walk:
+    """What the walker saw. `unavailable` = no app to start or no browser: the check cannot be made."""
+
+    status: str = "ok"  # ok | unavailable
+    note: str = ""
+    flows: list[FlowResult] = field(default_factory=list)
+    #: `{screen, state, viewport, theme, file, reached}`; `file` is relative to the walk's folder
+    shots: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Ctx:
+    flows: list[Flow]
+    items: list[ShotItem]
+    out: Path
+    design: Path
+    command: str
+    url: str
+    cwd: Path
+
+
+Walker = Callable[[Ctx], Awaitable[Walk]]
+#: (runtime, walk, design folder, folder of the app's shots, max cost) -> findings
+Reviewer = Callable[["Runtime", Walk, Path, Path, float], Awaitable[list[Finding]]]
+WALKER: Walker | None = None
+REVIEWER: Reviewer | None = None
+#: the time limit of the walk; tests swap it for a function that times out at once (no real clock)
+WAIT_FOR = asyncio.wait_for
+#: (repo root, umbrella) of the checks running in this process; a `running` state outside it is the leftover of a restart
+_ACTIVE: set[tuple[str, int]] = set()
+
+
+# -- the design of an umbrella -----------------------------------------------------------------------------------
+
+def design_ref_of(rt: Runtime, body: str) -> str | None:
+    """`12-saved-filters` for an umbrella whose body says `Design: #12` and whose repo has `docs/design/12-*/flows.json`;
+    None for any other umbrella (it closes as before)."""
+    import re
+
+    m = re.search(r"^Design: #(\d+)\s*$", body or "", re.M)
+    if m is None:
+        return None
+    base = rt.project.root / "docs" / "design"
+    for folder in sorted(base.glob(f"{m.group(1)}-*")):
+        if (folder / FLOWS_JSON).is_file():
+            return folder.name
+    return None
+
+
+def _key(number: int) -> str:
+    return f"design_acceptance:{number}"
+
+
+def state(rt: Runtime, number: int) -> dict[str, Any] | None:
+    with Session(rt.engine) as s:
+        row = s.get(SettingRow, _key(number))
+        if row is None:
+            return None
+        try:
+            data = json.loads(row.value_json)
+        except ValueError:
+            return None
+    return data if isinstance(data, dict) else None
+
+
+def _save(rt: Runtime, number: int, data: dict[str, Any]) -> None:
+    with Session(rt.engine) as s:
+        s.merge(SettingRow(key=_key(number), value_json=json.dumps(data)))
+        s.commit()
+
+
+def accept_hint(number: int) -> str:
+    return f"accept it as it is with `mifal issue accept-design {number} --reason \"...\"`"
+
+
+def _out_dir(rt: Runtime, number: int, round_no: int) -> Path:
+    return rt.project.root / ".mifal" / "runtime" / "acceptance" / str(number) / str(round_no)
+
+
+# -- the gate ----------------------------------------------------------------------------------------------------
+
+async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue]) -> bool:
+    """Called when every sub-ticket of the umbrella is closed: True = close it now. For a design umbrella the first
+    call starts the acceptance check and returns False; so does every call while it runs, after it failed (its fix
+    ticket is a sub-issue, so this is reached again only once that ticket is closed, and then the check runs again)."""
+    from .settings import load_settings
+
+    ref = design_ref_of(rt, umbrella.body)
+    settings = load_settings(rt.project)
+    if ref is None or not settings.design_acceptance:
+        return True
+    number = umbrella.number
+    from .runtime.umbrella import _signature
+
+    sig = _signature(subs)
+    st = state(rt, number) or {}
+    status = st.get("status")
+    if status in SIGNED and st.get("sig") != sig:
+        st, status = {}, None  # sub-tickets came or changed since the verdict: it is no verdict for them
+    if status in CLOSEABLE:
+        return True
+    if status in (EXHAUSTED, BLOCKED):
+        return False
+    if status == RUNNING and (str(rt.project.root), number) in _ACTIVE:
+        return False
+    if status == ERROR and int(st.get("errors", 0)) >= MAX_ERRORS:
+        return False
+    if status == FAILED:
+        fix = st.get("fix_ticket")
+        if fix is not None and not st.get("linked"):  # the ticket was made but not linked: link it, do not make another
+            try:
+                await asyncio.to_thread(gh.add_sub_issue, number, fix)
+                st = {**st, "linked": True}
+                _save(rt, number, st)
+            except Exception:  # noqa: BLE001 - tried again on the next sync
+                log.warning("could not link fix ticket #%s under umbrella #%s", fix, number, exc_info=True)
+            return False
+        if fix is not None and not any(s.number == fix and s.state == "closed" for s in subs):
+            return False  # the fix ticket is not a sub-issue (yet) or still open: wait for it
+        if int(st.get("round", 1)) >= settings.acceptance_max_rounds:
+            _save(rt, number, {**st, "status": EXHAUSTED})
+            await asyncio.to_thread(
+                gh.create_comment, number,
+                f"{ACCEPTANCE_MARKER}\nThe design acceptance of this umbrella failed {st.get('round')} time(s). It stays open: fix "
+                f"what is left by hand, or {accept_hint(number)}.",
+            )
+            return False
+    round_no = int(st.get("round", 0)) + (1 if status == FAILED else 0) or 1
+    _save(rt, number, {**st, "status": RUNNING, "round": round_no, "ref": ref, "sig": sig})
+    _ACTIVE.add((str(rt.project.root), number))
+    rt._spawn_side_job(_run_guarded(rt, gh, umbrella, ref, round_no))
+    return False
+
+
+async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -> None:
+    key = (str(rt.project.root), umbrella.number)
+    try:
+        await run(rt, gh, umbrella, ref, round_no)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a failed check must never lose the umbrella: it stays open, tried again
+        log.warning("design acceptance of #%s failed", umbrella.number, exc_info=True)
+        st = state(rt, umbrella.number) or {}
+        errors = int(st.get("errors", 0)) + 1
+        error = f"{type(exc).__name__}: {exc}"[:500]
+        _save(rt, umbrella.number, {**st, "status": ERROR, "round": round_no, "errors": errors, "error": error})
+        if errors == MAX_ERRORS:  # the last try: say once why the umbrella stays open
+            try:
+                await asyncio.to_thread(
+                    gh.create_comment, umbrella.number,
+                    f"{ACCEPTANCE_MARKER}\nThe design acceptance failed {errors} times and is not tried again. Last error: "
+                    f"`{error}`\nThe umbrella stays open: fix the cause, or {accept_hint(umbrella.number)}.",
+                )
+            except Exception:  # noqa: BLE001 - the state says it; the comment is a courtesy
+                log.warning("could not comment the failed acceptance on #%s", umbrella.number, exc_info=True)
+    finally:
+        _ACTIVE.discard(key)
+
+
+async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -> None:
+    """One check: walk, review, then pass (a comment; the next sync closes the umbrella) or fail (the fix ticket)."""
+    from .settings import load_settings
+
+    settings = load_settings(rt.project)
+    number = umbrella.number
+    root = rt.project.root
+    design = root / "docs" / "design" / ref
+    flows = load_map(root, ref)
+    brief_file = design / "brief.md"
+    brief = parse_brief_markdown(brief_file.read_text(encoding="utf-8")) if brief_file.is_file() else None
+    items = plan_shots(brief) if brief is not None else []
+    out = _out_dir(rt, number, round_no)
+    out.mkdir(parents=True, exist_ok=True)
+    command, url = settings.acceptance_command, settings.acceptance_url
+    if not command and not url and (root / "scripts" / "dev.sh").is_file():
+        command, url = DEFAULT_COMMAND, DEFAULT_URL
+    ctx = Ctx(flows, items, out, design, command, url, root)
+    walker = WALKER or _playwright_walker
+    try:
+        walk = await WAIT_FOR(walker(ctx), settings.acceptance_timeout_s)
+    except (asyncio.TimeoutError, TimeoutError) as exc:
+        raise RuntimeError(f"the walk took longer than {settings.acceptance_timeout_s} s") from exc
+    except ChromiumMissing as exc:  # the umbrella is not let go unchecked: the owner installs it or accepts as is
+        _save(rt, number, {"status": BLOCKED, "round": round_no, "ref": ref, "note": str(exc)})
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{ACCEPTANCE_MARKER}\nThe design acceptance needs Chromium and cannot run ({exc}). The umbrella stays open: "
+            f"install it (`playwright install chromium`), or {accept_hint(number)}.",
+        )
+        return
+    if walk.status == "unavailable":
+        _save(rt, number, {
+            "status": UNAVAILABLE, "round": round_no, "ref": ref, "note": walk.note, "sig": (state(rt, number) or {}).get("sig"),
+        })
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{ACCEPTANCE_MARKER}\nThe design acceptance could not run ({walk.note or 'no app to walk'}); "
+            "the umbrella closes without it.",
+        )
+        await _close_now(rt, gh, umbrella)
+        return
+    findings: list[Finding] = []
+    if any(s.get("reached") for s in walk.shots):
+        reviewer = REVIEWER or _agent_reviewer
+        findings = await reviewer(rt, walk, design, out, settings.acceptance_max_cost_usd)
+        findings = [f for f in findings if f.severity in SEVERITIES][:MAX_FINDINGS]
+    broken = [f for f in walk.flows if not f.reached]
+    blocking = [f for f in findings if f.severity == "blocking"]
+    data: dict[str, Any] = {
+        "round": round_no, "ref": ref, "screenshots": str(out),
+        "flows": [asdict(f) for f in walk.flows], "findings": [asdict(f) for f in findings],
+    }
+    sig = (state(rt, number) or {}).get("sig")
+    if not broken and not blocking:
+        _save(rt, number, {**data, "status": PASSED, "sig": sig})
+        await asyncio.to_thread(gh.create_comment, number, passed_comment(rt, number, walk, findings, out))
+        await _close_now(rt, gh, umbrella)
+        return
+    fix, linked = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, out, design, data)
+    _save(rt, number, {**data, "status": FAILED, "fix_ticket": fix, "linked": linked})
+
+
+async def _close_now(rt: Runtime, gh: GitHub, umbrella: Any) -> None:
+    """The check let the umbrella go: close it through the same code as a plain umbrella (summary comment, state)."""
+    from .runtime import umbrella as umbrella_mod
+
+    subs = await asyncio.to_thread(gh.list_sub_issues, umbrella.number)
+    await umbrella_mod._maybe_close(rt, gh, umbrella, subs)
+
+
+# -- the verdict -------------------------------------------------------------------------------------------------
+
+def _link(rt: Runtime, path: Path) -> str:
+    """A screenshot as the comment names it: its path in the repo and, for mifal, the repo's page."""
+    try:
+        return f"`{path.relative_to(rt.project.root)}`"
+    except ValueError:
+        return f"`{path}`"
+
+
+def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding], out: Path) -> str:
+    lines = [
+        ACCEPTANCE_MARKER, f"### Design acceptance of #{number}: passed", "",
+        f"All {len(walk.flows)} transition(s) of the flow map were reached"
+        + (f" and {len(walk.shots)} screenshot(s) were compared with the design." if walk.shots else "."),
+        "", f"Screenshots (files on the machine that runs mifal): {_link(rt, out)}", "",
+    ]
+    lines += [f"- ✓ {f.title}" for f in walk.flows]
+    rest = [f for f in findings if f.severity != "blocking"]
+    if rest:
+        lines += ["", "Not blocking:"]
+        lines += [f"- {f.severity}: {f.screen} {f.state}: {f.text}".replace("  ", " ") for f in rest]
+    return "\n".join(lines) + "\n"
+
+
+def fix_body(
+    rt: Runtime, umbrella: int, ref: str, broken: list[FlowResult], blocking: list[Finding], out: Path, design: Path,
+) -> str:
+    lines = [
+        f"<!-- mifal:design {ref} -->", f"The design acceptance of umbrella #{umbrella} found what the tickets, one by one, missed. "
+        "Fix every item below; the umbrella closes when the acceptance check passes again.", "",
+    ]
+    if broken:
+        lines += ["## Flows that are broken", ""]
+        for f in broken:
+            lines.append(f"- {f.title} <!-- mifal:flow {f.flow_id} --> " + (f"({f.note})" if f.note else "(the `to` screen was not reached)"))
+        lines.append("")
+    if blocking:
+        lines += ["## Blocking findings", ""]
+        for f in blocking:
+            where = " / ".join(x for x in (f.screen, f.state) if x)
+            lines.append(f"- **{where or 'App'}**: {f.text}")
+            if f.shot_app:
+                lines.append(f"  - app: {_link(rt, out / f.shot_app)}")
+            if f.shot_design:
+                lines.append(f"  - design: {_link(rt, design / f.shot_design)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+async def _open_fix_ticket(
+    rt: Runtime, gh: GitHub, umbrella: Any, ref: str, broken: list[FlowResult], blocking: list[Finding],
+    out: Path, design: Path, data: dict[str, Any],
+) -> tuple[int, bool]:
+    """Make the fix ticket; (its number, whether it is linked as a sub-issue). Once it exists nothing here raises: a retry
+    of the whole check would make a second ticket. The state is saved at once, and `decide` links a ticket that is loose."""
+    number = umbrella.number
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+        workflow = row.workflow_id if row is not None else None
+    labels = [claim_label(workflow)] if workflow else []
+    body = fix_body(rt, number, ref, broken, blocking, out, design)
+    issue = await asyncio.to_thread(gh.create_issue, FIX_TITLE.format(n=number), body, labels)
+    _save(rt, number, {**data, "status": FAILED, "fix_ticket": issue.number, "linked": False})
+    linked = False
+    try:
+        await asyncio.to_thread(gh.add_sub_issue, number, issue.number)
+        linked = True
+    except Exception:  # noqa: BLE001 - the umbrella must not close while its fix ticket is loose; decide links it on the next sync
+        log.warning("could not link fix ticket #%s under umbrella #%s", issue.number, number, exc_info=True)
+    if workflow:  # on the umbrella's board (its Backlog), not left to Triage
+        try:
+            await rt.claim_issue(issue.number, workflow)
+        except Exception as exc:  # noqa: BLE001 - the ticket exists and carries the label; the next sync places it
+            log.warning("could not claim fix ticket #%s for %s: %s", issue.number, workflow, exc)
+    try:
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{ACCEPTANCE_MARKER}\n### Design acceptance of #{number}: failed\n\n{len(broken)} broken flow(s), "
+            f"{len(blocking)} blocking finding(s). The fix ticket is #{issue.number}; the umbrella stays open until the check passes.",
+        )
+    except Exception:  # noqa: BLE001 - a courtesy; the ticket and the state exist
+        log.warning("could not comment the failed acceptance on #%s", number, exc_info=True)
+    return issue.number, linked
+
+
+# -- accept as is ------------------------------------------------------------------------------------------------
+
+async def accept_as_is(rt: Runtime, gh: GitHub, number: int, reason: str) -> None:
+    """The owner takes the umbrella as it is: the reason is kept and posted, and the umbrella closes. `ValueError`
+    when there is no reason or the issue is not a design umbrella."""
+    reason = " ".join(reason.split())
+    if not reason:
+        raise ValueError("a reason is required to accept the design as it is")
+    detail = await asyncio.to_thread(gh.get_issue, number)
+    if design_ref_of(rt, detail.body) is None:
+        raise ValueError(f"#{number} is not a design umbrella")
+    st = state(rt, number) or {}
+    _save(rt, number, {**st, "status": ACCEPTED, "reason": reason})
+    await asyncio.to_thread(
+        gh.create_comment, number, f"{ACCEPTANCE_MARKER}\nThe design is accepted as it is. Reason: {reason}",
+    )
+    await asyncio.to_thread(gh.close_issue, number, None, "completed")
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+        if row is not None:
+            row.tracking = False
+            s.add(row)
+        s.commit()
+
+
+# -- the real walker ---------------------------------------------------------------------------------------------
+
+_WHERE_JS = """() => {
+  const norm = (x) => String(x || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const pages = [...document.querySelectorAll('[data-screen]')].filter((e) => {
+    const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  return [...new Set(pages.map((e) => norm(e.getAttribute('data-screen'))))];
+}"""
+
+
+def _slug(name: str) -> str:
+    from .design_shots import slug
+
+    return slug(name)
+
+
+def _wait_up(url: str, deadline_s: float) -> bool:
+    import time
+
+    end = time.monotonic() + deadline_s
+    while time.monotonic() < end:
+        try:
+            with urllib.request.urlopen(url, timeout=3):  # noqa: S310 - the repo's own setting, local app
+                return True
+        except Exception:  # noqa: BLE001 - not up yet
+            time.sleep(0.5)
+    return False
+
+
+async def _playwright_walker(ctx: Ctx) -> Walk:
+    """Start the app on fake data (`acceptance_command`), open each `from` screen at its hash (`#screen=..&state=..`, the
+    demo's convention), activate the element, and look for the `to` screen (`[data-screen]`)."""
+    if not ctx.command or not ctx.url:
+        return Walk(status="unavailable", note="no `acceptance_command` / `acceptance_url` is set for this repo")
+    proc = await asyncio.create_subprocess_shell(
+        ctx.command, cwd=ctx.cwd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+    )
+    try:
+        if not await asyncio.to_thread(_wait_up, ctx.url, APP_START_TIMEOUT_S):
+            return Walk(status="unavailable", note=f"the app did not answer at {ctx.url}")
+        return await _walk_app(ctx)
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        await proc.wait()
+
+
+async def _walk_app(ctx: Ctx) -> Walk:
+    from .design_shots import VIEWPORT_SIZES
+
+    walk = Walk()
+    base = ctx.url.rstrip("/")
+
+    def at(screen: str, state: str) -> str:
+        if not screen:
+            return base
+        return f"{base}/#screen={_slug(screen)}" + (f"&state={_slug(state)}" if state else "")
+
+    async with launched_browser() as browser:
+        w, h = VIEWPORT_SIZES["desktop"]
+        context = await browser.new_context(viewport={"width": w, "height": h})
+        try:
+            for flow in ctx.flows:
+                title = flow_title(flow)
+                page = await context.new_page()
+                page.set_default_timeout(PAGE_TIMEOUT_MS)
+                try:
+                    await page.goto(at(flow.from_.screen, flow.from_.state), wait_until="load")
+                    selector = flow.from_.element.selector
+                    if not selector:
+                        walk.flows.append(FlowResult(flow.id, title, False, "the flow names no element"))
+                        continue
+                    if await page.locator(selector).count() == 0:
+                        walk.flows.append(FlowResult(flow.id, title, False, f"no element `{selector}` on the screen"))
+                        continue
+                    await page.locator(selector).first.click()
+                    await page.wait_for_timeout(150)
+                    screens = await page.evaluate(_WHERE_JS)
+                    want = _slug(flow.to.screen) if flow.to.screen else ""
+                    ok = not want or want in screens
+                    walk.flows.append(FlowResult(
+                        flow.id, title, ok, "" if ok else f"the screen shown is [{', '.join(screens)}], not `{want}`",
+                    ))
+                except Exception as exc:  # noqa: BLE001 - this flow is broken; the others are still walked
+                    walk.flows.append(FlowResult(flow.id, title, False, f"{type(exc).__name__}: {exc}"[:200]))
+                finally:
+                    await page.close()
+        finally:
+            await context.close()
+        for viewport in ds.SHOT_VIEWPORTS:
+            vw, vh = VIEWPORT_SIZES[viewport]
+            for theme in ds.SHOT_THEMES:
+                context = await browser.new_context(viewport={"width": vw, "height": vh}, color_scheme=theme)  # type: ignore[arg-type]
+                try:
+                    folder = ctx.out / f"{viewport}-{theme}"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    for item in ctx.items:
+                        page = await context.new_page()
+                        page.set_default_timeout(PAGE_TIMEOUT_MS)
+                        reached = False
+                        try:
+                            await page.goto(f"{base}/{item.hash}", wait_until="load")
+                            screens = await page.evaluate(_WHERE_JS)
+                            reached = not item.screen_slug or item.screen_slug in screens
+                            await page.screenshot(path=str(folder / item.file), full_page=True)
+                        except Exception as exc:  # noqa: BLE001 - one state failing must not stop the others
+                            log.info("acceptance: shot %s %s/%s failed: %s", item.file, viewport, theme, exc)
+                        finally:
+                            await page.close()
+                        walk.shots.append({
+                            "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme,
+                            "file": f"{viewport}-{theme}/{item.file}", "reached": reached,
+                        })
+                finally:
+                    await context.close()
+    return walk
+
+
+# -- the real reviewer -------------------------------------------------------------------------------------------
+
+REVIEW_SYSTEM = (
+    "You compare screenshots of a built app with the screenshots of its design. For each pair (same screen, state, "
+    "viewport and theme) open both images with the Read tool and report what differs in layout, missing controls and copy. "
+    "Severity: `blocking` = a control or flow of the design is missing or unusable; `should_fix` = a clear visible "
+    "difference; `nice_to_have` = polish. Do not report taste. Answer only with the structured output."
+)
+REVIEW_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "severity": {"type": "string", "enum": list(SEVERITIES)},
+                    "screen": {"type": "string"}, "state": {"type": "string"}, "text": {"type": "string"},
+                    "shot": {"type": "string", "description": "the app file of the pair, as listed"},
+                },
+                "required": ["severity", "screen", "text"],
+            },
+        },
+    },
+    "required": ["findings"],
+}
+
+
+def _pairs(walk: Walk, design: Path, out: Path) -> list[tuple[dict[str, Any], Path, Path]]:
+    pairs = []
+    for s in walk.shots:
+        if not s.get("reached"):
+            continue
+        app = out / s["file"]
+        theirs = design / "screenshots" / s["file"]
+        if app.is_file() and theirs.is_file():
+            pairs.append((s, app, theirs))
+    return pairs
+
+
+async def _agent_reviewer(rt: Runtime, walk: Walk, design: Path, out: Path, max_cost: float) -> list[Finding]:
+    from .runtime.ports import AgentRequest
+
+    pairs = _pairs(walk, design, out)
+    if not pairs:
+        return []
+    lines = ["Pairs to compare (app first, design second):", ""]
+    lines += [f"- {s['screen']} / {s['state'] or 'default'} / {s['viewport']} {s['theme']}: `{a}` and `{d}`" for s, a, d in pairs]
+    with tempfile.TemporaryDirectory(prefix="mifal-acceptance-") as tmp:
+        req = AgentRequest(
+            step_dir=Path(tmp), cwd=rt.project.root, role="reviewer", agent_file=None, node_name="Design acceptance",
+            system_prompt=REVIEW_SYSTEM, prompt="\n".join(lines), model=REVIEW_MODEL, tools=["Read"], max_turns=REVIEW_TURNS,
+            timeout_s=900, max_budget_usd=max_cost, output_schema=REVIEW_SCHEMA, read_dirs=[out, design], ticket="acceptance",
+        )
+        result = await rt.ports.agents.run(req, lambda _entry: None)
+    if result.status != "ok" or not isinstance(result.structured, dict):
+        raise RuntimeError(f"the visual review failed ({result.status}: {result.error or result.limit or 'no structured answer'})")
+    by_file = {s["file"]: (s, d) for s, _a, d in pairs}
+    found: list[Finding] = []
+    for raw in result.structured.get("findings") or []:
+        if not isinstance(raw, dict) or not isinstance(raw.get("text"), str):
+            continue
+        shot = str(raw.get("shot") or "")
+        pair = by_file.get(shot)
+        found.append(Finding(
+            severity=str(raw.get("severity")), screen=str(raw.get("screen") or ""), state=str(raw.get("state") or ""),
+            text=" ".join(raw["text"].split())[:500], shot_app=shot if pair else "",
+            shot_design=str(Path("screenshots") / shot) if pair else "",
+        ))
+    return found
