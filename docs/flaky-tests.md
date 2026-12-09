@@ -244,4 +244,10 @@ Coder's rules and in the reviewer's brief (`seeds/agents`).
 - **Fix tickets.** Three flakes in 7 days, from any source (CI, a local check, a repair step, a base run), open the fix ticket.
 - **Overloaded runs.** A check that retries more than 10 tests, or fails with `ENOSPC` or a timeout, records one warning
   and no flake per test. The registry was cleaned once: only rows with 2 or more occurrences on 2 or more days stayed.
+- **Environment failures (#567).** A real flake is a few tests. A run (a base run, `source: base`, or a local check,
+  `source: check`) with more than 20 failing tests, or whose failures are mostly (at least half) environment errors
+  (`Too many open files` / `Errno 24` / `EMFILE`, `unable to open database file`, `ENOSPC` / `No space left`, a timeout),
+  records no flake and opens no fix ticket, even when the failures pass on the rerun. A base run logs one warning and
+  publishes one warning event instead. Cause: on 2026-12-08 a soft open-file limit of 256 made three base runs fail 45 to
+  131 tests that all passed on the rerun, and about 21 false fix tickets opened.
 - **Restack.** The targeted tests after a restack run once more when they fail; a second failure shows on the card.

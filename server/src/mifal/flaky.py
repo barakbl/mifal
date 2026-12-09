@@ -143,6 +143,10 @@ def quarantine_due(row: FlakyTest, now: datetime | None = None) -> bool:
 
 
 OVERLOAD_ERRORS = ("ENOSPC", "No space left", "timeout", "timed out")
+MAX_FLAKES_PER_RUN = 20  # a run with more failures than this is a broken machine, not flaky tests (#567)
+ENV_ERRORS = (
+    "Too many open files", "Errno 24", "EMFILE", "unable to open database file", *OVERLOAD_ERRORS,
+)  # failure texts that come from the machine, not from the test
 
 
 def overloaded(retried: int, error: str | None = None) -> bool:
@@ -150,6 +154,21 @@ def overloaded(retried: int, error: str | None = None) -> bool:
     its flakes say nothing about the tests (#383). The caller logs one event and records no flake."""
     text = error or ""
     return retried > OVERLOAD_RETRIES or any(m in text for m in OVERLOAD_ERRORS)
+
+
+def environment_failure(failed: int, messages: list[str], error: str | None = None) -> str | None:
+    """Why the failures of one run say nothing about the tests (#567), or None when they may be flakes: more than
+    MAX_FLAKES_PER_RUN failures, a run error that names the machine, or at least half the failure messages doing so."""
+    if failed > MAX_FLAKES_PER_RUN:
+        return f"{failed} failures in one run (more than {MAX_FLAKES_PER_RUN})"
+    marker = next((m for m in ENV_ERRORS if m in (error or "")), None)
+    if marker:
+        return f"the run failed with {marker!r}"
+    hits = [next((m for m in ENV_ERRORS if m in t), None) for t in messages]
+    n = sum(1 for h in hits if h)
+    if failed and n * 2 >= failed:
+        return f"{n} of {failed} failures are environment errors ({next(h for h in hits if h)!r})"
+    return None
 
 
 def prune(engine: Engine, now: datetime | None = None) -> int:

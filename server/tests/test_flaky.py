@@ -234,3 +234,22 @@ def test_prune_keeps_rows_seen_twice_on_two_days(engine):
     flaky.set_fix_ticket(engine, "ticketed", 9)
     assert flaky.prune(engine, T0 + timedelta(days=30)) == 2
     assert {r.test_id for r in flaky.list_all(engine)} == {"repeat", "ticketed"}
+
+
+@pytest.mark.parametrize("text", [
+    "OSError: [Errno 24] Too many open files", "EMFILE", "sqlite3.OperationalError: unable to open database file",
+    "ENOSPC", "No space left on device", "operation timed out"])
+def test_environment_errors_are_not_flakes(text):
+    assert flaky.environment_failure(2, [text, text]) is not None
+    assert flaky.environment_failure(2, ["AssertionError", text]) is not None  # half is mostly enough
+    assert flaky.environment_failure(2, ["AssertionError", "AssertionError"], text) is not None  # the run's own error
+
+
+def test_failures_over_the_threshold_are_not_flakes():
+    assert flaky.environment_failure(flaky.MAX_FLAKES_PER_RUN, []) is None
+    assert flaky.environment_failure(flaky.MAX_FLAKES_PER_RUN + 1, []) is not None
+
+
+def test_ordinary_failures_stay_flake_candidates():
+    assert flaky.environment_failure(2, ["AssertionError: 1 != 2", "KeyError"]) is None
+    assert flaky.environment_failure(3, ["AssertionError", "AssertionError", "Too many open files"]) is None

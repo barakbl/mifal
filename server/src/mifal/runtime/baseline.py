@@ -20,7 +20,7 @@ from ..util import atomic_write, utc_now_iso
 from .main_ci import MainCi
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
-from . import progress
+from . import junit, progress
 from .paths import RuntimePaths
 from . import targeted_tests
 from .ports import CheckRequest, Ports
@@ -211,8 +211,11 @@ class BaselineService:
             result.failed_tests = failed_ids(result, step_dir)
         flaked: list[str] = []
         red = False
+        first_result = result
         if result.status == "fail" and result.failed_tests:
             result, flaked, red = await self._retry_failed(result, script, step_dir, run_env, timeout_s, slots, use_slot)
+        if flaked:
+            flaked = self._drop_environment_flakes(base_sha, first_result, step_dir, flaked)
         result = CheckRunResult.model_validate(self.redactor.obj(result.model_dump(mode="json")))
         self._store(base_sha, check_path, BaselineEntry(
             script_hash=script_hash, install_fingerprint=self._install_fingerprint(), result=result,
@@ -221,6 +224,29 @@ class BaselineService:
         # only a test run speaks for the red ids of the commit: a clean lint or typecheck must not clear them
         self._notify(base_sha, flaked, result.failed_tests if red else [], clears_red=use_slot)
         return result
+
+    def _drop_environment_flakes(self, base_sha: str, first: CheckRunResult, step_dir: Path, flaked: list[str]) -> list[str]:
+        """#567: failures that come from the machine (open files, disk, timeouts) or that fill the run are no flakes."""
+        from .. import flaky
+
+        messages: list[str] = []
+        try:
+            report = step_dir / JUNIT_FILE
+            if report.is_file():
+                messages = junit.failure_messages(report.read_bytes())
+        except OSError as exc:
+            log.info("no failure messages in %s: %s", step_dir, exc)
+        reason = flaky.environment_failure(len(first.failed_tests or flaked), messages, first.error)
+        if reason is None:
+            return flaked
+        log.warning("base run %s failed for an environment reason (%s): no flakes recorded", base_sha[:7], reason)
+        if self.bus is not None:
+            try:
+                self.bus.publish({"type": "warning", "message":
+                                  f"Base run {base_sha[:7]} failed for an environment reason ({reason}); no flakes recorded"})
+            except Exception:  # noqa: BLE001 - a notice only
+                log.exception("could not announce the environment failure of %s", base_sha[:7])
+        return []
 
     def _notify(self, base_sha: str, flaked: list[str], red: list[str], clears_red: bool = True) -> None:
         for cb, ids, always in ((self.on_flakes, flaked, False), (self.on_red, red, clears_red)):  # `on_red([])` clears the commit
