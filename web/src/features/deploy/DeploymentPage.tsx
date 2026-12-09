@@ -313,7 +313,7 @@ export default function DeploymentPage() {
               {marking ? (
                 <div role="alertdialog" aria-label="Mark as deployed" data-testid="deploy-mark-confirm" className="space-y-2 rounded-xl border p-3 text-sm">
                   <p className="font-medium">Are you sure?</p>
-                  <p className="text-muted-foreground">This only records {short(sha)} as deployed. Nothing is deployed and no command runs.</p>
+                  <p className="text-muted-foreground">This records {short(sha)}{rel && rel.commits.length > 1 ? <> and the {rel.commits.length - 1} commit{rel.commits.length - 1 === 1 ? '' : 's'} before it</> : null} as deployed. Nothing is deployed and no command runs.</p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" data-testid="deploy-mark-yes" disabled={mark.isPending} onClick={() => mark.mutate()} className="max-md:min-h-11">Yes, mark as deployed</Button>
                     <Button type="button" variant="ghost" data-testid="deploy-mark-cancel" onClick={() => setMarking(false)} className="max-md:min-h-11">Cancel</Button>
