@@ -13,7 +13,7 @@ import pytest
 from api_helpers import step
 from manager_helpers import Spy, stub_ports
 from test_manager_agent import go
-from test_manager_detect import _ctx, ago, history, issue, run, turn_on  # noqa: F401
+from test_manager_detect import NOW, _ctx, ago, history, issue, run, turn_on  # noqa: F401
 from test_manager_detect import ctx, rt  # noqa: F401  (fixtures)
 
 from mifal.db import ManagerProblemRow
@@ -64,9 +64,9 @@ def finish_tests(step_dir, *, failed=("tests/a.py::t1", "tests/a.py::t2"), age_m
     path.write_text(CheckRunResult(
         status="fail" if failed else "pass", summary="s", exit_code=1, duration_ms=1_200_000, failed_tests=list(failed),
     ).model_dump_json())
-    if age_min:
-        t = path.stat().st_mtime - age_min * 60
-        os.utime(path, (t, t))
+    # The mtime comes from the fake clock NOW, not the real one: a real mtime drifts from NOW as the suite runs on.
+    t = (NOW - timedelta(minutes=age_min)).timestamp()
+    os.utime(path, (t, t))
 
 
 def problem(kind="stuck_step", ticket=7) -> ManagerProblemRow:
