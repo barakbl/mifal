@@ -1,0 +1,10 @@
+[
+ {"id": "f1", "from": {"screen": "Triage list", "state": "default", "element": {"selector": "a.triage-row", "label": "row"}},
+  "to": {"screen": "Ticket detail / triage", "state": "default"}, "kind": "navigate", "ambiguous": false, "note": ""},
+ {"id": "f2", "from": {"screen": "Triage list", "state": "default", "element": {"selector": "button[data-action=\"triage-all\"]", "label": "Triage all one by one"}},
+  "to": {"screen": "Ticket detail / triage", "state": "default"}, "kind": "queue", "ambiguous": false, "note": ""},
+ {"id": "f3", "from": {"screen": "Triage list", "state": "selected", "element": {"selector": "button[data-action=\"triage-selected\"]", "label": "Triage selected"}},
+  "to": {"screen": "Ticket detail / triage", "state": "default"}, "kind": "queue", "ambiguous": false, "note": ""},
+ {"id": "f4", "from": {"screen": "Ticket detail / triage", "state": "default", "element": {"selector": "a.back", "label": "Back"}},
+  "to": {"screen": "Triage list", "state": "default"}, "kind": "navigate", "ambiguous": false, "note": ""}
+]

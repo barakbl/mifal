@@ -360,6 +360,10 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the
   design issue is closed with a note listing the tickets, and they are unblocked.
 
+### Design acceptance
+
+The umbrella Finish makes does not close when its last ticket does. A design acceptance run walks the transitions of `flows.json` in the real app, compares the app's screenshots with the design's, and either closes the umbrella or opens one fix ticket (docs/workflows.md, "Design acceptance").
+
 ## Several options
 
 Before building, the person picks how many options (1 to 3, default 2). `POST .../design/directions {count}` runs a short

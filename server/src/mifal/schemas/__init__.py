@@ -88,7 +88,7 @@ from .repos import (
     RepoProfileView, RepoState, RepoSummary, UpdateRepoRequest, VerifiedCommand,
 )
 from .review import (
-    AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
+    AcceptDesignRequest, AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
     SendBackRequest,
 )
 from .runs import (
@@ -159,7 +159,7 @@ __all__ = [
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
     "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
     "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
-    "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
+    "AcceptDesignRequest", "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "SuggestBoardRequest", "SuggestBoardResponse", "CreatedIssues", "CreateBatchOptions",

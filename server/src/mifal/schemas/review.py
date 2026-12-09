@@ -46,3 +46,16 @@ class CloseFailedRequest(BaseModel):
     """Close a failed task: the optional reason goes to the repo's log history only."""
 
     reason: str = Field("", max_length=2000)
+
+
+class AcceptDesignRequest(BaseModel):
+    """Accept a design umbrella as it is, without the design acceptance passing: the reason is required."""
+
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("a reason is required")
+        return v.strip()

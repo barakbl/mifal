@@ -68,6 +68,7 @@ from ..schemas import (
     TICKET_PATTERN,
     AnswerReviewRequest,
     CheckRunResult,
+    AcceptDesignRequest,
     CloseFailedRequest,
     CloseReviewRequest,
     FinishDesignRequest,
@@ -164,6 +165,7 @@ class RuntimeLike(Protocol):
     async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary: ...
 
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None: ...
+    async def accept_design(self, number: int, req: AcceptDesignRequest) -> None: ...
 
     async def start_explore(self, mode: str = "full") -> RunSummary: ...
 
@@ -487,6 +489,28 @@ async def close_failed(number: IssueParam, body: CloseFailedRequest, request: Re
         raise HTTPException(502, f"GitHub: {exc}") from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.get("/issues/{number}/design-acceptance")
+def design_acceptance_state(number: IssueParam, request: Request) -> dict:
+    """The design acceptance of a design umbrella: its state, the flows and findings of the last round."""
+    from .. import design_acceptance
+
+    return design_acceptance.state(_runtime(request), number) or {}
+
+
+@router.post("/issues/{number}/design-acceptance/accept", status_code=204)
+async def accept_design(number: IssueParam, body: AcceptDesignRequest, request: Request) -> Response:
+    """"Accept as is": the owner takes the design umbrella without the acceptance passing; the reason is required."""
+    try:
+        await _runtime(request).accept_design(number, body)
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except GitHubError as exc:
+        raise HTTPException(502, f"GitHub: {exc}") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)

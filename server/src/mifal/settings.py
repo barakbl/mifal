@@ -107,6 +107,12 @@ def effective_settings(
         test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),
         follow_up_cleanup=repo.follow_up_cleanup if repo.follow_up_cleanup is not None else True,
         follow_up_cleanup_day=repo.follow_up_cleanup_day or "mon",
+        design_acceptance=repo.design_acceptance if repo.design_acceptance is not None else True,
+        acceptance_command=repo.acceptance_command or "",
+        acceptance_url=repo.acceptance_url or "",
+        acceptance_timeout_s=repo.acceptance_timeout_s or 600,
+        acceptance_max_cost_usd=repo.acceptance_max_cost_usd or 2.0,
+        acceptance_max_rounds=repo.acceptance_max_rounds or 3,
     )
 
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Callable
 
 from sqlmodel import Session, col, select
 
+from .. import design_acceptance
 from ..db import FollowUp, IssueRow, RunRow, SettingRow
 from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
@@ -241,6 +242,8 @@ async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]
         stored = s.get(SettingRow, _closed_key(umbrella.number))
         if stored is not None and json.loads(stored.value_json) == sig:
             return  # closed by mifal once and reopened: it stays open until a sub-ticket changes
+    if not await design_acceptance.decide(rt, gh, umbrella, subs):
+        return  # a design umbrella: its result is checked against the design first (issue #533)
     detail = await asyncio.to_thread(gh.get_issue, umbrella.number)
     if not any(UMBRELLA_SUMMARY_MARKER in c.body for c in detail.comments):
         body = build_summary(rt, gh, umbrella.number, subs)
@@ -281,6 +284,11 @@ def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) 
     t_in = sum(r.tokens_input for r in runs)
     t_out = sum(r.tokens_output for r in runs)
     t_cache = sum(r.tokens_cache_read + r.tokens_cache_write for r in runs)
+    accepted = design_acceptance.state(rt, number) or {}
+    if accepted.get("status") == design_acceptance.ACCEPTED:
+        lines += ["", f"**Design acceptance:** accepted as it is. Reason: {accepted.get('reason', '')}"]
+    elif accepted.get("status") == design_acceptance.PASSED:
+        lines += ["", f"**Design acceptance:** passed (screenshots: `{accepted.get('screenshots', '')}`)."]
     lines += [
         "",
         f"**Cost:** ${cost:.2f} across {len(runs)} run(s). **Tokens:** {t_in:,} in, {t_out:,} out, {t_cache:,} cache.",
