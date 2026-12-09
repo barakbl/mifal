@@ -154,6 +154,11 @@ def repo_lock(repo: str) -> asyncio.Lock:
     return _locks.setdefault(asyncio.get_running_loop(), {}).setdefault(repo, asyncio.Lock())
 
 
+def repo_updating(repo: str) -> bool:
+    """Whether a librarian run holds the repo's lock on any loop; safe to call from a thread without a loop."""
+    return any(locks[repo].locked() for locks in list(_locks.values()) if repo in locks)
+
+
 @contextlib.asynccontextmanager
 async def vault_run_lock(vault: Vault) -> AsyncIterator[None]:
     """Exclusive use of the vault's pending worktree: in this process (asyncio lock) and across processes (flock)."""
