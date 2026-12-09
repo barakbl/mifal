@@ -41,6 +41,25 @@ class Gated:
         return await self.inner.run(req, on_trace)
 
 
+class Commits:
+    """Agent runner wrapper: a Coder round after CI failed commits, so the PR head moves (#520)."""
+
+    def __init__(self, inner, h) -> None:
+        self.inner, self.h, self.coder_calls = inner, h, 0
+
+    async def run(self, req, on_trace):
+        result = await self.inner.run(req, on_trace)
+        if req.node_name == "Coder":
+            self.coder_calls += 1
+            if self.coder_calls >= 2 and self.h.gh.state.prs:
+                self.h.gh.set_head_sha(self.h.gh.state.prs[0].number, f"fix{self.coder_calls:04d}")
+        return result
+
+
+def head_of(h) -> str:
+    return h.gh.state.prs[0].head_sha
+
+
 def coders(h, n):
     return [s for s in h.record(n).steps if s.role == "coder"]
 
@@ -121,18 +140,19 @@ def test_the_500_replay_a_finding_raised_again_is_marked_and_first(tmp_path):
         h = ci_harness(tmp_path, responses=[
             should_fix(attempt=1), should_fix(attempt=2), should_fix(attempt=3),
         ], defaults=FAST)
+        h.ports.agents = Commits(h.agents, h)
         await h.rt.start()
         n = h.issue()
 
         async def driver():
-            sha = (await pr_of(h)).head_sha
+            await pr_of(h)
             for round_no in (1, 2, 3):  # CI fails each round once that round's review is in
                 await wait_for(lambda r=round_no: sum(
                     1 for s in h.record(n).steps if s.node_name == "Code review" and s.status == "succeeded") >= r)
-                ci_fails(h, sha, f"failure {round_no}")
+                ci_fails(h, head_of(h), f"failure {round_no}")
                 await wait_for(lambda r=round_no: len(coders(h, n)) > r)
                 await wait_for(lambda r=round_no: len(ci_steps(h, n)) > r)
-            ci_passes(h, sha)
+            ci_passes(h, head_of(h))
 
         await finish(h, n, driver())
         texts = [requested(prompt_of(h, n, c)) for c in coders(h, n)]
@@ -147,7 +167,7 @@ def test_the_500_replay_a_finding_raised_again_is_marked_and_first(tmp_path):
 def test_a_verdict_an_earlier_coder_round_already_had_is_not_sent_again(tmp_path):
     async def main():
         h = ci_harness(tmp_path, responses=[should_fix(attempt=1), should_fix(attempt=2)], defaults=FAST)
-        gate = Gated(h.agents, {("Code review", 2)})  # the re-review of round 2 is still out when CI fails again
+        gate = Gated(Commits(h.agents, h), {("Code review", 2)})  # the re-review of round 2 is still out when CI fails again
         h.ports.agents = gate
         await h.rt.start()
         n = h.issue()
@@ -159,11 +179,11 @@ def test_a_verdict_an_earlier_coder_round_already_had_is_not_sent_again(tmp_path
             ci_fails(h, sha, "failure one")
             await asyncio.wait_for(gate.started[("Code review", 2)].wait(), 60)
             await wait_for(lambda: len(ci_steps(h, n)) >= 2)
-            ci_fails(h, sha, "failure two")
+            ci_fails(h, head_of(h), "failure two")
             await wait_for(lambda: len(coders(h, n)) >= 3)
             gate.holds[("Code review", 2)].set()
             await wait_for(lambda: len(ci_steps(h, n)) >= 3)
-            ci_passes(h, sha)
+            ci_passes(h, head_of(h))
 
         await finish(h, n, driver())
         cs = coders(h, n)

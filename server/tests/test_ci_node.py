@@ -116,9 +116,11 @@ def test_a_red_test_that_is_not_flaky_goes_to_the_coder_with_the_ids_and_message
             sha = pr.head_sha
             checks(h, sha, server="failure")
             h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_x", "assert 1 == 2")))
-            await wait_for(lambda: len(ci_steps(h, n)) >= 2)  # the Coder fixed it and CI runs again
-            checks(h, sha, server="success")
+            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            # the Coder fixed it: a new commit, a new head, and a new CI run on it (#520)
+            checks(h, "fixed0001", server="success")
             h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_x", None)))
+            h.gh.set_head_sha(pr.number, "fixed0001")
 
         await finish(h, n, driver())
         rec = h.record(n)
@@ -140,7 +142,75 @@ def test_a_red_test_that_is_not_flaky_goes_to_the_coder_with_the_ids_and_message
     run(main())
 
 
-def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path):
+def _no_change_coder(h: Harness) -> None:
+    """The Coder looks at the CI failure and changes nothing (the fake PR keeps its head)."""
+    h.responses.insert(0, {"match": {"role": "coder", "attempt": 2}, "edits": [], "text": "It does not reproduce."})
+
+
+def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_flake_is_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
+
+    async def main():
+        h = ci_harness(tmp_path)
+        _no_change_coder(h)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            sha = pr.head_sha
+            checks(h, sha, server="failure")
+            h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_race", "boom")))
+            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            assert h.gh.state.reruns == []  # the first red on a head goes to the Coder
+            await wait_for(lambda: h.gh.state.reruns)  # the second CI step re-runs the same head
+            assert h.gh.state.reruns == [RUN]
+            checks(h, sha, server="pending")
+            h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_race", None)))
+            await asyncio.sleep(0.05)
+            h.gh.set_check_state(sha, "server", "success")
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        first, second = ci_steps(h, n)[:2]
+        assert first.outcome == "fail" and second.outcome == "pass" and second.ci_reran
+        assert h.gh.state.reruns == [RUN]
+        row = flaky.get(h.engine, "tests/test_a.py::test_race")
+        assert any(o["source"] == "pr" for o in flaky.occurrences(row))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(tmp_path):
+    async def main():
+        h = ci_harness(tmp_path)
+        _no_change_coder(h)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, server="failure")
+            h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_race", "boom")))
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        sha = h.gh.state.prs[0].head_sha
+        assert rec.status == "failed" and rec.error.reason == "step_error", rec.error
+        assert rec.error.message == f"CI failed on {sha[:7]} and the Coder found nothing to change twice: re-run CI or look at it"
+        assert h.gh.state.reruns == [RUN]
+        assert len(ci_steps(h, n)) == 2  # the red round, then the step that re-ran and stopped
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path, monkeypatch):
+    # the driver waits 0.2 s of real time while a check is pending: a slower clock keeps that well inside `wait_max_min`
+    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
+
     async def main():
         h = ci_harness(tmp_path)
         flaky.record_flake(h.engine, "tests/test_a.py::test_race", pr=1, head="old", run_url="", source="retry")
