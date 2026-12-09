@@ -544,5 +544,9 @@ def schedule(executor: RunExecutor) -> asyncio.Task[None] | None:
 
 async def wait_idle() -> None:
     """Wait for every scheduled retro (tests, shutdown)."""
-    while _tasks:
-        await asyncio.gather(*list(_tasks), return_exceptions=True)
+    loop = asyncio.get_running_loop()
+    # a task of another loop (a finished test or runtime) never completes here: forget it, do not wait for it
+    for t in [t for t in _tasks if t.get_loop() is not loop]:
+        _tasks.discard(t)
+    while pending := [t for t in _tasks if not t.done()]:
+        await asyncio.gather(*pending, return_exceptions=True)

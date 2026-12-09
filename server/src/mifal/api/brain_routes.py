@@ -79,7 +79,7 @@ def _view(ctx: RepoContext) -> BrainView:
     if not (vault.path / ".git").exists():
         return BrainView(brain_dir=str(vault.path), pending=BrainPending())
     pending = vault.pending(repo)
-    pending.updating = bool(repo and librarian.repo_lock(repo).locked())
+    pending.updating = bool(repo and librarian.repo_updating(repo))
     notes = _with_use(ctx, brain_index.list_notes(vault, repo)) if repo else []
     gating = learning_gate.enabled(ctx.project.home)  # toggle mifal-153-brain-evidence
     return BrainView(

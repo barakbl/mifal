@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import time
+import weakref
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -47,8 +48,11 @@ _CAP_RAW = 6000
 _CAP_TOTAL = 40_000
 
 _tasks: set[asyncio.Task[Any]] = set()
-_locks: dict[str, asyncio.Lock] = {}
-_vault_locks: dict[str, asyncio.Lock] = {}
+# Locks belong to one event loop: a lock made under another (finished) loop must never be shared with this one.
+_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]]" = weakref.WeakKeyDictionary()
+_vault_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]]" = (
+    weakref.WeakKeyDictionary()
+)
 RUN_LOCK_POLL_S = 1.0
 
 SYSTEM_PROMPT = (
@@ -147,13 +151,19 @@ class LibrarianResult:
 
 
 def repo_lock(repo: str) -> asyncio.Lock:
-    return _locks.setdefault(repo, asyncio.Lock())
+    return _locks.setdefault(asyncio.get_running_loop(), {}).setdefault(repo, asyncio.Lock())
+
+
+def repo_updating(repo: str) -> bool:
+    """Whether a librarian run holds the repo's lock on any loop; safe to call from a thread without a loop."""
+    return any(locks[repo].locked() for locks in list(_locks.values()) if repo in locks)
 
 
 @contextlib.asynccontextmanager
 async def vault_run_lock(vault: Vault) -> AsyncIterator[None]:
     """Exclusive use of the vault's pending worktree: in this process (asyncio lock) and across processes (flock)."""
-    async with _vault_locks.setdefault(str(vault.path.resolve()), asyncio.Lock()):
+    locks = _vault_locks.setdefault(asyncio.get_running_loop(), {})
+    async with locks.setdefault(str(vault.path.resolve()), asyncio.Lock()):
         while (fd := await asyncio.to_thread(vault.try_run_lock)) is None:
             await asyncio.sleep(RUN_LOCK_POLL_S)
         try:
@@ -634,5 +644,9 @@ def schedule(env: ExecEnv, repo: str | None = None, mode: str = "ingest") -> asy
 
 
 async def wait_idle() -> None:
-    while _tasks:
-        await asyncio.gather(*list(_tasks), return_exceptions=True)
+    loop = asyncio.get_running_loop()
+    # a task of another loop (a finished test or runtime) never completes here: forget it, do not wait for it
+    for t in [t for t in _tasks if t.get_loop() is not loop]:
+        _tasks.discard(t)
+    while pending := [t for t in _tasks if not t.done()]:
+        await asyncio.gather(*pending, return_exceptions=True)
