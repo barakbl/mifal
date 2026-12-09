@@ -57,10 +57,15 @@ MAX_FINDINGS = 30
 APP_START_TIMEOUT_S = 90.0
 
 # states
-RUNNING, FAILED, PASSED, ACCEPTED, UNAVAILABLE, ERROR, EXHAUSTED = (
-    "running", "failed", "passed", "accepted", "unavailable", "error", "exhausted",
+RUNNING, FAILED, PASSED, ACCEPTED, UNAVAILABLE, ERROR, EXHAUSTED, BLOCKED = (
+    "running", "failed", "passed", "accepted", "unavailable", "error", "exhausted", "blocked",
 )
 CLOSEABLE = frozenset({PASSED, ACCEPTED, UNAVAILABLE})
+#: PASSED / UNAVAILABLE belong to the sub-tickets they were made for: a changed set of them is checked again
+SIGNED = frozenset({PASSED, UNAVAILABLE})
+#: the repo that has a `scripts/dev.sh` (mifal's own layout) is walked on its fake-data dev server unless it sets a command
+DEFAULT_COMMAND = "scripts/dev.sh --fake"
+DEFAULT_URL = "http://127.0.0.1:5173"
 
 
 @dataclass
@@ -153,6 +158,10 @@ def _save(rt: Runtime, number: int, data: dict[str, Any]) -> None:
         s.commit()
 
 
+def accept_hint(number: int) -> str:
+    return f"accept it as it is with `mifal issue accept-design {number} --reason \"...\"`"
+
+
 def _out_dir(rt: Runtime, number: int, round_no: int) -> Path:
     return rt.project.root / ".mifal" / "runtime" / "acceptance" / str(number) / str(round_no)
 
@@ -170,11 +179,16 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
     if ref is None or not settings.design_acceptance:
         return True
     number = umbrella.number
+    from .runtime.umbrella import _signature
+
+    sig = _signature(subs)
     st = state(rt, number) or {}
     status = st.get("status")
+    if status in SIGNED and st.get("sig") != sig:
+        st, status = {}, None  # sub-tickets came or changed since the verdict: it is no verdict for them
     if status in CLOSEABLE:
         return True
-    if status == EXHAUSTED:
+    if status in (EXHAUSTED, BLOCKED):
         return False
     if status == RUNNING and (str(rt.project.root), number) in _ACTIVE:
         return False
@@ -182,6 +196,14 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
         return False
     if status == FAILED:
         fix = st.get("fix_ticket")
+        if fix is not None and not st.get("linked"):  # the ticket was made but not linked: link it, do not make another
+            try:
+                await asyncio.to_thread(gh.add_sub_issue, number, fix)
+                st = {**st, "linked": True}
+                _save(rt, number, st)
+            except Exception:  # noqa: BLE001 - tried again on the next sync
+                log.warning("could not link fix ticket #%s under umbrella #%s", fix, number, exc_info=True)
+            return False
         if fix is not None and not any(s.number == fix and s.state == "closed" for s in subs):
             return False  # the fix ticket is not a sub-issue (yet) or still open: wait for it
         if int(st.get("round", 1)) >= settings.acceptance_max_rounds:
@@ -189,11 +211,11 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
             await asyncio.to_thread(
                 gh.create_comment, number,
                 f"{ACCEPTANCE_MARKER}\nThe design acceptance of this umbrella failed {st.get('round')} time(s). It stays open: fix "
-                f"what is left by hand, or accept it as it is (`POST /issues/{number}/design-acceptance/accept` with a reason).",
+                f"what is left by hand, or {accept_hint(number)}.",
             )
             return False
     round_no = int(st.get("round", 0)) + (1 if status == FAILED else 0) or 1
-    _save(rt, number, {**st, "status": RUNNING, "round": round_no, "ref": ref})
+    _save(rt, number, {**st, "status": RUNNING, "round": round_no, "ref": ref, "sig": sig})
     _ACTIVE.add((str(rt.project.root), number))
     rt._spawn_side_job(_run_guarded(rt, gh, umbrella, ref, round_no))
     return False
@@ -208,10 +230,18 @@ async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_n
     except Exception as exc:  # noqa: BLE001 - a failed check must never lose the umbrella: it stays open, tried again
         log.warning("design acceptance of #%s failed", umbrella.number, exc_info=True)
         st = state(rt, umbrella.number) or {}
-        _save(rt, umbrella.number, {
-            **st, "status": ERROR, "round": round_no, "errors": int(st.get("errors", 0)) + 1,
-            "error": f"{type(exc).__name__}: {exc}"[:500],
-        })
+        errors = int(st.get("errors", 0)) + 1
+        error = f"{type(exc).__name__}: {exc}"[:500]
+        _save(rt, umbrella.number, {**st, "status": ERROR, "round": round_no, "errors": errors, "error": error})
+        if errors == MAX_ERRORS:  # the last try: say once why the umbrella stays open
+            try:
+                await asyncio.to_thread(
+                    gh.create_comment, umbrella.number,
+                    f"{ACCEPTANCE_MARKER}\nThe design acceptance failed {errors} times and is not tried again. Last error: "
+                    f"`{error}`\nThe umbrella stays open: fix the cause, or {accept_hint(umbrella.number)}.",
+                )
+            except Exception:  # noqa: BLE001 - the state says it; the comment is a courtesy
+                log.warning("could not comment the failed acceptance on #%s", umbrella.number, exc_info=True)
     finally:
         _ACTIVE.discard(key)
 
@@ -230,16 +260,27 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
     items = plan_shots(brief) if brief is not None else []
     out = _out_dir(rt, number, round_no)
     out.mkdir(parents=True, exist_ok=True)
-    ctx = Ctx(flows, items, out, design, settings.acceptance_command, settings.acceptance_url, root)
+    command, url = settings.acceptance_command, settings.acceptance_url
+    if not command and not url and (root / "scripts" / "dev.sh").is_file():
+        command, url = DEFAULT_COMMAND, DEFAULT_URL
+    ctx = Ctx(flows, items, out, design, command, url, root)
     walker = WALKER or _playwright_walker
     try:
         walk = await WAIT_FOR(walker(ctx), settings.acceptance_timeout_s)
     except (asyncio.TimeoutError, TimeoutError) as exc:
         raise RuntimeError(f"the walk took longer than {settings.acceptance_timeout_s} s") from exc
-    except ChromiumMissing as exc:
-        walk = Walk(status="unavailable", note=str(exc))
+    except ChromiumMissing as exc:  # the umbrella is not let go unchecked: the owner installs it or accepts as is
+        _save(rt, number, {"status": BLOCKED, "round": round_no, "ref": ref, "note": str(exc)})
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{ACCEPTANCE_MARKER}\nThe design acceptance needs Chromium and cannot run ({exc}). The umbrella stays open: "
+            f"install it (`playwright install chromium`), or {accept_hint(number)}.",
+        )
+        return
     if walk.status == "unavailable":
-        _save(rt, number, {"status": UNAVAILABLE, "round": round_no, "ref": ref, "note": walk.note})
+        _save(rt, number, {
+            "status": UNAVAILABLE, "round": round_no, "ref": ref, "note": walk.note, "sig": (state(rt, number) or {}).get("sig"),
+        })
         await asyncio.to_thread(
             gh.create_comment, number,
             f"{ACCEPTANCE_MARKER}\nThe design acceptance could not run ({walk.note or 'no app to walk'}); "
@@ -258,13 +299,14 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
         "round": round_no, "ref": ref, "screenshots": str(out),
         "flows": [asdict(f) for f in walk.flows], "findings": [asdict(f) for f in findings],
     }
+    sig = (state(rt, number) or {}).get("sig")
     if not broken and not blocking:
-        _save(rt, number, {**data, "status": PASSED})
+        _save(rt, number, {**data, "status": PASSED, "sig": sig})
         await asyncio.to_thread(gh.create_comment, number, passed_comment(rt, number, walk, findings, out))
         await _close_now(rt, gh, umbrella)
         return
-    fix = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, findings, out, design, flows)
-    _save(rt, number, {**data, "status": FAILED, "fix_ticket": fix})
+    fix, linked = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, out, design, data)
+    _save(rt, number, {**data, "status": FAILED, "fix_ticket": fix, "linked": linked})
 
 
 async def _close_now(rt: Runtime, gh: GitHub, umbrella: Any) -> None:
@@ -290,7 +332,7 @@ def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding]
         ACCEPTANCE_MARKER, f"### Design acceptance of #{number}: passed", "",
         f"All {len(walk.flows)} transition(s) of the flow map were reached"
         + (f" and {len(walk.shots)} screenshot(s) were compared with the design." if walk.shots else "."),
-        "", f"Screenshots: {_link(rt, out)} (mifal: `/r/{rt.project.root.name}/issues/{number}`)", "",
+        "", f"Screenshots (files on the machine that runs mifal): {_link(rt, out)}", "",
     ]
     lines += [f"- ✓ {f.title}" for f in walk.flows]
     rest = [f for f in findings if f.severity != "blocking"]
@@ -327,8 +369,10 @@ def fix_body(
 
 async def _open_fix_ticket(
     rt: Runtime, gh: GitHub, umbrella: Any, ref: str, broken: list[FlowResult], blocking: list[Finding],
-    findings: list[Finding], out: Path, design: Path, flows: list[Flow],
-) -> int:
+    out: Path, design: Path, data: dict[str, Any],
+) -> tuple[int, bool]:
+    """Make the fix ticket; (its number, whether it is linked as a sub-issue). Once it exists nothing here raises: a retry
+    of the whole check would make a second ticket. The state is saved at once, and `decide` links a ticket that is loose."""
     number = umbrella.number
     with Session(rt.engine) as s:
         row = s.get(IssueRow, number)
@@ -336,22 +380,27 @@ async def _open_fix_ticket(
     labels = [claim_label(workflow)] if workflow else []
     body = fix_body(rt, number, ref, broken, blocking, out, design)
     issue = await asyncio.to_thread(gh.create_issue, FIX_TITLE.format(n=number), body, labels)
+    _save(rt, number, {**data, "status": FAILED, "fix_ticket": issue.number, "linked": False})
+    linked = False
     try:
         await asyncio.to_thread(gh.add_sub_issue, number, issue.number)
-    except Exception:  # noqa: BLE001 - say so: the umbrella must not close while its fix ticket is loose
+        linked = True
+    except Exception:  # noqa: BLE001 - the umbrella must not close while its fix ticket is loose; decide links it on the next sync
         log.warning("could not link fix ticket #%s under umbrella #%s", issue.number, number, exc_info=True)
-        raise
     if workflow:  # on the umbrella's board (its Backlog), not left to Triage
         try:
             await rt.claim_issue(issue.number, workflow)
         except Exception as exc:  # noqa: BLE001 - the ticket exists and carries the label; the next sync places it
             log.warning("could not claim fix ticket #%s for %s: %s", issue.number, workflow, exc)
-    await asyncio.to_thread(
-        gh.create_comment, number,
-        f"{ACCEPTANCE_MARKER}\n### Design acceptance of #{number}: failed\n\n{len(broken)} broken flow(s), "
-        f"{len(blocking)} blocking finding(s). The fix ticket is #{issue.number}; the umbrella stays open until the check passes.",
-    )
-    return issue.number
+    try:
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{ACCEPTANCE_MARKER}\n### Design acceptance of #{number}: failed\n\n{len(broken)} broken flow(s), "
+            f"{len(blocking)} blocking finding(s). The fix ticket is #{issue.number}; the umbrella stays open until the check passes.",
+        )
+    except Exception:  # noqa: BLE001 - a courtesy; the ticket and the state exist
+        log.warning("could not comment the failed acceptance on #%s", number, exc_info=True)
+    return issue.number, linked
 
 
 # -- accept as is ------------------------------------------------------------------------------------------------

@@ -176,7 +176,7 @@ def test_all_flows_reached_and_nothing_blocking_closes_the_umbrella_with_the_com
         await wait_for(lambda: h.gh.get_issue(u).state == "closed")
         assert da.state(h.rt, u)["status"] == da.PASSED
         text = next(c for c in comments(h, u) if da.ACCEPTANCE_MARKER in c)
-        assert "All 4 transition(s)" in text and "Screenshots:" in text
+        assert "All 4 transition(s)" in text and "Screenshots (files on the machine" in text
         assert any("Design acceptance:** passed" in c for c in comments(h, u))
         await h.rt.stop()
 
@@ -279,3 +279,89 @@ def test_design_ref_of_and_the_flow_map(tmp_path):
     assert [f.id for f in load_map(h.root, REF)] == ["f1", "f2", "f3", "f4"]
     body = da.fix_body(h.rt, 5, REF, [da.FlowResult("f1", "T", False, "gone")], [], h.root, h.root)
     assert "<!-- mifal:flow f1 -->" in body and "(gone)" in body and json.loads(json.dumps(body)) == body
+
+
+def test_a_failure_after_the_fix_ticket_is_made_does_not_make_a_second_one(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        da.WALKER, da.REVIEWER = walker({"f1"}), reviewer([])
+        real = h.gh.add_sub_issue
+        calls: list[int] = []
+
+        def flaky(parent, child):
+            if h.gh.get_issue(child).title.startswith("Fix design") and not calls:
+                calls.append(child)
+                raise RuntimeError("GitHub is down")
+            return real(parent, child)
+
+        h.gh.add_sub_issue = flaky
+        _, u = await last_child_closes(h)
+        st = await finish(h, u)
+        assert st["status"] == da.FAILED and calls
+        await h.rt.sync_now()  # decide links the loose ticket
+        await wait_for(lambda: da.state(h.rt, u)["linked"] is True)
+        assert st["fix_ticket"] in {s.number for s in h.gh.list_sub_issues(u)}
+        assert sum(1 for i in h.gh._state.issues if i.title == f"Fix design acceptance of #{u}") == 1
+        assert h.gh.get_issue(u).state == "open"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_verdict_is_for_the_sub_tickets_it_was_made_for(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        da.WALKER, da.REVIEWER = walker(set()), reviewer([])
+        a, u = await last_child_closes(h)
+        await wait_for(lambda: h.gh.get_issue(u).state == "closed")
+        assert da.state(h.rt, u)["status"] == da.PASSED
+        b = h.issue("b", labels=())
+        h.gh.add_sub_issue(u, b)  # a later child: the old verdict does not cover it
+        h.gh.reopen_issue(u) if hasattr(h.gh, "reopen_issue") else None
+        h.gh.close_issue(b)
+        umb = h.gh.get_issue(u)
+        assert await da.decide(h.rt, h.gh, umb, h.gh.list_sub_issues(u)) is False
+        assert da.state(h.rt, u)["status"] == da.RUNNING
+        await finish(h, u)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_last_error_is_commented_once_and_the_umbrella_stays_open(tmp_path):
+    async def main():
+        h = make(tmp_path)
+
+        async def boom(ctx):
+            raise RuntimeError("the app crashed")
+
+        da.WALKER = boom
+        _, u = await last_child_closes(h)
+        await wait_for(lambda: (da.state(h.rt, u) or {}).get("errors", 0) >= da.MAX_ERRORS)
+        for _ in range(3):
+            await h.rt.sync_now()
+        mine = [c for c in comments(h, u) if "not tried again" in c]
+        assert len(mine) == 1 and "the app crashed" in mine[0] and "mifal issue accept-design" in mine[0]
+        assert h.gh.get_issue(u).state == "open"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_missing_chromium_keeps_the_umbrella_open_and_says_how_to_accept(tmp_path):
+    async def main():
+        h = make(tmp_path)
+
+        async def nobrowser(ctx):
+            raise da.ChromiumMissing("no chromium")
+
+        da.WALKER = nobrowser
+        _, u = await last_child_closes(h)
+        st = await finish(h, u)
+        assert st["status"] == da.BLOCKED
+        await h.rt.sync_now()
+        assert h.gh.get_issue(u).state == "open"
+        assert any("needs Chromium" in c and "accept-design" in c for c in comments(h, u))
+        await h.rt.stop()
+
+    asyncio.run(main())
