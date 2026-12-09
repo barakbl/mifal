@@ -366,3 +366,33 @@ def test_verify_fails_when_the_sandbox_never_answers(repo, tmp_path, smoke):
     assert job["state"] == "failed" and "exited with code 3" in job["summary"] and "crashing" in job["log"]
     assert smoke.calls == []
     assert repo.get(f"{R}/deploy/release/{sha}").json()["verified"] is False
+
+
+def test_the_last_deployed_commit_follows_prod_when_it_moves_outside_the_screen(repo, tmp_path, smoke):
+    import asyncio
+
+    from mifal.prod import ProdService
+
+    root = root_of(repo)
+    shas = [commit(root, f"change {i} (#{200 + i})") for i in range(3)]
+    project = ctx_of(repo).project
+    setup_prod(project, tmp_path / "st")
+    asyncio.run(ProdService(project).deploy(shas[2]))  # a CLI deploy: only the prod history knows
+    body = repo.get(f"{R}/deploy").json()
+    assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[2], "external")
+    assert body["commits"] == []
+    asyncio.run(ProdService(project).deploy(shas[0]))  # prod goes back (a rollback): its commits are pending again
+    body = repo.get(f"{R}/deploy").json()
+    assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[0], "rollback")
+    assert [c["sha"] for c in body["commits"]] == [shas[2], shas[1]]
+    assert repo.get(f"{R}/deploy").json()["deployments"][0]["sha"] == shas[0]  # one row, not one per read
+
+
+def test_a_list_cut_at_the_limit_says_older_commits_are_pending(repo, monkeypatch):
+    root = root_of(repo)
+    for i in range(4):
+        commit(root, f"change {i} (#{300 + i})")
+    assert repo.get(f"{R}/deploy").json()["more"] is False
+    monkeypatch.setattr(dm, "RANGE_LIMIT", 3)
+    body = repo.get(f"{R}/deploy").json()
+    assert body["more"] is True and len(body["commits"]) == 3

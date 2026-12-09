@@ -289,7 +289,7 @@ class DeployedCommit(BaseModel):
     sha: str
     subject: str = ""
     at: str = ""
-    source: Literal["baseline", "deploy"] = "deploy"
+    source: Literal["baseline", "deploy", "rollback", "external"] = "deploy"
     release: str = ""
     job: str = ""
     commits: int = 0  # how many commits that deployment shipped
@@ -344,6 +344,7 @@ class DeployManagerView(BaseModel):
     deployments: list[DeployedCommit] = Field(default_factory=list)
     #: the commits newer than `last_deployed`, newest first: the only ones that can be picked
     commits: list[DeployCommit] = Field(default_factory=list)
+    more: bool = False  # older pending commits exist that are not listed (more than the list limit)
     job: DeployJob | None = None  # the running job, else the latest one
     locked: bool = False  # a verify/deploy/prod action is running: nothing else can start
 

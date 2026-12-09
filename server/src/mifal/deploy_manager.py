@@ -166,6 +166,7 @@ class Listing(NamedTuple):
     last: DeployedCommit | None
     history: list[DeployedCommit]
     commits: list[DeployCommit]
+    more: bool = False
 
 
 _seed_lock = threading.Lock()
@@ -203,6 +204,30 @@ def _ensure_baseline(ctx: RepoContext, git: GitCli, ref: str, prod: str | None) 
         s.commit()
 
 
+def _follow_prod(ctx: RepoContext, git: GitCli, prod: str | None) -> None:
+    """Keep the newest row on what prod runs: a rollback, or a deploy made outside this screen (CLI, verify run)."""
+    if not prod:
+        return
+    with _seed_lock, Session(ctx.engine) as s:
+        newest = s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(1)).first()
+        if newest is None or newest.sha == prod:
+            return
+        try:
+            if git.is_ancestor(prod, newest.sha):
+                source = "rollback"
+            elif git.is_ancestor(newest.sha, prod):
+                source = "external"
+            else:
+                return  # not on one line of history: leave the record alone
+            found = git.recent_first_parent(prod, 1)
+        except GitError:
+            return
+        if not found or found[0][0] != prod:
+            return
+        s.add(DeploymentRow(sha=prod, subject=found[0][2], source=source, at=_now()))
+        s.commit()
+
+
 def list_commits(ctx: RepoContext, refresh: bool = False) -> Listing:
     """The last deployed commit and the commits newer than it, newest first. Blocking."""
     project = ctx.project
@@ -215,6 +240,7 @@ def list_commits(ctx: RepoContext, refresh: bool = False) -> Listing:
     if not ref:
         return Listing(base, prod, None, [], [])
     _ensure_baseline(ctx, git, ref, prod)
+    _follow_prod(ctx, git, prod)
     with Session(ctx.engine) as s:
         rows = list(s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(HISTORY_LIMIT)).all())
     history = [_deployed(r) for r in rows]
@@ -225,12 +251,16 @@ def list_commits(ctx: RepoContext, refresh: bool = False) -> Listing:
         return Listing(base, prod, last, history, [])
     verified = verified_shas(project)
     out: list[DeployCommit] = []
+    reached = last is None
     with Session(ctx.engine) as s:
         for sha, at, subject in recent:
             if last is not None and sha == last.sha:
+                reached = True
                 break
             out.append(_commit(s, sha, at, subject, verified))
-    return Listing(base, prod, last, history, out)
+    # the last deployed commit is older than the newest RANGE_LIMIT: those are all pending, but older ones are not listed
+    more = not reached and len(recent) >= RANGE_LIMIT
+    return Listing(base, prod, last, history, out, more)
 
 
 def _pick(commits: list[DeployCommit], sha: str) -> tuple[int, DeployCommit] | None:
@@ -506,7 +536,7 @@ def view(ctx: RepoContext, refresh: bool = False) -> DeployManagerView:
         configured=not problems, problems=problems, settings_link="" if not problems else f"/r/{ctx.id}/settings",
         sandbox_configured=sandbox_configured(project), deploys_paused=prod_verify.deploys_paused(project),
         base=listing.base, in_prod_sha=listing.prod, last_deployed=listing.last, deployments=listing.history,
-        commits=listing.commits, job=job, locked=running or svc.busy(),
+        commits=listing.commits, more=listing.more, job=job, locked=running or svc.busy(),
     )
 
 
@@ -743,6 +773,14 @@ class _Plan(NamedTuple):
 
 def _record_deployment(engine: Engine, job: DeployJob, plan: _Plan) -> None:
     with Session(engine) as s:
+        newest = s.exec(select(DeploymentRow).order_by(col(DeploymentRow.id).desc()).limit(1)).first()
+        if newest is not None and newest.sha == job.sha and newest.source in ("external", "rollback"):
+            # a read of the screen saw prod move first and recorded it: this row is the same deployment
+            newest.source, newest.job_id, newest.release = "deploy", job.id, job.release
+            newest.included_json, newest.excluded_json = json.dumps(plan.included), json.dumps(plan.excluded)
+            s.add(newest)
+            s.commit()
+            return
         s.add(DeploymentRow(
             sha=job.sha, subject=plan.subject, source="deploy", included_json=json.dumps(plan.included),
             excluded_json=json.dumps(plan.excluded), job_id=job.id, release=job.release, at=_now(),

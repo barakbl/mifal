@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftIcon, BugIcon, FileDiffIcon, LoaderCircleIcon, RocketIcon, ShieldAlertIcon, ShieldCheckIcon, SparklesIcon, TriangleAlertIcon, UndoIcon, ActivityIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
@@ -148,7 +148,11 @@ export default function DeploymentPage() {
     enabled: !!sha,
     refetchOnWindowFocus: false,
   })
-  const rel = release.data
+  const lastRel = useRef<DeployRelease | undefined>(undefined)
+  if (release.data) lastRel.current = release.data
+  // once this deploy lands the commit is no longer pending and the release query fails: keep the last good data
+  const rel = release.data ?? lastRel.current
+  const nowDeployed = release.isError && !!lastRel.current
   const [off, setOff] = useState<ReadonlySet<string>>(new Set())
   const exclude = [...off]
   const [results, setResults] = useState<Partial<Record<DeployAgentTask, DeployAgentResult>>>({})
@@ -173,9 +177,7 @@ export default function DeploymentPage() {
 
   // the agent's risk report replaces the fixed rules' list (it carries them too)
   const risks = results.risk?.risks ?? rel?.risks ?? []
-  const included = (rel?.commits ?? []).filter((c) => !off.has(c.sha))
-  const liveRisks = risks.filter((r) => !off.has(r.sha))
-  const overall = overallOf(liveRisks)
+  const overall = overallOf(risks) // a commit marked “without” still ships, so it still counts
   const summary = results.summary?.summary ?? rel?.summary
   const configured = view?.configured ?? false
   const verified = !!rel?.verified
@@ -199,6 +201,12 @@ export default function DeploymentPage() {
           <div className="space-y-2" aria-busy="true" aria-label="Loading the deployment" data-testid="deploy-skeleton">
             {[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
           </div>
+        ) : nowDeployed && view ? (
+          <>
+            <p role="status" data-testid="deploy-now-deployed" className="text-sm text-muted-foreground">This commit is no longer waiting: it has been deployed (or prod has moved past it). The result of the job is below.</p>
+            {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
+            <Link to={repoPath(repo, '/deploy')} className="inline-block text-sm font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Back to Deploy</Link>
+          </>
         ) : release.isError || !rel || q.isError || !view ? (
           <p role="alert" data-testid="deploy-release-error" className="break-words text-sm text-status-fail-text">Couldn’t read this deployment: {((release.error ?? q.error) as Error | null)?.message ?? 'unknown error'}</p>
         ) : (
@@ -230,8 +238,8 @@ export default function DeploymentPage() {
                 Overall risk <Pill tone={overall === 'high' ? 'fail' : overall === 'medium' ? 'warn' : 'ok'} testId="deploy-overall-level">{overall}</Pill>
               </h2>
               <p className="text-sm text-muted-foreground">
-                {liveRisks.length
-                  ? `${liveRisks.length} risk${liveRisks.length === 1 ? '' : 's'} found in ${new Set(liveRisks.map((r) => r.sha)).size} of ${included.length} commit${included.length === 1 ? '' : 's'}. Each one is marked in red above.`
+                {risks.length
+                  ? `${risks.length} risk${risks.length === 1 ? '' : 's'} found in ${new Set(risks.map((r) => r.sha)).size} of ${rel.commits.length} commit${rel.commits.length === 1 ? '' : 's'}. Each one is marked in red above.${off.size ? ' Commits marked “without” still ship, so they count.' : ''}`
                   : 'No risky change was found by the risk check. Run the risk report for the agent’s view.'}
               </p>
               {results.risk?.reply ? <p data-testid="deploy-risk-report" className="whitespace-pre-wrap break-words pt-1 text-sm">{results.risk.reply}</p> : null}

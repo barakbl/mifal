@@ -91,7 +91,7 @@ export type DeployRiskLevel = 'low' | 'medium' | 'high'
 export interface DeployRisk { sha: string; why: string; mitigation: string; level: DeployRiskLevel; source: 'rule' | 'run' | 'agent' }
 export interface DeploySummary { features: string[]; fixes: string[] }
 /** a commit that was deployed: history only, never selectable */
-export interface DeployedCommit { sha: string; subject: string; at: string; source: 'baseline' | 'deploy'; release: string; job: string; commits: number }
+export interface DeployedCommit { sha: string; subject: string; at: string; source: 'baseline' | 'deploy' | 'rollback' | 'external'; release: string; job: string; commits: number }
 export interface DeployRelease {
   commit: DeployCommit
   commits: DeployCommit[]
@@ -150,6 +150,8 @@ export interface DeployManagerView {
   deployments: DeployedCommit[]
   /** the commits newer than `last_deployed`: the only ones that can be picked */
   commits: DeployCommit[]
+  /** older pending commits exist that are not listed */
+  more?: boolean
   job: DeployJob | null
   locked: boolean
 }

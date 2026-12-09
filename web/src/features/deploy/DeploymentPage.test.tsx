@@ -78,12 +78,12 @@ describe('DeploymentPage', () => {
     expect(screen.getByTestId('deploy-overall-level')).toHaveTextContent('high')
   })
 
-  it('a commit switched to "without" leaves its risk out of the overall risk and is sent to the agent', async () => {
+  it('a commit switched to "without" still counts in the overall risk, because it still ships, and is sent to the agent', async () => {
     m.runDeployAgent.mockResolvedValue(agentResult({ task: 'monitor', monitor: ['error rate'] }))
     open()
     await screen.findByTestId('deploy-commits')
     await userEvent.click(screen.getByRole('checkbox', { name: /Include 2222222/ }))
-    expect(screen.getByTestId('deploy-overall-level')).toHaveTextContent('low')
+    expect(screen.getByTestId('deploy-overall-level')).toHaveTextContent('high')
     expect(screen.getByTestId('deploy-without-note')).toHaveTextContent('still ships every commit up to 3333333')
     await userEvent.click(screen.getByTestId('deploy-task-monitor'))
     await waitFor(() => expect(m.runDeployAgent).toHaveBeenCalledWith('test', SHA3, 'monitor', [SHA2]))
@@ -192,5 +192,20 @@ describe('DeploymentPage', () => {
     m.getDeployRelease.mockRejectedValue(new Error('that commit is not one of the commits waiting to be deployed'))
     open()
     expect(await screen.findByTestId('deploy-release-error')).toHaveTextContent('not one of the commits waiting')
+  })
+
+  it('keeps the job result and says the commit is deployed once the release no longer reads', async () => {
+    m.getDeployRelease.mockResolvedValueOnce(release({ verified: true }))
+    m.startDeploy.mockImplementation(async () => {
+      // from now on the commit is no longer waiting: the refetch that follows the new job fails
+      m.getDeployRelease.mockRejectedValue(new Error('that commit is not one of the commits waiting to be deployed'))
+      return job({ id: 'd1', kind: 'deploy', state: 'passed' })
+    })
+    open()
+    await screen.findByTestId('deploy-commits')
+    await userEvent.click(screen.getByTestId('deploy-go'))
+    await userEvent.click(await screen.findByTestId('deploy-confirm'))
+    expect(await screen.findByTestId('deploy-now-deployed')).toBeInTheDocument()
+    expect(screen.queryByTestId('deploy-release-error')).toBeNull()
   })
 })

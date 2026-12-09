@@ -104,6 +104,7 @@ export default function DeployPage() {
             {view.last_deployed ? <LastDeployed last={view.last_deployed} count={view.deployments.length} /> : null}
             <p className="text-sm text-muted-foreground">
               {view.commits.length ? <>{view.commits.length} commit{view.commits.length === 1 ? '' : 's'} on <code className="font-mono">{view.base}</code> {view.commits.length === 1 ? 'is' : 'are'} not deployed yet, newest first. Pick the one to ship: everything up to it goes out.</> : null}
+              {view.more ? <span data-testid="deploy-more"> Only the newest {view.commits.length} are listed; older commits are pending too. Deploy one of these first.</span> : null}
               {view.in_prod_sha ? <> Prod is on <code className="font-mono">{short(view.in_prod_sha)}</code>.</> : null}
             </p>
             {view.deploys_paused ? <p role="alert" id="deploy-paused" data-testid="deploy-paused" className="text-sm text-status-warn-text">All deploys are paused (Global settings).</p> : null}
