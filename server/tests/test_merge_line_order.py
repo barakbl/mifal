@@ -93,6 +93,7 @@ def test_a_sub_ticket_cannot_go_above_its_base_pr(live):
 
 def test_a_card_that_left_the_line_is_stale(live):
     in_line(live, 3)
+    occupy(live)  # a held turn: the press must not start #700's merge in the background
     seed(live, 790, "high", author="someone-else")
     merge_started(live)
     r = move(live, 790, 701, expect={"column": "done", "run_seq": 1})
