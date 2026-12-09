@@ -182,6 +182,8 @@ export interface WorkflowMeta {
   active_version: number | null
   /** unclaimed issues must carry ALL of these to show on this workflow's backlog */
   filter_labels: string[]
+  /** `labeled` (default): the Backlog lists only tickets claimed for this board; `all` also lists open unclaimed ones */
+  backlog?: 'labeled' | 'all'
 }
 
 export interface WorkflowVersionInfo { version: number; created_at: string; note: string | null; node_count: number }
@@ -240,6 +242,7 @@ export interface UpdateWorkflowRequest {
   description?: string
   type?: string
   filter_labels?: string[]
+  backlog?: 'labeled' | 'all'
 }
 export interface PublishRequest { graph: WorkflowGraph; note?: string | null; activate: boolean }
 export interface SetActiveVersionRequest { version: number | null }

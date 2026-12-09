@@ -900,6 +900,8 @@ class Runtime:
             message = f"Queued run {seq}, resuming run {resume.seq} at step {plan.failed.id}"  # type: ignore[union-attr]
         append_event(self.paths, ticket, seq, "run.created", message, reset=reset, replace_ok=replace_ok)
         self.index.upsert(record)
+        if kind == "issue" and ticket.isdigit() and workflow_id:
+            self._settle_triage(int(ticket), workflow_id, "run")  # a run starting is a decision
         if kind in ("issue", "feedback") and ticket.isdigit():
             from .. import merge_manager  # local: merge_manager -> board -> this module
 
@@ -2461,6 +2463,9 @@ class Runtime:
             await asyncio.to_thread(release_issue, gh, number, node, detail.labels)
             remove += [x for x in detail.labels if x.startswith(NODE_PREFIX)]
         self._set_claim(number, None, remove=remove, ready=False)
+        from .. import triage  # it imports this package's ports
+
+        triage.reopen(self, number)  # no board now: back on the Triage page
         self.bus.board()
         return previous
 
@@ -2473,6 +2478,12 @@ class Runtime:
             return [trigger_label(self.load_active(workflow_id)[1].graph)]
         except (WorkflowNotFound, WorkflowInactive):
             return []
+
+    def _settle_triage(self, number: int, board: str | None, source: str) -> None:
+        """A decision outside the Triage page settles the ticket's triage row (docs/triage.md). Never raises."""
+        from .. import triage  # it imports this package's ports
+
+        triage.settle(self, number, board, source)
 
     async def claim_issue(self, number: int, workflow_id: str) -> None:
         """Move the issue to `workflow_id`'s Backlog: cancel its active run, swap the claim label, no run is queued.
@@ -2497,6 +2508,7 @@ class Runtime:
                     s.add(row)
                     s.commit()
             self._set_claim(number, workflow_id, remove=remove, add=[claim_label(workflow_id)], ready=False)
+            self._settle_triage(number, workflow_id, "board")
         self.bus.board()
 
     def _place_in_ready(
@@ -2531,6 +2543,8 @@ class Runtime:
             row.queue_pos = target - 0.5 if target is not None else float(len(ready) + 1)
             s.add(row)
             s.commit()
+        if workflow_id:
+            self._settle_triage(detail.number, workflow_id, "board")
 
     # ---- phase 5: User review (docs/research-review.md §5) ----------------------------------------------
 

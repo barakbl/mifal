@@ -157,6 +157,9 @@ class TriageRow(SQLModel, table=True):
     #: what the triage changed, so undo can put it back (JSON)
     undo_json: str | None = None
     undone_at: datetime | None = None
+    #: how a decision made outside the Triage page got here: board | run | github (None = decided on the Triage page).
+    #: Added with `ensure_columns`
+    via: str | None = None
 
 
 class SettingRow(SQLModel, table=True):

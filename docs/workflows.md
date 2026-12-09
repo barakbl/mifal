@@ -34,8 +34,9 @@ binding; this file is the contract every builder works against.
 
 - `id`: `WORKFLOW_ID_PATTERN` slug (`^[a-z0-9][a-z0-9-]{0,63}$`), from the name at creation, editable only before
   creation, then fixed (URLs, the `mifal:wf:<id>` label).
-- `name` (1–80), `description` (required, 1–200, one line), `type` (a `WorkflowType.id`), `filter_labels` (backlog
-  narrowing: show only unclaimed issues having ALL these labels; `[]` = no filter) are editable any time and are not
+- `name` (1–80), `description` (required, 1–200, one line), `type` (a `WorkflowType.id`), `filter_labels` (with
+  `backlog: all`: show only unclaimed issues having ALL these labels; `[]` = no filter), `backlog` (`labeled`, the
+  default, or `all`; see Backlog below) are editable any time and are not
   versioned. `created_at` is fixed.
 - `active_version`: a version number or null (inactive). It lives in `workflow.yaml` (committable).
 - **Versions are immutable.** Publishing writes `versions/v<N+1>.yaml` (N = highest existing) and deletes the draft.
@@ -87,13 +88,16 @@ line in the summary.
 - An issue belongs to **at most one** workflow at a time: the *claim*. It is recorded locally (`IssueRow.workflow_id`)
   and on GitHub as the label `mifal:wf:<id>` (color `bfdadc`). Sync reconciles: a claim label on GitHub sets the local
   claim; a local claim without the label gets the label added (this is how migrated claims reach GitHub).
-- **Backlog** of workflow W's board = open issues with no claim (and matching W's `filter_labels`) ∪ issues claimed by W
-  that have no queued/running/finished run state (e.g. just moved to W).
+- **Backlog** of workflow W's board = issues claimed by W that have no queued/running/finished run state (e.g. just
+  moved to W) (#522). An open issue with no claim is on the Triage page only (docs/triage.md), never in a Backlog: the
+  board header shows an "N to triage" chip linking to it. `backlog: all` in W's `workflow.yaml` keeps the older
+  behaviour for a repo that wants it: W's Backlog also lists the open unclaimed issues carrying all its
+  `filter_labels`. A bare trigger label that still `needs_workflow` stays visible on every board.
 - **Ready on W** (`POST …/issues/{n}/move {to: "ready", workflow: W, before?}`): claims for W (fails 409 `claimed` if
   another workflow owns it — use "Move to workflow…" first), adds W's trigger label, queues a run on W's **active
   version** (snapshotted at queue time, as today). Inactive W → 409 `workflow_inactive`.
 - **Return to backlog** (`{to: "backlog"}`): cancels an active run, removes the trigger/failed/claim labels, clears
-  the claim. The issue shows in every backlog again.
+  the claim. The issue is on no board then (it shows in a Backlog only on a `backlog: all` board).
 - **Moving cards** (issue #199). The server decides every move from the issue's latest run in the run index, never from
   labels or the client. A refused move changes no labels, creates no run and does not move the card.
 
@@ -140,7 +144,7 @@ line in the summary.
 - **Bare trigger label** (an issue labelled e.g. `mifal:ready` on GitHub with no claim): the active workflows whose
   start-node `trigger_label` equals that label are the candidates. Exactly one → it claims the issue. Several → the
   repo's default workflow if it is a candidate. Otherwise the issue is left alone and flagged
-  `needs_workflow` (shown in every backlog with a "needs a workflow" chip).
+  `needs_workflow` (shown in every backlog, whatever `backlog` says, with a "needs a workflow" chip).
 - **Label edits on GitHub are requests** (issue #175). The local run state (`run.json` + the index) is the truth; a
   person editing a mifal label on GitHub asks for something, and sync either applies it exactly like the same action in
   the UI or puts the label back with one comment (marker `<!-- mifal:label-reverted -->`, posted once per change) and a

@@ -33,7 +33,7 @@ def test_save_for_later_lands_in_backlog_claimed_for_its_board(live):
     assert out["started"] is False and out["number"] > 4
     issue = _fake(live).get_issue(out["number"])
     assert issue.title == "Fix the login" and issue.body == "## Summary\nx"
-    assert "mifal:wf:default" in issue.labels  # triaged onto the board it was created for (docs/triage.md)
+    assert [x for x in issue.labels if x.startswith("mifal:")] == ["mifal:wf:default"]  # claimed, not started
     assert _board(live)[out["number"]] == "backlog"
 
 

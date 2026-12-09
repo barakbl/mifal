@@ -234,6 +234,9 @@ class WorkflowMeta(BaseModel):
     active_version: int | None = Field(None, ge=1)
     #: backlog narrowing: unclaimed issues must carry ALL of these labels to show on this workflow's backlog
     filter_labels: list[str] = Field(default_factory=list)
+    #: what the Backlog shows: `labeled` = only the tickets claimed for this board (`mifal:wf:<id>`); `all` also lists
+    #: the open unclaimed tickets that carry every `filter_labels` (the pre-#522 behaviour)
+    backlog: Literal["labeled", "all"] = "labeled"
 
 
 class WorkflowVersionInfo(BaseModel):
@@ -294,6 +297,7 @@ class UpdateWorkflowRequest(BaseModel):
     description: str | None = Field(None, min_length=1, max_length=200)
     type: TypeId | None = None
     filter_labels: list[str] | None = None
+    backlog: Literal["labeled", "all"] | None = None
 
 
 class PublishRequest(BaseModel):

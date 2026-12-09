@@ -336,14 +336,14 @@ class WorkflowStore:
 
     def update_meta(
         self, workflow_id: str, *, name: str | None = None, description: str | None = None, type: str | None = None,
-        filter_labels: list[str] | None = None,
+        filter_labels: list[str] | None = None, backlog: str | None = None,
     ) -> WorkflowMeta:
         with _publish_lock(self.project, workflow_id):
-            return self._update_meta(workflow_id, name, description, type, filter_labels)
+            return self._update_meta(workflow_id, name, description, type, filter_labels, backlog)
 
     def _update_meta(
         self, workflow_id: str, name: str | None, description: str | None, type: str | None,
-        filter_labels: list[str] | None,
+        filter_labels: list[str] | None, backlog: str | None = None,
     ) -> WorkflowMeta:
         meta = self.meta(workflow_id)
         patch: dict[str, Any] = {}
@@ -355,6 +355,8 @@ class WorkflowStore:
             patch["type"] = type
         if filter_labels is not None:
             patch["filter_labels"] = list(filter_labels)
+        if backlog is not None:
+            patch["backlog"] = backlog
         new = WorkflowMeta.model_validate({**meta.model_dump(), **patch})
         self._write_meta(new)
         return new

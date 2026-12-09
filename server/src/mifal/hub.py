@@ -777,7 +777,8 @@ class Hub:
         }
         triggers = {m.id: t for m, t in active}
         filters = {m.id: set(m.filter_labels) for m, _ in active}
-        unclaimed_backlog = 0
+        backlog_all = {m.id: m.backlog == "all" for m, _ in active}
+        to_triage = 0
         claimed_backlog = dict.fromkeys(per, 0)
         merge_view = attention_mod.MergeView(ctx)  # read once per repo, not per issue
         for number, state, labels_json, claim, author in issues:
@@ -786,10 +787,11 @@ class Hub:
             except ValueError:
                 labels = []
             if claim is None or claim not in per:
+                if claim is None and state == "open" and latest_of(number, None) is None:
+                    to_triage += 1  # waits on the Triage page (#522)
                 if claim is None and state == "open":
-                    unclaimed_backlog += 1
                     for wid, c in per.items():
-                        if filters[wid] <= set(labels):
+                        if backlog_all[wid] and filters[wid] <= set(labels):  # `backlog: all` boards list it too
                             c.backlog += 1
                 continue
             c = per[claim]
@@ -820,7 +822,7 @@ class Hub:
             else:  # backlog: an open issue with no run
                 c.backlog += 1
                 claimed_backlog[claim] += 1
-        total = RepoCounts(backlog=unclaimed_backlog + sum(claimed_backlog.values()))
+        total = RepoCounts(backlog=sum(claimed_backlog.values()), to_triage=to_triage)
         for c in per.values():
             total.ready += c.ready
             total.running += c.running

@@ -45,6 +45,8 @@ MAX_BODY_CHARS = 4000
 SINCE_KEY = "triage_since"
 CREATED_KEY = "triage_mifal_created"
 MAX_CREATED = 500
+#: set once the one-time step of #522 (`backfill`) has run for this repo
+BACKFILL_KEY = "triage_backfill_done"
 
 
 class TriageError(Exception):
@@ -261,6 +263,124 @@ async def suggest(rt: Any, number: int) -> None:
         log.warning("triage: suggestion for #%s failed", number, exc_info=True)
 
 
+# ---- decisions made elsewhere -------------------------------------------------------------------------------
+
+_VIA_TEXT = {"board": "on the board", "run": "by a run", "github": "on GitHub"}
+
+
+def decided_elsewhere(
+    engine: Any, number: int, board: str | None, source: str, *, now: datetime | None = None,
+) -> bool:
+    """A decision made outside the Triage page (a board claim or move, a run, a claim label on GitHub) settles an
+    untriaged ticket: it leaves the list and shows in "Recently triaged" `via` the source, with no undo. A no-op
+    without an untriaged row. Returns True when a row changed (the caller publishes the event)."""
+    if source not in ("board", "run", "github"):
+        raise ValueError(f"unknown triage source {source!r}")
+    with Session(engine) as s:
+        row = s.get(TriageRow, number)
+        if row is None or row.state != "untriaged":
+            return False
+        row.state, row.board, row.via = "triaged", board, source
+        row.triaged_at = _aware(now) if now is not None else datetime.now(timezone.utc)
+        row.batch = row.undo_json = row.priority = None
+        s.add(row)
+        s.commit()
+    return True
+
+
+def reopen(rt: Any, number: int) -> None:
+    """A ticket returned to Backlog has no board again: it goes back on the Triage page (a settled row is reset to
+    untriaged, a missing one is created) so it is never on no list. Never raises."""
+    try:
+        with Session(rt.engine) as s:
+            row = s.get(TriageRow, number)
+            if row is None:
+                changed = False
+            elif row.state == "triaged":
+                row.state, row.board, row.via, row.batch = "untriaged", None, None, None
+                row.triaged_at = row.undo_json = row.priority = row.undone_at = None
+                row.arrived_at = _aware(rt.triage_clock())
+                s.add(row)
+                s.commit()
+                changed = True
+            else:
+                return
+        if row is None or not changed:
+            open_untriaged(rt, number)
+        else:
+            rt.bus.triage()
+    except Exception:  # noqa: BLE001 - never fail the move
+        log.warning("triage: could not reopen #%s", number, exc_info=True)
+
+
+def settle(rt: Any, number: int, board: str | None, source: str) -> None:
+    """`decided_elsewhere` for the runtime: publishes the event, and never raises (a triage record must not fail a
+    claim, a move or a run start)."""
+    try:
+        if decided_elsewhere(rt.engine, number, board, source, now=rt.triage_clock()):
+            rt.bus.triage()
+    except Exception:  # noqa: BLE001 - the read-time check and the next sync pass cover a missed mark
+        log.warning("triage: could not record the decision on #%s", number, exc_info=True)
+
+
+def reconcile(rt: Any, claim_source: str | None = None) -> int:
+    """Mark every untriaged row whose open issue is claimed or has a run as decided (the sync pass; a missed hook is
+    fixed here). Returns how many rows changed."""
+    with Session(rt.engine) as s:
+        rows = s.exec(select(TriageRow).where(TriageRow.state == "untriaged")).all()
+        issues = {n: s.get(IssueRow, n) for n in (r.number for r in rows)}
+    changed = 0
+    for row in rows:
+        issue = issues.get(row.number)
+        if issue is None or issue.state != "open":
+            continue
+        if issue.workflow_id is not None:
+            source = claim_source or ("github" if _claim_from_github(issue) else "board")
+            changed += decided_elsewhere(rt.engine, row.number, issue.workflow_id, source, now=rt.triage_clock())
+        elif rt.index.latest_for_issue(row.number) is not None:
+            changed += decided_elsewhere(rt.engine, row.number, None, "run", now=rt.triage_clock())
+    if changed:
+        rt.bus.triage()
+    return changed
+
+
+def _claim_from_github(issue: IssueRow) -> bool:
+    return f"mifal:wf:{issue.workflow_id}" in json.loads(issue.labels_json or "[]")
+
+
+def backfill(rt: Any) -> None:
+    """One time on update (guarded by a setting): an open ticket with no claim, no run and no triage row becomes an
+    untriaged ticket (with a suggestion job); an untriaged row whose ticket is already claimed or has a run is
+    settled, so nothing is lost from view when the Backlog stops showing unclaimed tickets."""
+    if get_setting(rt.engine, BACKFILL_KEY, False):
+        return
+    if get_setting(rt.engine, SINCE_KEY) is None:  # a repo seen for the first time: what is there is not new (intake)
+        set_setting(rt.engine, BACKFILL_KEY, True)
+        return
+    made = {int(n) for n in get_setting(rt.engine, CREATED_KEY, []) or []}
+    now = _aware(rt.triage_clock())
+    added: list[int] = []
+    with Session(rt.engine) as s:
+        issues = s.exec(select(IssueRow).where(IssueRow.state == "open")).all()
+        have = {r.number for r in s.exec(select(TriageRow)).all()}
+        candidates = [
+            i.number for i in issues
+            if i.workflow_id is None and i.number not in have and i.number not in made
+            and not any(x.startswith("mifal:") for x in json.loads(i.labels_json or "[]"))
+        ]
+    candidates = [n for n in candidates if rt.index.latest_for_issue(n) is None]
+    with Session(rt.engine) as s:
+        for n in candidates:
+            s.add(TriageRow(number=n, arrived_at=now))
+            added.append(n)
+        s.commit()
+    reconcile(rt, "board")
+    set_setting(rt.engine, BACKFILL_KEY, True)
+    for n in added:
+        rt.bus.triage()
+        rt._spawn_side_job(suggest(rt, n))
+
+
 # ---- listing ------------------------------------------------------------------------------------------------
 
 
@@ -292,6 +412,24 @@ def _moved_on(rt: Any, row: TriageRow, issue: IssueRow | None) -> str | None:
     return None
 
 
+def _decided(rt: Any, issue: IssueRow | None, has_run: set[int]) -> bool:
+    """An untriaged row whose ticket needs no decision any more: closed, claimed for a board, or it has a run."""
+    if issue is None or issue.state != "open":
+        return True
+    return issue.workflow_id is not None or issue.number in has_run
+
+
+def _numbers_with_runs(rt: Any, numbers: list[int]) -> set[int]:
+    out: set[int] = set()
+    for n in numbers:
+        try:
+            if rt.index.latest_for_issue(n) is not None:
+                out.add(n)
+        except Exception:  # noqa: BLE001 - a run index that cannot answer must not hide the list
+            log.warning("triage: could not look up the runs of #%s", n, exc_info=True)
+    return out
+
+
 def list_tickets(
     rt: Any, repo: str, *, min_age_days: float | None = None, max_age_days: float | None = None,
 ) -> TriageList:
@@ -304,11 +442,12 @@ def list_tickets(
     with Session(rt.engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
         rows = s.exec(select(TriageRow).order_by(TriageRow.arrived_at, TriageRow.number)).all()  # type: ignore[arg-type]
+        has_run = _numbers_with_runs(rt, [r.number for r in rows if r.state == "untriaged"])
         for row in rows:
             issue = issues.get(row.number)
             if row.state == "untriaged":
                 age = (now - _aware(row.arrived_at)).total_seconds() / 86400
-                if issue is None or issue.state != "open":
+                if _decided(rt, issue, has_run):  # a missed hook must not show a stale ticket (the next sync fixes the row)
                     continue
                 waiting += 1
                 if (min_age_days is not None and age < min_age_days) or (max_age_days is not None and age > max_age_days):
@@ -320,11 +459,15 @@ def list_tickets(
                 ))
             elif row.triaged_at is not None and now - _aware(row.triaged_at) <= RECENT_WINDOW:
                 left = _seconds_left(row, now)
-                blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
+                if row.via:
+                    left, blocked = 0, f"decided {_VIA_TEXT.get(row.via, 'elsewhere')}"
+                else:
+                    blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
                 recent.append(RecentTriage(
                     repo=repo, number=row.number, title=issue.title if issue else "", board=row.board,
                     priority=row.priority, labels=json.loads(row.labels_json), triaged_at=_aware(row.triaged_at),
                     batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
+                    via=row.via if row.via in ("board", "run", "github") else None,  # type: ignore[arg-type]
                 ))
     recent.sort(key=lambda r: r.triaged_at, reverse=True)
     return TriageList(untriaged_count=waiting, items=items, recent=recent)
@@ -347,11 +490,11 @@ def _clean_labels(labels: list[str]) -> list[str]:
 
 
 def _result(row: TriageRow, now: datetime) -> TriageResult:
-    left = _seconds_left(row, now) if row.state == "triaged" else 0
+    left = _seconds_left(row, now) if row.state == "triaged" and not row.via else 0
     return TriageResult(
         number=row.number, state="triaged" if row.state == "triaged" else "untriaged", board=row.board,
         priority=row.priority, labels=json.loads(row.labels_json), batch=row.batch, undo_available=left > 0,
-        seconds_left=left,
+        seconds_left=left, via=row.via if row.via in ("board", "run", "github") else None,  # type: ignore[arg-type]
     )
 
 
@@ -402,7 +545,7 @@ async def triage_one(
             cur = json.loads(issue.labels_json)  # claim_issue has just rewritten these; keep its changes
             issue.labels_json = json.dumps([*cur, *[x for x in added if x not in cur]])
             s.add(issue)
-        row.state, row.triaged_at, row.undone_at = "triaged", _aware(now), None
+        row.state, row.triaged_at, row.undone_at, row.via = "triaged", _aware(now), None, None
         row.board, row.priority, row.labels_json = board, priority, json.dumps(labels)
         row.batch = batch or uuid.uuid4().hex[:12]
         row.undo_json = json.dumps({"added_labels": added, "low_priority": low_before})
@@ -451,6 +594,8 @@ async def undo_one(rt: Any, number: int) -> TriageResult:
             raise TriageError(409, f"#{number} is not triaged", "not_triaged")
         if _seconds_left(row, now) <= 0:
             raise TriageError(409, f"The undo window of #{number} has passed", "undo_expired")
+        if row.via:
+            raise TriageError(409, f"Cannot undo #{number}: decided {_VIA_TEXT.get(row.via, 'elsewhere')}", "moved_on")
         blocked = _moved_on(rt, row, issue)
         if blocked:
             raise TriageError(409, f"Cannot undo #{number}: {blocked}", "moved_on")
@@ -472,7 +617,7 @@ async def undo_one(rt: Any, number: int) -> TriageResult:
             issue.labels_json = json.dumps([x for x in json.loads(issue.labels_json) if x not in added])
             s.add(issue)
         row.state, row.undone_at = "untriaged", _aware(now)
-        row.triaged_at = row.batch = row.board = row.priority = row.undo_json = None
+        row.triaged_at = row.batch = row.board = row.priority = row.undo_json = row.via = None
         row.labels_json = "[]"
         s.add(row)
         s.commit()

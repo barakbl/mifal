@@ -236,10 +236,11 @@ def test_summary_counts_and_runs_active(tmp_path, home):
             s.commit()
         summary = hub.summary("a")
         c = summary.counts
-        assert (c.backlog, c.ready, c.running, c.failed, c.in_review, c.done) == (1, 1, 1, 1, 1, 0 + 1)
+        assert (c.backlog, c.ready, c.running, c.failed, c.in_review, c.done) == (0, 1, 1, 1, 1, 0 + 1)
+        assert c.to_triage == 1  # #1 has no board and no run
         [w] = summary.workflows
         assert (w.workflow, w.type, w.active_version) == ("default", "dev", 1)
-        assert (w.backlog, w.ready, w.running, w.failed, w.in_review, w.done) == (1, 1, 1, 1, 1, 1)
+        assert (w.backlog, w.ready, w.running, w.failed, w.in_review, w.done) == (0, 1, 1, 1, 1, 1)
         assert hub.summaries().max_concurrent_total == GlobalSettings().max_concurrent_total
         save_global_settings(home, GlobalSettings(max_concurrent_total=2))
         assert hub.summaries().max_concurrent_total == 2
@@ -502,7 +503,7 @@ def test_summary_workflows_are_per_active_workflow(tmp_path, home):
     add(hub, mk_repo(tmp_path / "a"))
     ctx = hub.get("a")
     ctx.workflows.create(
-        ctx.workflows.meta("default").model_copy(update={"id": "second", "name": "Second", "filter_labels": ["bug"]}),
+        ctx.workflows.meta("default").model_copy(update={"id": "second", "name": "Second", "filter_labels": ["bug"], "backlog": "all"}),
         ctx.workflows.version("default", 1).graph,
     )
     ctx.workflows.set_active("second", 1)
@@ -520,9 +521,9 @@ def test_summary_workflows_are_per_active_workflow(tmp_path, home):
     summary = hub.summary("a")
     by = {w.workflow: w for w in summary.workflows}
     assert set(by) == {"default", "second"}  # inactive workflows have no counts
-    assert (by["default"].backlog, by["default"].running) == (2, 0)
-    assert (by["second"].backlog, by["second"].running) == (1, 1)  # filter_labels: only #2 has "bug"
-    assert (summary.counts.backlog, summary.counts.running) == (2, 1)  # unclaimed issues count once
+    assert (by["default"].backlog, by["default"].running) == (0, 0)  # an unclaimed ticket is on the Triage page
+    assert (by["second"].backlog, by["second"].running) == (1, 1)  # `backlog: all`, filter_labels: only #2 has "bug"
+    assert (summary.counts.backlog, summary.counts.to_triage, summary.counts.running) == (0, 2, 1)
 
 
 @pytest.mark.parametrize("background", [True, False])

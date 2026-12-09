@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TriagePriority = Literal["low", "normal", "high"]
+#: where a decision made outside the Triage page came from
+TriageVia = Literal["board", "run", "github"]
 
 
 class TriageRunnerUp(BaseModel):
@@ -52,6 +54,8 @@ class RecentTriage(BaseModel):
     seconds_left: int
     #: why undo is not available (None while it is)
     undo_blocked: str | None = None
+    #: set when the ticket was decided on the board, by a run or on GitHub (never undoable); None = Triage page
+    via: TriageVia | None = None
 
 
 class TriageList(BaseModel):
@@ -98,6 +102,7 @@ class TriageResult(BaseModel):
     batch: str | None = None
     undo_available: bool = False
     seconds_left: int = 0
+    via: TriageVia | None = None
 
 
 class UndoBatchResult(BaseModel):

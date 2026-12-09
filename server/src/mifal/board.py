@@ -572,7 +572,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     """The board of one workflow (docs/workflows.md §4, §6).
 
     Columns come from the workflow's active version. Cards: issues it claims (with their latest run of this workflow),
-    plus the open unclaimed issues carrying all its `filter_labels` in its Backlog. Raises `WorkflowNotFound` and
+    plus, when the board sets `backlog: all`, the open unclaimed issues carrying all its `filter_labels` in its Backlog.
+    A ticket with no board belongs on the Triage page only (docs/triage.md). Raises `WorkflowNotFound` and
     `WorkflowInactive` (no active version, or an unusable one)."""
     store = WorkflowStore(project)
     meta = store.meta(workflow_id)
@@ -657,7 +658,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             continue  # claimed by another workflow
         row = latest.get(issue.number) if mine else None
         if not mine:
-            if issue.state != "open" or not needed <= set(labels):
+            if issue.state != "open":
+                continue
+            # an unclaimed ticket waits on the Triage page, not here (#522); a bare trigger label that still needs a
+            # workflow stays visible on every board, where it is chosen
+            if not issue.needs_workflow and (meta.backlog != "all" or not needed <= set(labels)):
                 continue
             column_id = "backlog"
         else:

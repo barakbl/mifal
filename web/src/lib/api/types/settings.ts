@@ -213,6 +213,8 @@ export type RepoState = 'ok' | 'missing' | 'not_git'
 
 export interface RepoCounts {
   backlog: number
+  /** open tickets with no board and no run: they wait on the Triage page (#522) */
+  to_triage?: number
   ready: number
   running: number
   failed: number

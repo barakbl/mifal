@@ -90,7 +90,7 @@ def test_triage_then_undo_and_the_errors(api, stub):
     assert ok.status_code == 200
     assert ok.json() | {"batch": None} == {
         "number": 1, "state": "triaged", "board": "default", "priority": "high", "labels": ["bug"], "batch": None,
-        "undo_available": True, "seconds_left": 600,
+        "undo_available": True, "seconds_left": 600, "via": None,
     }
     assert ("claim", (1, "default")) in stub[0].calls
     assert api.post(f"{R}/triage/1", json={"board": "default"}).status_code == 409

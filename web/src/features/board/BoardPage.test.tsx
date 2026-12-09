@@ -93,8 +93,18 @@ describe('BoardPage', () => {
     const link = await screen.findByTestId('board-triage')
     expect(link).toHaveAttribute('href', '/triage?repo=test')
     await waitFor(() => expect(screen.getByTestId('board-triage-count')).toHaveTextContent('3'))
-    expect(link).toHaveAccessibleName('Triage, 3 new')
+    expect(link).toHaveAccessibleName('3 to triage')
+    expect(screen.getByTestId('board-triage-chip')).toHaveTextContent('3 to triage')
     expect(m.getTriage).toHaveBeenCalledWith({ repo: 'test' })
+  })
+
+  it('has no triage chip when nothing waits', async () => {
+    m.getTriage.mockResolvedValue({ untriaged_count: 0, items: [], recent: [] })
+    setup(makeBoard())
+    const link = await screen.findByTestId('board-triage')
+    await waitFor(() => expect(m.getTriage).toHaveBeenCalled())
+    expect(link).toHaveAccessibleName('Triage')
+    expect(screen.queryByTestId('board-triage-chip')).toBeNull()
   })
 
   it('has no New ticket button: new tickets are created from the Triage page', async () => {

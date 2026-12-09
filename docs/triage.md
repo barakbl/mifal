@@ -58,6 +58,30 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
   on another board (`moved_on`).
 - Tickets triaged in the last 24 hours are listed as *recent* with `undo_available`, `seconds_left` and `undo_blocked`.
 
+## What leaves the list (#522)
+
+Triage is the only home of undecided tickets: a ticket with no board is never in a board's Backlog. Any decision
+settles the ticket, so it leaves the untriaged list:
+
+- triage on the Triage page (the New ticket form's board step too);
+- a board claim or move to Ready (`claim_issue`, `/issues/{n}/move`; a move to Backlog without a board is no decision);
+- a run starting for the issue (`create_run`);
+- a `mifal:wf:*` claim label added on GitHub (seen by the sync pass);
+- the issue closing.
+
+`triage.decided_elsewhere(engine, number, board, source)` (`source`: `board | run | github`) sets `state=triaged`,
+`board`, `triaged_at` and `via` (column added by `ensure_columns`). These rows show in *Recently triaged* as "via board /
+run / GitHub" with **no undo** (`undo_available=false`, `undo_one` answers 409 `moved_on`); undo stays for Triage-page
+decisions (`via` empty).
+
+The list also checks itself on read: `list_tickets` (and so the count, the board chip and the toasts) skips an untriaged
+row whose issue has a claim, a run or is closed, so a missed hook cannot show a stale ticket. The next sync pass
+(`triage.reconcile`) fixes the row.
+
+One time on update (`triage.backfill`, guarded by the setting `triage_backfill_done`): every open issue with no claim
+label, no run and no row gets an untriaged row and a suggestion job; every untriaged row whose issue is already claimed
+or has a run is marked `triaged via board`.
+
 ## API
 
 | Method and path | Purpose |
@@ -89,6 +113,7 @@ whenever the list changed (arrival, suggestion stored, triage, undo).
 
 ## Storage
 
-Table `triage` (`TriageRow`), created by `create_tables` (additive; a missing table is created on start-up).
+Table `triage` (`TriageRow`), created by `create_tables` (additive; a missing table is created on start-up). The `via`
+column (#522) is a nullable column added by `ensure_columns`; an older release ignores it.
 To roll back, deploy the previous release: it ignores the table. The rows (untriaged state, stored suggestions and the
 undo data of the last triages) are lost only if the table is dropped by hand.

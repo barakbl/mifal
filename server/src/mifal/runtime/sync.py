@@ -145,7 +145,9 @@ class Syncer:
         from .. import triage
 
         try:
+            triage.backfill(self.rt)  # once per repo, before intake sets the arrival watermark
             triage.intake(self.rt, self._first_seen)
+            triage.reconcile(self.rt)  # a claim label seen on GitHub, a claim or run a hook missed
         except Exception:  # noqa: BLE001 - triage is an extra: a failure must not stop the sync
             log.warning("triage: intake failed", exc_info=True)
 

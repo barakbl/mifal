@@ -70,13 +70,14 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
       <Link
         to={`/triage?repo=${encodeURIComponent(repo)}`}
         data-testid="board-triage"
-        aria-label={untriaged > 0 ? `Triage, ${untriaged} new` : 'Triage'}
+        aria-label={untriaged > 0 ? `${untriaged} to triage` : 'Triage'}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:size-11 max-md:px-0')}
       >
         <ListChecksIcon aria-hidden />
-        <span className="max-md:sr-only">Triage</span>
+        {/* the tickets with no board wait on the Triage page, not in a Backlog (#522): the chip says how many */}
+        <span data-testid={untriaged > 0 ? 'board-triage-chip' : undefined} className="max-md:sr-only">{untriaged > 0 ? `${untriaged > 99 ? '99+' : untriaged} to triage` : 'Triage'}</span>
         {untriaged > 0 && (
-          <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground max-md:absolute max-md:-top-1.5 max-md:-right-1.5">
+          <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground max-md:absolute max-md:-top-1.5 max-md:-right-1.5 md:hidden">
             {untriaged > 99 ? '99+' : untriaged}
           </span>
         )}
