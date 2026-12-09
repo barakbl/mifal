@@ -121,6 +121,8 @@ export default function TriagePage() {
   /** why a ticket could not be closed, by ticket: it keeps its row and shows this */
   const [closeErrors, setCloseErrors] = useState<ReadonlyMap<string, string>>(new Map())
   const [closedCount, setClosedCount] = useState<number | null>(null)
+  /** how many of the last close attempt failed */
+  const [failedCount, setFailedCount] = useState(0)
 
   const items: TriageTicket[] = useMemo(() => q.data?.items ?? [], [q.data])
   // a ticket that left the list (triaged elsewhere, closed) leaves the selection
@@ -174,6 +176,7 @@ export default function TriagePage() {
         for (const f of out.failed) errors.set(ticketKey(f), f.message)
         setCloseErrors(errors)
         setClosedCount(out.closed.length)
+        setFailedCount(out.failed.length)
         setPicked((s) => new Set([...s].filter((k) => !out.closed.some((c) => ticketKey(c) === k))))
         setClosing(null)
       },
@@ -279,7 +282,8 @@ export default function TriagePage() {
       {body}
       {closedCount !== null && (
         <p role="status" data-testid="close-summary" className="mt-3 text-sm text-muted-foreground">
-          {plural(closedCount, 'ticket')} closed{closeErrors.size > 0 ? `, ${closeErrors.size} failed (see the rows)` : ''}. You can undo it from Recently triaged.
+          {closedCount > 0 ? `${plural(closedCount, 'ticket')} closed${failedCount > 0 ? `, ${failedCount} failed (see the rows)` : ''}. You can undo it from Recently triaged.` : `${plural(failedCount, 'ticket')} could not be closed (see the rows).`}
+          <button type="button" data-testid="close-summary-dismiss" className="ml-2 underline underline-offset-2 hover:text-foreground max-md:py-2" onClick={() => setClosedCount(null)}>Dismiss</button>
         </p>
       )}
       <CloseDialog
@@ -308,9 +312,9 @@ export default function TriagePage() {
           role="region"
           aria-label="Bulk actions"
           data-testid="bulk-bar"
-          className="flex items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5"
+          className="flex flex-wrap items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5"
         >
-          <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm">{selected.size} selected</strong>
+          <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm max-md:basis-full">{selected.size} selected</strong>
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
           <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>{(() => { const p = partial(items.filter((t) => selected.has(ticketKey(t)))); return p ? `Triage ${p}` : 'Triage selected' })()}</Button>
           <Button variant="outline" size="sm" data-testid="bulk-close" className="max-md:h-11" onClick={() => { setClosedCount(null); setClosing(items.filter((t) => selected.has(ticketKey(t)))) }}>Close selected</Button>

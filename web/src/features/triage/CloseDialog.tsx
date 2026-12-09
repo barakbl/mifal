@@ -69,10 +69,11 @@ function Form({ title, count, pending, error, onConfirm, onCancel }: {
           Duplicate of
           <input
             data-testid="close-duplicate-of" inputMode="numeric" placeholder="#123" value={duplicateOf} disabled={pending}
-            aria-invalid={bad || undefined}
+            aria-invalid={bad || undefined} aria-describedby={bad ? 'close-duplicate-help' : undefined}
             onChange={(e) => setDuplicateOf(e.target.value)}
             className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11"
           />
+          {bad && <span id="close-duplicate-help" data-testid="close-duplicate-help" className="text-xs text-status-fail-text">Enter a ticket number like #123</span>}
         </label>
       )}
       <label className="grid gap-1 text-xs font-medium text-muted-foreground">
