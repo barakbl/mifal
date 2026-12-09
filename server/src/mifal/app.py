@@ -18,7 +18,7 @@ from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
 from .logs import request_duration_s
-from .api.deps import ApiError
+from .api.deps import ApiError, CreatedNotPlaced
 from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
@@ -179,6 +179,10 @@ def create_app(
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse(status_code=exc.status, content=exc.body)
+
+    @app.exception_handler(CreatedNotPlaced)
+    async def _created_not_placed(_: Request, exc: CreatedNotPlaced) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content=exc.body)
 
     @app.exception_handler(WorkflowNotFound)
     async def _wf_not_found(_: Request, exc: WorkflowNotFound) -> JSONResponse:

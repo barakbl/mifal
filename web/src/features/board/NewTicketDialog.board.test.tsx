@@ -9,7 +9,7 @@ import { NewTicketDialog } from './NewTicketDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), listWorkflows: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), suggestBoard: vi.fn(), listWorkflows: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn() } }
 })
 // the real board is Excalidraw: a stub that can put an element on the scene and shows what the bot drew
 vi.mock('@/components/whiteboard/LazyWhiteboard', () => ({
@@ -140,5 +140,45 @@ describe('NewTicketDialog whiteboard', () => {
     const board = m.draftChat.mock.calls[0][1].board
     expect(board.elements).toHaveLength(1)
     expect(board).not.toHaveProperty('image_png_b64')
+  })
+})
+
+describe('NewTicketDialog create that could not be placed', () => {
+  async function toBoardStep(user: ReturnType<typeof userEvent.setup>) {
+    m.listWorkflows.mockResolvedValue([{ meta: { id: 'default', name: 'Default' }, active_version: 1 }])
+    m.suggestBoard.mockResolvedValue({ suggestion: null })
+    await user.type(screen.getByTestId('ticket-title'), 'A ticket')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'works')
+    await user.click(screen.getByTestId('ticket-choose-board'))
+  }
+
+  it('says the ticket exists, with Open / Triage actions and no Save', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    m.createIssue.mockRejectedValue(new HttpError(404, 'Created issue #584, but could not assign it to default: x', {
+      detail: 'Created issue #584, but could not assign it to default: x', reason: 'created_not_placed',
+      number: 584, url: 'https://github.com/o/r/issues/584', board: 'default',
+    }))
+    const user = userEvent.setup()
+    setup()
+    await toBoardStep(user)
+    await user.click(await screen.findByTestId('ticket-save-untriaged'))
+    const alert = await screen.findByTestId('ticket-created-not-placed')
+    expect(alert).toHaveTextContent("Created #584, but couldn't assign it to default")
+    expect(screen.getByTestId('created-open')).toHaveAttribute('href', 'https://github.com/o/r/issues/584')
+    expect(screen.getByTestId('created-triage')).toBeInTheDocument()
+    expect(screen.getByTestId('created-retry')).toBeInTheDocument()
+    for (const id of ['ticket-save-untriaged', 'ticket-save-backlog', 'ticket-save-start']) expect(screen.queryByTestId(id)).toBeNull()
+    expect(m.createIssue).toHaveBeenCalledTimes(1)
+  })
+
+  it('a second click on Save while the first create is pending sends nothing', async () => {
+    m.createIssue.mockReturnValue(new Promise(() => {}))
+    const user = userEvent.setup()
+    setup()
+    await toBoardStep(user)
+    const save = await screen.findByTestId('ticket-save-untriaged')
+    await user.dblClick(save)
+    await user.click(save)
+    expect(m.createIssue).toHaveBeenCalledTimes(1)
   })
 })

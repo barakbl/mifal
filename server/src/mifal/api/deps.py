@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi import Path as PathParam
 
 from .. import logs
@@ -44,3 +44,15 @@ class ApiError(Exception):
         self.status = status
         self.detail = detail
         self.body: dict[str, object] = {"detail": detail, **({"reason": reason} if reason else {}), **extra}
+
+
+class CreatedNotPlaced(HTTPException):
+    """The issue was created on GitHub but placing or starting it failed. The body says so
+    (`reason: "created_not_placed"`, number, url, board), so a client never creates it a second time."""
+
+    def __init__(self, status: int, detail: str, number: int, url: str, board: str | None, stage: str = "assign") -> None:
+        super().__init__(status, detail)
+        self.body: dict[str, object] = {
+            "detail": detail, "reason": "created_not_placed", "number": number, "url": url, "board": board,
+            "stage": stage,  # "assign": placing failed (retry assign can work); "start": it is placed, starting failed
+        }

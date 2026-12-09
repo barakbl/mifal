@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
@@ -61,6 +61,15 @@ def apply_issue(row: IssueRow, issue: GhIssue) -> None:
     row.comments_count = issue.comments_count
     row.created_at, row.updated_at = issue.created_at, issue.updated_at
     row.synced_at = utcnow()
+
+
+def seed_issue(engine: Any, issue: GhIssue) -> None:
+    """Stores a just-created issue in the cache (GitHub's list lags behind a create). The next sync overwrites it."""
+    with Session(engine) as s:
+        row = s.get(IssueRow, issue.number) or IssueRow(number=issue.number)
+        apply_issue(row, issue)
+        s.add(row)
+        s.commit()
 
 
 def pick_default_workflow(project: Project, active: list[WorkflowMeta]) -> str | None:

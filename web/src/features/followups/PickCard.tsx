@@ -3,6 +3,7 @@ import { CheckIcon, EyeIcon, LoaderCircleIcon, TicketPlusIcon, XIcon } from 'luc
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import type { FollowUpFixed, FollowUpPick } from '@/lib/api/types'
 import { ConfirmCloseDialog } from './Dialogs'
 import { useFollowUpOps } from './hooks'
@@ -29,8 +30,15 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
     let made = created
     try {
       if (!made) {
-        const c = await ops.createIssue({ title: pick.draft.title, body: pick.draft.body, workflow: board, start: true })
-        made = { number: c.number, url: c.url }
+        try {
+          const c = await ops.createIssue({ title: pick.draft.title, body: pick.draft.body, workflow: board, start: true })
+          made = { number: c.number, url: c.url }
+        } catch (e) {
+          // the issue exists but could not be placed: keep its number, so a retry never opens a second one
+          const placed = createdNotPlacedOf(e)
+          if (!placed) throw e
+          made = { number: placed.number, url: placed.url }
+        }
         setCreated(made)
       }
       await ops.link({ ids: pick.source_ids, issue_number: made.number, issue_url: made.url || undefined })

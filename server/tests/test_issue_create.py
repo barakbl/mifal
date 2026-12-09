@@ -123,3 +123,37 @@ def test_draft_prompt_lists_the_form_and_the_conversation():
     prompt = build_prompt(req)
     assert "Title: T" in prompt and "- [ ] a" in prompt and "Person: hi" in prompt
     assert json.dumps(prompt)  # plain text
+
+
+def _lagging_sync(live, monkeypatch) -> None:
+    """GitHub's list lags behind a create: the sync right after it does not see the new issue."""
+    async def no_sync(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(ctx_of(live).runtime, "sync_now", no_sync)
+
+
+def test_a_create_is_placed_even_when_the_sync_does_not_see_the_new_issue_yet(live, monkeypatch):
+    _lagging_sync(live, monkeypatch)
+    before = len(_fake(live).state.issues)
+    res = live.post(f"{R}/issues", json={"title": "Lagging list", "start": False, "workflow": "default"})
+    assert res.status_code == 200, res.text
+    n = res.json()["number"]
+    assert len(_fake(live).state.issues) == before + 1  # one issue, no duplicate
+    assert _board(live)[n] == "backlog"
+
+
+def test_a_create_that_cannot_be_placed_says_the_issue_exists(live, monkeypatch):
+    from mifal import triage as triage_mod
+
+    async def refuse(*_a, **_k):
+        raise triage_mod.TriageError(404, "not a ticket to triage", "not_found")
+
+    monkeypatch.setattr(triage_mod, "triage_one", refuse)
+    before = len(_fake(live).state.issues)
+    res = live.post(f"{R}/issues", json={"title": "Not placed", "start": False, "workflow": "default"})
+    assert res.status_code == 404
+    body = res.json()
+    assert body["reason"] == "created_not_placed" and body["board"] == "default"
+    assert body["number"] > 4 and body["url"] and f"#{body['number']}" in body["detail"]
+    assert len(_fake(live).state.issues) == before + 1
