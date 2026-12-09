@@ -20,6 +20,7 @@ from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
 from .labels import NO_STACK
 from .ports import GhSubIssue, GitHub
+from . import stubs as stubs_mod
 from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
 
 if TYPE_CHECKING:
@@ -132,6 +133,7 @@ async def sync_pass(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[
             if issue.number in children and may_touch(issue.number):
                 subs = children[issue.number]
                 await _tick(gh, issue, subs)
+                await _stubs_block(rt, gh, issue, subs)
                 await _maybe_close(rt, gh, issue, subs)
     except Exception:  # noqa: BLE001 - umbrellas are bookkeeping on top of the sync
         log.warning("umbrella pass failed", exc_info=True)
@@ -209,9 +211,31 @@ def _closed_key(number: int) -> str:
     return f"umbrella_closed:{number}"
 
 
+async def _stubs_block(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
+    """Keep the `## Open stubs` block of the umbrella body equal to the open stubs of its sub-tickets (issue #532)."""
+    block = stubs_mod.render_block(stubs_mod.open_for_tickets(rt.engine, {str(s.number) for s in subs}))
+    title, body = umbrella.title, umbrella.body
+    for attempt in range(TICK_ATTEMPTS):
+        try:
+            if attempt:  # a concurrent edit may have changed the body: edit the fresh one
+                await asyncio.sleep(TICK_PAUSE_S * attempt)
+                fresh = await asyncio.to_thread(gh.get_issue, umbrella.number)
+                title, body = fresh.title, fresh.body
+            new = stubs_mod.replace_block(body, block)
+            if new == body:
+                return
+            await asyncio.to_thread(gh.update_issue, umbrella.number, title, new)
+            umbrella.body = new
+            return
+        except Exception as exc:  # noqa: BLE001 - retried, then left for the next pass
+            log.info("could not update the open stubs of #%s (attempt %d): %s", umbrella.number, attempt + 1, exc)
+
+
 async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
     if not subs or any(s.state != "closed" for s in subs):
         return
+    if stubs_mod.open_for_tickets(rt.engine, {str(s.number) for s in subs}):
+        return  # a stand-in still waits on another ticket: the umbrella stays open (issue #532)
     sig = _signature(subs)
     with Session(rt.engine) as s:
         stored = s.get(SettingRow, _closed_key(umbrella.number))

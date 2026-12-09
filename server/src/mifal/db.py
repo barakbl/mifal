@@ -126,7 +126,7 @@ class RunRow(SQLModel, table=True):
     workflow_version: int | None = None
     pr_state: str | None = None  # open | closed | merged
     pr_merged_at: str | None = None
-    feedback_kind: str | None = None  # review | conflict | verify | checks | sendback
+    feedback_kind: str | None = None  # review | conflict | verify | checks | sendback | stub
     waited_ms: int = 0
     #: stacked umbrellas: the sub-ticket this run is stacked on, and whether the stack is paused
     stack_on: int | None = None
@@ -208,6 +208,27 @@ class WorkflowTypeRow(SQLModel, table=True):
     color: str
     builtin: bool = False
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class StubRow(SQLModel, table=True):
+    """A stand-in a Coder declared because it waits on another ticket (issue #532)."""
+
+    __tablename__ = "stubs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    run_ticket: str = Field(index=True)
+    run_seq: int
+    step_id: str = ""
+    file: str = ""
+    line: int | None = None
+    waits_on: int = Field(index=True)
+    what: str = ""
+    status: str = "open"  # open | resolved
+    #: how it was resolved: "feedback run <ticket>/<seq>" or "follow-up #N", and the issue number of a follow-up
+    resolution: str = ""
+    resolved_ticket: int | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    resolved_at: datetime | None = None
 
 
 class FollowUp(SQLModel, table=True):
@@ -617,7 +638,7 @@ REPO_TABLES = [
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
+    HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)

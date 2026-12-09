@@ -712,6 +712,11 @@ class Syncer:
 
         for ticket, ids, sha in self._record_pr_states(prs):
             await flaky_tickets.close_duplicates(self.rt.engine, gh, ticket, ids, sha)
+        # stubs that wait on a ticket whose PR merged (issue #532); idempotent, an unresolved one is retried next pass
+        from . import stubs as stubs_mod
+
+        for number in sorted({int(m.group(1)) for p in prs if p.state == "merged" and (m := _BRANCH_RE.match(p.head))}):
+            await stubs_mod.on_merged(self.rt, gh, number)
         git = self.rt.ports.git
         if git is None:
             return

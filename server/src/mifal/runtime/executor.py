@@ -117,6 +117,7 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
+from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
 from .. import features, toggles_setup
@@ -1694,6 +1695,11 @@ class RunExecutor:
                 conflict_files=list(self._conflict_files or []),
                 base=self.record.base_branch or "the base branch",
             )
+        if fb.kind == "stub":
+            return FeedbackBrief(
+                review_body=fb.note or "", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
+                stub_text=fb.note or "",
+            )
         if fb.kind == "sendback":
             return FeedbackBrief(
                 review_body=fb.note or "", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
@@ -2607,6 +2613,7 @@ class RunExecutor:
             failure_notes=failure_notes, branch_stat=branch_stat,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
             where_to_look=render_markdown(r.where_to_look, markers=False) if role == "reviewer" and r.where_to_look else "",
+            stubs=stubs_mod.brief_section(stubs_mod.open_for_run(self.env.engine, r.ticket, r.seq)) if role == "reviewer" else "",
             **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
@@ -2652,6 +2659,10 @@ class RunExecutor:
             step.summary = first_line_summary(result.text)
             if role == "coder":
                 step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
+                await asyncio.to_thread(  # every round: a stub the Coder dropped is removed
+                    stubs_mod.record, self.env, r.ticket, r.seq, step.id,
+                    step.handoff.stubs if step.handoff is not None else [],
+                )
         step.files.output = OUTPUT_MD
         if is_write_role(role):
             if role == "coder":

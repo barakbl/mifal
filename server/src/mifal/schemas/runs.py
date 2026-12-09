@@ -12,6 +12,7 @@ from .progress import StepProgressData
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
+from .stubs import Stub
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
@@ -69,7 +70,8 @@ class FeedbackRef(BaseModel):
     #: and the log excerpt
     #: `sendback`: the owner sent a finished run back to the Coder with a note (docs/workflows.md); `note` is the
     #: owner's text and `failure_text` the failed merge stage's text, when there was one
-    kind: Literal["review", "conflict", "verify", "checks", "sendback"] = "review"
+    #: `stub`: a stand-in the Coder declared waits on a ticket that has merged now (issue #532); `note` is the text
+    kind: Literal["review", "conflict", "verify", "checks", "sendback", "stub"] = "review"
     pr_number: int
     review_id: int
     reviewer: str
@@ -307,10 +309,12 @@ class StepRecord(BaseModel):
 
 
 class Handoff(BaseModel):
-    """The Coder's optional handover (issue #249): what it did differently from the plan and what it is unsure about."""
+    """The Coder's optional handover (issue #249): what it did differently from the plan and what it is unsure about,
+    and the stubs that wait on another ticket (issue #532)."""
 
     deviations: list[str] = Field(default_factory=list)
     unsure: list[str] = Field(default_factory=list)
+    stubs: list[Stub] = Field(default_factory=list)
 
 
 class TestChange(BaseModel):

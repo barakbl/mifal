@@ -380,6 +380,8 @@ def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
         who = ""
     elif fb is not None and fb.kind == "sendback":
         out = [f"🏭 mifal addressed the note you sent back (run {record.seq}).", ""]
+    elif fb is not None and fb.kind == "stub":
+        out = [f"🏭 mifal replaced a stand-in: {fb.note} (run {record.seq}).", ""]
     else:
         who = f" from @{fb.reviewer}" if fb else ""
         out = [f"🏭 mifal addressed the review{who} (run {record.seq}).", ""]

@@ -57,6 +57,8 @@ class FeedbackBrief:
     #: the owner sent the finished run back (docs/workflows.md): their note, and the failed merge stage's text if any
     note: str | None = None
     failure_text: str | None = None
+    #: a stand-in the Coder declared waits on a ticket that has merged now (issue #532)
+    stub_text: str | None = None
 
 
 @dataclass
@@ -108,6 +110,8 @@ class BriefContext:
     migration_reason: str = ""
     #: issue #249 (reviewers): the "Where to look" block of the run so far, as Markdown
     where_to_look: str = ""
+    #: the reviewers' `## Declared stubs` section (issue #532)
+    stubs: str = ""
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
     issue_change: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
@@ -347,6 +351,11 @@ HANDOFF_REQUEST = (
     "```mifal-handoff\n"
     '{"deviations": ["what you did differently from the plan, and why"], "unsure": ["what you could not check or are not sure about"]}\n'
     "```\n\n"
+    "If you leave a stand-in in the code that depends on another ticket's work (a placeholder, a temporary route, a "
+    "comment like \"until #N lands\"), declare it in a `stubs` list of the same block, one entry per stand-in: "
+    '`{"file": "web/src/lib/repo.ts", "line": 12, "waits_on": 504, "what": "switch triageExitPath to the list route"}`. '
+    "`waits_on` is the issue number. mifal re-queues the work when that ticket merges, and the reviewer flags a "
+    "stand-in that is not declared.\n\n"
     "Keep each entry to one short sentence. Either list may be empty."
 )
 
@@ -893,6 +902,16 @@ def _feedback_section(fb: FeedbackBrief | None) -> str:
         if fb.note is not None:  # the stacker's reason: the base merged and moving onto main failed
             parts += ["", _cap(fb.note, _OUTPUT_CAP)]
         return "\n".join(parts)
+    if fb.stub_text is not None:
+        return "\n".join([
+            "## A stand-in can be replaced now",
+            "",
+            "A stand-in you declared waits on another ticket, and that ticket has merged. Replace the stand-in with the "
+            "real thing, on top of the work already on this branch (new commits, no reset or rebase). Keep the change "
+            "small and declare any stand-in that still waits on another ticket.",
+            "",
+            _cap(fb.stub_text, _OUTPUT_CAP),
+        ])
     if fb.note is not None:
         parts = [
             "## Sent back by the owner",
@@ -1047,7 +1066,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), ctx.where_to_look.strip(),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
             _design_section(ctx), _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []

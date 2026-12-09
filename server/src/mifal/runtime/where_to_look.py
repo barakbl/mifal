@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
-from ..schemas.runs import Handoff, RoundNotes, StepRecord, TestChange, WhereToLook
+from ..schemas.runs import Handoff, RoundNotes, StepRecord, Stub, TestChange, WhereToLook
 from .brief import _LOCKFILES
 
 #: the Coder's optional handover: a fenced block `mifal-handoff` holding {"deviations": [...], "unsure": [...]}
@@ -35,6 +35,30 @@ def _items(value: object) -> list[str] | None:
     return out[:MAX_ITEMS]
 
 
+def _stubs(value: object) -> list[Stub]:
+    """The well-formed stubs of the handover; a bad entry is dropped, not an error."""
+    if not isinstance(value, list):
+        return []
+    out: list[Stub] = []
+    for raw in value:
+        if not isinstance(raw, dict):
+            continue
+        file, what, waits = raw.get("file"), raw.get("what"), raw.get("waits_on")
+        if isinstance(waits, str) and waits.strip().lstrip("#").isdigit():
+            waits = int(waits.strip().lstrip("#"))
+        line = raw.get("line")
+        if (
+            not isinstance(file, str) or not file.strip() or not isinstance(what, str) or not what.strip()
+            or isinstance(waits, bool) or not isinstance(waits, int) or waits <= 0
+        ):
+            continue
+        out.append(Stub(
+            file=file.strip()[:MAX_ITEM_CHARS], waits_on=waits, what=" ".join(what.split())[:MAX_ITEM_CHARS],
+            line=line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else None,
+        ))
+    return out[:MAX_ITEMS]
+
+
 def parse_handoff(text: str) -> Handoff | None:
     """The Coder's handover from its final answer, or None. Never raises: no block, bad JSON, a wrong shape or an
     empty block all give None, and the text stays as it is (the block is then shown as plain text)."""
@@ -48,9 +72,10 @@ def parse_handoff(text: str) -> Handoff | None:
     if not isinstance(data, dict):
         return None
     deviations, unsure = _items(data.get("deviations")), _items(data.get("unsure"))
-    if deviations is None or unsure is None or not (deviations or unsure):
+    stubs = _stubs(data.get("stubs"))
+    if deviations is None or unsure is None or not (deviations or unsure or stubs):
         return None
-    return Handoff(deviations=deviations, unsure=unsure)
+    return Handoff(deviations=deviations, unsure=unsure, stubs=stubs)
 
 
 # ---- globs ---------------------------------------------------------------------------------
@@ -162,7 +187,7 @@ def round_notes(steps: list[StepRecord]) -> list[RoundNotes]:
     return [
         RoundNotes(round=n, step=s.id, deviations=s.handoff.deviations, unsure=s.handoff.unsure)
         for n, s in enumerate(ordered, 1)
-        if s.handoff is not None
+        if s.handoff is not None and (s.handoff.deviations or s.handoff.unsure)
     ]
 
 
