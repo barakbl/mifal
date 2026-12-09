@@ -17,9 +17,16 @@ from test_merge_manager import (  # noqa: F401  (fixtures)
 )
 
 
+def run_tick(live) -> None:
+    """Run `_merge_tick` on the runtime's own loop: its locks belong to that loop, a private loop can hang on them."""
+    loop = ctx_of(live).runtime._loop
+    assert loop is not None
+    asyncio.run_coroutine_threadsafe(ctx_of(live).runtime._merge_tick(), loop).result(timeout=30)
+
+
 def tick(live) -> None:
     """One pass of the engine's minute loop (the 60 s sleep is not waited for)."""
-    asyncio.run(ctx_of(live).runtime._merge_tick())
+    run_tick(live)
     wait_for_stages(live)  # the merges themselves are stages on the runtime
 
 
@@ -39,7 +46,7 @@ def test_a_tick_leaves_failing_checks_alone_and_waits_for_pending_ones(live, wai
     set_state(live, failing, "blocked")
     fake(live).set_checks(sha_of(live, pending), [GhCheck(name="test", state="pending")])
     set_state(live, pending, "unstable")
-    asyncio.run(ctx_of(live).runtime._merge_tick())
+    run_tick(live)
     assert state_of(live, failing) == "open" and state_of(live, pending) == "open"
     assert board_card(live, 91)["merge_state"] == "blocked"  # the skip is visible on the board
     assert board_card(live, 92)["merge_state"] == "merging"  # a stage waits for its checks
@@ -154,7 +161,7 @@ def fail_on_red_checks(live, number: int) -> int:
     pr = seed(live, number, "low")
     fake(live).set_checks(sha_of(live, pr), [GhCheck(name="test", state="pending")])
     set_state(live, pr, "unstable")
-    asyncio.run(ctx_of(live).runtime._merge_tick())
+    run_tick(live)
     fake(live).set_check_state(sha_of(live, pr), "test", "failure")
     wait_for_stages(live)
     assert merge_manager.stage_records(ctx_of(live).engine)[number]["category"] == "checks"
