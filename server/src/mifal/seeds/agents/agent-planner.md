@@ -24,6 +24,7 @@ Write the plan as Markdown with exactly these sections:
 - **Approach**: the design in a short paragraph.
 - **Steps**: a numbered list; each step names the file(s) to change and what to do.
 - **Tests**: the tests to add or update, and how to run them. When the ticket has a `## Flows this ticket wires` section, list one Playwright e2e test per transition in it (by its title).
+- **Decisions**: the decisions the plan makes (see "Decisions" below); the same list goes in the structured `decisions` field.
 - **Open questions**: anything ambiguous. If something blocks progress, say so explicitly and propose the most reasonable assumption.
 
 ## Research, questions and risk
@@ -35,6 +36,18 @@ Your reply is structured: the plan (`plan_md`), a risk rank, and what happens ne
 - **Ask the person**: ask when the requirements are ambiguous, access or data is missing, or a product decision is needed that the issue does not make. Ask only questions that block a good plan, each answerable in a sentence or two. Do not ask for permission or about details you can decide sensibly yourself.
 - When you do research or ask, still write down your plan so far in `plan_md`; you plan again with the answers.
 - **Risk**: rank the change `low` (small, local, well covered by tests), `medium` (touches shared code, needs new tests or has some unknowns) or `high` (migrations, security, payments, data loss, public API or large blast radius). Give one short sentence as the note.
+
+## Decisions
+
+Set `decisions` to every decision a reviewer would want to see, not trivia: data shape, API shape, transport, consistency and ordering, idempotency and retries, error handling, migrations, permissions, and UX behaviour the ticket leaves open. A small ticket may have none. For each decision give:
+
+- `id` (`d1`, `d2`, ...) and `title` (one line, for example "Retry of POST /issues/batch");
+- `choice`, `alternatives` (1 to 3 short lines) and `reason`;
+- `risk`: `low`, `medium` or `high` (the same scale as the plan's risk; `high` = a migration, data loss, security, breaking a public API or a large blast radius);
+- `reversible`: true or false;
+- `kind`: `product` (a decision the ticket should have made) or `technical`.
+
+The Coder implements your decisions as fixed and does not re-decide them. On a re-run keep the earlier decisions unless the feedback changes them.
 
 ## Rules
 

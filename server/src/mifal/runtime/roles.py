@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from ..agents import AgentMeta
 from ..schemas import (
+    Decision,
     MAX_PLANNER_QUESTIONS,
     AgentNode,
     AgentRole,
@@ -254,7 +255,42 @@ def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
         "type": "array", "items": {"type": "string"}, "maxItems": MAX_PLANNER_QUESTIONS,
         "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person.",
     }
+    props["decisions"] = {**props["decisions"], "maxItems": MAX_DECISIONS}
     return schema
+
+
+MAX_DECISIONS = 12
+MAX_ALTERNATIVES = 3
+
+
+def normalize_decisions(items: Any) -> list[Decision]:
+    """The usable decisions of a plan (issue #621): an entry without a title or a choice, or a stub, is dropped;
+    lines are trimmed, alternatives cut to 3, ids made unique (`d<n>`), the list capped at MAX_DECISIONS.
+    An empty or malformed list gives []."""
+    if not isinstance(items, list):
+        return []
+    out: list[Decision] = []
+    seen: set[str] = set()
+    for d in items:
+        if not isinstance(d, Decision):
+            continue
+        title, choice = " ".join(d.title.split()), " ".join(d.choice.split())
+        if is_stub(title) or is_stub(choice):
+            continue
+        alts = [a for a in (" ".join(x.split()) for x in d.alternatives) if not is_stub(a)][:MAX_ALTERNATIVES]
+        reason = " ".join(d.reason.split())
+        n, did = len(out) + 1, d.id.strip()
+        while not did or did in seen:
+            did = f"d{n}"
+            n += 1
+        seen.add(did)
+        out.append(d.model_copy(update={
+            "id": did, "title": title, "choice": choice, "alternatives": alts,
+            "reason": "" if is_stub(reason) else reason,
+        }))
+        if len(out) >= MAX_DECISIONS:
+            break
+    return out
 
 
 def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[Any, str | None]:
@@ -280,6 +316,7 @@ def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[
         "next": nxt,
         "research_questions": research if nxt == "research" else [],
         "questions": questions if nxt == "ask" else [],
+        "decisions": normalize_decisions(out.decisions),
     })
     return fixed, note
 

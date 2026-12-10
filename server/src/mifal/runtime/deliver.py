@@ -192,6 +192,28 @@ def _rollback_section(env: DeliverEnv, record: RunRecord) -> list[str]:
     return ["## Rollback plan", "", text, ""]
 
 
+_RISK_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def _decisions_section(env: DeliverEnv, record: RunRecord) -> list[str]:
+    """`## Decisions` of the PR (issue #621): one line per decision, high risk first; a Coder departure is marked."""
+    planners = [s for s in record.steps if s.role == "planner" and s.status == "succeeded"]
+    plan = _planner_json(env, record, planners[-1]) if planners else None
+    if plan is None or not plan.decisions:
+        return []
+    changes = {}
+    for s in sorted(record.steps, key=lambda s: s.index):
+        if s.role == "coder" and s.handoff is not None:
+            changes = {c.id: c for c in s.handoff.decision_changes}  # the latest Coder handoff wins
+    out = ["## Decisions", ""]
+    for d in sorted(plan.decisions, key=lambda d: _RISK_ORDER.get(d.risk, 3)):  # stable: plan order within a level
+        line = f"- **{_cell(d.title)}** — {_cell(d.choice)} ({d.risk} risk, {'reversible' if d.reversible else 'irreversible'})"
+        if d.id in changes:
+            line += f"; changed by the Coder: {_cell(changes[d.id].new_choice)}"
+        out.append(line)
+    return [*out, ""]
+
+
 def _planner_json(env: DeliverEnv, record: RunRecord, step: StepRecord) -> PlannerOutput | None:
     if not step.files.planner:
         return None
@@ -345,6 +367,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
     plan = _plan(env, record)
     if plan:
         out += ["## Plan", "", plan, ""]
+    out += _decisions_section(env, record)
     out += _overlaps_section(record, plan)
     out += _rollback_section(env, record)
     latest = _latest_per_node(record)

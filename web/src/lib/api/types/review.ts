@@ -14,6 +14,17 @@ export interface EffectiveRisk {
   level: RiskLevel; planner_level: RiskLevel | null; diff_level: RiskLevel | null; reason: string
   mode: 'off' | 'observe' | 'enforce'
 }
+export interface Decision {
+  id: string
+  title: string
+  choice: string
+  alternatives: string[]
+  reason: string
+  risk: RiskLevel
+  reversible: boolean
+  kind: 'product' | 'technical'
+}
+export interface DecisionChange { id: string; new_choice: string; why: string }
 export interface PlannerOutput {
   plan_md: string
   risk: Risk
@@ -23,6 +34,7 @@ export interface PlannerOutput {
   toggle?: { name: string; reason: string } | null
   migration?: boolean
   migration_reason?: string
+  decisions?: Decision[]
 }
 export interface ResearchSource { title: string; url: string }
 export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }

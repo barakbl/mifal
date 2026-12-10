@@ -388,6 +388,13 @@ sees the other tickets that are open (issue #206; code: `runtime/in_flight.py`):
   runs). Each ticket is asked once: after an answer, the same overlap does not pause the run again. A GitHub reply is
   mapped to a choice by its first choice word; other text means go.
 
+### Decisions (issue #621)
+
+`PlannerOutput.decisions` (`schemas/decisions.py`: `Decision`, `DecisionChange`) is the plan's structured decision
+list; see the "Decisions" item in [workflows.md](workflows.md). Step files: `decisions.json` in the planner's step
+folder (the normalised list; `planner.json` carries it too). The Coder's `Handoff.decision_changes` (in `run.json`)
+records departures.
+
 ## 6. Agents
 
 `SdkAgentRunner` (`runtime/agent_sdk.py`) uses `claude_agent_sdk.ClaudeSDKClient` with `ClaudeAgentOptions`:

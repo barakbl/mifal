@@ -373,6 +373,17 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
   see above, and puts the ticket back in Ready) or *Go ahead*. A `touches_same_code` overlap only adds a note to the plan
   and the PR body ("May conflict with #N in `file`"). While both tickets are open, `BoardCard.overlaps` lists the
   numbers and the card shows an **overlaps #N** badge (on both cards).
+- **Decisions (issue #621).** `PlannerOutput.decisions` lists what the plan decides: `{id, title, choice,
+  alternatives (1 to 3 lines), reason, risk (low|medium|high), reversible, kind (product|technical)}`. A small ticket
+  may have none; an empty or malformed list is fine, a stub (`placeholder`, `TBD`) is dropped, ids are made unique and
+  the list is capped at 12. It is saved next to the plan as `decisions.json`. The Coder's brief carries it as
+  `## Decisions (fixed)`: implement, do not re-decide. A Coder that must depart ends its handoff with
+  `decision_changes: [{id, new_choice, why}]`. The reviewers get the list and flag code that contradicts a decision, or
+  a significant decision that is not listed, as `should_fix`. The run page shows a **Decisions** card under the plan
+  (departures marked), and the PR body a `## Decisions` section (high risk first). A re-plan is shown the earlier list
+  and keeps it unless the feedback changes it; a re-plan that returns none keeps the earlier list. The request lives in
+  the runtime's part of the Planner brief (and in the seed `agent-planner.md`, which is refreshed in repos where it is
+  unedited, like the UI and UX agents).
 - **Where to look (issue #249).** The first thing a person needs in an agent's PR is where to look.
   - **Planner output.** `PlannerOutput.files` (optional, a list of paths or globs): what the plan expects to change.
     A directory covers what is under it, `**` crosses folders, a glob without a slash (`*.md`) matches the file name

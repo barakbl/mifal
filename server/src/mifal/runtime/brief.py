@@ -118,6 +118,8 @@ class BriefContext:
     test_after_coder: bool = False
     #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
     in_flight: list[InFlight] = field(default_factory=list)
+    #: issue #621: the plan's decisions (`Decision`s): fixed for the Coder, checked by reviewers, kept by a re-plan
+    decisions: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -331,8 +333,55 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning(), "", _decisions_planning()]
     return "\n".join(lines)
+
+
+def _decisions_planning() -> str:
+    """Planner rule for the `decisions` field of the structured result (issue #621)."""
+    return (
+        "Set `decisions` to every decision a reviewer would want to see, not trivia: data shape, API shape, transport, "
+        "consistency and ordering, idempotency and retries, error handling, migrations, permissions, and UX behaviour "
+        "the ticket leaves open. A small ticket may have none (leave it empty). Per decision: `id` (`d1`, `d2`, ...), "
+        "`title` (one line, e.g. \"Retry of POST /issues/batch\"), `choice`, `alternatives` (1 to 3 short lines), "
+        "`reason`, `risk` (`low`, `medium` or `high`; `high` = a migration, data loss, security, breaking a public "
+        "API or a large blast radius), `reversible` (true or false) and `kind` (`product` = a decision the ticket "
+        "should have made, `technical`). The Coder implements them as fixed and does not re-decide. On a re-plan, "
+        "keep the earlier decisions (listed in `## Earlier decisions`) unless the feedback changes them."
+    )
+
+
+def _decision_lines(decisions: list[Any]) -> list[str]:
+    out: list[str] = []
+    for d in decisions:
+        flags = f"{d.risk} risk, {'reversible' if d.reversible else 'irreversible'}, {d.kind}"
+        out.append(f"- `{d.id}` **{d.title}** ({flags}): {d.choice}")
+        if d.alternatives:
+            out.append("  - Alternatives: " + "; ".join(d.alternatives))
+        if d.reason:
+            out.append(f"  - Reason: {d.reason}")
+    return out
+
+
+def _decisions_section(ctx: BriefContext) -> str:
+    """The plan's decisions for the Coder (fixed), the reviewers (to check against) and a re-plan. "" when none."""
+    if not ctx.decisions or ctx.role not in ("coder", "reviewer", "planner"):
+        return ""
+    lines = _decision_lines(ctx.decisions)
+    if ctx.role == "planner":
+        return "\n".join(["## Earlier decisions", "", *lines])
+    if ctx.role == "reviewer":
+        rule = (
+            "Flag code that contradicts one of these decisions as `should_fix`. Also flag a significant decision the "
+            "code makes that is not on this list (data shape, API shape, retries, error format, and so on) as "
+            "`should_fix`, naming it."
+        )
+        return "\n".join(["## Decisions", "", rule, "", *lines])
+    rule = (
+        "The Planner decided these. Implement them as written and do not re-decide. If you must depart from one, say "
+        "so in the `decision_changes` of your hand-over block (`id`, `new_choice`, `why`)."
+    )
+    return "\n".join(["## Decisions (fixed)", "", rule, "", *lines])
 
 
 def _files_planning() -> str:
@@ -356,6 +405,8 @@ HANDOFF_REQUEST = (
     '`{"file": "web/src/lib/repo.ts", "line": 12, "waits_on": 504, "what": "switch triageExitPath to the list route"}`. '
     "`waits_on` is the issue number. mifal re-queues the work when that ticket merges, and the reviewer flags a "
     "stand-in that is not declared.\n\n"
+    "If you had to depart from one of the plan's fixed decisions, add `\"decision_changes\": [{\"id\": \"d1\", "
+    "\"new_choice\": \"what you did instead\", \"why\": \"one line\"}]` to the same block.\n\n"
     "Keep each entry to one short sentence. Either list may be empty."
 )
 
@@ -1167,14 +1218,14 @@ def build_brief(ctx: BriefContext) -> Brief:
             CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
             _design_section(ctx), _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

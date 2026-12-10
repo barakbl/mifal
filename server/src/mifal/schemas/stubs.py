@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from .decisions import DecisionChange
 
 
 class Stub(BaseModel):
@@ -12,3 +14,12 @@ class Stub(BaseModel):
     line: int | None = None
     waits_on: int
     what: str
+
+
+class Handoff(BaseModel):
+    """The Coder's optional handover (#249): deviations, doubts and the stubs that wait on another ticket (#532)."""
+
+    deviations: list[str] = Field(default_factory=list)
+    unsure: list[str] = Field(default_factory=list)
+    stubs: list[Stub] = Field(default_factory=list)
+    decision_changes: list[DecisionChange] = Field(default_factory=list)  # #621: departures from the plan's decisions

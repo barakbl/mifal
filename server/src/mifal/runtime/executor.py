@@ -145,6 +145,7 @@ from .paths import (
     FINDINGS_CHECK_JSON,
     OUTPUT_MD,
     PLANNER_JSON,
+    DECISIONS_JSON,
     PROMPT_MD,
     RESEARCH_JSON,
     RESEARCH_MD,
@@ -2720,15 +2721,29 @@ class RunExecutor:
         plan = plan.model_copy(update={"overlaps": overlaps, "plan_md": _with_overlaps(plan.plan_md, overlaps)})
         self.record.overlaps = overlaps
         plan = self._flag_plan_gaps(step, plan)
+        plan = self._keep_earlier_decisions(plan)
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
+        self.redactor.write_text(  # issue #621: the decisions, fixed for the Coder
+            step_dir / DECISIONS_JSON, json.dumps([d.model_dump() for d in plan.decisions], indent=1),
+        )
         step.summary = first_line_summary(plan.plan_md)
         step.risk = plan.risk
         self.record.risk = plan.risk
         self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         return _PLANNER_OUTCOMES[plan.next]
+
+    def _keep_earlier_decisions(self, plan: PlannerOutput) -> PlannerOutput:
+        """A re-plan that returns no decisions keeps the earlier plan's (issue #621); otherwise the new list stands."""
+        if plan.decisions:
+            return plan
+        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        earlier = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        if earlier is None or not earlier.decisions:
+            return plan
+        return plan.model_copy(update={"decisions": earlier.decisions})
 
     def _flag_plan_gaps(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
         """A design ticket's plan must list an e2e test per owned transition (#531) and a screenshot test per owned
@@ -2779,15 +2794,16 @@ class RunExecutor:
     def _plan_context(self, role: str) -> dict[str, Any]:
         """BriefContext fields from the plan (issue #120): the form's toggle override for the planner, the latest
         plan's toggle and migration flag for the Coder and the reviewers."""
-        if role == "planner":
-            return {"toggle_mode": toggle_mode(self._issue_labels())}
-        if role not in ("coder", "reviewer"):
-            return {}
         planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
         plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        if role == "planner":
+            return {"toggle_mode": toggle_mode(self._issue_labels()), "decisions": plan.decisions if plan else []}
+        if role not in ("coder", "reviewer"):
+            return {}
         if plan is None:
             return {}
         return {
+            "decisions": plan.decisions,
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
         }

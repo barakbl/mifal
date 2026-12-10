@@ -7,8 +7,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { RiskBadge } from '@/features/review/RiskBadge'
-import { RISK_STYLE } from '@/features/review/lib'
-import type { PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
+import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
+import type { Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
@@ -33,7 +33,68 @@ function NumberedList({ items, label }: { items: string[]; label: string }) {
   )
 }
 
-export function PlannerView({ planner }: { planner: PlannerOutput }) {
+/** The plan's decisions (#621): title, choice, risk and reversible chips; a row expands to the alternatives and the reason.
+ * `changes` are the Coder's departures from them (its handoff). */
+export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision[]; changes?: DecisionChange[] }) {
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  if (decisions.length === 0) return null
+  const byId = new Map(changes.map((c) => [c.id, c]))
+  const toggle = (id: string) => setOpen((cur) => { const n = new Set(cur); if (!n.delete(id)) n.add(id); return n })
+  return (
+    <section className="space-y-1.5" data-testid="decisions-card">
+      <SectionLabel>Decisions</SectionLabel>
+      <ul className="divide-y rounded-lg border bg-card" aria-label="Decisions">
+        {decisions.map((d) => {
+          const expanded = open.has(d.id)
+          const change = byId.get(d.id)
+          return (
+            <li key={d.id} data-testid="decision" data-decision-id={d.id}>
+              <button
+                type="button" aria-expanded={expanded} aria-controls={`decision-${d.id}`} onClick={() => toggle(d.id)}
+                className="flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left text-sm hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <ChevronRightIcon className={cn('mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} aria-hidden />
+                <span className="min-w-0 flex-1 space-y-1">
+                  <span className="block font-medium break-words">{d.title}</span>
+                  <span className="block text-xs break-words text-muted-foreground">{d.choice}</span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span data-testid="decision-risk" data-risk={d.risk} className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium capitalize ring-1 ring-inset', RISK_STYLE[d.risk].badge)}>{RISK_LABEL[d.risk]}</span>
+                    <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border ring-inset">{d.reversible ? 'Reversible' : 'Irreversible'}</span>
+                    {d.kind === 'product' && <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border ring-inset">Product</span>}
+                    {change && <span data-testid="decision-changed" className="inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/30 ring-inset">Coder changed this</span>}
+                  </span>
+                </span>
+              </button>
+              {expanded && (
+                <div id={`decision-${d.id}`} className="space-y-2 border-t bg-background/40 px-3 py-2 pl-8 text-xs">
+                  {change && (
+                    <p className="rounded-md border border-status-warn/30 bg-status-warn/8 px-2 py-1.5 break-words text-status-warn-text">
+                      <span className="font-medium">The Coder chose: </span>{change.new_choice}{change.why && <> — {change.why}</>}
+                    </p>
+                  )}
+                  {d.alternatives.length > 0 && (
+                    <div>
+                      <p className="font-medium text-muted-foreground">Alternatives</p>
+                      <ul className="list-disc space-y-0.5 pl-4 break-words">{d.alternatives.map((a, i) => <li key={i}>{a}</li>)}</ul>
+                    </div>
+                  )}
+                  {d.reason && (
+                    <div>
+                      <p className="font-medium text-muted-foreground">Reason</p>
+                      <p className="break-words">{d.reason}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+export function PlannerView({ planner, decisionChanges }: { planner: PlannerOutput; decisionChanges?: DecisionChange[] }) {
   return (
     <div className="space-y-3" data-testid="planner-view">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -61,6 +122,7 @@ export function PlannerView({ planner }: { planner: PlannerOutput }) {
           {planner.plan_md.trim() ? <MarkdownPreview source={planner.plan_md} /> : <p className="text-sm text-muted-foreground">No plan written.</p>}
         </div>
       </section>
+      <DecisionsCard decisions={planner.decisions ?? []} changes={decisionChanges} />
     </div>
   )
 }

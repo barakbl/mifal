@@ -1,6 +1,6 @@
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
-import type { EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
+import type { DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
 import type { RuntimeLimits } from './runtime'
 import type { Effort, Outcome } from './workflow'
 
@@ -61,7 +61,7 @@ export interface StepFiles {
 }
 
 /** issue #249: the Coder's handover, and where a reviewer should look first */
-export interface Handoff { deviations: string[]; unsure: string[] }
+export interface Handoff { deviations: string[]; unsure: string[]; decision_changes?: DecisionChange[] }
 export interface TestChange { path: string; status: 'D' | 'R'; old_path: string | null }
 export interface RoundNotes { round: number; step: string; deviations: string[]; unsure: string[] }
 export interface WhereToLook {
