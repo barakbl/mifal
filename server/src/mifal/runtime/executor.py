@@ -2057,7 +2057,7 @@ class RunExecutor:
     async def _rerun_command(self, node_id: str) -> str | None:
         """`MIFAL_TEST_CMD` that reruns only the known flaky tests of `node_id`; None runs the whole check (the repo sets
         its own command, or its test command is not a pytest one)."""
-        from .. import flaky
+        from .. import flaky, flaky_guard
 
         profile = self._profile()
         command = profile.commands.get("test") if profile is not None else None
@@ -2070,7 +2070,7 @@ class RunExecutor:
     async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str) -> None:
         """Record `ids` in the flaky-test registry as seen in a local check or repair (#243). Never raises: the registry
         is a side record, and a failure to write it must not fail the run."""
-        from .. import flaky
+        from .. import flaky, flaky_guard
 
         ids = [flaky.clean_id(i) for i in dict.fromkeys(ids) if i.strip()]
         if not ids:
@@ -2079,6 +2079,9 @@ class RunExecutor:
         # The registry dedups per (head, source): without a commit, key on the base sha or the run so flakes still count.
         head = await self._head_sha() or r.base_sha or f"{r.ticket}/{r.seq}"
         try:
+            ids = await asyncio.to_thread(
+                flaky_guard.admit, self.env.engine, source, head, ids, on_change=self.env.bus.attention,
+                event=lambda kind, msg: self._event(kind, msg, step=step.id))
             for tid in ids:
                 await asyncio.to_thread(
                     flaky.record_flake, self.env.engine, tid, pr=r.pr.number if r.pr else None, head=head, run_url="",
@@ -2101,7 +2104,7 @@ class RunExecutor:
     async def _record_check_flakes(self, step: StepRecord, step_dir: Path, result: CheckRunResult) -> None:
         """Flakes of a local test check: tests the JUnit file shows failing and then passing in this run (a retry), and,
         when this step is the one rerun of a check that failed, the tests of the first failure (they passed now)."""
-        from .. import flaky
+        from .. import flaky, flaky_guard
 
         ids: list[str] = []
         try:
@@ -2111,8 +2114,10 @@ class RunExecutor:
         except (OSError, ValueError) as exc:
             log.info("no retry flakes in %s: %s", step_dir, exc)
         if flaky.overloaded(len(ids), result.error):  # an overloaded machine teaches the registry nothing (#383)
-            if ids:
-                self._event("warning", f"Overloaded run: {len(ids)} tests were retried; no flake recorded", step=step.id)
+            head = await self._head_sha() or self.record.base_sha or f"{self.record.ticket}/{self.record.seq}"
+            await asyncio.to_thread(
+                flaky_guard.admit, self.env.engine, "check", head, ids, error=result.error, on_change=self.env.bus.attention,
+                event=lambda kind, msg: self._event(kind, msg, step=step.id))
             return
         first_id = self.record.flake_reruns.get(step.node_id)
         if result.status == "pass" and first_id and first_id != step.id and step.node_name.endswith(RERUN_SUFFIX):

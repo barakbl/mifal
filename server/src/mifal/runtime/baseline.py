@@ -21,6 +21,7 @@ from .main_ci import MainCi
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
 from . import progress
+from . import junit
 from .paths import RuntimePaths
 from . import targeted_tests
 from .ports import CheckRequest, Ports
@@ -54,7 +55,7 @@ class BaselineService:
     """One per Runtime (`Runtime.baseline`). Computations are serialised per repo; results are cached on disk."""
 
     def __init__(self, project: Project, ports: Ports, paths: RuntimePaths, redactor: Redactor | None = None, bus: Any = None,
-                 on_flakes: Callable[[str, list[str]], None] | None = None,
+                 on_flakes: Callable[..., None] | None = None,
                  on_red: Callable[[str, list[str]], None] | None = None) -> None:
         self.bus = bus  # #303: live progress of a baseline run
         self.on_flakes = on_flakes  # (base sha, test ids): ids that failed and then passed on the base
@@ -219,14 +220,32 @@ class BaselineService:
             ran_at=utc_now_iso(), flaked=flaked, confirmed_red=red,
         ))
         # only a test run speaks for the red ids of the commit: a clean lint or typecheck must not clear them
-        self._notify(base_sha, flaked, result.failed_tests if red else [], clears_red=use_slot)
+        self._notify(base_sha, flaked, result.failed_tests if red else [], clears_red=use_slot,
+                     excerpts=self._flake_excerpts(step_dir, flaked))
         return result
 
-    def _notify(self, base_sha: str, flaked: list[str], red: list[str], clears_red: bool = True) -> None:
+    @staticmethod
+    def _flake_excerpts(step_dir: Path, flaked: list[str]) -> dict[str, str]:
+        """The failure text of each flaked test in the first run's JUnit file (a flake with no text opens no ticket)."""
+        report = step_dir / JUNIT_FILE
+        if not flaked or not report.is_file():
+            return {}
+        try:
+            xml = report.read_bytes()
+            return {t: junit.excerpt(junit.failure_text(xml, [t]), 600) for t in flaked}
+        except (OSError, ValueError) as exc:
+            log.info("no failure text for the base flakes in %s: %s", step_dir, exc)
+            return {}
+
+    def _notify(self, base_sha: str, flaked: list[str], red: list[str], clears_red: bool = True,
+                excerpts: dict[str, str] | None = None) -> None:
         for cb, ids, always in ((self.on_flakes, flaked, False), (self.on_red, red, clears_red)):  # `on_red([])` clears the commit
             if cb is not None and (ids or always):
                 try:
-                    cb(base_sha, list(ids))
+                    if cb is self.on_flakes and excerpts:
+                        cb(base_sha, list(ids), excerpts=excerpts)
+                    else:
+                        cb(base_sha, list(ids))
                 except Exception:  # noqa: BLE001 - the registry is a side record
                     log.exception("baseline callback failed for %s", base_sha[:7])
 

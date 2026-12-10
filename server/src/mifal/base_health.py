@@ -135,7 +135,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
     """Read the base, save the snapshot and decide `paused`. Raises GitHubError. A red head whose run has completed is
     rerun (up to `base_rerun_limit` times, only when GitHub accepted it); green after a rerun records the failing tests
     as flakes; red after the reruns stays paused unless every failing test is known flaky."""
-    from . import flaky
+    from . import flaky, flaky_guard
 
     health, any_run_id, pending = _read(hub)
     sha = health.sha
@@ -162,7 +162,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
             complete = complete and mine.get("reruns", 0) == before  # an accepted rerun makes this read stale
     mine = _settle(engine, rules, health, mine, complete, flaky)
     if health.state == "green" and mine.get("reruns", 0) and mine.get("failed") and not mine.get("flaked"):
-        for test_id in mine["failed"]:
+        for test_id in flaky_guard.admit(engine, "main", sha, [flaky.clean_id(t) for t in mine["failed"]]):
             flaky.record_flake(engine, test_id, pr=None, head=sha, run_url=mine.get("run_url", ""), source="main",
                                both_attempts_failed=True, how="rerun")
         mine = _update(engine, sha, flaked=True)

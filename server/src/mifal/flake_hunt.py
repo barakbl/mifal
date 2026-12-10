@@ -11,7 +11,7 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, merge_ci
+from . import flaky, flaky_guard, merge_ci
 from . import merge_manager as mm
 from .runtime import junit
 from .runtime.ports import GitHubError
@@ -74,7 +74,13 @@ async def ingest(rt: "Runtime") -> list[str]:
         if run.id in seen:
             continue
         found, complete = await asyncio.to_thread(failures_of, hub, run.id)
+        allowed = set(flaky_guard.admit(
+            rt.engine, "nightly", run.head_sha, [flaky.clean_id(t) for t in found],
+            excerpts={flaky.clean_id(t): v[1] for t, v in found.items()}, on_change=recovery._attention,
+            event=lambda kind, msg: log.warning("flake hunt: %s", msg)))
         for test_id, (mode, text) in found.items():
+            if flaky.clean_id(test_id) not in allowed:
+                continue
             note = f"[{mode}] {text}"[-flaky.EXCERPT_CAP:]
             await recovery._flake(test_id, run.head_sha, run.url, "nightly", False, note)
             recorded.append(test_id)

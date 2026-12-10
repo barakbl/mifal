@@ -19,9 +19,9 @@ def engine(tmp_path):
     return e
 
 
-def rec(engine, head="a1", source="retry", at=T0, both=False, test=TID):
+def rec(engine, head="a1", source="retry", at=T0, both=False, test=TID, excerpt="E   assert 1 == 2"):
     return flaky.record_flake(engine, test, pr=7, head=head, run_url="https://x/runs/1", source=source,
-                              both_attempts_failed=both, now=at)
+                              both_attempts_failed=both, now=at, excerpt=excerpt)
 
 
 def test_first_flake_is_new_and_counted(engine):
@@ -147,7 +147,7 @@ def test_ticket_body_lists_occurrences_and_docs(engine):
 
 def local(engine, source, head="l1", at=T0, test=TID):
     return flaky.record_flake(engine, test, pr=None, head=head, run_url="", source=source, now=at,
-                              run="12/3", step="05-run-tests")
+                              run="12/3", step="05-run-tests", excerpt="E   assert 1 == 2")
 
 
 @pytest.mark.parametrize("source", ["check", "repair"])
@@ -204,7 +204,8 @@ def test_three_local_occurrences_in_seven_days_open_one_low_priority_fix_ticket(
     engine = make_engine(tmp_path / "t.sqlite")
     create_tables(engine)
     for i in range(3):
-        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s")
+        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s",
+                           excerpt="E   assert 1 == 2")
     hub = FakeGitHub()
     opened = asyncio.run(flaky_tickets.open_due(engine, hub, None, [TID]))
     assert opened == [TID]
@@ -231,11 +232,11 @@ NEVER = lambda n: False  # noqa: E731
 
 
 def test_the_cleanup_removes_exactly_the_incidents_base_records(engine):
-    rec(engine, "b1", source="base", at=IN, test="only")  # emptied: the row goes
-    rec(engine, "b1", source="base", at=IN, test="mixed")
+    rec(engine, "b1", source="base", at=IN, test="only", excerpt="")  # emptied: the row goes
+    rec(engine, "b1", source="base", at=IN, test="mixed", excerpt="")
     rec(engine, "r1", source="retry", at=IN + timedelta(hours=1), test="mixed")  # another source in the window stays
-    rec(engine, "b0", source="base", at=flaky.INCIDENT_START - timedelta(minutes=1), test="mixed")  # before it stays
-    rec(engine, "b2", source="base", at=flaky.INCIDENT_END + timedelta(minutes=1), test="mixed")  # after it stays
+    rec(engine, "b0", source="base", at=flaky.INCIDENT_START - timedelta(minutes=1), test="mixed", excerpt="")  # before it stays
+    rec(engine, "b2", source="base", at=flaky.INCIDENT_END + timedelta(minutes=1), test="mixed", excerpt="")  # after it stays
     flaky.record_flake(engine, "mixed", pr=None, head="b3", run_url="", source="base", now=IN, excerpt="E assert")  # excerpt stays
     out = flaky.cleanup_base_incident(engine, NEVER)
     assert out == {"occurrences_removed": 2, "rows_deleted": 1, "rows_recomputed": 1, "links_cleared": 0}
@@ -248,9 +249,9 @@ def test_the_cleanup_removes_exactly_the_incidents_base_records(engine):
 
 
 def test_the_cleanup_is_idempotent(engine):
-    rec(engine, "b1", source="base", at=IN, test="only")
+    rec(engine, "b1", source="base", at=IN, test="only", excerpt="")
     rec(engine, "r1", source="retry", at=IN, test="kept")
-    rec(engine, "b1", source="base", at=IN, test="kept")
+    rec(engine, "b1", source="base", at=IN, test="kept", excerpt="")
     flaky.set_fix_ticket(engine, "kept", 5)
     flaky.cleanup_base_incident(engine, lambda n: True)
     before = [(r.test_id, r.count, r.occurrences_json, r.fix_ticket) for r in flaky.list_all(engine)]

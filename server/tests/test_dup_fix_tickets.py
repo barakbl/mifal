@@ -109,7 +109,7 @@ def test_without_git_a_red_result_is_handled_as_before(engine, hub):
 
 def add_flakes(engine, n=3, head="a"):
     for i in range(n):
-        flaky.record_flake(engine, TID, pr=None, head=f"{head}{i}", run_url="", source="base", now=NOW - timedelta(hours=i))
+        flaky.record_flake(engine, TID, pr=None, head=f"{head}{i}", run_url="", source="base", now=NOW - timedelta(hours=i), excerpt="E   assert 1 == 2")
 
 
 def test_an_open_ticket_with_the_marker_gets_a_comment_not_a_second_ticket(engine, hub):
@@ -150,13 +150,13 @@ def test_flakes_on_commits_older_than_the_merged_fix_do_not_count(engine, hub):
     flaky.set_fix_ticket(engine, TID, 5)
     flaky.mark_fixed(engine, 5, FIX)
     for i in range(3):  # it flakes again: a new episode, but the two old ones are still on file
-        flaky.record_flake(engine, TID, pr=None, head=f"new{i}", run_url="", source="base", now=NOW)
+        flaky.record_flake(engine, TID, pr=None, head=f"new{i}", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
     # only two of the five recorded flakes are on commits that contain the fix
     git = FakeGit({(FIX, "new0"), (FIX, "new1")})
     assert run(flaky_tickets.open_due(engine, hub, rt(git), [TID])) == []
     assert flaky.get(engine, TID).count == 2 and hub.list_open_issues() == []
     # the third one contains the fix too: now it is due
-    flaky.record_flake(engine, TID, pr=None, head="new2", run_url="", source="base", now=NOW)
+    flaky.record_flake(engine, TID, pr=None, head="new2", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
     git.pairs.add((FIX, "new2"))
     assert run(flaky_tickets.open_due(engine, hub, rt(git), [TID])) == [TID]
 
