@@ -3,6 +3,8 @@ is not a test failure reruns the failed jobs once, a failing test is triaged, an
 
 from __future__ import annotations
 
+import json
+
 import subprocess
 from pathlib import Path
 
@@ -129,6 +131,8 @@ def test_a_changed_test_that_failed_the_stability_job_gets_a_line_in_the_stage(l
 def test_three_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_fourth_adds_a_comment(live, waits):
     for number, run in ((81, 801), (82, 802), (83, 803), (84, 804)):
         pr = running(live, number, run)
+        fake(live).set_run_report(run, merge_ci.RERUN_TEXT, json.dumps(  # a fix ticket needs a failure text
+            {"nodeid": TEST_RACE, "when": "call", "longrepr": "assert 1 == 2"}) + "\n")
         start(live, number)
         green(live, pr)
         wait_for_stages(live)

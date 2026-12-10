@@ -1,0 +1,116 @@
+"""One guard for every source of a flake (docs/flaky-tests.md, "One guard and the burst limit", #615).
+
+A mass of tests that failed and then passed is an environment problem (open files, a full disk, load), not flakes. Every
+path that records flakes calls `admit` first: when it trips nothing is recorded, one event is logged and the owner gets
+one notice (`flaky_env_notice`, shown in the attention list), updated rather than repeated within an hour. The burst
+limit holds fix tickets beyond `MAX_TICKETS_PER_HOUR` per hour and raises the same notice.
+
+DB-only: state lives in the repo's settings table; the clock is a parameter so tests need no sleeps."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from sqlalchemy import Engine
+
+from . import flaky
+from .settings import get_setting, set_setting
+
+log = logging.getLogger("mifal.flaky")
+
+NOTICE_KEY = "flaky_env_notice"  # {"id", "at", "text", "count"}
+BURST_KEY = "flaky_ticket_burst"  # [iso time a fix ticket was opened, within the last hour]
+NOTICE_WINDOW = timedelta(hours=1)  # a second trip within this updates the notice
+NOTICE_SHOWN = timedelta(hours=24)
+CHECK = "Check the machine (open files, disk, load)."
+SOURCE_WORD = {"base": "base run", "retry": "CI retry", "rerun": "CI rerun", "check": "Tests step", "repair": "Repair step",
+               "nightly": "nightly hunt", "main": "main rerun", "pr": "PR run"}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _when(raw: Any) -> datetime | None:
+    try:
+        return flaky._aware(datetime.fromisoformat(str(raw)))
+    except ValueError:
+        return None
+
+
+def notice(engine: Engine, text: str, now: datetime | None = None, count: int = 0,
+           on_change: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Raise the notice, or update the current one when it was raised less than an hour ago."""
+    now = now or _now()
+    cur = get_setting(engine, NOTICE_KEY)
+    at = _when(cur.get("at")) if isinstance(cur, dict) else None
+    if isinstance(cur, dict) and at is not None and now - at < NOTICE_WINDOW and cur.get("id"):
+        rec = {"id": cur["id"], "at": cur["at"], "text": text, "count": int(cur.get("count") or 0) + 1}
+    else:
+        rec = {"id": now.strftime("%Y%m%d%H%M%S%f"), "at": now.isoformat(), "text": text, "count": 1}
+    set_setting(engine, NOTICE_KEY, rec)
+    if on_change is not None:
+        try:
+            on_change()
+        except Exception:  # noqa: BLE001 - a push must not fail the run
+            log.exception("could not push the flaky environment notice")
+    return rec
+
+
+def current_notice(engine: Engine, now: datetime | None = None) -> dict[str, Any] | None:
+    now = now or _now()
+    cur = get_setting(engine, NOTICE_KEY)
+    if not isinstance(cur, dict) or not cur.get("id"):
+        return None
+    at = _when(cur.get("at"))
+    return cur if at is not None and now - at < NOTICE_SHOWN else None
+
+
+def admit(engine: Engine, source: str, head: str, ids: list[str], *, error: str | None = None,
+          excerpts: dict[str, str] | None = None, retried: int | None = None, now: datetime | None = None,
+          on_change: Callable[[], None] | None = None, event: Callable[[str, str], None] | None = None) -> list[str]:
+    """The ids that may be recorded as flakes: all of them, or none when the run looks like an environment problem
+    (more than `OVERLOAD_RETRIES` tests, a full-disk or timeout error, or mass failures with no failure text)."""
+    if not ids:
+        return ids
+    n = retried if retried is not None else len(ids)
+    empty = sum(1 for i in ids if not (excerpts or {}).get(i, "").strip()) if excerpts is not None else 0
+    if not (flaky.overloaded(n, error) or empty > flaky.EMPTY_TEXT_SUSPECT):
+        return ids
+    first = (error or next((v for v in (excerpts or {}).values() if v.strip()), "") or "").strip().splitlines()
+    first_error = first[0][:200] if first else "no failure text"
+    word = SOURCE_WORD.get(source, source)
+    message = (f"Ignored {n} flaky tests from a {word} on {head[:7]}: treated as an environment problem "
+               f"(first error: {first_error})")
+    log.warning("flaky: %s", message)
+    if event is not None:
+        try:
+            event("warning", message)
+        except Exception:  # noqa: BLE001
+            log.exception("could not log the flaky guard event")
+    notice(engine, f"A {word} on {head[:7]} had {n} tests fail and then pass: treated as an environment problem, not "
+                   f"flakes. {CHECK}", now, n, on_change)
+    return []
+
+
+def _recent_tickets(engine: Engine, now: datetime) -> list[str]:
+    raw = get_setting(engine, BURST_KEY, [])
+    return [t for t in raw if isinstance(t, str) and (w := _when(t)) is not None and now - w < timedelta(hours=1)] \
+        if isinstance(raw, list) else []
+
+
+def ticket_opened(engine: Engine, now: datetime | None = None) -> None:
+    now = now or _now()
+    set_setting(engine, BURST_KEY, [*_recent_tickets(engine, now), now.isoformat()])
+
+
+def burst_full(engine: Engine, now: datetime | None = None) -> bool:
+    return len(_recent_tickets(engine, now or _now())) >= flaky.MAX_TICKETS_PER_HOUR
+
+
+def hold(engine: Engine, test_id: str, now: datetime | None = None, on_change: Callable[[], None] | None = None) -> None:
+    """A fix ticket is held by the burst limit: raise the environment notice (the same one, updated)."""
+    notice(engine, f"{flaky.MAX_TICKETS_PER_HOUR} flaky-test fix tickets opened in the last hour; the next ones are held "
+                   f"(e.g. `{test_id}`): treated as an environment problem, not flakes. {CHECK}", now, 1, on_change)

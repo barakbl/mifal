@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Engine
 
-from . import flaky
+from . import flaky, flaky_guard
 from . import triage as triage_mod
 from .schemas import MoveIssueRequest
 
@@ -34,7 +35,8 @@ def _same_test(issue: Any, test_id: str) -> bool:
     return flaky.marker_of(test_id) in (issue.body or "") or issue.title == flaky.FIX_TITLE.format(test_id)
 
 
-async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, excerpt: str = "") -> bool:
+async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, excerpt: str = "",
+                          now: datetime | None = None) -> bool:
     """"Fix flaky test <id>" in Ready with low priority. The caller holds the claim (`flaky.claim_fix_ticket`); a failure
     releases it so the next flake tries again."""
     row = await asyncio.to_thread(flaky.get, engine, test_id)
@@ -53,6 +55,7 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         issue = await asyncio.to_thread(hub.create_issue, title, body, [])
         triage_mod.mark_mifal_created(engine, issue.number)
         await asyncio.to_thread(flaky.set_fix_ticket, engine, test_id, issue.number)
+        await asyncio.to_thread(flaky_guard.ticket_opened, engine, now)
         await asyncio.to_thread(_mark_low_priority, engine, issue.number)
         active = runtime.active_workflows() if runtime is not None else []
         if active:
@@ -64,11 +67,17 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         return False
 
 
-def claim_due(engine: Engine, git: Any, test_id: str) -> bool:
-    """`flaky.claim_fix_ticket` after dropping the flakes recorded on commits older than the merged fix (#496)."""
+def claim_due(engine: Engine, git: Any, test_id: str, now: datetime | None = None) -> bool:
+    """`flaky.claim_fix_ticket` after dropping the flakes recorded on commits older than the merged fix (#496). A test
+    that is due while the hour's burst limit is used up is held (not claimed) and raises the environment notice; it
+    stays due, so the next flake after the hour opens it."""
     if git is not None:
         flaky.drop_before_fix(engine, test_id, git.is_ancestor)
-    return flaky.claim_fix_ticket(engine, test_id)
+    row = flaky.get(engine, test_id)
+    if row is not None and flaky.fix_ticket_due(row, now) and flaky_guard.burst_full(engine, now):
+        flaky_guard.hold(engine, test_id, now)
+        return False
+    return flaky.claim_fix_ticket(engine, test_id, now)
 
 
 async def close_duplicates(engine: Engine, hub: Any, ticket: int, test_ids: list[str], sha: str) -> list[int]:

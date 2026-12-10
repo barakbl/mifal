@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from . import flaky, flaky_tickets, merge_store, quarantine_edit, stability, test_time
+from . import flaky, flaky_guard, flaky_tickets, merge_store, quarantine_edit, stability, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
@@ -156,10 +156,6 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
             scan.source, text = "log", log_text
             out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
     scan.failed = list(out.failed_now)
-    retry_flakes = [f for f in out.flakes if f[1] == "retry"]
-    if flaky.overloaded(len(retry_flakes)):  # an overloaded run: one event, no flake per test (#383)
-        log.warning("merge: overloaded run %s: %d tests retried; no flake recorded for them", scan.run_id, len(retry_flakes))
-        out.flakes = [f for f in out.flakes if f[1] != "retry"]
     scan.flaked = [f[0] for f in out.flakes]
     scan.excerpt = junit.excerpt(text) if text else ""
     return out
@@ -229,6 +225,11 @@ class CiRecovery:
             if scan.source != "none":  # a missing report must not erase what failed on this head before
                 st["failed"] = failed_now
             _save_state(self.engine, self.number, st)
+            allowed = set(flaky_guard.admit(
+                self.engine, "retry", head, [flaky.clean_id(f[0]) for f in flakes], retried=len(flakes),
+                on_change=self._attention, event=lambda kind, msg: log.warning("merge: %s", msg)))
+            flakes = [f for f in flakes if flaky.clean_id(f[0]) in allowed]
+            scan.flaked = [f[0] for f in flakes]
             for test_id, source, both in flakes:
                 text_of = str((st.get("excerpts") or {}).get(test_id, "")) or retried.get(test_id, "")
                 await self._flake(test_id, head, scan.run_url, source, both, text_of)
@@ -298,6 +299,11 @@ class CiRecovery:
                                                     "`@pytest.mark.quarantine` marker in this ticket's PR.")
 
     # ---- the registry ---------------------------------------------------------------------
+
+    def _attention(self) -> None:
+        bus = getattr(getattr(self.s, "rt", None), "bus", None)
+        if bus is not None:
+            bus.attention()
 
     async def _flake(self, test_id: str, head: str, run_url: str, source: str, both: bool, excerpt: str = "") -> None:
         test_id = flaky.clean_id(test_id)

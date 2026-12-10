@@ -19,9 +19,9 @@ def engine(tmp_path):
     return e
 
 
-def rec(engine, head="a1", source="retry", at=T0, both=False, test=TID):
+def rec(engine, head="a1", source="retry", at=T0, both=False, test=TID, excerpt="E   assert 1 == 2"):
     return flaky.record_flake(engine, test, pr=7, head=head, run_url="https://x/runs/1", source=source,
-                              both_attempts_failed=both, now=at)
+                              both_attempts_failed=both, now=at, excerpt=excerpt)
 
 
 def test_first_flake_is_new_and_counted(engine):
@@ -147,7 +147,7 @@ def test_ticket_body_lists_occurrences_and_docs(engine):
 
 def local(engine, source, head="l1", at=T0, test=TID):
     return flaky.record_flake(engine, test, pr=None, head=head, run_url="", source=source, now=at,
-                              run="12/3", step="05-run-tests")
+                              run="12/3", step="05-run-tests", excerpt="E   assert 1 == 2")
 
 
 @pytest.mark.parametrize("source", ["check", "repair"])
@@ -204,7 +204,8 @@ def test_three_local_occurrences_in_seven_days_open_one_low_priority_fix_ticket(
     engine = make_engine(tmp_path / "t.sqlite")
     create_tables(engine)
     for i in range(3):
-        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s")
+        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s",
+                           excerpt="E   assert 1 == 2")
     hub = FakeGitHub()
     opened = asyncio.run(flaky_tickets.open_due(engine, hub, None, [TID]))
     assert opened == [TID]

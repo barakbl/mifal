@@ -97,6 +97,24 @@ reported test times.
   PR's fault.
 - A test that flakes again after its fix merged starts over (state `active`, count 0).
 
+### One guard and the burst limit (#615)
+
+On 7-8 Dec one environment problem (launchd's limit of 256 open files) made base runs fail in bulk and pass on the retry, and
+mifal recorded 283 tests as flaky and opened 22 false fix tickets. Every path that records a flake (the base run, the CI
+retry and rerun, the main rerun, the Tests step and Repair, the nightly hunt) now calls `flaky_guard.admit` first:
+
+- **Overloaded run.** More than 10 flakes at once (`OVERLOAD_RETRIES`), a full-disk or timeout error, or more than 5 flakes
+  with no failure text (`EMPTY_TEXT_SUSPECT`) is an environment problem. Nothing is recorded and no ticket opens. One
+  `warning` event says what was ignored (the count, the source, the commit and the first error).
+- **One notice for the owner**, an `environment` attention item: "A base run on `abc1234` had 140 tests fail and then pass:
+  treated as an environment problem, not flakes. Check the machine (open files, disk, load)." A second trip within an hour
+  updates the same notice instead of adding another; it is shown for 24 hours.
+- **No failure text, no ticket.** A fix ticket needs at least one occurrence with a failure text: without it the Coder has
+  nothing to work with. The base run keeps the first run's failure text for this. A flake of a local check has none unless
+  another source recorded one.
+- **Burst limit.** At most 3 fix tickets (`MAX_TICKETS_PER_HOUR`) open per hour per repo. A test that is due beyond that
+  stays due and is held; the same notice is raised. The next flake of it after the hour opens it.
+
 ### Local flakes and the known-flaky rerun
 
 Runs on the laptop feed the registry too (`runtime/executor.py`), one occurrence per source and commit:

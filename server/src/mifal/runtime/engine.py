@@ -371,14 +371,20 @@ class Runtime:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    def _base_flakes(self, sha: str, ids: list[str]) -> None:
-        """Tests that failed and then passed on the base commit (#383): flakes of the registry, a fix ticket when due."""
-        from .. import flaky
+    def _base_flakes(self, sha: str, ids: list[str], excerpts: dict[str, str] | None = None) -> None:
+        """Tests that failed and then passed on the base commit (#383): flakes of the registry, a fix ticket when due. A
+        mass of them is an environment problem (`flaky_guard.admit`): nothing is recorded."""
+        from .. import flaky, flaky_guard
 
         clean = [flaky.clean_id(i) for i in dict.fromkeys(ids) if i.strip()]
+        text = {flaky.clean_id(k): v for k, v in (excerpts or {}).items()}
+        clean = flaky_guard.admit(
+            self.engine, "base", sha, clean, excerpts={t: text.get(t, "") for t in clean}, on_change=self.bus.attention,
+            event=lambda kind, msg: log.warning("base flakes: %s", msg))
         for tid in clean:
-            flaky.record_flake(self.engine, tid, pr=None, head=sha, run_url="", source="base")
-        self._spawn_side_job(self.open_flake_tickets(clean))
+            flaky.record_flake(self.engine, tid, pr=None, head=sha, run_url="", source="base", excerpt=text.get(tid, ""))
+        if clean:
+            self._spawn_side_job(self.open_flake_tickets(clean))
 
     def _base_red(self, sha: str, ids: list[str]) -> None:
         """Tests that failed twice on the base commit (#383), or none (the commit passes): stored for the commit."""

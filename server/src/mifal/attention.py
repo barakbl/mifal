@@ -316,6 +316,20 @@ def _base_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     )]
 
 
+def _flaky_env_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """The one notice of the flaky guard (#615): a mass of flakes (or a burst of fix tickets) looked like an environment
+    problem. One item, updated (not repeated) when it trips again within an hour."""
+    from . import flaky_guard
+
+    note = flaky_guard.current_notice(ctx.engine)
+    if note is None:
+        return []
+    return [AttentionItem(
+        id=_id("flaky_env", ctx.id, note["id"]), kind="environment", repo=ctx.id, repo_name=name, action="fix_environment",
+        title="Flaky-test guard tripped", summary=str(note.get("text") or ""), link=repo_link(ctx.id, ""),
+    )]
+
+
 def _base_red_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """One item while a base commit is really red (#383): its tests failed twice on it. The ticket is on the board."""
     from . import base_red
@@ -415,7 +429,8 @@ def build_repo(
     for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
-                      ("base_red", lambda: _base_red_items(ctx, name))):
+                      ("base_red", lambda: _base_red_items(ctx, name)),
+                      ("flaky_env", lambda: _flaky_env_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

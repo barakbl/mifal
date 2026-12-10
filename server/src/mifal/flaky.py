@@ -21,6 +21,8 @@ DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the
 FLAKES_FOR_TICKET = 3  # flakes within 7 days, from any source, that open a fix ticket
 FAILS_FOR_QUARANTINE = 2  # CI runs within 7 days where both attempts failed, then passed on a rerun
 OVERLOAD_RETRIES = 10  # a check that retries more tests than this ran on an overloaded machine: it teaches nothing
+EMPTY_TEXT_SUSPECT = OVERLOAD_RETRIES // 2  # more flakes than this at once with no failure text: suspect, an environment problem
+MAX_TICKETS_PER_HOUR = 3  # fix tickets opened per hour per repo; 22 in a few hours is never a real flake wave
 RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
 MAX_OCCURRENCES = 10
 EXCERPT_CAP = 4000  # the failure text kept on one occurrence
@@ -137,10 +139,15 @@ def list_all(engine: Engine) -> list[FlakyTest]:
         return list(s.exec(select(FlakyTest)).all())
 
 
+def has_text(row: FlakyTest) -> bool:
+    """At least one occurrence kept a failure text: without any, a fix ticket gives the Coder nothing to work with."""
+    return any(str(o.get("excerpt") or "").strip() for o in occurrences(row))
+
+
 def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
-    """Three flakes within 7 days, from any source, and no open fix ticket."""
+    """Three flakes within 7 days, from any source, no open fix ticket, and a failure text on one of them."""
     return (row.state not in ("fixed", "dormant") and row.fix_ticket is None
-            and _recent(row, now or _now()) >= FLAKES_FOR_TICKET)
+            and _recent(row, now or _now()) >= FLAKES_FOR_TICKET and has_text(row))
 
 
 def quarantine_due(row: FlakyTest, now: datetime | None = None) -> bool:
