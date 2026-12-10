@@ -47,7 +47,7 @@ class PlannerQuestion(BaseModel):
 
     id: str = ""
     question: str = ""
-    options: list[QuestionOption] = Field(default_factory=list, max_length=MAX_OPTIONS)
+    options: list[QuestionOption] = Field(default_factory=list)
     recommended: str | None = None  # an option id (or label)
 
     @model_validator(mode="before")

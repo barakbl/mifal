@@ -33,7 +33,7 @@ export type Autonomy = 1 | 2 | 3
 export interface AutonomySettings { level: Autonomy }
 export interface IssueAutonomy { level: Autonomy | null; effective: Autonomy }
 /** `GET /runs/{ticket}/{seq}/decisions-hold`: the high-risk decisions that hold the merge at autonomy 3 */
-export interface DecisionHold { pending: number; approved: boolean; ids: string[] }
+export interface DecisionHold { pending: number; unreadable?: boolean; approved: boolean; ids: string[] }
 export interface DecisionChange { id: string; new_choice: string; why: string }
 export interface PlannerOutput {
   plan_md: string

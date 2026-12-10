@@ -90,17 +90,15 @@ def approve(engine: Engine, number: int, run_seq: int) -> None:
 
 
 def plan_decisions(project: Project, record: Any) -> list[Decision]:
-    """The decisions of the run's latest successful Planner step ([] when it has none or none can be read)."""
+    """The decisions of the run's latest successful Planner step ([] when it has no Planner step).
+
+    Raises OSError/ValueError when a plan exists but cannot be read: the hold must not fail open."""
     planners = [s for s in record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
     if not planners or not planners[-1].files.planner:
         return []
     step = max(planners, key=lambda s: s.index)
     path = RuntimePaths(project).step_dir(record.ticket, record.seq, step.id) / (step.files.planner or PLANNER_JSON)
-    try:
-        return PlannerOutput.model_validate_json(path.read_text(encoding="utf-8")).decisions
-    except (OSError, ValueError) as exc:
-        log.warning("autonomy: could not read the decisions of run %s of #%s: %s", record.seq, record.ticket, exc)
-        return []
+    return PlannerOutput.model_validate_json(path.read_text(encoding="utf-8")).decisions
 
 
 def high_risk(decisions: list[Decision]) -> list[Decision]:
@@ -120,17 +118,31 @@ def hold_status(project: Project, engine: Engine, number: int, run_seq: int) -> 
         record = RunIndex(project, engine).load(str(number), run_seq)
     except (OSError, ValueError) as exc:
         log.warning("autonomy: could not read run %s of #%s: %s", run_seq, number, exc)
-        return DecisionHold()
-    high = high_risk(plan_decisions(project, record))
+        return _unreadable(engine, number, run_seq)
+    try:
+        high = high_risk(plan_decisions(project, record))
+    except (OSError, ValueError) as exc:
+        log.warning("autonomy: could not read the decisions of run %s of #%s: %s", run_seq, number, exc)
+        return _unreadable(engine, number, run_seq)
     approved = is_approved(engine, number, run_seq)
     holds = effective(engine, number) == 3 and not approved
     return DecisionHold(pending=len(high) if holds else 0, approved=approved, ids=[d.id for d in high])
 
 
+def _unreadable(engine: Engine, number: int, run_seq: int) -> DecisionHold:
+    """Fail closed: at level 3 an unreadable run or plan holds the merge until the owner approves."""
+    approved = is_approved(engine, number, run_seq)
+    return DecisionHold(pending=0, unreadable=effective(engine, number) == 3 and not approved, approved=approved)
+
+
 def merge_hold(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:
     """The text of the hold when this run's merge must wait for the owner's approval of its high-risk decisions
     (autonomy 3 only, and not yet approved); None = no hold."""
+    if effective(engine, number) != 3:  # runs on every merge-manager tick: skip the run read at levels 1 and 2
+        return None
     hold = hold_status(project, engine, number, run_seq)
+    if hold.unreadable:
+        return "Waiting for your approval: could not read the run's decisions"
     return hold_detail(hold.pending) if hold.pending else None
 
 

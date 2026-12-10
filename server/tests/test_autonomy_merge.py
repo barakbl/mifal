@@ -48,7 +48,7 @@ def test_a_high_risk_decision_holds_the_merge_with_its_count(live, merge_on):
     assert o["detail"] == "Waiting for your approval of 2 high-risk decisions"
     assert state_of(live, pr) == "open"
     hold = live.get(f"{R}/runs/400/1/decisions-hold").json()
-    assert hold == {"pending": 2, "approved": False, "ids": ["d1", "d2"]}
+    assert hold == {"pending": 2, "unreadable": False, "approved": False, "ids": ["d1", "d2"]}
 
 
 def test_one_decision_is_singular(live, merge_on):
@@ -60,7 +60,7 @@ def test_approving_releases_the_merge(live, merge_on):
     pr = seed_decisions(live, 402, ["high", "high"])
     assert merge_started(live, 402) == {402: "needs_review"}
     r = live.post(f"{R}/runs/402/1/approve-decisions")
-    assert r.status_code == 200 and r.json() == {"pending": 0, "approved": True, "ids": ["d1", "d2"]}
+    assert r.status_code == 200 and r.json() == {"pending": 0, "unreadable": False, "approved": True, "ids": ["d1", "d2"]}
     assert merge(live, 402) == {402: "merged"}
     assert state_of(live, pr) == "merged"
 
@@ -102,3 +102,21 @@ def test_a_changed_decision_sends_a_feedback_run_with_the_new_choice(live, merge
     assert "`d1`" in note and '"A"' in note and '"B"' in note and "Clients cannot do A" in note
     assert live.post(f"{R}/runs/408/1/decisions/nope/change", json={"choice": "B"}).status_code == 404
     assert not autonomy.is_approved(ctx_of(live).engine, 408, 2)
+
+
+def test_an_unreadable_plan_holds_the_merge(live, merge_on):
+    pr = seed_decisions(live, 409, ["high"])
+    path = RuntimePaths(ctx_of(live).project).step_dir("409", 1, "02-planner") / PLANNER_JSON
+    path.write_text("{not json", encoding="utf-8")
+    o = outcome_of(live, 409)
+    assert o["outcome"] == "needs_review" and "could not read" in o["detail"]
+    assert state_of(live, pr) == "open"
+    assert live.post(f"{R}/runs/409/1/approve-decisions").status_code == 200
+    assert merge(live, 409) == {409: "merged"}
+
+
+def test_a_long_option_list_is_not_rejected_by_the_model():
+    from mifal.schemas import PlannerQuestion
+
+    q = PlannerQuestion.model_validate({"id": "q1", "question": "?", "options": [{"id": str(i), "label": str(i)} for i in range(6)]})
+    assert len(q.options) == 6  # roles._clean_questions trims to 4

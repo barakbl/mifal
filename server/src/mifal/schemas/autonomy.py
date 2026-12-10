@@ -32,6 +32,7 @@ class DecisionHold(BaseModel):
     """High-risk decisions that hold the merge at level 3 until the owner approves them."""
 
     pending: int = 0
+    unreadable: bool = False  # the run or its plan could not be read: the hold fails closed
     approved: bool = False
     ids: list[str] = Field(default_factory=list)
 
