@@ -234,6 +234,10 @@ class GlobalSettings(BaseModel):
     #: read by `mifal serve` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
     port: int = Field(8765, ge=1, le=65535)
+    #: publish mifal on the tailnet with `tailscale serve` (docs/service.md); the server still binds loopback
+    tailscale_serve: bool = False
+    #: Tailscale logins allowed besides the node's owner (who is always allowed)
+    tailscale_allowed_logins: list[str] = Field(default_factory=list, max_length=50)
     #: self-update of mifal's own checkout (docs/self-update.md): off | notify (banner) | auto (when idle)
     self_update: Literal["off", "notify", "auto"] = "notify"
     self_update_interval_s: int = Field(120, ge=30, le=86400)

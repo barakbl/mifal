@@ -95,6 +95,15 @@ def test_install_twice_is_install_once(env) -> None:
     assert b"9000" in svc.plist.read_bytes()
 
 
+def test_a_changed_tailscale_setting_restarts_without_touching_the_plist(env) -> None:
+    svc, _ = env
+    svc.install("127.0.0.1", 8765)
+    first = svc.plist.read_bytes()
+    svc.install("127.0.0.1", 8765, restart=True)  # `--tailscale` turned the setting on; the plist carries nothing of it
+    assert svc.plist.read_bytes() == first
+    assert svc.launchctl.verbs() == ["bootstrap", "kickstart"]
+
+
 def test_uninstall_leaves_the_home(env) -> None:
     svc, _ = env
     svc.home.mkdir()
