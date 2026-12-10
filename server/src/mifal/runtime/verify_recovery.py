@@ -182,6 +182,19 @@ class VerifyRecovery:
         info = record.verify
         assert info is not None
         second = bool(self._fix_runs(record.ticket))
+        if record.error is not None and record.error.reason == "sandbox_failed":
+            # prod was never deployed: nothing to make safe. Only "Fix run" goes on to a fix run.
+            self._audit(record, "decision", "Failure policy: prod was not deployed, nothing to roll back")
+            if info.sandbox is None or info.sandbox.decision != "fix":
+                return
+            if second:
+                info.recovery = info.recovery or "needs_you"
+                self._event(record, "The second failure of this task: nothing more happens automatically")
+                self._save(record)
+                self._notify("second_failure", record)
+                return
+            await self._start_fix(record)
+            return
         svc = ProdService(self.rt.project)
         decision = await asyncio.to_thread(decide, record, svc, self.rt.index)
         self._audit(record, "decision", f"Failure policy: {decision.action.replace('_', ' ')} ({decision.why})",
@@ -453,8 +466,9 @@ class VerifyRecovery:
         assert info is not None
         rel = f".mifal/runtime/{record.ticket}/runs/{record.seq}/steps"
         failures: list[dict[str, Any]] = []
-        smoke_step = max((s for s in record.steps if s.node_id == "smoke" and s.files.smoke), key=lambda s: s.index,
-                         default=None)
+        in_sandbox = record.error is not None and record.error.reason == "sandbox_failed"
+        smoke_step = max((s for s in record.steps if s.node_id == ("sandbox_smoke" if in_sandbox else "smoke") and s.files.smoke),
+                         key=lambda s: s.index, default=None)
         errors: list[str] = []
         if smoke_step is not None:
             try:
@@ -485,13 +499,15 @@ class VerifyRecovery:
                     (self.paths.step_dir(record.ticket, record.seq, deploy_step.id) / "deploy.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 deploy = None
-        logs = await ProdService(self.rt.project).logs()
+        sb = info.sandbox if in_sandbox else None
+        logs = sb.log_tail if sb is not None else await ProdService(self.rt.project).logs()
         action = {"toggled_off": "toggled_off", "rolled_back": "rolled_back"}.get(info.recovery or "", "none")
         return {
             "sha": info.sha, "pr": info.pr, "release": info.release, "toggle": info.toggle,
             "failed_pass": info.failed_pass, "error": record.error.message if record.error else "",
             "smoke_errors": errors, "failures": failures, "deploy": deploy, "logs": logs, "action": action,
             "rolled_back_to": info.rolled_back_to, "revert_pr": info.revert_pr,
+            "sandbox": None if sb is None else {"name": sb.name, "hold": sb.hold, "reason": sb.reason, "checks": sb.checks},
         }
 
     # ---- the manual actions ------------------------------------------------------------------

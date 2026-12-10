@@ -40,7 +40,7 @@ export interface RunSummary {
 }
 
 /** phase 5: 'review' = every User review node of the workflow in one column */
-export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'deploying' | 'verifying' | 'verified' | 'failed'
+export type BoardColumnKind = 'backlog' | 'ready' | 'node' | 'group' | 'review' | 'done' | 'sandbox' | 'deploying' | 'verifying' | 'verified' | 'failed'
 export interface BoardColumn {
   id: string // "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "failed"
   kind: BoardColumnKind
@@ -169,11 +169,25 @@ export interface BoardCard {
   stack_hold?: StackHold | null
 }
 
+export type SandboxHold = 'smoke_failed' | 'cannot_start' | 'crash'
+export type SandboxDecisionAction = 'deploy_anyway' | 'deploy_without_sandbox' | 'fix' | 'retry' | 'stop'
+
+/** the sandbox stage of a card's verify run (docs/sandbox.md) */
+export interface CardSandbox {
+  name: string
+  phase: 'up' | 'smoke' | 'down' | 'done'
+  hold: SandboxHold | null
+  result: 'passed' | 'failed' | 'cannot_start' | null
+  reason: string
+  without_sandbox: boolean
+}
+
 /** the card's Prod verify run (docs/prod.md) */
 export interface CardVerify {
   seq: number
   status: RunStatus
-  phase: 'deploy' | 'smoke' | 'outcome'
+  phase: 'sandbox' | 'deploy' | 'smoke' | 'outcome'
+  sandbox?: CardSandbox | null
   awaiting_approval: boolean
   release: string
   url: string

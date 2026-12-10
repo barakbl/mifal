@@ -2,6 +2,7 @@
 import { ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { recoveryText, useApproveDeploy, useCancelDeploy, VerifyActionButtons } from '@/features/board/prodVerify'
+import { SandboxHoldPanel } from '@/features/board/SandboxHold'
 import type { RunRecord } from '@/lib/api/types'
 
 export function RunVerify({ record }: { record: RunRecord }) {
@@ -37,6 +38,19 @@ export function RunVerify({ record }: { record: RunRecord }) {
         ticket={record.ticket} seq={record.seq} status={record.status} toggle={v.toggle} recovery={v.recovery}
         workflow={record.workflow_id} testPrefix="run"
       />
+      {record.status === 'waiting' && v.sandbox?.hold && (
+        <div className="basis-full">
+          <SandboxHoldPanel
+            ticket={record.ticket} seq={record.seq} workflow={record.workflow_id} testPrefix="run"
+            hold={{ name: v.sandbox.name, hold: v.sandbox.hold, reason: v.sandbox.reason, checks: v.sandbox.checks, log_tail: v.sandbox.log_tail }}
+          />
+        </div>
+      )}
+      {v.sandbox && !v.sandbox.hold && (
+        <span className="text-xs text-muted-foreground" data-testid="run-verify-sandbox">
+          Sandbox {v.sandbox.name}: {v.sandbox.without_sandbox ? 'skipped (deployed without a passed sandbox)' : v.sandbox.passed_sha ? 'smoke tests passed' : 'in progress'}
+        </span>
+      )}
       {awaiting && (
         <>
           <span className="text-muted-foreground" data-testid="run-verify-awaiting">Ask mode: nothing is deployed until you approve.</span>

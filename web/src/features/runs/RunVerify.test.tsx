@@ -9,7 +9,7 @@ import { RunVerify } from './RunVerify'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { approveDeploy: vi.fn(), verifyAction: vi.fn() } }
+  return { ...mod, api: { approveDeploy: vi.fn(), verifyAction: vi.fn(), sandboxDecision: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -34,6 +34,20 @@ function setup(r: RunRecord) {
 beforeEach(() => {
   vi.resetAllMocks()
   m.approveDeploy.mockResolvedValue({})
+})
+
+describe('RunVerify sandbox hold', () => {
+  it('shows the failed checks and the log tail, and answers with the chosen action', async () => {
+    m.sandboxDecision.mockResolvedValue({})
+    const sandbox = {
+      name: 'local', phase: 'done', result: 'failed', hold: 'crash', reason: 'the app exited', checks: [], log_tail: 'Traceback (most recent call last)\nValueError: boom',
+      url: '', passed_sha: '', without_sandbox: false,
+    }
+    setup(record({ verify: info({ phase: 'sandbox', sandbox } as Partial<VerifyInfo>) }))
+    expect(screen.getByTestId('run-sandbox-log')).toHaveTextContent('ValueError: boom')
+    await userEvent.click(screen.getByTestId('run-sandbox-fix'))
+    expect(m.sandboxDecision).toHaveBeenCalledWith('widgets', '12', 3, 'fix', undefined)
+  })
 })
 
 describe('RunVerify', () => {

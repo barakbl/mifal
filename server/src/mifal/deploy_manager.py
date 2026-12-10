@@ -39,6 +39,7 @@ from .schemas import (
 )
 from .smoke.runner import run_smoke
 from .toggles_setup import sources_of
+from .sandbox_smoke import smoke_in_snapshot
 from .smoke_card import _fetch, _ref_of, _report_run, snapshot
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
@@ -714,23 +715,7 @@ def _crash(project: Project, job: DeployJob, exc: BaseException) -> None:
 
 def _smoke_suite(project: Project, git: GitCli, sha: str, out_dir: Path, url: str | None) -> dict[str, Any]:
     """Run the smoke suite of commit `sha` against `url` (None: prod's own url); returns the report as a dict."""
-    with tempfile.TemporaryDirectory(prefix="mifal-deploy-smoke-") as tmp:
-        root = Path(tmp)
-        snapshot(git, sha, root)
-        src = prod_dir(project) / CONFIG
-        raw: dict[str, Any] = {}
-        if src.is_file():
-            loaded = yaml.safe_load(src.read_text(encoding="utf-8"))
-            raw = {k: v for k, v in loaded.items() if v is not None} if isinstance(loaded, dict) else {}
-        if url is not None:
-            raw["url"] = url
-            raw.pop("toggles_base", None)  # the sandbox is not prod: smoke must not touch prod's toggles
-        (root / ".mifal" / "prod").mkdir(parents=True)
-        (root / ".mifal" / "prod" / CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
-        from .runtime.executor import load_allowed_env
-
-        report = run_smoke(root, out_dir, repo=project.root.name, ticket=None, toggle=None, env=load_allowed_env(project))
-    return report.model_dump(mode="json")
+    return smoke_in_snapshot(project, git, sha, out_dir, url).model_dump(mode="json")
 
 
 def _smoke_ok(report: dict[str, Any]) -> tuple[bool, str]:

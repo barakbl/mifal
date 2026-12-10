@@ -125,18 +125,26 @@ when the workflow has the node, the mode is not Off and the repo has a valid `.m
 **The run** (`kind: verify`, `server/src/mifal/runtime/verify.py`; no workflow snapshot, the settings are on the run
 record as `verify`):
 
+0. **With a sandbox** (`.mifal/sandbox/<name>/`, `docs/sandbox.md`), the commit goes through it first: `sandbox` (`up` the
+   merged commit in the board's sandbox, else the default), `sandbox_smoke` (`run_smoke` against the sandbox URL with the
+   node's suites, both toggle passes when the plan had a toggle; `toggles_base` is dropped, so prod's toggles are never
+   touched) and `sandbox_down`. Only a passed smoke goes on to the deploy. With **Ask before deploy**, the approval is asked
+   at this point (the board, the run page and Telegram show the sandbox result). A failure parks the run, see
+   "The verify stage" in `docs/sandbox.md`. A repo without a sandbox starts at step 1 as before.
 1. `deploy`: `ProdService.deploy <merge commit>`. The merge commit is read from the merged PR (`merge_commit_sha`), then
    from `origin/<base>`. The release and the prod URL go on the run, the release log gets the entry (ticket and run).
 2. After the extra wait, `smoke`: `run_smoke` with the node's suites. When the task's plan had a feature toggle, both passes
    run (toggle Off, then On for testers). The report is `smoke.json` in the step folder. The smoke token is read from the
    repo's `env_allow` values, then mifal's environment.
 3. `outcome`: the run succeeds, the task moves to **Done**. A failed deploy or a failed smoke test ends the run `failed` with
-   the reason `verify_failed` and the task goes to **Failed**.
+   the reason `verify_failed` and the task goes to **Failed**. A sandbox failure that you answer with **Stop** or **Fix run**
+   ends it `failed` with the reason `sandbox_failed`: prod was never touched, so nothing is rolled back or reverted.
 
 The steps are idempotent. A run that the server stopped is resumed on restart: a step that succeeded is not run again, and a
 deploy that the release log already shows for this run is not repeated.
 
-**Board.** After Merge come the columns **Deploying** (waiting for approval, queued or deploying), **Verifying** (smoke
+**Board.** With a sandbox, a **Sandbox** column sits between Merge and Deploying ("Starting in sandbox `local`", "Smoke tests in
+the sandbox", "Waiting for you: sandbox smoke failed" or "could not start"). After Merge come the columns **Deploying** (waiting for approval, queued or deploying), **Verifying** (smoke
 tests) and **Done** (verified). A failed verify lands in Failed with its reason (a first failure also starts one automatic fix run, see "When verify fails" below). The card shows the release, the prod link
 and a link to the verify run. A task whose board mode is Off keeps today's behaviour: it stays in the merge column.
 The `/api/dashboard` runs and the run page show verify runs with a rocket icon and the release.
@@ -218,6 +226,7 @@ Under `/api/repos/{repo}/prod`:
 | `POST /prod/dry-run` `{sha}` | Dry run; `{result, entry}` |
 | `POST /prod/restore` `{release, confirm}` | Restore the DB backup; 422 unless `confirm == release` |
 | `POST /prod/setup/chat` `{messages, settings}` | Wizard turn: `{reply, items, settings, ready}`; nothing is saved; 502 when the agent fails |
+| `POST /runs/{ticket}/{seq}/sandbox-decision` `{action, confirm}` | Answer a sandbox hold of a verify run (`docs/sandbox.md`); 409 when none waits, 422 without a typed "yes" |
 | `POST /prod/setup/apply` `{settings, overwrite}` | Write the confirmed setup: `{written, env_allow}`; 422 for a bad URL, name or secret value; 409 if `prod.yaml` exists and `overwrite` is false |
 
 `sha` must match `^[0-9a-f]{7,40}$` and `release` `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Only one production action runs per

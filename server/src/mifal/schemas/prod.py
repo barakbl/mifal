@@ -57,6 +57,9 @@ class ProdRelease(BaseModel):
     summary: str = ""
     ticket: str | None = None
     run: int | None = None
+    #: the sandbox the commit went through first and how it ended (passed | without_sandbox | deployed_anyway)
+    sandbox: str | None = None
+    sandbox_result: str | None = None
 
 
 TogglesSetupStateName = Literal["not_set_up", "ticket_open", "waiting_deploy", "cannot_connect", "connected"]

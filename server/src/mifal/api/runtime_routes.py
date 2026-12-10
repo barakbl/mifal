@@ -63,6 +63,7 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    SandboxDecisionAction,
     ChangeDecisionRequest,
     DecisionHold,
     Finding,
@@ -157,6 +158,7 @@ class RuntimeLike(Protocol):
     async def rollback_now(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def toggle_off(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def retry_verify(self, number: int, seq: int | None = None) -> RunSummary: ...
+    async def sandbox_decision(self, number: int, action: str, seq: int | None = None) -> RunSummary: ...
     async def cancel_verify(self, number: int, seq: int) -> RunSummary: ...
     def wake(self) -> None: ...
 
@@ -622,6 +624,29 @@ async def toggle_off(ticket: TicketParam, seq: SeqParam, body: ConfirmRequest, r
 async def retry_verify(ticket: TicketParam, seq: SeqParam, body: ConfirmRequest, request: Request) -> RunSummary:
     """Verify the same merge again after a failed verify run."""
     return await _verify_action("retry_verify", ticket, seq, body, request)
+
+
+class SandboxDecisionBody(BaseModel):
+    """The answer to a verify run's sandbox hold. Deploying without a passed sandbox must be confirmed with "yes"."""
+
+    action: SandboxDecisionAction
+    confirm: str = ""
+
+
+@router.post("/runs/{ticket}/{seq}/sandbox-decision")
+async def sandbox_decision(ticket: TicketParam, seq: SeqParam, body: SandboxDecisionBody, request: Request) -> RunSummary:
+    """Answer the sandbox stage of a verify run that is waiting for you: deploy anyway / without the sandbox (type
+    "yes"), fix run, retry, stop (docs/sandbox.md)."""
+    if not ticket.isdigit():
+        raise HTTPException(404, "only a task's verify run has this action")
+    if body.action in ("deploy_anyway", "deploy_without_sandbox") and body.confirm.strip().lower() != "yes":
+        raise HTTPException(422, 'type "yes" to deploy without a passed sandbox')
+    try:
+        return await _runtime(request).sandbox_decision(int(ticket), body.action, seq)
+    except RecoveryRefused as exc:
+        raise ApiError(409, str(exc), "not_applicable") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.post("/runs/{ticket}/{seq}/cancel")

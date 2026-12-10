@@ -1,0 +1,45 @@
+openapi: 3.1.0
+info: {title: sandbox-decision, version: 1.0.0}
+paths:
+  /api/repos/{repo}/runs/{ticket}/{seq}/sandbox-decision:
+    post:
+      summary: Answer the sandbox hold of a verify run (smoke failed, or the sandbox could not start). Prod is not deployed until then.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [deploy_anyway, deploy_without_sandbox, fix, retry, stop]}
+                confirm: {type: string, description: 'Must be "yes" for deploy_anyway and deploy_without_sandbox.'}
+            example: {action: deploy_anyway, confirm: 'yes'}
+      responses:
+        '200':
+          description: The run summary; the run goes on (or ends) from the answer.
+          content:
+            application/json:
+              schema: {type: object, description: RunSummary}
+              example: {ticket: '12', seq: 3, kind: verify, status: queued}
+        '404': {description: The ticket is not a task number.}
+        '409':
+          description: No sandbox hold is waiting, or the action is not offered for it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {detail: {type: string}, reason: {type: string}}
+              example: {detail: 'retry is not offered when the sandbox smoke failed', reason: not_applicable}
+        '422':
+          description: 'Deploying without a passed sandbox needs confirm "yes".'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {detail: {type: string}}
+              example: {detail: 'type "yes" to deploy without a passed sandbox'}

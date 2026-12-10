@@ -91,8 +91,8 @@ ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_c
 
 class BoardColumn(BaseModel):
     #: phase 5: "review" = every User review node of the workflow in one column
-    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "deploying" | "verifying" | "verified" | "failed"
-    kind: Literal["backlog", "ready", "node", "group", "review", "done", "deploying", "verifying", "verified", "failed"]
+    id: str  # "backlog" | "ready" | "node:<id>" | "group:<join id>" | "review" | "done" | "sandbox" | "deploying" | "verifying" | "verified" | "failed"
+    kind: Literal["backlog", "ready", "node", "group", "review", "done", "sandbox", "deploying", "verifying", "verified", "failed"]
     title: str
     node_ids: list[str] = Field(default_factory=list)
     node_type: NodeType | None = None  # node columns

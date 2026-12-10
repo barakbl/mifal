@@ -1,5 +1,20 @@
 import type { DraftChatMessage } from './chat'
+import type { SandboxHold } from './board'
 import type { SmokeSuite } from './workflow'
+
+/** the sandbox stage of a verify run: the sandbox the merged commit is smoke-tested in before prod (docs/sandbox.md) */
+export interface VerifySandbox {
+  name: string
+  phase: 'up' | 'smoke' | 'down' | 'done'
+  result: 'passed' | 'failed' | 'cannot_start' | null
+  hold: SandboxHold | null
+  reason: string
+  checks: string[]
+  log_tail: string
+  url: string
+  passed_sha: string
+  without_sandbox: boolean
+}
 
 /** per-board autonomy of Prod verify: off = no deploy, ask = a person approves each deploy, auto = deploy at once */
 export type ProdVerifyMode = 'off' | 'ask' | 'auto'
@@ -15,7 +30,9 @@ export interface VerifyInfo {
   approved_at: string | null
   release: string
   url: string
-  phase: 'deploy' | 'smoke' | 'outcome'
+  phase: 'sandbox' | 'deploy' | 'smoke' | 'outcome'
+  /** the sandbox the commit goes through before prod (docs/sandbox.md); null: the repo has none */
+  sandbox?: VerifySandbox | null
   toggle: string | null
   /** failure policy (docs/prod.md): the smoke pass that failed and what was done to prod */
   failed_pass: 'base' | 'feature' | null

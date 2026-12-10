@@ -1,6 +1,7 @@
 """The `verify` run (Prod verify, docs/prod.md): deploy the merged commit, smoke-test prod, report the outcome.
 
-A verify run has no workflow graph. Its steps are synthetic: `deploy` (`ProdService.deploy <merge sha>`), `smoke`
+A verify run has no workflow graph. Its steps are synthetic: with a sandbox, `sandbox` (up), `sandbox_smoke` and
+`sandbox_down` come first (docs/sandbox.md, "The verify stage"); then `deploy` (`ProdService.deploy <merge sha>`), `smoke`
 (`run_smoke`, both toggle passes when the task had a toggle) and `outcome`. A succeeded run is what turns the task
 Done. Ask mode: the run is created `waiting` (see `Runtime.queue_verify`) and only starts after an approval. The global
 "Pause all deploys" switch keeps a run `queued` until it is cleared (`Runtime._schedule`).
@@ -11,17 +12,23 @@ the release log already shows for this run is not repeated."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import shutil
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from .states import is_in_flight
-from .. import prod_verify, toggles_setup
+from .. import prod_verify, sandbox, toggles_setup
 from ..prod import ProdBusy, ProdError, ProdService
-from ..schemas import RunError, RunRecord, StepRecord, StepStatus
+from ..sandbox_smoke import smoke_in_snapshot
+from ..schemas import RunError, RunRecord, SandboxJobRef, SandboxResult, SandboxStage, StepRecord, StepStatus
 from ..smoke import run_smoke
 from ..toggles import load_prod
+from ..vcs.git import GitCli
 from .deliver import RunFailure
 from .executor import ExecEnv
 from .paths import step_id
@@ -31,7 +38,12 @@ from .verify_recovery import failed_pass_of
 log = logging.getLogger("mifal.runtime")
 
 DEPLOY, SMOKE, OUTCOME = "deploy", "smoke", "outcome"
-_NAMES = {DEPLOY: "Deploy", SMOKE: "Smoke", OUTCOME: "Outcome"}
+SANDBOX, SANDBOX_SMOKE, SANDBOX_DOWN = "sandbox", "sandbox_smoke", "sandbox_down"
+_NAMES = {
+    DEPLOY: "Deploy", SMOKE: "Smoke", OUTCOME: "Outcome", SANDBOX: "Sandbox", SANDBOX_SMOKE: "Sandbox smoke",
+    SANDBOX_DOWN: "Sandbox down",
+}
+_TRACEBACK = "Traceback (most recent call last)"
 _BUSY_RETRIES = 24  # another production action (a manual deploy or rollback) holds the script: wait, up to ~2 min
 _BUSY_WAIT_S = 5.0
 
@@ -131,6 +143,8 @@ class VerifyExecutor:
             raise  # the runtime is stopping: leave the run as it is, recovery resumes it
         except RunFailure as f:
             await self._finish("cancelled" if f.reason == "cancelled" else "failed", f)
+        except _Parked:
+            pass  # a hold (or the Ask approval) saved the run as `waiting`: an answer queues it again
         except _Held:
             r.status, r.started_at = "queued", None  # the kill switch: the scheduler starts it again once the switch is cleared
             self._event("info", "Held before the deploy: all deploys are paused")
@@ -144,13 +158,166 @@ class VerifyExecutor:
         if r.status != "running":
             r.status = "running"
             r.started_at = r.started_at or now_iso()
-            self._event("run.started", f"Run {r.seq} started: verify {self.info.sha[:7]} on prod")
+            if not r.steps:
+                self._event("run.started", f"Run {r.seq} started: verify {self.info.sha[:7]} on prod")
             self._save()
         if self._done(DEPLOY) is None and prod_verify.deploys_paused(self.env.project):
             raise _Held()
+        await self._sandbox()
         await self._deploy()
         await self._smoke()
         await self._outcome()
+
+    # ---- sandbox -----------------------------------------------------------------------------
+
+    def _sandbox_record(self) -> tuple[str, str] | None:
+        """(sandbox name, how the commit got past it) for the release log; None when the run had no sandbox."""
+        sb = self.info.sandbox
+        if sb is None:
+            return None
+        if sb.without_sandbox:
+            return sb.name, "deployed_anyway" if sb.decision == "deploy_anyway" else "without_sandbox"
+        return sb.name, "passed" if sb.passed_sha == self.info.sha else "not_run"
+
+    async def _sandbox(self) -> None:
+        """The merged commit goes through the board's sandbox before prod: up, smoke, down. A failure parks the run."""
+        info = self.info
+        if self._done(DEPLOY) is not None:
+            return
+        sb = info.sandbox
+        if sb is None:
+            name = await asyncio.to_thread(self._pick_sandbox)
+            if not name:
+                return  # no sandbox: straight to prod, as before
+            sb = info.sandbox = SandboxStage(name=name)
+        if sb.hold is not None and sb.decision is not None:
+            self._apply_decision(sb)
+        if not sb.without_sandbox and sb.passed_sha != info.sha:
+            await self._sandbox_run(sb)
+        if info.mode == "ask" and not info.approved_at:  # Ask before deploy: asked now, with the sandbox result
+            info.awaiting_approval = True
+            self.record.status, self.record.waiting_since = "waiting", now_iso()
+            self._event("info", "The sandbox passed: waiting for the approval to deploy")
+            self._save()
+            self._notify("approval")
+            raise _Parked()
+
+    def _pick_sandbox(self) -> str:
+        return sandbox.get_default(self.env.project, self.env.engine, self.record.workflow_id)
+
+    def _apply_decision(self, sb: SandboxStage) -> None:
+        """The person's answer to a hold (`Runtime.sandbox_decision`)."""
+        info, d = self.info, sb.decision
+        self._event("info", f"Sandbox hold answered: {str(d).replace('_', ' ')}")
+        if d in ("deploy_anyway", "deploy_without_sandbox"):
+            sb.without_sandbox, sb.hold = True, None
+            info.approved_at = info.approved_at or now_iso()  # a typed "yes" is the approval
+        elif d == "retry":
+            sb.hold, sb.decision, sb.result = None, None, None
+        elif d == "fix":
+            raise RunFailure("sandbox_failed", f"The sandbox {sb.name} failed; a fix run follows: {sb.reason}"[:600])
+        else:
+            raise RunFailure("sandbox_failed", f"Stopped after the sandbox {sb.name} failed: {sb.reason}"[:600])
+
+    async def _sandbox_run(self, sb: SandboxStage) -> None:
+        r, info, project = self.record, self.info, self.env.project
+        info.phase, sb.phase, sb.reason, sb.checks, sb.log_tail, sb.result = "sandbox", "up", "", [], "", None
+        self._save()
+        up = self._begin(SANDBOX)
+        git = GitCli(project.root)
+        lines: list[str] = []
+        ref = SandboxJobRef(holder=f"verify run {r.seq} of #{r.ticket}", kind="verify", sha=info.sha, started_at=now_iso())
+        held = False
+        target: sandbox.Target | None = None
+        tmp: Path | None = None
+        outcome: tuple[str, str, str, list[str]] | None = None
+        try:
+            try:
+                await asyncio.to_thread(sandbox.acquire, project, sb.name, ref, lines.append)
+                held = True
+                tmp = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="mifal-verify-sandbox-"))
+                lines.append(f"Checking out {info.sha[:7]} for sandbox {sb.name}")
+                await asyncio.to_thread(git.ensure_detached_worktree, tmp / "src", info.sha)
+                target = await asyncio.to_thread(sandbox.new_target, project, sb.name)
+                res = await asyncio.to_thread(sandbox.start_and_wait, project, target, info.sha, tmp / "src", lines.append)
+            except Exception as exc:  # noqa: BLE001 - SSH down, a busy sandbox, a broken config: the person is asked
+                res = SandboxResult(status="failed", summary=f"{type(exc).__name__}: {exc}")
+            tail = "\n".join(lines)[-sandbox.LOGS_CAP:]
+            self._write(up, "sandbox.json", {"sandbox": sb.name, "status": res.status, "summary": res.summary, "log": tail})
+            if res.status != "ok":
+                kind = "crash" if _TRACEBACK in tail else "cannot_start"
+                self._end(up, "failed", f"Sandbox {sb.name} did not start: {res.summary}")
+                outcome = (kind, res.summary or "the sandbox did not come up", tail, [])
+            else:
+                assert target is not None
+                sb.url = target.url
+                self._end(up, "succeeded", f"Sandbox {sb.name} is up at {target.url}")
+                outcome = await self._sandbox_smoke(sb, git, target.url)
+        finally:
+            await self._sandbox_down(project, target, tmp, git, held, sb)
+        if outcome is not None:
+            self._hold(sb, *outcome)
+        sb.passed_sha, sb.result, sb.phase = info.sha, "passed", "done"
+        self._save()
+
+    async def _sandbox_smoke(self, sb: SandboxStage, git: GitCli, url: str) -> tuple[str, str, str, list[str]] | None:
+        """The suites of the merged commit against the sandbox (both toggle passes when the plan had a toggle).
+        None: it passed; else the hold to ask."""
+        r, info = self.record, self.info
+        sb.phase = "smoke"
+        info.phase = "sandbox"
+        step = self._begin(SANDBOX_SMOKE)
+        step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
+        try:
+            report = await asyncio.to_thread(
+                smoke_in_snapshot, self.env.project, git, info.sha, step_dir, url, r.ticket, info.toggle, info.suites)
+        except Exception as exc:  # noqa: BLE001 - the smoke could not run at all: not a code failure
+            self._end(step, "failed", f"The sandbox smoke could not run: {exc}")
+            return "cannot_start", f"The smoke tests could not run: {type(exc).__name__}: {exc}", "", []
+        step.files.smoke = "smoke.json" if (step_dir / "smoke.json").is_file() else None
+        s = report.summary
+        line = f"{s.passed}/{s.total} checks passed" + (f", {s.failed} failed" if s.failed else "")
+        if report.ok:
+            self._end(step, "succeeded", line)
+            return None
+        info.failed_pass = failed_pass_of(report) if info.toggle else None  # type: ignore[assignment]
+        checks = [f"{p.name}: {c.name}: {c.error or c.status}" for p in report.passes for c in p.results
+                  if c.status not in ("pass", "skipped")]
+        checks = [*report.errors, *checks]
+        reason = report.errors[0] if report.errors else line
+        self._end(step, "failed", f"The sandbox smoke tests failed: {reason}")
+        return "smoke_failed", reason, "", checks[:50]
+
+    async def _sandbox_down(self, project: Any, target: Any, tmp: Path | None, git: GitCli, held: bool,
+                            sb: SandboxStage) -> None:
+        """Always: `down`, the checkout removed, the sandbox released (every outcome, a cancel included)."""
+        try:
+            if target is not None:
+                sb.phase = "down"
+                step = self._begin(SANDBOX_DOWN)
+                res = await asyncio.to_thread(sandbox.bring_down, project, target)
+                self._end(step, "succeeded" if res.status == "ok" else "failed", res.summary or "")
+        except Exception:  # noqa: BLE001 - a sandbox that will not go down never changes the outcome
+            log.exception("sandbox %s did not go down", sb.name)
+        finally:
+            if tmp is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(git.remove_worktree, tmp / "src")
+                shutil.rmtree(tmp, ignore_errors=True)
+            if held:
+                sandbox.release(project, sb.name)
+
+    def _hold(self, sb: SandboxStage, kind: str, reason: str, tail: str, checks: list[str]) -> None:
+        """Park the run: prod is not deployed, the person decides (`Runtime.sandbox_decision`). Notified once."""
+        r = self.record
+        sb.hold, sb.reason, sb.log_tail, sb.checks, sb.decision = kind, reason, tail, checks, None  # type: ignore[assignment]
+        sb.result = "failed" if kind == "smoke_failed" else "cannot_start"
+        sb.phase = "done"
+        r.status, r.waiting_since = "waiting", now_iso()
+        self._event("info", f"Waiting for you: sandbox {sb.name} {'smoke failed' if kind == 'smoke_failed' else 'could not start'}: {reason}")
+        self._save()
+        self._notify("sandbox_hold")
+        raise _Parked()
 
     # ---- deploy ------------------------------------------------------------------------------
 
@@ -178,7 +345,7 @@ class VerifyExecutor:
         result = None
         for attempt in range(_BUSY_RETRIES):
             try:
-                release, result = await svc.deploy(info.sha, r.ticket, r.seq)
+                release, result = await svc.deploy(info.sha, r.ticket, r.seq, sandbox=self._sandbox_record())
                 break
             except ProdBusy:
                 if attempt == _BUSY_RETRIES - 1:
@@ -274,6 +441,10 @@ class VerifyExecutor:
             self._notify("passed")
         elif status == "failed" and (self.env.recover is None or failure is None):
             self._notify("failed")
+
+
+class _Parked(Exception):
+    """The run is saved `waiting` for a person (a sandbox hold, or the Ask approval after the sandbox)."""
 
 
 class _Held(Exception):

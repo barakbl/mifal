@@ -14,6 +14,7 @@ from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatu
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
 from .stubs import Handoff, Stub
+from .verify_sandbox import SandboxStage
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
@@ -23,7 +24,7 @@ from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_fact
 #: error.reason values (open set; these are the ones the runtime emits)
 ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
-    "interrupted", "invalid_workflow", "invalid_output", "verify_failed",
+    "interrupted", "invalid_workflow", "invalid_output", "verify_failed", "sandbox_failed",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
     "limit:run_duration", "disk_full",
 )
@@ -370,8 +371,9 @@ class VerifyInfo(BaseModel):
     #: the release `deploy.sh` reported, and the prod URL
     release: str = ""
     url: str = ""
-    #: deploy | smoke | outcome: the step the run is at (the board column)
-    phase: Literal["deploy", "smoke", "outcome"] = "deploy"
+    #: sandbox | deploy | smoke | outcome: the step the run is at (the board column)
+    phase: Literal["sandbox", "deploy", "smoke", "outcome"] = "deploy"
+    sandbox: SandboxStage | None = None  # the sandbox the commit goes through before prod (docs/sandbox.md)
     toggle: str | None = None  # the feature toggle of the ticket, when the plan had one (both smoke passes run)
     #: failure policy (docs/prod.md): which smoke pass failed (`base` = toggle Off, `feature` = toggle on Testers)
     failed_pass: Literal["base", "feature"] | None = None
