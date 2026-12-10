@@ -40,7 +40,9 @@ from .db import RunRow
 from .home import load_global_settings
 from . import risk_diff
 from .runtime import labels as risk_labels
-from .runtime.runindex import RunIndex, now_iso
+from .github.undraft import undraft
+from .runtime.paths import RuntimePaths
+from .runtime.runindex import RunIndex, append_event, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
 from .schemas import DiffFile, DiffRisk, MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr, Risk, RiskRules
 from .settings import get_setting, set_setting
@@ -271,6 +273,21 @@ def mark_reviewed(engine: Engine, gh: GitHub | None, number: int, workflow_id: s
 
 
 # ---- last outcome per task -----------------------------------------------------------------------
+
+
+def mark_ready(engine: Engine, gh: GitHub | None, number: int, workflow_id: str) -> None:
+    """Blocking (retries a GitHub error for about 20 s): the Mark ready button on a draft PR. Raises NothingToReview,
+    MergeUnavailable and GitHubError."""
+    run_row = latest_run(engine, number, workflow_id)
+    if run_row is None or run_row.pr_number is None:
+        raise NothingToReview(f"#{number} has no PR yet, so there is nothing to review")
+    if gh is None:
+        raise MergeUnavailable("this repo is not connected to GitHub")
+    pr = gh.get_pr(run_row.pr_number)
+    if pr.state != "open":
+        raise NothingToReview(f"PR #{pr.number} of #{number} is {pr.state}, so there is nothing to mark ready")
+    if pr.draft:
+        undraft(gh, pr.number)
 
 
 def merge_states(engine: Engine) -> dict[int, str]:
@@ -522,12 +539,16 @@ def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
     expected_head: str | None = None, known_heads: Iterable[str] = (), seen: dict[str, Any] | None = None,
+    own_succeeded: bool = False,
 ) -> tuple[MergeOutcome | None, bool]:
     """(outcome, merged by this call). A None outcome = the PR is closed without merging (nothing to do).
 
     `stage`: the gate in front of a merge stage. Review marks and risk rules apply as always, but a conflict, a
     branch that is behind or running checks do not stop it (the stage deals with them) and nothing is merged: a PR
-    that may proceed comes back as `merging`."""
+    that may proceed comes back as `merging`.
+
+    `own_succeeded`: the card's latest run succeeded. A draft PR on its `mifal/issue-N` branch is then marked ready
+    here (the Done step could not): a draft on a succeeded run is never deliberate (#634)."""
 
     def out(kind: str, detail: str) -> MergeOutcome:
         return MergeOutcome(number=number, pr=pr_number, outcome=kind, detail=detail)  # type: ignore[arg-type]
@@ -541,6 +562,17 @@ def _decide(
         return out("merged", "The PR is already merged."), False
     if pr.state != "open":
         return None, False
+    if own_succeeded and pr.draft and pr.head == f"mifal/issue-{number}":
+        try:
+            undraft(gh, pr_number)
+            pr = _check_pr(gh, pr_number)
+        except GitHubError as exc:
+            return out("draft", f"The PR is a draft; mark it ready for review. Marking it ready failed: {str(exc)[:200]}"), False
+        if project is not None:
+            append_event(RuntimePaths(project), str(number), run_seq, "info",
+                         f"Marked PR #{pr_number} ready (the Done step could not)", pr=pr_number)
+        if bus is not None:
+            bus.board()
     if expected_head is not None and pr.head_sha != expected_head:
         # The stage read the PR a moment ago and saw `expected_head`; this read sees another commit. Judging the new
         # head here would fail the stage with whatever state that commit has (no checks yet: "unstable"). Wait
@@ -926,7 +958,7 @@ def run(
                     seen["base"] = default_base
                 else:
                     outcome, _ = _decide(hub, engine, rules, card.number, card_run.pr.number, card_run.seq, level,
-                                         card.author, project, bus, stage=True, seen=seen)
+                                         card.author, project, bus, stage=True, seen=seen, own_succeeded=True)
                     if outcome is not None and outcome.outcome == "checks":
                         outcome = _rerunning_after_ci(hub, project, engine, card.number, card_run.pr.number, card_run.seq, outcome)
                     if only is not None and outcome is not None and outcome.outcome == "checks":

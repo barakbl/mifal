@@ -1,0 +1,42 @@
+"""Take a draft PR out of draft, retrying a transient GitHub error (issue #634)."""
+
+from __future__ import annotations
+
+import re
+import time
+
+from ..runtime.ports import GitHub, GitHubError, GitHubGraphQLError, GitHubRateLimited, is_transient
+
+#: waits before the 2nd and 3rd try (3 tries over about 20 s)
+DELAYS_S = (5.0, 15.0)
+#: an error that says the PR cannot be undrafted: asking again will not help
+_CANNOT_RE = re.compile(r"closed|merged|not a draft|already (ready|marked)|not found|HTTP 404|HTTP 403|HTTP 401", re.IGNORECASE)
+_sleep = time.sleep  # a module attribute so tests run without real waits
+
+
+def _retryable(exc: GitHubError) -> bool:
+    if isinstance(exc, GitHubRateLimited):
+        return False
+    if _CANNOT_RE.search(str(exc)):
+        return False
+    return isinstance(exc, GitHubGraphQLError) or is_transient(exc)
+
+
+def undraft(gh: GitHub, number: int) -> None:
+    """Blocking. Marks the PR ready and confirms with `get_pr` that it is no longer a draft. Retries a GraphQL error
+    and a transient failure; raises GitHubError when the tries run out or the error cannot be retried."""
+    last: GitHubError | None = None
+    for attempt in range(len(DELAYS_S) + 1):
+        if attempt:
+            _sleep(DELAYS_S[attempt - 1])
+        try:
+            gh.mark_pr_ready(number)
+            if not gh.get_pr(number).draft:
+                return
+            last = GitHubError(f"pull request #{number} is still a draft after marking it ready")
+        except GitHubError as exc:
+            if not _retryable(exc):
+                raise
+            last = exc
+    assert last is not None
+    raise last

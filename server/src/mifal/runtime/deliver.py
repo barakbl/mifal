@@ -15,6 +15,7 @@ from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
+from ..github.undraft import undraft
 from .ports import Git, GitError, GitHub, GitHubError, is_transient
 from .roles import PLAN_MIN, is_stub
 from .status_comment import fmt_duration
@@ -560,7 +561,7 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
             env.emit("info", f"Retargeted PR #{existing.number} onto {record.base_branch}", pr=existing.number)
         if existing.draft:  # opened by the `ci` step: ready for review now, with the body of the finished run
             try:
-                await _call(gh.mark_pr_ready, existing.number)
+                await _call(undraft, gh, existing.number)
                 env.emit("info", f"Marked PR #{existing.number} ready for review", pr=existing.number)
             except RunFailure as exc:  # CI passed: the PR stays a draft for a person to mark ready
                 env.emit("warning", f"Could not mark PR #{existing.number} ready for review (it stays a draft): {exc}")

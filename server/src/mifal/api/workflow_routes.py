@@ -551,6 +551,32 @@ async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request:
         raise _inactive(exc) from exc
 
 
+@router.post("/issues/{number}/mark-ready")
+async def mark_issue_ready(number: IssueParam, request: Request) -> Board:
+    """Take the task's draft PR out of draft (retrying a GitHub error), then return the board."""
+    ctx = ctx_of(request)
+    runtime = _runtime(request)
+    with Session(ctx.engine) as session:
+        issue = session.get(IssueRow, number)
+    if issue is None or issue.workflow_id is None:
+        raise HTTPException(404, f"issue #{number} is not on a board")
+    if not merge_manager.enabled(ctx.project):
+        raise ApiError(409, merge_manager.OFF_MESSAGE, "merge_off")
+    try:
+        await asyncio.to_thread(merge_manager.mark_ready, ctx.engine, runtime.ports.github, number, issue.workflow_id)
+    except merge_manager.NothingToReview as exc:
+        raise ApiError(409, str(exc), "no_pr") from exc
+    except merge_manager.MergeUnavailable as exc:
+        raise ApiError(409, str(exc), "no_repo") from exc
+    except GitHubError as exc:
+        raise HTTPException(502, f"GitHub could not mark the PR ready: {exc}") from exc
+    ctx.bus.board()
+    try:
+        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, issue.workflow_id)
+    except WorkflowInactive as exc:
+        raise _inactive(exc) from exc
+
+
 async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None = None) -> MergeRunResult:
     """Shared by the HTTP route and the chat command. Raises ApiError / HTTPException."""
     runtime = ctx.runtime

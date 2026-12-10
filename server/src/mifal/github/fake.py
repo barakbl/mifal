@@ -324,6 +324,7 @@ class FakeGitHub:
             return pr.model_copy()
 
     def mark_pr_ready(self, number: int) -> None:
+        self._fault("mark_pr_ready")
         with self._mutate(f"mark_pr_ready {number}") as s:
             for p in s.prs:
                 if p.number == number:

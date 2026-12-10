@@ -30,7 +30,10 @@ Python has no linter configured, and e2e (Playwright) is not part of CI.
 
 A run waits for its CI before it is Done (issue #393). The workflow's **GitHub CI** node pushes the branch, opens the PR
 as a draft, and waits for the required checks on that commit; a red run goes back to the Coder with the failing tests,
-and counts as a fix round (see `workflows.md`, "The GitHub CI node"). Done then marks the draft ready without a second push.
+and counts as a fix round (see `workflows.md`, "The GitHub CI node"). Done then marks the draft ready without a second push. A GitHub error on that call (a GraphQL `errors` answer or a 5xx)
+is tried again, three tries over about 20 s, and the PR is read back to confirm it is no longer a draft. If every try fails
+the run still succeeds with a warning; the merge manager then marks the draft of a succeeded run ready itself, and the card's
+`Draft` gate has a **Mark ready** button (`docs/merge-stage.md`).
 Only repos with CI on pull requests get the node; the merge stage still has its own CI recovery for a red CI after its
 rebase (`merge-stage.md`).
 

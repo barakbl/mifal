@@ -240,6 +240,11 @@ steps use the same wording; the comment names the PR that moved main.
   a gate, each with its reason in `merge_gate` ("Needs your review", "Draft", "Checks failing on the PR", "Waiting for CI",
   "Conflict with main", ...; from the merge decision, `_decide`); and **Merged**, by date. The group titles show once the column
   has more than one group.
+  **The `Draft` gate (#634).** A draft PR on a `mifal/issue-N` branch whose latest run **succeeded** is never deliberate: the
+  merge manager marks it ready itself (`_decide(..., own_succeeded=True)`, three tries over about 20 s, `github/undraft.py`) and
+  records the run event "Marked PR #N ready (the Done step could not)"; the PR then goes on through the gates. Drafts of
+  running, failed or cancelled runs, and PRs that are not mifal's, are left alone. When the tries fail, the gate stays `Draft`
+  with the reason, and the card has a **Mark ready** button (`POST /issues/{n}/mark-ready`, the same retrying path).
   **Reordering the line.** On desktop, drag a card inside the line; on a phone (no drag) use the card's overflow menu:
   **Move up**, **Move down**, **Move to top of line**. Both send `POST /issues/{n}/move {to: "merge", workflow, before}`
   (`before` = the card it goes ahead of, none = the end), and the server renumbers `merge_pos` 1, 2, 3, ... of that line
