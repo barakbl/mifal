@@ -103,6 +103,16 @@ def checkout_root() -> Path:
     return Path.cwd()
 
 
+def service_python(root: Path, fallback: str | None = None) -> tuple[str, str]:
+    """`(python, why)`: the checkout's `server/.venv` Python, which self-update keeps current, whichever Python ran
+    `install` (the uv tool's Python is not refreshed, so the next new dependency would crash the service). The venv's
+    python is a symlink: it is not resolved, or it would point at the base interpreter without the venv."""
+    venv_python = root / "server" / ".venv" / "bin" / "python"
+    if venv_python.exists():
+        return str(venv_python), "checkout venv"
+    return fallback or sys.executable, "no server/.venv; using the running Python"
+
+
 # -- tools and plist -----------------------------------------------------------------------------
 
 
@@ -145,7 +155,7 @@ def build_plist(
     return {
         "Label": label_for(home),
         "ProgramArguments": [
-            python or sys.executable, "-m", "mifal", "serve", "--no-open",
+            python or service_python(workdir or checkout_root())[0], "-m", "mifal", "serve", "--no-open",
             "--home", str(home), "--host", host, "--port", str(port),
         ],
         "WorkingDirectory": str(workdir or checkout_root()),
@@ -290,6 +300,10 @@ class Service:
     platform: str = field(default_factory=lambda: sys.platform)
     echo: Callable[[str], None] = print
     sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+    fetch: Callable[[str], dict | None] = field(default=lambda url: http_get_json(url))
+    tailscale_check: Callable[[], bool] | None = None  # whether the server serves the tailnet; default asks `tailscale`
+    wait_seconds: float = 30.0
 
     @property
     def label(self) -> str:
@@ -320,24 +334,44 @@ class Service:
         self.echo("Stop that server first (for dev.sh: Ctrl+C).")
         return True
 
+    def _tailscale_on(self) -> bool:
+        from .home import load_global_settings, open_home
+
+        return bool(load_global_settings(open_home(self.home)).tailscale_serve)
+
     def install(self, host: str, port: int, restart: bool = False) -> int:
         if not self._supported():
             return 0
         found, missing = find_tools(self.which)
         if self._refuse_if_foreign_owner():
             return 1
+        if self._tailscale_on():
+            # The service's PATH is built from these: `tailscale` is usually in /usr/local/bin, not in the system PATH.
+            ts = self.which("tailscale")
+            if ts:
+                found = {**found, "tailscale": ts}
+            else:
+                self.echo("warning: tailscale is on but the 'tailscale' command was not found; the server cannot serve the tailnet")
+        python = self.python
+        if python is None:
+            python, why = service_python(self.workdir or checkout_root())
+        else:
+            why = "given"
+        self.echo(f"interpreter: {python} ({why})")
         data = plistlib.dumps(
-            build_plist(home=self.home, host=host, port=port, found=found, python=self.python, workdir=self.workdir)
+            build_plist(home=self.home, host=host, port=port, found=found, python=python, workdir=self.workdir)
         )
         log_path(self.home).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.plist.parent.mkdir(parents=True, exist_ok=True)
         loaded = self.launchctl.loaded(self.label)
         unchanged = self.plist.exists() and self.plist.read_bytes() == data
+        changed = True
         if loaded and unchanged and restart:
             self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
             self.launchctl.kickstart(self.label)
         elif loaded and unchanged:
             self.echo(f"already installed and running ({self.label}); nothing to change")
+            changed = False
         else:
             if loaded:
                 self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
@@ -351,22 +385,67 @@ class Service:
                 self.echo(f"{exc}\nthe agent is now stopped; run `mifal service start` to start it")
                 return 1
             self.echo(f"installed {self.plist}")
+        if changed and not self._ensure_running(host, port):
+            return 1
         self.echo(f"serving {self.home} at http://{_display_host(host)}:{port}  (logs: {log_path(self.home)})")
-        self._report_tailscale()
+        code = self._report_tailscale(verify=True)
         self._report_missing(missing)
-        return 0
+        return code
 
-    def _report_tailscale(self) -> None:
-        """`tailscale: <url>` when the setting is on (a down Tailscale is the doctor's business)."""
+    def _poll(self, check: Callable[[], bool]) -> bool:
+        """Call `check` until it is true or `wait_seconds` pass (on the injected clock and sleep)."""
+        deadline = self.clock() + self.wait_seconds
+        while True:
+            if check():
+                return True
+            if self.clock() >= deadline:
+                return False
+            self.sleep(0.5)
+
+    def _ensure_running(self, host: str, port: int) -> bool:
+        """launchd does not always spawn a re-bootstrapped job: kickstart it, then wait for `/api/health`."""
+        try:
+            if parse_pid(self.launchctl.print(self.label)) is None:
+                self.echo("the agent is loaded but not running; starting it")
+                self.launchctl.kickstart(self.label)
+        except ServiceError as exc:
+            self.echo(str(exc))
+            return False
+        url = f"http://{_display_host(host)}:{port}/api/health"
+        if self._poll(lambda: self.fetch(url) is not None):
+            return True
+        self.echo(f"the server did not come up within {self.wait_seconds:g}s (no response from {url}); see logs: {log_path(self.home)}")
+        return False
+
+    def _report_tailscale(self, verify: bool = False) -> int:
+        """`tailscale: <url>` when the setting is on (a down Tailscale is the doctor's business). With `verify`, the URL
+        is printed only once the server really serves the tailnet; otherwise it is an error (1)."""
         from . import tailscale
-        from .home import load_global_settings, open_home
 
         try:
-            if not load_global_settings(open_home(self.home)).tailscale_serve:
-                return
-            self.echo(f"tailscale: {tailscale.url_for(tailscale.Tailscale().status())}")
+            if not self._tailscale_on():
+                return 0
+            url = tailscale.url_for(tailscale.Tailscale().status())
+            if verify and not self._poll(self._serves_tailnet):
+                self.echo(
+                    f"tailscale: on, but the server is not serving the tailnet yet (see {log_path(self.home)}; "
+                    "is 'tailscale' on the service PATH?)"
+                )
+                return 1
+            self.echo(f"tailscale: {url}")
         except tailscale.TailscaleError as exc:
             self.echo(f"tailscale: on, but not ready ({exc})")
+        return 0
+
+    def _serves_tailnet(self) -> bool:
+        from . import tailscale
+
+        if self.tailscale_check is not None:
+            return self.tailscale_check()
+        try:
+            return tailscale.Tailscale().is_serving()
+        except tailscale.TailscaleError:
+            return False
 
     def _wait_unloaded(self, tries: int = 20) -> None:
         for _ in range(tries):

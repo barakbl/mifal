@@ -26,6 +26,12 @@ launchd starts jobs with a minimal `PATH`. `install` looks for `uv`, `git`, `gh`
 their folders in the agent's `PATH`. A tool that was not found is named by `install` and `status`; install it and
 run `mifal service install` again (it is safe to repeat: the same input gives the same plist).
 
+With the tailscale setting on, the folder of the `tailscale` command install found is in the `PATH` too. The plist always
+runs the checkout's `server/.venv` Python (whichever Python ran `install`; `install` prints which one it chose, and falls
+back to the running Python only when there is no venv). After a change, `install` kickstarts an agent that launchd loaded
+but did not start, waits up to 30 s for `/api/health`, and exits 1 if the server never answers. With tailscale on it also
+checks that the server serves the tailnet before it prints the tailnet URL (exit 1 when it does not).
+
 A home other than `~/.mifal` gets its own agent (`com.mifal.ui.<hash of the path>`), so one home maps to one agent.
 
 ## Moving from `scripts/dev.sh` to the service

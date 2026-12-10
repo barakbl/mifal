@@ -54,8 +54,105 @@ def env(tmp_path: Path):
         workdir=tmp_path / "checkout",
         platform="darwin",
         echo=out.append,
+        fetch=lambda url: {"version": "0"},
+        tailscale_check=lambda: True,
     )
     return svc, out
+
+
+def _tailscale_on(svc: service.Service) -> None:
+    from mifal.home import GlobalSettings, open_home, save_global_settings
+
+    save_global_settings(open_home(svc.home), GlobalSettings(tailscale_serve=True))
+
+
+class _Clock:
+    """A fake clock that only `sleep` advances."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_plist_path_has_the_tailscale_dir_when_the_setting_is_on(env) -> None:
+    svc, _ = env
+    svc.which = lambda tool: "/usr/local/bin/tailscale" if tool == "tailscale" else TOOLS.get(tool)
+    svc.install("127.0.0.1", 8765)
+    assert "/usr/local/bin" not in plistlib.loads(svc.plist.read_bytes())["EnvironmentVariables"]["PATH"].split(":")
+    _tailscale_on(svc)
+    svc.install("127.0.0.1", 8765)
+    assert "/usr/local/bin" in plistlib.loads(svc.plist.read_bytes())["EnvironmentVariables"]["PATH"].split(":")
+
+
+def test_install_kickstarts_a_loaded_job_that_is_not_running(env) -> None:
+    svc, out = env
+    started: set[str] = set()
+    real = svc.launchctl._run
+
+    def run(args):
+        if args[1] == "kickstart":
+            started.add(args[-1].split("/")[-1])
+        proc = real(args)
+        if args[1] == "print" and proc.returncode == 0 and args[-1].split("/")[-1] not in started:
+            return subprocess.CompletedProcess(args, 0, "gui/501/x = {\n\tstate = not running\n}\n", "")
+        return proc
+
+    svc.launchctl.run = run
+    assert svc.install("127.0.0.1", 8765) == 0
+    assert svc.launchctl.verbs() == ["bootstrap", "kickstart"]
+    assert any("not running" in line for line in out)
+
+
+def test_install_fails_when_health_never_comes(env) -> None:
+    svc, out = env
+    clock = _Clock()
+    svc.clock, svc.sleep = clock, clock.sleep
+    svc.fetch = lambda url: None
+    assert svc.install("127.0.0.1", 8765) == 1
+    assert any("did not come up within 30s" in line for line in out)
+    assert not any(line.startswith("serving") for line in out)
+
+
+def test_install_checks_that_the_tailnet_is_served(env) -> None:
+    svc, out = env
+    _tailscale_on(svc)
+    from mifal import tailscale
+
+    node = tailscale.TsNode(dns_name="mac.tail1.ts.net", login="me@x")
+    svc.tailscale_check = lambda: True
+    original = tailscale.Tailscale.status
+    tailscale.Tailscale.status = lambda self: node  # type: ignore[method-assign]
+    try:
+        assert svc.install("127.0.0.1", 8765) == 0
+        assert any(line == "tailscale: https://mac.tail1.ts.net:8443" or line.startswith("tailscale: https://") for line in out)
+        out.clear()
+        clock = _Clock()
+        svc.clock, svc.sleep = clock, clock.sleep
+        svc.tailscale_check = lambda: False
+        assert svc.install("127.0.0.1", 8765) == 1
+        assert any("not serving the tailnet" in line and "PATH" in line for line in out)
+    finally:
+        tailscale.Tailscale.status = original  # type: ignore[method-assign]
+
+
+def test_plist_uses_the_checkout_venv_python_not_the_running_one(env, monkeypatch, tmp_path: Path) -> None:
+    svc, out = env
+    svc.python = None
+    monkeypatch.setattr(sys, "executable", "/elsewhere/python")
+    venv_python = tmp_path / "checkout" / "server" / ".venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.touch()
+    svc.install("127.0.0.1", 8765)
+    assert plistlib.loads(svc.plist.read_bytes())["ProgramArguments"][0] == str(venv_python)
+    assert any(line.startswith(f"interpreter: {venv_python}") for line in out)
+    venv_python.unlink()
+    svc.install("127.0.0.1", 8765)
+    assert plistlib.loads(svc.plist.read_bytes())["ProgramArguments"][0] == "/elsewhere/python"
 
 
 def test_plist_contents(env) -> None:
