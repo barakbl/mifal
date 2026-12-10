@@ -236,7 +236,8 @@ class SuggestionRef(BaseModel):
 
 
 class AddPinRequest(BaseModel):
-    selector: str = Field(min_length=1, max_length=300)
+    #: empty only for a chat suggestion that points at no element (it gets no marker on the demo)
+    selector: str = Field("", max_length=300)
     rx: float = Field(0.5, ge=0, le=1)
     ry: float = Field(0.5, ge=0, le=1)
     text: str = Field("", max_length=1000)

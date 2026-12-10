@@ -179,21 +179,20 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const ask = (text: string) => {
     if (!picked) return
     const el = element(picked.click)
-    setPicked(null); setTab('chat'); if (phone) setSheet(true)
-    send.mutate({ text, element: el })
+    send.mutate({ text, element: el }, { onSuccess: () => { setPicked(null); setTab('chat'); if (phone) setSheet(true) } })
   }
   const request = (text: string) => {
     if (!picked) return
     const c = picked.click
     addPin.mutate({ selector: c.selector, rx: c.rx, ry: c.ry, text, screen: params.screen, state: params.state, viewport }, {
-      onSuccess: (pin) => { setPicked(null); setTab('changes'); setFocusId(pin.id); toast.success('Added to the changes list') },
+      onSuccess: (pin) => { setPicked(null); setTab('changes'); if (phone) setSheet(true); setFocusId(pin.id); toast.success('Added to the changes list') },
     })
   }
   const addSuggestionFrom = (m: ChatMessage, i: number, text: string) => {
     const s = m.suggestions?.[i]
     if (!s) return
     addSuggestion.mutate({
-      selector: s.selector || 'body', rx: 0.5, ry: 0.5, text, source: 'chat', screen: s.screen, state: s.state, viewport,
+      selector: s.selector ?? '', rx: 0.5, ry: 0.5, text, source: 'chat', screen: s.screen, state: s.state, viewport,
       from_suggestion: { message: m.id, index: i },
     }, { onSuccess: () => toast.success('Added to the changes list') })
   }

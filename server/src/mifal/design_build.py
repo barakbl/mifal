@@ -958,7 +958,7 @@ class DesignBuilder:
         design = self._design(record)
         self._version_dir(design, option, version)
         self._require_editable(design, option)
-        if parse_selector(req.selector) is None:
+        if not (req.source == "chat" and not req.selector) and parse_selector(req.selector) is None:
             raise BadPin("that selector is not one the pin script writes")
         bring = self._validate_bring(design, option, req.bring_from)
         data = dc.read(design)

@@ -395,6 +395,10 @@ def test_chat_suggestions_are_added_once_and_a_plain_reply_has_none(tmp_path):
         with pytest.raises(db.NotFound):
             b.add_pin(n, "a", "v1", AddPinRequest(selector="h1", source="chat", from_suggestion={"message": "m4", "index": 3}))
         assert len(b.list_pins(n, "a", "v1")) == 1
+        bare = b.add_pin(n, "a", "v1", AddPinRequest(text="No element", source="chat"))  # a suggestion with no selector
+        assert (bare.selector, bare.status) == ("", "proposed")
+        with pytest.raises(db.BadPin):
+            b.add_pin(n, "a", "v1", AddPinRequest(text="No element"))  # your own request needs a spot
         await h.rt.stop()
 
     run(main())
