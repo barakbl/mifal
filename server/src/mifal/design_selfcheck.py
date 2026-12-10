@@ -7,6 +7,7 @@ it: one without a shot is reported as not applied. Without a browser the pass is
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import shutil
@@ -143,7 +144,7 @@ async def run(
         if index.get("status") != "ok" or not index.get("shots"):
             return result  # no browser (or the demo does not render): nothing to look at, nothing is penalised
         shots = index["shots"]
-        screens = touched_screens(design, option, before, check, shots, applied)
+        screens = await asyncio.to_thread(touched_screens, design, option, before, check, shots, applied)
         if not screens:
             return _settle(result, reported, shots, None)
         before_dir = ds.shots_dir(design, option, before) if before is not None and read_index(design, option, before) else None

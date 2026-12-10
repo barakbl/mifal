@@ -28,8 +28,10 @@ export function ScreensList({
   onApprove: (screen: string) => void; onReopen: (screen: string) => void
   onOverride?: (screen: string, state: string, reason: string | null) => void
 }) {
-  const [asking, setAsking] = useState<ScreenStatus | null>(null)
+  const [askingName, setAskingName] = useState<string | null>(null)
   const screens = state?.screens ?? []
+  // look the screen up on each render: an override refreshes the query and must unblock Approve
+  const asking: ScreenStatus | null = askingName ? screens.find((x) => x.screen === askingName && x.status !== 'approved' && x.status !== 'not needed') ?? null : null
   if (loading && !state) return <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
   if (screens.length === 0) return null
   const approved = screens.filter((s) => s.status === 'approved' || s.status === 'not needed').length
@@ -51,7 +53,7 @@ export function ScreensList({
                   <RotateCcwIcon /> Reopen
                 </Button>
               ) : s.status !== 'not needed' ? (
-                <Button variant="outline" size="sm" className="max-md:h-11" data-testid="screen-approve" disabled={!editable || busy} onClick={() => setAsking(s)}>
+                <Button variant="outline" size="sm" className="max-md:h-11" data-testid="screen-approve" disabled={!editable || busy} onClick={() => setAskingName(s.screen)}>
                   Approve…
                 </Button>
               ) : null}
@@ -68,7 +70,7 @@ export function ScreensList({
       {asking && (
         <ApproveDialog
           number={number} option={option} version={version} screen={asking} busy={busy} onOverride={onOverride}
-          onClose={() => setAsking(null)} onApprove={() => { onApprove(asking.screen); setAsking(null) }}
+          onClose={() => setAskingName(null)} onApprove={() => { onApprove(asking.screen); setAskingName(null) }}
         />
       )}
     </div>

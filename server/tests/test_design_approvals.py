@@ -173,9 +173,10 @@ def test_a_later_round_reviews_only_changed_unapproved_screens_and_none_when_not
         assert "### Detail" in prompt and "### Main screen" not in prompt and "LATER round" in prompt
         # an approved screen is skipped even when it changed
         _approve(rv, n, "Detail")
+        SCREEN_COLORS[("v3", "detail")] = (200, 9, 9)  # the restore of v2 looks like v2 on Detail: it stays approved
+        SCREEN_COLORS[("v3", "main-screen")] = (90, 90, 90)  # and Main screen changed
         b.restore(n, "a", "v2")
-        SCREEN_COLORS[("v3", "detail")] = (90, 90, 90)
-        SCREEN_COLORS[("v3", "main-screen")] = (90, 90, 90)
+        await db.drain()  # the restore is compared with the approved screens in the background
         rv.start(n, "a", "v3")
         await db.drain()
         r4 = rv.review_state(n, "a", "v3").review

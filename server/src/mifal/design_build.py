@@ -854,9 +854,9 @@ class DesignBuilder:
                 self._write_plan(design, plan)
         if from_version is not None:
             self._settle_changes(design, option, version, target, outcomes or {}, set(pin_ids or []))
-        if kind == "apply" and da.approved(design, option):  # #612: retake the approved screens' shots and compare
+        if da.approved(design, option):  # #612: retake the approved screens' shots and compare (an Apply, or a rebuild)
             done_items = [c for c in dc.items(design, option) if c.get("applied_in") == version]
-            what = "; ".join(f"{c['id']} {' '.join(str(c.get('text', '')).split())[:60]}" for c in done_items[:5]) or "the change request"
+            what = "; ".join(f"{c['id']} {' '.join(str(c.get('text', '')).split())[:60]}" for c in done_items[:5]) or ("the change request" if kind == "apply" else "a rebuild")
             da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, version))  # the gate says so at once
             _spawn(self._retake(record, design, option, version, brief, what))
         self.studio.bus.run(record.ticket, record.seq)
@@ -930,6 +930,9 @@ class DesignBuilder:
             "warnings": src_meta.get("warnings", []), "brief_sha": _sha(brief_text), "created_at": now_iso(),
         })
         self._write_snapshot(design, option, new, brief_text)
+        if da.approved(design, option):  # #612: the restored version may not look like the approved screens
+            da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, new))
+            _spawn(self._retake(record, design, option, new, parse_brief_markdown(brief_text), f"restored from {version}"))
         self.studio.bus.run(record.ticket, record.seq)
         return next(v for v in self.state(number, option).versions if v.id == new)
 

@@ -382,9 +382,10 @@ def test_approvals_carry_later_versions_so_no_fresh_review_is_needed(tmp_path):
         b.apply(n, "a", ApplyRequest(version="v1", note="Another tweak"))
         await db.drain()
         assert rv.finish_gate(n, "a").can_finish is True  # the shots did not change: still approved, now on v2
-        b.restore(n, "a", "v1")  # a restore is a new version too
+        b.restore(n, "a", "v1")  # a restore is a new version too, compared with the approved screens
+        await db.drain()
         assert rv.finish_gate(n, "a").can_finish is True
-        assert {x.version for x in rv.screens(n, "a").screens} == {"v2"}
+        assert {x.version for x in rv.screens(n, "a").screens} == {"v3"}
         await h.rt.stop()
 
     run(main())

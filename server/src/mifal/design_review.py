@@ -782,7 +782,8 @@ class DesignReview:
         frozen = sorted(da.frozen_screens(design, option))
         every = list(dict.fromkeys(str(s["screen"]) for s in index["shots"]))
         scope = every if first else [
-            n for n in self._changed_screens(design, option, last[1], version, index["shots"]) if n not in frozen  # type: ignore[index]
+            n for n in await asyncio.to_thread(self._changed_screens, design, option, last[1], version, index["shots"])  # type: ignore[index]
+            if n not in frozen
         ]
         if not scope:  # later round, nothing changed in an unapproved screen: no job, and the person is told
             self._update(

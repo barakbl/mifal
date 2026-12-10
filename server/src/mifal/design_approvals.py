@@ -9,6 +9,7 @@ This module is pure on purpose (no import of the builder): the builder and the r
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import struct
 import zlib
@@ -255,7 +256,7 @@ async def retake_and_compare(
     SHOTS_ACTIVE.add(key)
     try:
         await take_shots(design, option, new_version, brief)
-        return compare_after_apply(design, option, new_version, applied)
+        return await asyncio.to_thread(compare_after_apply, design, option, new_version, applied)
     finally:
         SHOTS_ACTIVE.discard(key)
 

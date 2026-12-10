@@ -31,7 +31,8 @@ export function ApproveDialog({ number, option, version, screen, busy, onOverrid
             return (
               <li key={st.state || 'default'} data-testid="approve-state" className="space-y-1.5">
                 <p className="text-sm font-medium">{name}{st.override && <span className="font-normal text-muted-foreground"> · no screenshot needed: {st.override}</span>}</p>
-                {!st.override && (
+                {!st.override && !st.reached && <p className="text-xs text-muted-foreground">No screenshot of this state</p>}
+                {!st.override && st.reached && (
                   <div className="flex gap-2">
                     <img src={url('360', st.file)} alt={`${screen.screen} ${name} at 360 px`} loading="lazy" className="h-40 w-auto min-w-0 rounded-md border bg-muted/30 object-contain" />
                     <img src={url('desktop', st.file)} alt={`${screen.screen} ${name} on desktop`} loading="lazy" className="h-40 w-auto min-w-0 flex-1 rounded-md border bg-muted/30 object-contain object-left" />
