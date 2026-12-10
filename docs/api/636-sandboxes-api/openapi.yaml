@@ -1,0 +1,127 @@
+openapi: 3.1.0
+info:
+  title: Sandboxes
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/sandboxes:
+    get:
+      summary: List sandboxes
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Sandboxes of the repo
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SandboxView'}
+              example:
+                - {name: local, kind: local, url: 'http://127.0.0.1:{port}', default: true, status: idle, problems: [], last_job: null}
+  /api/repos/{repo}/sandboxes/default:
+    put:
+      summary: Set the default sandbox
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$'}
+            example: {name: local}
+      responses:
+        '200':
+          description: The updated list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SandboxView'}
+              example: []
+        '404':
+          description: No such sandbox
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such sandbox}
+  /api/repos/{repo}/sandboxes/{name}:
+    get:
+      summary: One sandbox
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The sandbox
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxView'}
+              example: {name: local, kind: local, url: 'http://127.0.0.1:{port}', default: true, status: idle, problems: [], last_job: null}
+    delete:
+      summary: Delete a sandbox folder
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: {type: object, properties: {deleted: {type: string}}}
+              example: {deleted: local}
+        '409':
+          description: A job uses it
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'sandbox local is in use by verify job 20261211T100000Z'}
+  /api/repos/{repo}/sandboxes/{name}/test:
+    post:
+      summary: Up on the default branch head, wait for ready, down
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The result and the log tail
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxTestResult'}
+              example: {ok: true, status: ok, summary: ready in 3s, logs_hint: null, log_tail: ''}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties: {detail: {type: string}}
+    SandboxJobRef:
+      type: object
+      properties:
+        holder: {type: string}
+        kind: {type: string}
+        sha: {type: string}
+        started_at: {type: string}
+    SandboxView:
+      type: object
+      required: [name, kind, default, status]
+      properties:
+        name: {type: string}
+        kind: {type: string, enum: [local, ssh]}
+        url: {type: string}
+        default: {type: boolean}
+        status: {type: string, enum: [idle, busy, broken]}
+        problems: {type: array, items: {type: string}}
+        last_job: {anyOf: [{$ref: '#/components/schemas/SandboxJobRef'}, {type: 'null'}]}
+    SandboxTestResult:
+      type: object
+      required: [ok, status]
+      properties:
+        ok: {type: boolean}
+        status: {type: string, enum: [ok, failed]}
+        summary: {type: string}
+        logs_hint: {type: [string, 'null']}
+        log_tail: {type: string}

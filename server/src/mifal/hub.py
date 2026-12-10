@@ -341,6 +341,12 @@ class Hub:
         project = load_project(row.path, home=self.home.root)
         engine = make_engine(project.db_path)
         create_tables(engine)
+        try:
+            from . import sandbox
+
+            sandbox.migrate_sandbox_start(project, engine)  # once: `sandbox_start` of the prod settings -> sandbox `local`
+        except Exception:  # noqa: BLE001 - never blocks opening a repo
+            log.exception("sandbox migration failed for %s", row.path)
         ctx = RepoContext(
             id=row.id, name=row.name, project=project, engine=engine, workflows=WorkflowStore(project),
             bus=self.bus.scoped(row.id),

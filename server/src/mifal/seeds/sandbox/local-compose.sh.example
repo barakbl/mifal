@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# .mifal/sandbox/<name>/sandbox.sh: example for an app that runs with Docker Compose on this machine (docs/sandbox.md).
+# Copy it to .mifal/sandbox/<name>/sandbox.sh and edit the CONFIG block. mifal runs it with `bash`.
+#
+# Subcommands. Each prints exactly ONE JSON object on stdout (everything else goes to stderr or a file):
+#   {"status": "ok"|"failed", "url", "summary", "logs_hint"?}
+#   up <sha> <worktree>  build the checkout <worktree>, start the stack on a project of its own with FRESH volumes,
+#                        run the migrate / seed command. mifal then waits until the url answers.
+#   down                 stop the stack and delete its volumes (`down -v`) and data/: never production data.
+#   status               ok when the app service runs.
+#   logs                 the stack's recent output in "summary".
+#
+# mifal gives the script: MIFAL_SANDBOX_DIR (this folder), MIFAL_SANDBOX_NAME, MIFAL_SANDBOX_PORT (a free port mifal
+# picked: publish the app on it), MIFAL_SANDBOX_URL, and the names listed in sandbox.yaml `env` and in the repo's env_allow.
+
+set -euo pipefail
+
+# ---- CONFIG: edit these ------------------------------------------------------------------------------
+COMPOSE_FILE_NAME="compose.yaml"         # in the checkout; it publishes the app on ${PORT}
+SERVICE="app"                            # the service that serves the url
+SEED_CMD="python -m scripts.seed"        # run inside the service after the stack is up (migrate + seed data)
+# ------------------------------------------------------------------------------------------------------
+
+DIR="${MIFAL_SANDBOX_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+DATA="$DIR/data"
+PROJECT="mifal-sb-${MIFAL_SANDBOX_NAME:-sandbox}"   # one compose project per sandbox: `down` finds it again
+export PORT="${MIFAL_SANDBOX_PORT:-}"
+
+emit() { # emit <status> <summary> [logs_hint]
+  python3 -c 'import json,sys; print(json.dumps({"status": sys.argv[1], "url": sys.argv[4], "summary": sys.argv[2], "logs_hint": sys.argv[3] or None}))' \
+    "$1" "$2" "${3:-}" "${MIFAL_SANDBOX_URL:-}"
+}
+
+compose() { docker compose -p "$PROJECT" -f "$WORK/$COMPOSE_FILE_NAME" "$@"; }
+
+case "${1:-}" in
+  up)
+    WORK="${3:?usage: up <sha> <worktree>}"
+    mkdir -p "$DATA"; echo "$WORK" >"$DATA/worktree"
+    compose down -v >/dev/null 2>&1 || true           # fresh volumes, whatever an earlier run left
+    if ! compose up -d --build >"$DATA/compose.log" 2>&1; then
+      emit failed "docker compose up failed" "$(tail -c 2000 "$DATA/compose.log")"; exit 0
+    fi
+    if ! compose exec -T "$SERVICE" sh -c "$SEED_CMD" >>"$DATA/compose.log" 2>&1; then
+      emit failed "the seed command failed" "$(tail -c 2000 "$DATA/compose.log")"; exit 0
+    fi
+    emit ok "stack $PROJECT is up for $2"
+    ;;
+  down)
+    WORK="$(cat "$DATA/worktree" 2>/dev/null || true)"
+    if [ -n "$WORK" ] && [ -f "$WORK/$COMPOSE_FILE_NAME" ]; then compose down -v >/dev/null 2>&1 || true; fi
+    rm -rf "$DATA"
+    emit ok "stack stopped, volumes and data removed"
+    ;;
+  status)
+    WORK="$(cat "$DATA/worktree" 2>/dev/null || true)"
+    if [ -n "$WORK" ] && compose ps --status running --services 2>/dev/null | grep -qx "$SERVICE"; then
+      emit ok "running"
+    else
+      emit failed "not running"
+    fi
+    ;;
+  logs)
+    WORK="$(cat "$DATA/worktree" 2>/dev/null || true)"
+    emit ok "$( [ -n "$WORK" ] && compose logs --tail 200 2>&1 | tail -c 8000 )"
+    ;;
+  *)
+    echo "usage: sandbox.sh up <sha> <worktree> | down | status | logs" >&2
+    exit 2
+    ;;
+esac

@@ -23,6 +23,7 @@ from .api.brain_routes import router as brain_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
 from .api.deploy_routes import router as deploy_router
+from .api.sandbox_routes import router as sandbox_router
 from .api.prod_routes import router as prod_router
 from .api.flaky_routes import router as flaky_router
 from .api.test_time_routes import router as test_time_router
@@ -266,6 +267,7 @@ def create_app(
     app.include_router(knowledge_router)
     app.include_router(prod_router)
     app.include_router(deploy_router)
+    app.include_router(sandbox_router)
     app.include_router(brain_router)
     app.include_router(log_router)
     app.include_router(follow_up_router)

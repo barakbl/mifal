@@ -29,7 +29,7 @@ const job = (over: Partial<DeployJob> = {}): DeployJob => ({
   smoke: null, smoke_ok: null, release: '', rollback_suggested: false, rollback_to: null, rolled_back: false, ...over,
 })
 const view = (over: Partial<DeployManagerView> = {}): DeployManagerView => ({
-  configured: true, problems: [], settings_link: '', sandbox_configured: true, deploys_paused: false, base: 'main', in_prod_sha: null,
+  configured: true, problems: [], settings_link: '', sandbox_configured: true, sandboxes: [], default_sandbox: '', deploys_paused: false, base: 'main', in_prod_sha: null,
   last_deployed: null, deployments: [], commits: [commit(3), commit(2)], job: null, locked: false, ...over,
 })
 const risk = (n: number, over: Partial<DeployRisk> = {}): DeployRisk => ({
@@ -181,8 +181,33 @@ describe('DeploymentPage', () => {
     m.startDeployVerify.mockResolvedValue(job({ kind: 'verify', phase: 'sandbox' }))
     open()
     await userEvent.click(await screen.findByTestId('deploy-verify'))
-    await waitFor(() => expect(m.startDeployVerify).toHaveBeenCalledWith('test', SHA3, []))
+    await waitFor(() => expect(m.startDeployVerify).toHaveBeenCalledWith('test', SHA3, [], ''))
     expect(await screen.findByTestId('deploy-job-running')).toBeInTheDocument()
+    expect(screen.queryByTestId('deploy-sandbox-picker')).not.toBeInTheDocument() // one sandbox: nothing to pick
+  })
+
+  const box = (name: string, extra = {}) => ({ name, kind: 'local' as const, url: '', default: false, status: 'idle' as const, problems: [], last_job: null, ...extra })
+  const twoBoxes = () => view({ sandboxes: [box('local', { default: true }), box('staging', { status: 'busy' })], default_sandbox: 'local' })
+
+  it('lists the sandboxes in a picker with the default preselected; verify uses the default (no name sent)', async () => {
+    m.getDeploy.mockResolvedValue(twoBoxes())
+    m.startDeployVerify.mockResolvedValue(job({ kind: 'verify', phase: 'sandbox', sandbox_name: 'local' }))
+    open()
+    expect(await screen.findByTestId('deploy-sandbox-picker')).toHaveValue('local')
+    expect(screen.getByRole('option', { name: 'local (default)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'staging · busy' })).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('deploy-verify'))
+    await waitFor(() => expect(m.startDeployVerify).toHaveBeenCalledWith('test', SHA3, [], ''))
+  })
+
+  it('verifies in the picked sandbox', async () => {
+    m.getDeploy.mockResolvedValue(twoBoxes())
+    m.startDeployVerify.mockResolvedValue(job({ kind: 'verify', phase: 'waiting', sandbox_name: 'staging' }))
+    open()
+    await userEvent.selectOptions(await screen.findByTestId('deploy-sandbox-picker'), 'staging')
+    await userEvent.click(screen.getByTestId('deploy-verify'))
+    await waitFor(() => expect(m.startDeployVerify).toHaveBeenCalledWith('test', SHA3, [], 'staging'))
+    expect(await screen.findByTestId('deploy-job-running')).toHaveTextContent('Waiting for sandbox staging')
   })
 
   it('without a deployment the Deploy button is disabled and links to the repo settings; without a sandbox Verify is disabled', async () => {
@@ -191,7 +216,8 @@ describe('DeploymentPage', () => {
     expect(await screen.findByTestId('deploy-go')).toBeDisabled()
     expect(screen.getByTestId('deploy-verify')).toBeDisabled()
     expect(screen.getByTestId('deploy-settings-link')).toHaveAttribute('href', '/r/test/settings#production')
-    expect(screen.getByTestId('deploy-no-sandbox')).toBeInTheDocument()
+    expect(screen.getByTestId('deploy-no-sandbox')).toHaveTextContent('No sandbox is configured')
+    expect(screen.getByTestId('deploy-sandbox-settings-link')).toHaveAttribute('href', '/r/test/settings#sandboxes')
   })
 
   it('is locked while a job runs: no second deploy and no toggles', async () => {

@@ -39,6 +39,7 @@ async def _start(kind: str, body: DeployStartRequest, request: Request) -> Deplo
     try:
         return await asyncio.to_thread(
             deploy_manager.start, ctx_of(request), kind, body.sha, hub.chat.notify_text, body.exclude, body.confirm,
+            body.sandbox,
         )
     except deploy_manager.DeployError as exc:
         raise _error(exc) from exc

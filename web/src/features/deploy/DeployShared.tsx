@@ -97,7 +97,7 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
       {job.state === 'running' ? (
         <p role="status" aria-live="polite" data-testid="deploy-job-running" className="flex items-center gap-2 text-sm">
           <LoaderCircleIcon className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
-          {job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.kind === 'verify' ? 'Starting the sandbox…' : 'Deploying…'}
+          {job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.phase === 'waiting' ? `Waiting for sandbox ${job.sandbox_name ?? ''}: another job is using it…` : job.kind === 'verify' ? `Starting the sandbox${job.sandbox_name ? ` ${job.sandbox_name}` : ''}…` : 'Deploying…'}
         </p>
       ) : job.state === 'interrupted' ? (
         <p role="alert" className="text-sm text-status-fail-text">mifal restarted while this was running. Check prod before starting another deploy.</p>

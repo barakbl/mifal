@@ -3,8 +3,10 @@ and the suggested (never automatic) rollback. Every repo lives under `tmp_path`.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,11 +16,15 @@ import pytest
 from api_helpers import R, add_issue, app_client, ctx_of
 from cli_helpers import make_git_repo, sh
 from prod_helpers import calls, set_mode, setup_prod
+from sandbox_helpers import make_sandbox
+from sandbox_helpers import script as sb_script
 from sqlmodel import Session
 
 from mifal import deploy_manager as dm
+from mifal import sandbox as sb
 from mifal.config import load_project
 from mifal.db import IssueRow
+from mifal.schemas import SandboxJobRef
 
 OK_REPORT = {"summary": {"total": 3, "passed": 3, "failed": 0}, "errors": []}
 BAD_REPORT = {"summary": {"total": 3, "passed": 1, "failed": 2}, "errors": []}
@@ -316,17 +322,14 @@ def test_a_job_that_was_running_at_restart_reads_as_interrupted(repo):
     assert dm.get_job(project, job.id).state == "interrupted"
 
 
-def test_verify_needs_a_sandbox_command(repo, tmp_path):
+def test_verify_needs_a_sandbox(repo, tmp_path):
     sha = commit(root_of(repo), "one (#1)")
     setup_prod(ctx_of(repo).project, tmp_path / "st")
     r = start(repo, "verify", sha)
     assert r.status_code == 409 and r.json()["reason"] == "no_sandbox"
-    assert repo.get(f"{R}/deploy").json()["sandbox_configured"] is False
-
-
-def sandbox_yaml(project, extra: str) -> None:
-    p = project.mifal_dir / "prod" / "prod.yaml"
-    p.write_text(p.read_text() + extra)
+    assert "no sandbox is configured" in r.json()["detail"]
+    body = repo.get(f"{R}/deploy").json()
+    assert body["sandbox_configured"] is False and body["sandboxes"] == [] and body["default_sandbox"] == ""
 
 
 def test_verify_runs_the_commit_in_a_sandbox_and_remembers_it(repo, tmp_path, smoke, monkeypatch):
@@ -335,7 +338,7 @@ def test_verify_runs_the_commit_in_a_sandbox_and_remembers_it(repo, tmp_path, sm
     (root / "index.html").write_text("hello sandbox")
     sha = commit(root, "one (#1)")
     state = setup_prod(project, tmp_path / "st")
-    sandbox_yaml(project, "sandbox_start: exec python3 -m http.server $PORT --bind 127.0.0.1\nsandbox_ready_timeout_s: 30\n")
+    box = make_sandbox(project)
     seen: list[str] = []
 
     def fake(project_, git, sha_, out_dir, url):
@@ -347,25 +350,117 @@ def test_verify_runs_the_commit_in_a_sandbox_and_remembers_it(repo, tmp_path, sm
     monkeypatch.setattr(dm, "_smoke_suite", fake)
     job = wait_job(repo, start(repo, "verify", sha).json()["id"])
     assert job["state"] == "passed" and job["smoke_ok"] is True, job["log"]
+    assert job["sandbox_name"] == "local"
     assert "hello sandbox" in seen[0] or "Directory listing" in seen[0]
     url = smoke.calls[0][1]
     with pytest.raises(urllib.error.URLError):  # the sandbox was stopped
         urllib.request.urlopen(url, timeout=2)
+    assert not (box / "data").exists()  # `down` removed its data
     assert not (state / "log").exists()  # verify never calls deploy.sh
     release = repo.get(f"{R}/deploy/release/{sha}").json()
     assert release["verified"] is True and "unverified" not in {w["kind"] for w in release["warnings"]}
     assert repo.get(f"{R}/deploy").json()["commits"][0]["verified"] is True
+    assert dm.verified_in(project) == {sha: "local"}
+    view = repo.get(f"{R}/deploy").json()
+    assert view["sandbox_configured"] is True and view["default_sandbox"] == "local"
+    assert view["sandboxes"][0]["last_job"]["holder"] == f"verify job {job['id']}"
+
+
+def test_verified_json_in_the_old_shape_still_counts(repo, tmp_path):
+    project = ctx_of(repo).project
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(project, tmp_path / "st")
+    dm._verified_path(project).parent.mkdir(parents=True, exist_ok=True)
+    dm._verified_path(project).write_text(json.dumps({sha: "20260101T000000Z"}))
+    assert dm.verified_shas(project) == {sha: "20260101T000000Z"} and dm.verified_in(project) == {sha: ""}
+    assert repo.get(f"{R}/deploy").json()["commits"][0]["verified"] is True
+
+
+def test_verify_in_a_picked_sandbox_and_a_commit_verified_in_any_counts(repo, tmp_path, smoke):
+    project = ctx_of(repo).project
+    root = root_of(repo)
+    first, second = commit(root, "one (#1)"), commit(root, "two (#2)")
+    setup_prod(project, tmp_path / "st")
+    make_sandbox(project, "local")
+    make_sandbox(project, "other")
+    view = repo.get(f"{R}/deploy").json()
+    assert [s["name"] for s in view["sandboxes"]] == ["local", "other"] and view["default_sandbox"] == "local"
+    job = wait_job(repo, start(repo, "verify", first).json()["id"])  # the default
+    assert job["state"] == "passed" and job["sandbox_name"] == "local", job["log"]
+    job = wait_job(repo, start(repo, "verify", second, sandbox="other").json()["id"])  # a picked one
+    assert job["state"] == "passed" and job["sandbox_name"] == "other", job["log"]
+    assert dm.verified_in(project) == {first: "local", second: "other"}
+    assert all(c["verified"] for c in repo.get(f"{R}/deploy").json()["commits"])
+    assert repo.put(f"{R}/sandboxes/default", json={"name": "other"}).status_code == 200
+    assert repo.get(f"{R}/deploy").json()["default_sandbox"] == "other"
+    third = commit(root, "three (#3)")
+    assert wait_job(repo, start(repo, "verify", third).json()["id"])["sandbox_name"] == "other"
+    r = start(repo, "verify", third, sandbox="nope")
+    assert r.status_code == 422 and r.json()["reason"] == "unknown_sandbox"
 
 
 def test_verify_fails_when_the_sandbox_never_answers(repo, tmp_path, smoke):
     project = ctx_of(repo).project
     sha = commit(root_of(repo), "one (#1)")
     setup_prod(project, tmp_path / "st")
-    sandbox_yaml(project, "sandbox_start: echo crashing >&2; exit 3\n")
+    make_sandbox(project, command="echo crashing >&2; exit 3", ready_timeout_s=1)
     job = wait_job(repo, start(repo, "verify", sha).json()["id"])
-    assert job["state"] == "failed" and "exited with code 3" in job["summary"] and "crashing" in job["log"]
+    assert job["state"] == "failed" and "did not answer" in job["summary"] and "crashing" in job["log"]
     assert smoke.calls == []
     assert repo.get(f"{R}/deploy/release/{sha}").json()["verified"] is False
+
+
+def test_a_failed_up_shows_the_summary_the_hint_and_the_logs(repo, tmp_path, smoke):
+    project = ctx_of(repo).project
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(project, tmp_path / "st")
+    body = (
+        'up) emit failed "seed exploded" "see seed.log"; exit 0 ;;\n'
+        'down) emit ok "down" ; echo down >> "$MIFAL_SANDBOX_DIR/downs" ;;\n'
+        'logs) emit ok "line one of the app log" ;;'
+    )
+    box = make_sandbox(project, script=sb_script(body))
+    job = wait_job(repo, start(repo, "verify", sha).json()["id"])
+    assert job["state"] == "failed" and job["summary"] == "Verify failed: seed exploded"
+    for text in ("seed exploded", "see seed.log", "line one of the app log"):
+        assert text in job["log"], job["log"]
+    assert smoke.calls == [] and (box / "downs").exists()  # down ran
+
+
+def test_down_runs_after_a_failed_smoke(repo, tmp_path, smoke):
+    project = ctx_of(repo).project
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(project, tmp_path / "st")
+    box = make_sandbox(project)
+    smoke.result = BAD_REPORT
+    job = wait_job(repo, start(repo, "verify", sha).json()["id"])
+    assert job["state"] == "failed" and job["smoke_ok"] is False
+    assert not (box / "data").exists() and dm.verified_shas(project) == {}
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(smoke.calls[0][1], timeout=2)
+
+
+def test_a_second_verify_waits_for_the_job_that_holds_the_sandbox(repo, tmp_path, smoke):
+    project = ctx_of(repo).project
+    sha = commit(root_of(repo), "one (#1)")
+    setup_prod(project, tmp_path / "st")
+    make_sandbox(project)
+    holder = SandboxJobRef(holder="verify job 20260101T000000Z", kind="verify", started_at="x")
+    sb.acquire(project, "local", holder)  # another job (the verify stage) has it
+    try:
+        job = start(repo, "verify", sha).json()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            now = repo.get(f"{R}/deploy/jobs/{job['id']}").json()
+            if now["phase"] == "waiting":
+                break
+            threading.Event().wait(0.05)
+        assert now["phase"] == "waiting" and now["state"] == "running"
+        assert "held by verify job 20260101T000000Z" in now["log"]
+        assert smoke.calls == []
+    finally:
+        sb.release(project, "local")
+    assert wait_job(repo, job["id"])["state"] == "passed"
 
 
 def test_the_last_deployed_commit_follows_prod_when_it_moves_outside_the_screen(repo, tmp_path, smoke):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 
 from .config import Project
 from .schemas import ENV_NAME_PATTERN, EnvCandidate, EnvVarNote
@@ -88,9 +89,10 @@ def allowed_names(project: Project) -> list[str]:
     return [n for n in load_repo_settings(project).env_allow if _NAME_RE.match(n)]
 
 
-def allowed_env(project: Project) -> dict[str, str]:
-    """{name: value} for the repo's `env_allow` names: the main checkout's `.env` first, then os.environ."""
-    names = allowed_names(project)
+def allowed_env(project: Project, extra_names: Iterable[str] = ()) -> dict[str, str]:
+    """{name: value} for the repo's `env_allow` names (plus `extra_names`, e.g. a sandbox's own): the main checkout's
+    `.env` first, then os.environ."""
+    names = list(dict.fromkeys([*allowed_names(project), *(n for n in extra_names if _NAME_RE.match(n))]))
     if not names:
         return {}
     dotenv = _read_dotenv(project)

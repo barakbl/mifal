@@ -51,17 +51,17 @@ _GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
 _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
 #: `.mifal/prod/` is the operator's production setup (docs/prod.md): no agent tool may name it, even through read_dirs
-_MIFAL_PROD_RE = re.compile(r"\.mifal[\"']*/+[\"']*prod\b", re.IGNORECASE)
+_MIFAL_PROD_RE = re.compile(r"\.mifal[\"']*/+[\"']*(?:prod|sandbox)\b", re.IGNORECASE)
 #: best-effort: a shell can reach `.mifal/prod/` without naming it (climbing out of the worktree, globs, $PWD)
 _PROD_REACH_RE = re.compile(
     r"\.\.(?:/+\.\.)+"  # ../.. climbs at least two levels, out of the worktree
     r"|\bcd\s+[\"']?\.\.(?![\w.])"  # `cd ..` chains
     r"|(?:\$\{?PWD\}?|\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$OLDPWD)\S*\.\."
     r"|\.mifal[\"']*/+\S*[*?\[{]"  # globs under .mifal/
-    r"|\.mifal[\"']*/+[\"']*(?:p|\*|\?|\[)",  # .mifal/p*, .mifal/pr?d ...
+    r"|\.mifal[\"']*/+[\"']*(?:p|s|\*|\?|\[)",  # .mifal/p*, .mifal/pr?d, .mifal/s* ...
     re.IGNORECASE,
 )
-_PROD_DENIAL = ".mifal/prod/ is private to the operator; agents cannot read or write it."
+_PROD_DENIAL = ".mifal/prod/ and .mifal/sandbox/ are private to the operator; agents cannot read or write them."
 _AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
 
 CLI_MISSING_MESSAGE = (
@@ -106,7 +106,7 @@ _WRITE_PATH_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 
 def _is_prod_path(resolved: Path) -> bool:
     parts = [p.lower() for p in resolved.parts]
-    return any(a == ".mifal" and b == "prod" for a, b in zip(parts, parts[1:]))
+    return any(a == ".mifal" and b in ("prod", "sandbox") for a, b in zip(parts, parts[1:]))
 
 
 def path_denial(

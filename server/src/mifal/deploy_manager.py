@@ -12,12 +12,8 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
 import shutil
-import signal
-import socket
-import subprocess
 import tempfile
 import threading
 import urllib.error
@@ -31,15 +27,15 @@ import yaml
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
-from . import envvars, prod_verify, toggles
+from . import prod_verify, sandbox, toggles
 from .config import Project
 from .db import DeploymentRow, IssueRow, RunRow
-from .prod import CONFIG, ProdBusy, ProdError, ProdService, load_config, prod_dir
+from .prod import CONFIG, ProdBusy, ProdError, ProdService, prod_dir
 from .repo_base import base_branch_of
 from .runtime.paths import SMOKE_JSON
 from .schemas import (
     DeployCommit, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
-    DeployToggle, DeployWarning,
+    DeployToggle, DeployWarning, SandboxJobRef, SandboxView,
 )
 from .smoke.runner import run_smoke
 from .toggles_setup import sources_of
@@ -58,7 +54,6 @@ LOG_CAP = 20000
 JOB_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z(?:-[0-9]{1,3})?$")
 _PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 _REF_RE = re.compile(r"#(\d+)")
-_ENV_BASE = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
 
 Notify = Callable[[str], None]
 
@@ -102,18 +97,31 @@ def _verified_path(project: Project) -> Path:
     return manager_dir(project) / "verified.json"
 
 
-def verified_shas(project: Project) -> dict[str, str]:
+def _verified_raw(project: Project) -> dict[str, Any]:
     try:
         data = json.loads(_verified_path(project).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    return data if isinstance(data, dict) else {}
 
 
-def _mark_verified(project: Project, sha: str, job_id: str) -> None:
+def verified_shas(project: Project) -> dict[str, str]:
+    """{sha: id of the verify job that passed}, whichever sandbox it ran in (the old shape `{sha: job id}` is read too)."""
+    out: dict[str, str] = {}
+    for k, v in _verified_raw(project).items():
+        out[str(k)] = str(v.get("job", "")) if isinstance(v, dict) else str(v)
+    return out
+
+
+def verified_in(project: Project) -> dict[str, str]:
+    """{sha: name of the sandbox it was verified in} ("" for a commit verified before sandboxes were named)."""
+    return {str(k): str(v.get("sandbox", "")) if isinstance(v, dict) else "" for k, v in _verified_raw(project).items()}
+
+
+def _mark_verified(project: Project, sha: str, job_id: str, sandbox: str = "") -> None:
     with _state_lock:
-        data = verified_shas(project)
-        data[sha] = job_id
+        data = _verified_raw(project)
+        data[sha] = {"job": job_id, "sandbox": sandbox}
         atomic_write(_verified_path(project), json.dumps(data, indent=2) + "\n")
 
 
@@ -519,10 +527,46 @@ def _new_id(project: Project) -> str:
 
 
 def sandbox_configured(project: Project) -> bool:
-    try:
-        return bool((load_config(project).sandbox_start or "").strip())
-    except ProdError:
-        return False
+    """At least one sandbox exists (`.mifal/sandbox/<name>/`)."""
+    return bool(sandbox.names(project))
+
+
+def _last_sandbox_jobs(project: Project, limit: int = 100) -> dict[str, SandboxJobRef]:
+    """The newest verify job of each sandbox, from the job states (cheap: no logs)."""
+    base = manager_dir(project)
+    out: dict[str, SandboxJobRef] = {}
+    if not base.is_dir():
+        return out
+    dirs = sorted((p for p in base.iterdir() if p.is_dir() and JOB_ID_RE.match(p.name)), reverse=True)[:limit]
+    for d in dirs:
+        try:
+            data = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        name = str(data.get("sandbox_name") or "") if isinstance(data, dict) else ""
+        if name and name not in out:
+            out[name] = SandboxJobRef(
+                holder=f"verify job {d.name}", kind="verify", sha=str(data.get("sha") or ""),
+                started_at=str(data.get("started_at") or ""),
+            )
+    return out
+
+
+def sandbox_views(ctx: RepoContext) -> list[SandboxView]:
+    """Every sandbox of the repo with its state and last job. Blocking."""
+    return sandbox.views(ctx.project, ctx.engine, _last_sandbox_jobs(ctx.project))
+
+
+def sandbox_user(project: Project, name: str) -> str:
+    """"verify job <id>" while a verify that uses (or waits for) the sandbox runs, else "". """
+    with _state_lock:
+        running = _running.get(str(project.root))
+    if running is None:
+        return ""
+    job = get_job(project, running)
+    if job is not None and job.kind == "verify" and job.sandbox_name == name and job.state == "running":
+        return f"verify job {job.id}"
+    return ""
 
 
 def view(ctx: RepoContext, refresh: bool = False) -> DeployManagerView:
@@ -536,13 +580,15 @@ def view(ctx: RepoContext, refresh: bool = False) -> DeployManagerView:
         running = str(project.root) in _running
     return DeployManagerView(
         configured=not problems, problems=problems, settings_link="" if not problems else f"/r/{ctx.id}/settings",
-        sandbox_configured=sandbox_configured(project), deploys_paused=prod_verify.deploys_paused(project),
+        sandbox_configured=sandbox_configured(project), sandboxes=sandbox_views(ctx),
+        default_sandbox=sandbox.get_default(project, ctx.engine), deploys_paused=prod_verify.deploys_paused(project),
         base=listing.base, in_prod_sha=listing.prod, last_deployed=listing.last, deployments=listing.history,
         commits=listing.commits, more=listing.more, job=job, locked=running or svc.busy(),
     )
 
 
-def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "") -> tuple[DeployCommit, list[DeployCommit]]:
+def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "",
+                     sandbox_name: str = "") -> tuple[DeployCommit, list[DeployCommit]]:
     """The listed commit (not yet deployed) and the commits that go with it; raises DeployError when the action may
     not start now. A deploy of a commit that was not verified in the sandbox needs `confirm` to be "yes"."""
     project = ctx.project
@@ -553,7 +599,9 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "") -
         if prod_verify.deploys_paused(project):
             raise DeployError(409, "all deploys are paused (Settings → Pause all deploys)", "paused")
     elif not sandbox_configured(project):
-        raise DeployError(409, "no sandbox command is configured: add `sandbox_start` to .mifal/prod/prod.yaml", "no_sandbox")
+        raise DeployError(409, "no sandbox is configured: add one in the repo settings (Sandboxes)", "no_sandbox")
+    elif sandbox_name and sandbox_name not in sandbox.names(project):
+        raise DeployError(422, f"no such sandbox: {sandbox_name}", "unknown_sandbox")
     commits = list_commits(ctx).commits
     found = _pick(commits, sha)
     if found is None:
@@ -570,12 +618,13 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "") -
 
 
 def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, exclude: list[str] | None = None,
-          confirm: str = "") -> DeployJob:
+          confirm: str = "", sandbox_name: str = "") -> DeployJob:
     """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started.
     `exclude` are the commits the person switched off: they are kept with the deployment record (the range up to `sha`
-    is still what ships)."""
+    is still what ships). A verify runs in `sandbox_name`, else in the default sandbox."""
     project = ctx.project
-    chosen, in_range = _check_can_start(ctx, kind, sha, confirm)
+    chosen, in_range = _check_can_start(ctx, kind, sha, confirm, sandbox_name)
+    chosen_sandbox = (sandbox_name or sandbox.get_default(project, ctx.engine)) if kind == "verify" else ""
     full = chosen.sha
     off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]
     plan = _Plan(subject=chosen.subject, included=[c.sha for c in in_range if c.sha not in off], excluded=off)
@@ -584,7 +633,7 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
         if key in _running:
             raise DeployError(409, "a deploy manager job is already running for this repo", "busy")
         job = DeployJob(id=_new_id(project), kind=kind, state="running", sha=full, started_at=_now(),  # type: ignore[arg-type]
-                        phase="sandbox" if kind == "verify" else "deploy")
+                        phase="sandbox" if kind == "verify" else "deploy", sandbox_name=chosen_sandbox)
         _running[key] = job.id
     try:
         _job_dir(project, job.id).mkdir(parents=True)
@@ -696,89 +745,63 @@ def _smoke_ok(report: dict[str, Any]) -> tuple[bool, str]:
 # -- verify -------------------------------------------------------------------------------------
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def _wait_ready(url: str, proc: subprocess.Popen[bytes], deadline_s: float) -> str:
-    """"" when the sandbox answers HTTP (any status), else why not."""
-    import time
-
-    stop = threading.Event()
-    deadline = time.monotonic() + deadline_s
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return f"the sandbox command exited with code {proc.returncode} before it answered"
-        try:
-            with urllib.request.urlopen(url, timeout=2):  # noqa: S310 - the repo's own sandbox url
-                return ""
-        except urllib.error.HTTPError:
-            return ""
-        except (urllib.error.URLError, OSError):
-            stop.wait(0.2)
-    return f"the sandbox did not answer at {url} within {deadline_s:g}s"
-
-
-def _kill_group(proc: subprocess.Popen[bytes]) -> None:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, sig)
-        try:
-            proc.wait(timeout=5)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
 def _verify_job(project: Project, job: DeployJob, notify: Notify | None) -> None:
     out_dir = _job_dir(project, job.id)
     git = GitCli(project.root)
-    tmp = Path(tempfile.mkdtemp(prefix="mifal-deploy-sandbox-"))
-    work = tmp / "src"
-    proc: subprocess.Popen[bytes] | None = None
+    tmp: Path | None = None
+    name = job.sandbox_name
+    held = False
+    target: sandbox.Target | None = None
+
+    def say(text: str) -> None:
+        _append(project, job, text)
+
     try:
-        cfg = load_config(project)
-        _append(project, job, f"Checking out {job.sha[:7]} into a sandbox")
-        git.ensure_detached_worktree(work, job.sha)
-        port = _free_port()
-        url = (cfg.sandbox_url or "http://127.0.0.1:{port}").replace("{port}", str(port))
-        env = {k: v for k, v in os.environ.items() if k in _ENV_BASE}
-        env.update(envvars.allowed_env(project))
-        env.update(PORT=str(port), MIFAL_SANDBOX_URL=url, MIFAL_SANDBOX=str(work))
-        _append(project, job, f"Starting: {cfg.sandbox_start}")
-        with (out_dir / "sandbox.log").open("wb") as sandbox_log:
-            proc = subprocess.Popen(
-                ["bash", "-c", cfg.sandbox_start or "true"], cwd=work, env=env, stdin=subprocess.DEVNULL,
-                stdout=sandbox_log, stderr=subprocess.STDOUT, start_new_session=True,
-            )
-            why = _wait_ready(url, proc, cfg.sandbox_ready_timeout_s)
-            if why:
-                _append(project, job, why)
-                _append(project, job, _read(out_dir / "sandbox.log")[-4000:])
-                _finish(project, job, "failed", f"Verify failed: {why}")
-                return
-            job.phase = "smoke"
+        ref = SandboxJobRef(holder=f"verify job {job.id}", kind="verify", sha=job.sha, started_at=job.started_at)
+        job.phase = "sandbox"
+        _save(project, job)
+
+        def waiting(text: str) -> None:
+            job.phase = "waiting"
             _save(project, job)
-            _append(project, job, f"The sandbox answers at {url}: running the smoke tests")
-            report = _smoke_suite(project, git, job.sha, out_dir / "smoke", url)
-            _kill_group(proc)
-            proc = None
+            say(text[:1].upper() + text[1:])
+
+        sandbox.acquire(project, name, ref, on_wait=waiting)
+        held = True
+        job.phase = "sandbox"
+        _save(project, job)
+        tmp = Path(tempfile.mkdtemp(prefix="mifal-deploy-sandbox-"))
+        work = tmp / "src"
+        say(f"Checking out {job.sha[:7]} for sandbox {name}")
+        git.ensure_detached_worktree(work, job.sha)
+        target = sandbox.new_target(project, name)
+        say(f"Starting sandbox {name} on port {target.port}")
+        res = sandbox.start_and_wait(project, target, job.sha, work, say)
+        if res.status != "ok":
+            _finish(project, job, "failed", f"Verify failed: {res.summary or 'the sandbox did not come up'}")
+            return
+        job.phase = "smoke"
+        _save(project, job)
+        say(f"The sandbox answers at {target.url}: running the smoke tests")
+        report = _smoke_suite(project, git, job.sha, out_dir / "smoke", target.url)
         ok, text = _smoke_ok(report)
         job.smoke_ok = ok
-        _append(project, job, text)
+        say(text)
         if ok:
-            _mark_verified(project, job.sha, job.id)
+            _mark_verified(project, job.sha, job.id, name)
         _finish(project, job, "passed" if ok else "failed", f"Verify {'passed' if ok else 'failed'}: {text}")
     except Exception as exc:  # noqa: BLE001
         _crash(project, job, exc)
     finally:
-        if proc is not None:
-            _kill_group(proc)
-        with contextlib.suppress(Exception):
-            git.remove_worktree(work)
-        shutil.rmtree(tmp, ignore_errors=True)
+        if target is not None:
+            with contextlib.suppress(Exception):
+                sandbox.bring_down(project, target, say)
+        if tmp is not None:
+            with contextlib.suppress(Exception):
+                git.remove_worktree(tmp / "src")
+            shutil.rmtree(tmp, ignore_errors=True)
+        if held:
+            sandbox.release(project, name)
         _release(project, job)
 
 
