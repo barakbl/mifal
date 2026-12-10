@@ -747,9 +747,10 @@ def _verify_job(project: Project, job: DeployJob, notify: Notify | None) -> None
         _save(project, job)
 
         def waiting(text: str) -> None:
+            # Log first: a poller that sees phase "waiting" must also see why.
+            say(text[:1].upper() + text[1:])
             job.phase = "waiting"
             _save(project, job)
-            say(text[:1].upper() + text[1:])
 
         sandbox.acquire(project, name, ref, on_wait=waiting)
         held = True
