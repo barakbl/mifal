@@ -836,16 +836,22 @@ class DesignReview:
                 "screen": _one_line(red.text(str(f.get("screen", ""))), 120), "state": _one_line(red.text(str(f.get("state", ""))), 120),
                 "viewport": _one_line(str(f.get("viewport", "")), 20),
             })
-        data = dc.read(design)
-        existing = data.setdefault(option, [])
+        snapshot = dc.read(design).get(option, [])
         merge = ""
         matches: dict[str, str] = {}
-        if cands and (existing or len(cands) > 1):
+        failed = False
+        if cands and (snapshot or len(cands) > 1):
             try:
-                matches, merge = await self._merge_job(number, record, option, version, cands, existing), "ai"
+                matches, merge = await self._merge_job(number, record, option, version, cands, snapshot), "ai"
             except Exception as exc:  # noqa: BLE001 - a failed merge never blocks a review: the word matcher does the job
                 log.warning("design: the merge job of review %s failed (%s: %s): word overlap instead", rid, type(exc).__name__, exc)
-                matches, merge = self._merge_by_words(cands, existing), "fallback"
+                failed = True
+        # Read again after the await (no await from here to the write): a decision, pin or chat item made while the
+        # merge job ran must survive. The matches are keyed by item id, so they apply to the fresh list.
+        data = dc.read(design)
+        existing = data.setdefault(option, [])
+        if failed:
+            matches, merge = self._merge_by_words(cands, existing), "fallback"
         by_id = {str(c["id"]): c for c in existing}
         number_ = dc.next_number(data)
         made: dict[int, dict[str, Any]] = {}

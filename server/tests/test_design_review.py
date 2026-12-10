@@ -585,6 +585,32 @@ def test_a_failed_merge_job_falls_back_to_word_overlap_and_never_blocks_the_revi
     run(main())
 
 
+def test_a_decision_made_while_the_merge_job_runs_survives_the_review(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        open_item, other = rv.review_state(n, "a", "v1").findings[:2]
+        design = design_of(h, n)
+
+        async def job(*_a):
+            # a decision and a new item land while the job is awaited
+            data = dc.read(design)
+            next(c for c in data["a"] if c["id"] == other.id)["status"] = "approved"
+            data["a"].append({**next(c for c in data["a"] if c["id"] == other.id), "id": "p99", "text": "Added meanwhile", "status": "approved"})
+            dc.write(design, data)
+            return {"n0": open_item.id}
+
+        rv._merge_job = job
+        counts = await rv._add_findings(n, h.record(n), design, "a", "v1", "r9", [_found("Same point"), _found("Brand new")])
+        assert (counts["findings"], counts["bumped"]) == (1, 1)
+        by_id = {p.id: p for p in b.list_pins(n, "a", "v1")}
+        assert by_id[other.id].status == "approved" and by_id["p99"].text == "Added meanwhile"
+        assert by_id[open_item.id].bumps == 1
+        assert len({p.id for p in by_id.values()}) == len(by_id)  # no id collision with the item added meanwhile
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_merge_job_that_fails_in_a_real_review_leaves_the_review_done(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
