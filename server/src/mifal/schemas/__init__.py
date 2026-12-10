@@ -114,6 +114,7 @@ from .verify_sandbox import SandboxDecisionAction, SandboxHold, SandboxStage
 from .sandbox import (
     SANDBOX_NAME_PATTERN, SandboxConfig, SandboxDefaultBody, SandboxJobRef, SandboxResult, SandboxTestResult, SandboxView,
 )
+from .sandbox_ssh import SshAccessResult, SshConfigBlock, SshConfigWriteBody, SshPrereqItem, SshPrereqResult, SshSpec
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL,
@@ -221,7 +222,7 @@ __all__ = [
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
     "ApiConventions", "ApiField", "ApiInventory", "ApiModel", "ApiRoute", "ApiStream", "ContractFormat", "ContractFragment",
     "SANDBOX_NAME_PATTERN", "SandboxConfig", "SandboxDecisionAction", "SandboxHold", "SandboxStage", "SandboxDefaultBody", "SandboxJobRef", "SandboxResult", "SandboxTestResult",
-    "SandboxView", "Stub", "Decision", "DecisionChange", "PlannerQuestion", "QuestionOption", "MAX_OPTIONS", "MIN_OPTIONS", "Autonomy", "AutonomySettings", "ChangeDecisionRequest", "DecisionHold", "IssueAutonomy", "IssueAutonomyBody", "DEFAULT_AUTONOMY", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
+    "SandboxView", "SshAccessResult", "SshConfigBlock", "SshConfigWriteBody", "SshPrereqItem", "SshPrereqResult", "SshSpec", "Stub", "Decision", "DecisionChange", "PlannerQuestion", "QuestionOption", "MAX_OPTIONS", "MIN_OPTIONS", "Autonomy", "AutonomySettings", "ChangeDecisionRequest", "DecisionHold", "IssueAutonomy", "IssueAutonomyBody", "DEFAULT_AUTONOMY", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
     "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",

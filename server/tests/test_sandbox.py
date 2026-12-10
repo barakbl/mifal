@@ -161,8 +161,11 @@ def test_the_config_is_validated(project):
             sb.load_config(project, "good")
         assert sb.problems(project, "good")
     (root / "good" / "sandbox.yaml").write_text("kind: ssh\nhost: box.example\n")
-    cfg = sb.load_config(project, "good")  # kind-specific keys of the ssh kind are kept
-    assert cfg.kind == "ssh" and cfg.model_extra == {"host": "box.example"}
+    with pytest.raises(sb.SandboxError, match="remote_dir"):  # the ssh kind needs its keys (#638)
+        sb.load_config(project, "good")
+    (root / "good" / "sandbox.yaml").write_text("kind: ssh\nhost: box.example\nremote_dir: ~/sb/x\nremote_port: 8000\nfuture: 1\n")
+    cfg = sb.load_config(project, "good")  # unknown keys are kept
+    assert cfg.kind == "ssh" and cfg.host == "box.example" and cfg.model_extra == {"future": 1}
     with pytest.raises(sb.SandboxNotFound):
         sb.load_config(project, "missing")
     with pytest.raises(sb.SandboxNotFound):

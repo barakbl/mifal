@@ -113,9 +113,71 @@ Under `/api/repos/{repo}/sandboxes` (contract: `docs/api/636-sandboxes-api/opena
 - `POST /{name}/test`: `up` on the head of the default branch, wait for ready, `down`; answers `{ok, status, summary, logs_hint, log_tail}`.
   409 `busy` while another job holds the sandbox (a test does not wait).
 
+## Remote sandboxes (ssh)
+
+A sandbox with `kind: ssh` runs on another machine, through the same `sandbox.sh` contract. The script still runs **on this
+machine** and drives the host with `ssh`.
+
+### Access: no keys stored
+
+mifal never stores or reads private keys or passwords. `sandbox.yaml` names a host: an alias of `~/.ssh/config`, or `host` plus
+`user`, `ssh_port` and `identity_file` (a **path**). Authentication goes through your ssh-agent (`SSH_AUTH_SOCK` is in the
+script's base environment, and so is `HOME`, so `~/.ssh/config` applies). Every ssh call runs in batch mode
+(`-o BatchMode=yes -o ConnectTimeout=10`): it never prompts, so a missing key fails fast instead of hanging a run.
+`host`, `user` and `identity_file` must not start with `-` or contain whitespace (nothing can become an ssh option).
+There is no `StrictHostKeyChecking` override: an unknown host fails the access test with "run `ssh <host>` once and accept the key".
+
+```yaml
+kind: ssh
+host: staging            # alias from ~/.ssh/config (or a host name)
+user: deploy             # optional
+ssh_port: 22             # optional
+identity_file: ~/.ssh/id_ed25519   # optional, a path only
+remote_dir: ~/mifal-sandbox/app    # ~/x or an absolute path with two or more parts, never / or ~
+remote_port: 8000        # the port the app listens on, on the host
+tunnel: true             # default; false: `url` is a direct URL (no {port})
+min_disk_mb: 2048        # the prerequisite check wants this much free space
+ready_timeout_s: 90
+```
+
+### The script
+
+Templates: `seeds/sandbox/ssh-process.sh.example` (a plain process on the host) and `ssh-compose.sh.example` (Docker Compose
+on the host). In addition to the local variables the script gets `MIFAL_SANDBOX_HOST` (`user@host` when a user is set),
+`MIFAL_SANDBOX_SSH_OPTS` (space-separated ssh options), `MIFAL_SANDBOX_REMOTE_DIR`, and `MIFAL_SANDBOX_PORT` = the **remote** port
+(the app listens there) and `MIFAL_SANDBOX_LOCAL_PORT` = the tunnel's local port.
+
+- `up <sha> <worktree>`: removes `<remote_dir>/data`, ships the commit into `<remote_dir>/src`, runs `SEED_CMD` there with `DATA`
+  set, starts the app in its own process group (process) or `docker compose -p mifal-sb-<name> up -d --build` and the seed command
+  in the service (compose). Shipping (`SHIP`): `git` fetches the sha on the host (cloning `REPO_URL` first when `src/` has no
+  checkout), `rsync` copies the worktree, `auto` uses git when `REPO_URL` is set and the fetch works, else rsync.
+- `down`: stops the app (or `docker compose down -v`) and removes `data/`. `src/` stays on the host so the next fetch is fast
+  (delete the folder by hand to reclaim the space). `status` and `logs` as for local sandboxes.
+
+### Reaching the app
+
+By default mifal opens `ssh -N -L <local port>:127.0.0.1:<remote port> -o ExitOnForwardFailure=yes <host>` after `up` succeeded and
+before it waits for the app: the app is at `http://127.0.0.1:<local port>` and needs no exposure. The tunnel is its own process
+group; `bring_down` closes it after `down`, also when `up` or `down` failed. With `tunnel: false` the `url` in `sandbox.yaml` (for
+example a Tailscale name) is used and no tunnel is opened.
+
+### Host prerequisites and `~/.ssh/config`
+
+The setup wizard checks over ssh, with one read-only script, what the sandbox needs: git or rsync (by `SHIP`), Docker and Compose
+(compose template only), the remote port free, the remote folder creatable and `min_disk_mb` free. It lists what is missing with the
+command that fixes it. **mifal never runs that command and never installs or changes anything on the host**: the proof run shows
+when it is ready. If the alias is unknown to ssh the wizard shows the `Host` block first; `~/.ssh/config` is appended only after
+you confirm (`confirm: true`), never for an alias that exists, with the file created `0600`. A key path may be in the block;
+no key material is ever read.
+
+Endpoints (the host is checked before the sandbox exists, so the bodies carry the spec, not a name; contract
+`docs/api/638-ssh-sandboxes-api/openapi.yaml`): `POST /sandboxes/ssh/access`, `/ssh/prerequisites`, `/ssh/config-block` (preview)
+and `/ssh/config-block/write` (422 without `confirm: true`, 409 `exists`). `POST /{name}/test` checks the access first and shows its hint.
+
 ## Code
 
-`server/src/mifal/sandbox.py` (service: config, default, lock, script runner, migration), `schemas/sandbox.py`,
+`server/src/mifal/sandbox.py` (service: config, default, lock, script runner, migration), `sandbox_ssh.py` (access, prerequisites,
+tunnel, ssh config), `schemas/sandbox.py`, `schemas/sandbox_ssh.py`,
 `api/sandbox_routes.py`, `deploy_manager._verify_job`, `sandbox_smoke.py` (the smoke of one commit, shared), `runtime/verify.py`
-(the verify stage), `schemas/verify_sandbox.py`. Tests: `tests/test_sandbox.py`, `tests/test_sandbox_routes.py`,
+(the verify stage), `schemas/verify_sandbox.py`. The fake ssh host for tests: `tests/ssh_helpers.py`, `tests/test_sandbox_ssh.py`. Tests: `tests/test_sandbox.py`, `tests/test_sandbox_routes.py`,
 `tests/test_deploy_manager.py`, `tests/test_verify_sandbox.py`.
