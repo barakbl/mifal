@@ -34,7 +34,7 @@ from .runtime.roles import READ_ONLY_TOOLS, _schema_of
 from .runtime.trace import TraceWriter
 from .schemas import (
     RuntimeSettings, SandboxApplyRequest, SandboxApplyResult, SandboxConfig, SandboxDraft, SandboxJobRef,
-    SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse,
+    SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult,
 )
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
@@ -321,6 +321,12 @@ def _proof_thread(ctx: RepoContext, job: SandboxProofJob, draft: SandboxDraft) -
         final = job.model_copy(update={"state": "failed", "phase": "done", "summary": f"the proof crashed: {type(exc).__name__}: {exc}"})
     try:
         _save(project, final)
+        if draft.kind != "ssh":
+            # the list status and Repair read the last result under the sandbox's name
+            sandbox.record_last_test(project, draft.name, SandboxTestResult(
+                ok=final.state == "passed", status="ok" if final.state == "passed" else "failed",
+                summary=final.summary, log_tail=final.log_tail,
+            ))
         with contextlib.suppress(OSError):
             _prune_jobs(project)
     finally:

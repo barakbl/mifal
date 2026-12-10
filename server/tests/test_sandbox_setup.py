@@ -95,6 +95,8 @@ def test_proof_passes_on_a_fake_app_and_leaves_the_sandbox_folder_alone(repo):
     done = finished(repo, job.json()["id"])
     assert done["state"] == "passed" and done["phase"] == "done" and done["summary"].startswith("ready in "), done
     assert not (project.mifal_dir / "sandbox").exists()  # nothing written by a proof
+    last = sb.last_test_of(project, "local")  # the list status reads the proof under the draft's name
+    assert last is not None and last.ok and last.summary == done["summary"]
     assert sandbox_setup._running == {}
 
 
@@ -111,6 +113,8 @@ def test_proof_of_a_broken_app_fails_with_the_log_tail_and_still_runs_down(repo)
     assert done["state"] == "failed" and done["summary"] == "the app exited"
     assert "boom: missing DATABASE_URL" in done["log_tail"]
     assert downs.read_text() == "down\n"
+    last = sb.last_test_of(project, "local")
+    assert last is not None and not last.ok and last.summary == "the app exited"
 
 
 def test_a_second_proof_is_refused_while_one_runs(repo, tmp_path):

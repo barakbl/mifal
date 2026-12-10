@@ -289,7 +289,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
             {composer}
             {chat.isPending ? <p role="status" className="text-xs text-muted-foreground">Redrafting…</p> : null}
             {chat.isError ? <p role="alert" className="text-xs text-status-fail-text break-words">{(chat.error as Error).message}</p> : null}
-            {!passed ? (
+            {!passed && !ssh ? (
               <label className="flex items-center gap-2 text-xs max-md:min-h-11">
                 <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} data-testid="sandbox-wizard-anyway" />
                 Apply without a passing proof
@@ -338,12 +338,13 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               <Button type="button" variant="outline" className="max-md:h-11" disabled={apply.isPending || running} onClick={() => { apply.reset(); setStage('explore') }}>Back</Button>
               <Button
                 type="button" className="max-md:h-11" data-testid="sandbox-wizard-apply"
-                disabled={apply.isPending || running || chat.isPending || !nameOk || !(passed || anyway)}
+                disabled={apply.isPending || running || chat.isPending || !nameOk || ssh || !(passed || anyway)}
                 onClick={() => apply.mutate(exists)}
               >
                 {apply.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null}
                 {exists ? 'Overwrite and apply' : 'Apply'}
               </Button>
+              {ssh ? <p className="text-xs text-muted-foreground">SSH sandboxes need the remote setup (#638).</p> : null}
             </>
           ) : null}
           {stage === 'done' ? <Button type="button" className="max-md:h-11" onClick={() => onOpenChange(false)} data-testid="sandbox-wizard-close">Done</Button> : null}

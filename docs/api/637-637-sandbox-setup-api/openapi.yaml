@@ -38,6 +38,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ProofJob'}
               example: {id: 20261211T100000Z, state: running, phase: up, summary: '', log_tail: ''}
+        '422': {description: The draft cannot be written or holds a secret value, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: the draft cannot be written}}}}
         '409': {description: Another proof is running, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: a proof is already running}}}}
   /api/repos/{repo}/sandboxes/setup/proof/{job_id}:
     get:
@@ -69,6 +70,7 @@ paths:
             application/json:
               schema: {type: object, properties: {written: {type: array, items: {type: string}}, env_allow: {type: array, items: {type: string}}, default: {type: boolean}}}
               example: {written: [.mifal/sandbox/local/sandbox.sh, .mifal/sandbox/local/sandbox.yaml], env_allow: [DATABASE_URL], default: true}
+        '422': {description: The draft cannot be written or holds a secret value, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: the draft cannot be written}}}}
         '409': {description: Exists without overwrite, or the sandbox is busy, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: sandbox local already exists}}}}
 components:
   schemas:
@@ -86,12 +88,14 @@ components:
         env: {type: array, items: {type: string}}
         seed_command: {type: string}
         reasons: {type: array, items: {type: object, properties: {key: {type: string}, text: {type: string}}}}
+        files: {type: object, additionalProperties: {type: string}}
     ChatRequest:
       type: object
       required: [messages, draft]
       properties:
         messages: {type: array, items: {type: object, properties: {role: {type: string}, content: {type: string}}}}
         draft: {$ref: '#/components/schemas/Draft'}
+        repair: {type: [object, 'null'], properties: {name: {type: string}}}
     ChatResponse:
       type: object
       required: [reply, draft, ready]
@@ -108,3 +112,6 @@ components:
         phase: {type: string}
         summary: {type: string}
         log_tail: {type: string}
+        smoke: {type: string}
+        draft_hash: {type: string}
+        started_at: {type: string}
