@@ -6,7 +6,7 @@ import { GlobalCommands } from '@/app/GlobalCommands'
 import NotFound from '@/app/NotFound'
 import { LegacyRedirect, LegacyWorkflowRedirect, RepoIndexRedirect, RepoLayout } from '@/app/RepoLayout'
 import { ThemeProvider } from '@/app/theme'
-import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome } from '@/components/mobile-tab-bar'
+import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome, isFocusView } from '@/components/mobile-tab-bar'
 import { UpdateBanner } from '@/components/update-banner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils'
 // The editor (React Flow, elkjs, …) is the bulk of the bundle: load it on demand.
 const EditorPage = lazy(() => import('@/features/editor/EditorPage'))
 const DesignStudioPage = lazy(() => import('@/features/design/DesignStudioPage'))
+const FocusViewPage = lazy(() => import('@/features/design/FocusViewPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
@@ -64,7 +65,7 @@ function RootLayout() {
     <>
       <AttentionSignals />
       <TriageSignals />
-      <UpdateBanner />
+      {!isFocusView(pathname) && <UpdateBanner />}
       {/* reserve room for the mobile tab bar (the editor has its own chrome) */}
       <div className={cn(!hasOwnMobileChrome(pathname) && TAB_BAR_PAD)}>
         <Outlet />
@@ -129,6 +130,10 @@ const router = createBrowserRouter([
           {
             path: 'design/:issue',
             element: <Suspense fallback={<PageFallback label="Loading design studio" />}><DesignStudioPage /></Suspense>,
+          },
+          {
+            path: 'design/:issue/view',
+            element: <Suspense fallback={<PageFallback label="Loading demo" />}><FocusViewPage /></Suspense>,
           },
           {
             path: 'triage/:number',

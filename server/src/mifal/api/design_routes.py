@@ -20,6 +20,7 @@ from ..design_build import DesignBuilder
 from ..design_finish import DesignFinisher, GithubFailed
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
+from ..design_theme import THEMES, themed_css
 from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
@@ -101,8 +102,10 @@ def _with_pin_script(html: bytes) -> bytes:
     return html + PIN_SCRIPT if i < 0 else html[:i] + PIN_SCRIPT + html[i:]
 
 
-def _file_response(path: Path, ext: str) -> Response:
+def _file_response(path: Path, ext: str, theme: str = "") -> Response:
     body = path.read_bytes()
+    if ext == ".css" and theme in THEMES:  # the focus view's theme switch (design_theme.py)
+        body = themed_css(body.decode("utf-8", errors="replace"), theme).encode("utf-8")
     return Response(_with_pin_script(body) if ext == ".html" else body, media_type=MEDIA[ext], headers=DEMO_HEADERS)
 
 
@@ -182,7 +185,7 @@ def get_demo_file(number: IssueParam, option: str, version: str, rel: str, reque
     file = design_state.demo_file(studio.paths.design_dir(record.ticket, record.seq), option, version, rel)
     if file is None:
         raise HTTPException(404, "not found")
-    return _file_response(file, ext)
+    return _file_response(file, ext, request.query_params.get("mifal-theme", ""))
 
 
 @kit_router.get("/{name}")
@@ -470,7 +473,7 @@ async def send_chat(
 ) -> ChatState:
     """Store the message and answer it. At the budget cap the message is kept and `paused` is true."""
     try:
-        return await _builder(request).send_chat(number, option, version, body.text, body.bring_from)
+        return await _builder(request).send_chat(number, option, version, body.text, body.bring_from, body.element)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

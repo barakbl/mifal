@@ -261,7 +261,7 @@ export function ChangesPanel({
         <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
       ) : pins.length === 0 && !draft ? (
         <p data-testid="pins-empty" className="text-sm text-muted-foreground">
-          {editable ? 'No changes yet. Turn on “Request change”, then click a spot in the demo, or run a review.' : blocked === 'needsPick' ? 'No changes yet. Pick this option to change it.' : blocked === 'archived' ? 'No changes. Earlier round: view only.' : 'No changes on this version.'}
+          {editable ? 'No changes yet. Open the demo full screen and pick an element, or run a review.' : blocked === 'needsPick' ? 'No changes yet. Pick this option to change it.' : blocked === 'archived' ? 'No changes. Earlier round: view only.' : 'No changes on this version.'}
         </p>
       ) : (
         <>

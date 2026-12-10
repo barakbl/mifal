@@ -1,6 +1,5 @@
 // Feature design 8/8: the studio, end to end with the fake agent and the fake GitHub. One happy path: an approved brief,
-// two options built, switching option and version, a request for a change, a chat suggestion, "Apply changes" (it sends the
-// approved changes only), a review whose findings join the one changes list and are all decided, then "Finish design" into a docs PR and a ticket. The second half runs at 360 px (the viewport is
+// two options built, switching option and version, a change applied from the focus view (design-focus.spec.ts covers that view), a review whose findings join the one changes list and are all decided, then "Finish design" into a docs PR and a ticket. The second half runs at 360 px (the viewport is
 // resized in the same test, so one issue and one workflow serve both): no sideways scroll, 44 px touch targets, the
 // "no compare on a phone" note and the overflow menu. Issue 60 belongs to this spec.
 import { expect, test, type Page } from '@playwright/test'
@@ -47,26 +46,21 @@ test.describe('design studio', () => {
     await page.getByTestId('tab-a').click()
     const pick = page.getByTestId('pick-a')
     if (await pick.isVisible()) await pick.click()
-    await expect(page.getByTestId('pin-mode')).toBeVisible()
+    await expect(page.getByTestId('open-focus')).toBeVisible()
+    await expect(page.getByTestId('pin-mode')).toHaveCount(0) // changes are requested in the focus view (design-focus.spec.ts)
 
-    // a change requested on the demo (it starts approved), a chat suggestion (it starts proposed: approve it), then apply both into version 2
-    await page.getByTestId('pin-mode').click()
-    await page.frameLocator('[data-testid=demo-frame]').locator('body').click({ position: { x: 40, y: 40 } })
-    const draft = page.getByTestId('pin-draft')
-    await expect(draft).toBeVisible()
-    await page.getByTestId('pin-draft-text').fill('Make this heading bigger')
-    await page.getByTestId('pin-draft-save').click()
-    await expect(page.getByTestId('changes-panel')).toContainText('Make this heading bigger')
-    await page.getByTestId('chat-input').fill('Also tighten the spacing')
-    await page.getByTestId('chat-send').click()
-    await expect(page.getByTestId('chat-panel')).toContainText('Also tighten the spacing')
-    const suggestion = page.getByTestId('changes-panel').locator('li', { hasText: 'Also tighten the spacing' })
-    await expect(suggestion).toContainText('To decide')
-    await expect(page.getByTestId('apply-changes')).toContainText('1 approved') // the suggestion is not sent until it is approved
-    await suggestion.getByRole('button', { name: 'Approve' }).click()
-    await expect(page.getByTestId('apply-changes')).toContainText('2 approved')
+    // a change that is already approved (the focus view's Request change makes the same item), applied into version 2 from the focus view
+    const pin = await request.post(`${api()}/issues/${ISSUE}/design/options/a/versions/v1/pins`, { data: { selector: 'body', text: 'Make this heading bigger' } })
+    expect(pin.status(), await pin.text()).toBe(201)
+    await page.goto(rp(`/design/${ISSUE}/view?option=a&version=v1`))
+    await page.getByTestId('panel-tab-changes').click()
+    await expect(page.getByTestId('apply-changes')).toContainText('1 approved')
     await expect(page.getByTestId('apply-changes')).toBeEnabled()
     await page.getByTestId('apply-changes').click()
+    await expect(page.getByTestId('focus-version').locator('option')).toHaveCount(2, { timeout: 90_000 })
+    await expect(page.getByTestId('focus-version')).toHaveValue('v2')
+    await page.goto(rp(`/design/${ISSUE}`))
+    await expect(page.getByTestId('changes-panel')).toContainText('Make this heading bigger')
     await expect(page.getByTestId('version-select').locator('option')).toHaveCount(2, { timeout: 90_000 })
     await expect(page.getByTestId('version-select')).toHaveValue('v2')
     await page.getByTestId('version-select').selectOption('v1')
@@ -111,7 +105,7 @@ test.describe('design studio', () => {
     await expect(page.getByTestId('no-compare-note')).toBeVisible()
     await expect(page.getByTestId('compare-toggle')).toBeHidden()
     expect(await noHorizontalScroll(page)).toBe(true)
-    await expectTouchSized(page, ['more-actions', 'view-demo', 'view-shots', 'version-select', 'pin-mode', 'apply-changes', 'chat-send'])
+    await expectTouchSized(page, ['more-actions', 'view-demo', 'view-shots', 'version-select', 'open-focus'])
     await page.getByTestId('more-actions').click()
     await expect(page.getByTestId('close-design-menu')).toBeVisible()
     await expect(page.getByTestId('raise-budget-menu')).toBeVisible()

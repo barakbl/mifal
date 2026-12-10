@@ -17,7 +17,7 @@ from mifal.design_profile import drain as dp_drain
 from mifal.design_selector import parse_selector, selector_matches
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
-from mifal.schemas import AddPinRequest, ApplyRequest, ApproveBriefRequest, PatchPinRequest
+from mifal.schemas import AddPinRequest, ApplyRequest, ApproveBriefRequest, ChatElement, PatchPinRequest
 from mifal.studio import StudioBudgetExceeded, StudioClosed
 
 BRIEF = (
@@ -228,10 +228,16 @@ def test_apply_sends_the_approved_changes_only(tmp_path):
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#switcher", text="Wider"))
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="resolved one"))
         b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="proposed"))
-        reply = await b.send_chat(n, "a", "v1", "Use a calmer colour")
+        reply = await b.send_chat(n, "a", "v1", "Use a calmer colour [fake:suggest]")
         assert [m.role for m in reply.messages] == ["user", "assistant"] and not reply.paused
-        suggestion = next(p for p in b.list_pins(n, "a", "v1") if p.source == "chat")
-        assert (suggestion.status, suggestion.text) == ("proposed", "Use a calmer colour")  # a suggestion, not yet sent
+        assert [p.source for p in b.list_pins(n, "a", "v1")] == ["you", "you"]  # a message adds nothing by itself
+        sugg = reply.messages[1].suggestions[0]
+        assert sugg.added is None
+        suggestion = b.add_pin(n, "a", "v1", AddPinRequest(
+            selector="h1", text="Use a calmer colour", source="chat", screen="Home", from_suggestion={"message": "m2", "index": 0},
+        ))
+        assert (suggestion.status, suggestion.source, suggestion.screen) == ("proposed", "chat", "Home")  # not yet sent
+        assert b.get_chat(n, "a", "v1").messages[1].suggestions[0].added == suggestion.id
         assert (b.state(n, "a").pending_messages, b.state(n, "a").approved) == (1, 1)
         b.patch_pin(n, "a", "v1", suggestion.id, PatchPinRequest(status="approved"))
         assert (b.state(n, "a").pending_messages, b.state(n, "a").approved) == (0, 2)
@@ -373,6 +379,58 @@ def test_restore_copies_an_old_version_as_a_new_one_for_free(tmp_path):
     run(main())
 
 
+def test_chat_suggestions_are_added_once_and_a_plain_reply_has_none(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        plain = await b.send_chat(n, "a", "v1", "hello")
+        assert plain.messages[1].suggestions == [] and b.list_pins(n, "a", "v1") == []
+        await b.send_chat(n, "a", "v1", "bigger heading [fake:suggest]")
+        ref = {"message": "m4", "index": 0}
+        req = AddPinRequest(selector="h1", text="Bigger", source="chat", from_suggestion=ref)
+        pin = b.add_pin(n, "a", "v1", req)
+        assert pin.status == "proposed"
+        with pytest.raises(db.SuggestionAdded) as err:
+            b.add_pin(n, "a", "v1", req)
+        assert err.value.status == 409
+        with pytest.raises(db.NotFound):
+            b.add_pin(n, "a", "v1", AddPinRequest(selector="h1", source="chat", from_suggestion={"message": "m4", "index": 3}))
+        assert len(b.list_pins(n, "a", "v1")) == 1
+        bare = b.add_pin(n, "a", "v1", AddPinRequest(text="No element", source="chat"))  # a suggestion with no selector
+        assert (bare.selector, bare.status) == ("", "proposed")
+        with pytest.raises(db.BadPin):
+            b.add_pin(n, "a", "v1", AddPinRequest(text="No element"))  # your own request needs a spot
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_element_in_chat_hands_the_agent_the_matching_screenshot(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        design = design_of(h, n)
+        base = ds.shots_dir(design, "a", "v1")
+        (base / "360-dark").mkdir(parents=True)
+        (base / "360-dark" / "main-screen--empty.png").write_bytes(b"\x89PNG")
+        index = {"status": "ok", "shots": [
+            {"screen": "Main screen", "state": "Empty", "viewport": "360", "theme": "dark", "file": "main-screen--empty.png", "reached": True},
+        ]}
+        ds.write_json(base / "index.json", index)
+        el = dict(selector="#main > p", text="Nothing here", label="empty", screen="Main screen", state="Empty", viewport="360", theme="dark")
+        await b.send_chat(n, "a", "v1", "why this text?", element=ChatElement(**el))
+        prompts = [(design / "jobs" / j.id / "prompt.md").read_text() for j in studio.state(n).jobs if j.kind == "chat"]
+        assert str(base.resolve() / "360-dark" / "main-screen--empty.png") in prompts[-1] and "Nothing here" in prompts[-1]
+        msg = b.get_chat(n, "a", "v1").messages[0]
+        assert msg.element is not None and msg.element.screen == "Main screen"
+        await b.send_chat(n, "a", "v1", "and light?", element=ChatElement(**{**el, "theme": "light"}))  # no such shot: text only
+        last = [(design / "jobs" / j.id / "prompt.md").read_text() for j in studio.state(n).jobs if j.kind == "chat"][-1]
+        assert "Read this screenshot" not in last and "Nothing here" in last
+        with pytest.raises(db.BadPin):
+            await b.send_chat(n, "a", "v1", "x", element=ChatElement(**{**el, "selector": "div span"}))
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_closed_design_takes_no_builds_pins_or_chat(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
@@ -477,6 +535,8 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         nothing = api.post(f"{o}/apply", json={"version": "v1"})  # the pin is held back and the chat message only proposed
         assert nothing.status_code == 409 and nothing.json()["reason"] == "nothing_to_apply"
         assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "approved"}).status_code == 200
+        bad = api.post(f"{o}/versions/v1/chat", json={"text": "hi", "element": {"selector": "div span"}})
+        assert bad.status_code == 422
 
         assert api.post(f"{o}/apply", json={"version": "v0"}).status_code == 422
         assert api.post(f"{o}/apply", json={"version": "v3"}).json()["reason"] == "not_latest"

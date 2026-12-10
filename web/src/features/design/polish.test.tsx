@@ -1,7 +1,7 @@
 // The studio on a phone and from the keyboard: the budget chip, the overflow menu, the "no compare" note, roving tabs,
 // the pin draft coming into view, paused reasons and touch-target sizes. jsdom has no layout, so these check classes.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -204,21 +204,7 @@ describe('the keyboard', () => {
   })
 })
 
-describe('a pin dropped on a phone', () => {
-  it('brings the draft into view', async () => {
-    m.getDesign.mockResolvedValue(studio(['v1']))
-    renderPage()
-    await userEvent.click(await screen.findByTestId('pin-mode'))
-    const frame = screen.getByTestId('demo-frame') as HTMLIFrameElement
-    act(() => {
-      window.dispatchEvent(new MessageEvent('message', {
-        data: { source: 'mifal-pin', type: 'pin', selector: '#main > p', rx: 0.4, ry: 0.6, label: 'Hello' }, source: frame.contentWindow,
-      }))
-    })
-    expect(await screen.findByTestId('pin-draft')).toBeInTheDocument()
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
-  })
-
+describe('pins on a phone', () => {
   it('has pin number buttons of 44 px on a phone', async () => {
     m.getDesign.mockResolvedValue(studio(['v1']))
     m.listPins.mockResolvedValue([pin('p1')])

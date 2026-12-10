@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Pin } from '@/lib/api/types'
 import {
-  applyLabel, applyPreview, demoHash, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, validReason,
+  applyLabel, applyPreview, boxAnchor, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, validReason,
   type ChangeFilters,
 } from './pins'
 
@@ -113,5 +113,74 @@ describe('round counts and the demo link', () => {
     expect(demoHash('Main screen', 'Empty list')).toBe('#screen=main-screen&state=empty-list')
     expect(demoHash('Detail')).toBe('#screen=detail')
     expect(demoHash(undefined, 'x')).toBe('')
+  })
+})
+
+describe('the inspector click', () => {
+  const box = { x: 10, y: 20, w: 100, h: 30, vw: 360, vh: 640 }
+
+  it('carries the element text and its box', () => {
+    expect(parsePinMessage(click({ text: 'Save it', box }))).toEqual({
+      selector: '#main > div.card:nth-of-type(2)', rx: 0.25, ry: 1, label: 'Save', text: 'Save it', box,
+    })
+  })
+
+  it('drops a box that is not numbers, and cuts the text', () => {
+    expect(parsePinMessage(click({ box: { ...box, w: 'wide' } }))?.box).toBeUndefined()
+    expect(parsePinMessage(click({ box: { ...box, vw: 0 } }))?.box).toBeUndefined()
+    expect(parsePinMessage(click({ box: { ...box, x: Infinity } }))?.box).toBeUndefined()
+    expect(parsePinMessage(click({ text: 'x'.repeat(500) }))?.text).toHaveLength(200)
+    expect(parsePinMessage(click())?.text).toBeUndefined()
+  })
+})
+
+describe('the focus view URL', () => {
+  it('round-trips and leaves the defaults out', () => {
+    const p = { option: 'b', version: 'v3', view: 'desktop' as const, theme: 'dark' as const, screen: 'Main screen', state: 'Empty' }
+    const q = focusSearch(p)
+    expect(q).toBe('?option=b&version=v3&view=desktop&theme=dark&screen=Main+screen&state=Empty')
+    expect(parseFocusSearch(new URLSearchParams(q))).toEqual(p)
+    expect(focusSearch({ option: 'a', version: 'v1' })).toBe('?option=a&version=v1')
+    expect(focusSearch({})).toBe('')
+  })
+
+  it('falls back to the defaults on a value it does not know', () => {
+    const p = parseFocusSearch(new URLSearchParams('option=../x&version=latest&view=tablet&theme=blue'))
+    expect(p).toEqual({ option: '', version: '', view: 'phone', theme: 'light', screen: '', state: '' })
+    expect(viewportOf('phone')).toBe('360')
+    expect(viewportOf('desktop')).toBe('desktop')
+  })
+})
+
+describe('the screens of a brief', () => {
+  it('lists every screen × state; a screen without states is one entry', () => {
+    const md = '# T\n\n## Screens\n- **Main**: the list\n  - Empty\n  - Error\n- **Detail**: one\n- **(none)**\n\n## Goals\n- Fast\n'
+    expect(briefScreenStates(md)).toEqual([
+      { screen: 'Main', state: 'Empty' }, { screen: 'Main', state: 'Error' }, { screen: 'Detail', state: '' },
+    ])
+    expect(briefScreenStates('# T\n\n## Goals\n- x\n')).toEqual([])
+  })
+
+  it('knows which are not reached', () => {
+    expect(isUnreached([{ screen: 'Main', state: 'Error' }], { screen: 'Main', state: 'Error' })).toBe(true)
+    expect(isUnreached([{ screen: 'Main', state: 'Error' }], { screen: 'Main', state: '' })).toBe(false)
+    expect(isUnreached(undefined, { screen: 'Main', state: '' })).toBe(false)
+  })
+})
+
+describe('the inspector box position', () => {
+  const frame = { left: 100, top: 50, width: 360, height: 640 }
+  const page = { width: 1000, height: 800 }
+  const size = { width: 288, height: 160 }
+
+  it('sits under the element, mapped through the frame', () => {
+    expect(boxAnchor({ x: 10, y: 20, w: 100, h: 30, vw: 360, vh: 640 }, frame, page, size)).toEqual({ left: 110, top: 108 })
+  })
+
+  it('follows a scaled frame, goes above when there is no room under, and stays inside the page', () => {
+    const half = { left: 0, top: 0, width: 640, height: 400 } // 1280 × 800 shown at half size
+    expect(boxAnchor({ x: 600, y: 100, w: 80, h: 20, vw: 1280, vh: 800 }, half, page, size)).toEqual({ left: 300, top: 68 })
+    expect(boxAnchor({ x: 1200, y: 780, w: 80, h: 20, vw: 1280, vh: 800 }, { left: 0, top: 0, width: 1000, height: 800 }, page, size).left).toBe(1000 - 288 - 8)
+    expect(boxAnchor({ x: 0, y: 700, w: 50, h: 90, vw: 360, vh: 800 }, { left: 0, top: 0, width: 360, height: 800 }, page, size).top).toBe(700 - 160 - 8)
   })
 })

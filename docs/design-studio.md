@@ -16,7 +16,47 @@ studio jobs under a run budget, and demos served in a sandbox. The studio's acti
 ## The studio page
 
 `/r/<repo>/design/<issue>`: the stage, the run budget (live, raisable) and the canvas, which shows the latest version of
-an option in the sandboxed frame. "Close design" ends the run.
+an option in the sandboxed frame. "Close design" ends the run. Since #611 this page is the **overview**: the brief, the
+options, versions (compare, restore), the budget, the **screens list** (every screen × state of the brief, "not reached"
+where the screenshots say the demo did not open it from its link, each opening the focus view there), the changes list with
+the review controls, **Review** and **Finish**. Requesting changes, the chat and **Apply changes** are in the focus view;
+the page has an **Open full screen** button (a link with `target=_blank`, `rel=noopener`) to it.
+
+## Focus view
+
+`/r/<repo>/design/<issue>/view?option=<k>&version=<v>` (opened in a new tab; `FocusViewPage.tsx`) is a full-screen working
+view of one demo, to judge and change the design at real size on a desktop and a phone. The demo is in the **same sandboxed
+frame with the same CSP** as everywhere (`sandbox="allow-scripts"`, opaque origin, no `allow-same-origin`; `DemoFrame`); only
+mifal's toolbar and panel are around it, and a test pins both. The state is in the URL, so a link reopens the same view:
+`option`, `version` (default: the latest), `view` (`phone` | `desktop`; default `phone`), `theme` (`light` | `dark`; default
+`light`), `screen` and `state` (names from the brief). A value it does not know falls back to its default.
+
+- **Toolbar:** Phone / Desktop (phone is a **360 px** frame centred on the page, the width of the reviewers' phone shots;
+  desktop fills the window; on a phone, Desktop renders at **1280 px** and is scaled to fit), Light / Dark for the demo, a
+  **screen and state picker** (every screen × state of the brief; it only changes the frame's hash to
+  `#screen=…&state=…`, no reload; unreached ones are marked), the version switcher, and the inspector toggle. On a phone the
+  toolbar collapses into an overflow menu (view, theme, versions) with the picker on its own row.
+- **Theme.** A demo follows `prefers-color-scheme`, which the page cannot set from outside (the frame's `color-scheme` does
+  not change it). `pin.js` handles `{type: "theme", theme}`: it sets `html[data-theme]` and `color-scheme`, rewrites the
+  `prefers-color-scheme` media rules of the inline stylesheets it can read, and asks the server for each linked stylesheet
+  again as `style.css?mifal-theme=light|dark` (a sheet is unreadable to the demo's script, the frame being an opaque origin).
+  The server (`design_theme.py`) serves it with its `prefers-color-scheme` features decided (the wanted scheme always matches,
+  the other never); nothing else changes and the CSP is the same. The Designer is told that demos must also honour
+  `html[data-theme="dark"|"light"]`.
+- **Inspector** (replaces "Add pins"). With it on, hovering (a tap on a phone) outlines the element under the pointer
+  (`pin.js` draws the outline in its own layer), and a click opens a small box next to it (docked above the sheet on a phone)
+  with a note and two actions: **Ask** sends a chat message with the **element** attached `{selector, text, label, screen,
+  state, viewport, theme}`; the chat agent is told the absolute path of the existing screenshot with the same screen, state,
+  viewport and theme and reads it (nothing, if there is none: the element text only). **Request change** adds an item
+  (`source: you`, `approved`) at that element, with the screen, state and viewport. Markers for the open items are drawn on
+  the demo as before.
+- **Chat suggestions.** When the chat agent proposes a change, its answer carries `suggestions: [{text, screen, state,
+  selector?}]` (a structured answer `{answer, suggestions}`; a plain answer has none). Each shows as one **editable** line with
+  **Add to changes**, which creates a `proposed` item with `source: chat`. Nothing is added without the click, and a suggestion
+  is added once (409 `suggestion_added`).
+- **Panel.** A side panel on a desktop, a bottom sheet on a phone (touch targets are at least 44 px), with two tabs: the
+  chat, and the changes list (filters, approve / reject / carry) with the **Apply changes** button, its hint and progress.
+  After Apply the frame moves to the new version when it was on the one that was latest.
 
 ## Studio jobs and the run budget
 
@@ -109,10 +149,13 @@ A job whose process died (a restart) stays `running` on disk; the next read of t
 
 The demo is an opaque-origin sandbox, so the studio page cannot read its DOM or clicks. mifal adds
 `<script src="/api/design-kit/pin.js">` to every served `.html` **at serve time** (so restored and older versions have
-it too; the CSP is unchanged). With **Request change** on, a click in the demo posts `{source: "mifal-pin", type: "pin",
-selector, rx, ry, label}` to the page. The page accepts messages only from its own frame's window, checks the shape and
-the selector strictly (`pins.ts`), and shows a draft to comment on. The page sends the approved and proposed changes back so the script draws
-numbered markers at `rect(selector) + rx/ry` (hidden when the target no longer resolves).
+it too; the CSP is unchanged). With the **inspector** on (the focus view), the page sends `{source: "mifal-studio", type:
+"mode", on: true, inspect: true}`; a click in the demo then posts `{source: "mifal-pin", type: "pin", selector, rx, ry, label,
+text, box: {x, y, w, h, vw, vh}}` to the page (`text` is the element's text, cut at 200; `box` is the element's rectangle in
+the frame's viewport, so the page can anchor its box and scale it for a scaled frame). The page accepts messages only from its
+own frame's window and checks the shape and the selector strictly (`pins.ts`: finite numbers, the selector subset). The page
+sends the approved and proposed changes back so the script draws numbered markers at `rect(selector) + rx/ry` (hidden when the
+target no longer resolves), and `{type: "focus", id}` / `{type: "theme", theme}` (see the focus view).
 
 Selectors are a tiny subset, so a version can be checked on the server: `#id`, `tag.class`, `tag:nth-of-type(n)`, joined
 by ` > ` (`design_selector.py`; the server rejects anything else with 422). Positions are best effort: elements a demo adds
@@ -122,16 +165,16 @@ at run time cannot be found in the static HTML.
 
 Every change is an item of **one list per option**, `design/changes.json` (`{option: [change]}`; `design_changes.py`), and
 the list is the only place a change is decided and the only input to Apply. An item (`Pin` in `schemas/studio.py`) has
-`id`, `source` (`you`: your Request change / pin; `chat`: a suggestion you added; `ui` / `ux`: review findings; `brief`),
+`id`, `source` (`you`: your Request change; `chat`: a suggestion you added; `ui` / `ux`: review findings; `brief`),
 `screen`, `state`, `viewport`, `selector`, `rx`, `ry`, the **full** `text` and `fix` (never cut), `severity` (findings),
 `status`, `reason`, `version` (where it was raised), `applied_in`, `bumps` (see Review) and `notes` (the newer wordings).
 
 Status: `proposed` (nobody decided), `approved` (**Apply sends only these**), `applied`, `rejected` (a reason is required)
 and `carried` (to the dev tickets). Your own Request change starts `approved`; review findings and chat suggestions start
-`proposed`. `PATCH .../pins/<id>` can hold one of yours back (`proposed`) or put it in again (`approved`); a finding is
+`proposed`. A chat suggestion becomes an item only when you click Add to changes. `PATCH .../pins/<id>` can hold one of yours back (`proposed`) or put it in again (`approved`); a finding is
 decided only through a decision (Decisions and the brief). The studio shows the list in one panel: filters by source,
 severity, screen and status, per item **Approve**, **Carry to dev**, **Reject** (a one-line reason) and **Show in the demo**
-(it jumps the demo to the item's `#screen=…&state=…`), bulk selection with one reason, and the review controls on top.
+(it jumps the demo to the item's `#screen=…&state=…`; in the focus view it moves the frame there), bulk selection with one reason, and the review controls on top.
 The page draws the approved and proposed items that have a spot on the demo.
 
 **Migration.** A design older than #610 has `pins.json` (`{option: {version: [pin]}}`; statuses `open`, `resolved`,
@@ -144,9 +187,12 @@ new file; the work done after the migration is lost on a rollback unless it is c
 
 ## Chat and change requests
 
-The side chat (`design/chat/<option>-<version>.json`) is about one version. A message is stored and becomes a `chat` item
-on the changes list (`proposed`: a suggestion that is **not** sent until you approve it), then a short read-only Sonnet job
-(kind `chat`, $0.30 cap) answers. At the budget cap the message is kept and the answer skipped (`paused: true`).
+The chat (`design/chat/<option>-<version>.json`) is about one version. A message is stored and **adds nothing** to the
+changes list, then a short read-only Sonnet job (kind `chat`, $0.30 cap) answers with a structured `{answer, suggestions}`
+(`suggestions` only when a change is called for; at most 5, the text redacted, a selector outside the subset dropped). The
+message may carry an `element` (see the focus view; the selector is checked, 422 otherwise). The suggestions are stored on the
+assistant message; the person adds one with `POST .../pins {source: "chat", from_suggestion: {message, index}, ...}`, which
+makes a `proposed` item. At the budget cap the message is kept and the answer skipped (`paused: true`).
 
 **Apply changes** (`POST .../options/a/apply {version}`, 202) turns the **approved** items of the list into one change
 request: for each its id, source, screen / state / viewport, selector, position, the full comment and the suggested fix; an

@@ -230,18 +230,54 @@ class Pin(BaseModel):
     bring_from: BringFrom | None = None
 
 
+class SuggestionRef(BaseModel):
+    message: str = Field(min_length=1, max_length=20)
+    index: int = Field(ge=0, le=20)
+
+
 class AddPinRequest(BaseModel):
-    selector: str = Field(min_length=1, max_length=300)
+    #: empty only for a chat suggestion that points at no element (it gets no marker on the demo)
+    selector: str = Field("", max_length=300)
     rx: float = Field(0.5, ge=0, le=1)
     ry: float = Field(0.5, ge=0, le=1)
     text: str = Field("", max_length=1000)
     bring_from: BringFrom | None = None
+    #: where it is about; `chat` makes a `proposed` item from a chat suggestion (the click on Add to changes)
+    source: Literal["you", "chat"] = "you"
+    screen: str = Field("", max_length=200)
+    state: str = Field("", max_length=200)
+    viewport: Literal["", "360", "desktop"] = ""
+    #: the chat message and suggestion this item came from: a suggestion is added once
+    from_suggestion: SuggestionRef | None = None
 
 
 class PatchPinRequest(BaseModel):
     #: `proposed` holds a change back from Apply, `approved` puts it in (a rejection is a decision, with a reason)
     status: Literal["approved", "proposed"] | None = None
     text: str | None = Field(None, max_length=1000)
+
+
+class ChatElement(BaseModel):
+    """The element the person asked about in the focus view (selector, text and label, where, how it looked)."""
+
+    selector: str = Field(min_length=1, max_length=300)
+    text: str = Field("", max_length=200)
+    label: str = Field("", max_length=80)
+    screen: str = Field("", max_length=200)
+    state: str = Field("", max_length=200)
+    viewport: Literal["360", "desktop"] = "desktop"
+    theme: Literal["light", "dark"] = "light"
+
+
+class ChatSuggestion(BaseModel):
+    """A change the chat agent proposes: shown as one editable line with "Add to changes"; nothing is added without the click."""
+
+    text: str = Field(max_length=1000)
+    screen: str = ""
+    state: str = ""
+    selector: str | None = None
+    #: the id of the item the click made (None: not added yet)
+    added: str | None = None
 
 
 class ChatMessage(BaseModel):
@@ -252,11 +288,14 @@ class ChatMessage(BaseModel):
     #: the version that applied this message
     applied_in: str | None = None
     bring_from: BringFrom | None = None
+    element: ChatElement | None = None
+    suggestions: list[ChatSuggestion] = Field(default_factory=list)
 
 
 class SendChatRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     bring_from: BringFrom | None = None
+    element: ChatElement | None = None
 
 
 class ChatState(BaseModel):
