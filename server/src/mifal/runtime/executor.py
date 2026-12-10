@@ -2119,6 +2119,16 @@ class RunExecutor:
             first = next((x for x in self.record.steps if x.id == first_id), None)
             if first is not None:
                 ids += first.flaky_known or self._failing_ids_of(first)
+        messages: list[str] = []
+        try:
+            if (step_dir / JUNIT_FILE).is_file():
+                messages = junit.failure_messages((step_dir / JUNIT_FILE).read_bytes())
+        except OSError:
+            pass
+        reason = flaky.environment_failure(len(set(ids)), messages if ids else [], None)
+        if reason is not None:  # #567: a storm of environment errors or too many failures: no flake
+            self._event("warning", f"Environment failure ({reason}); no flake recorded", step=step.id)
+            return
         await self._record_local_flakes(step, ids, "check")
 
     def _narrows_tests(self) -> bool:

@@ -72,6 +72,20 @@ def failure_text(xml: str | bytes, ids: list[str]) -> str:
     return "\n\n".join(chunks)
 
 
+def failure_messages(xml: str | bytes) -> list[str]:
+    """The message text of every failing or erroring test case in a report (one string per case)."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    out = []
+    for case in root.iter("testcase"):
+        node = case.find("failure") if case.find("failure") is not None else case.find("error")
+        if node is not None:
+            out.append(f"{node.get('message') or ''}\n{node.text or ''}")
+    return out
+
+
 _PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?::\S+?)(?:\s+-\s.*)?$", re.M)
 _VITEST_FAIL = re.compile(r"^[ \t]*(?:FAIL|✗|×|❯)\s+(\S+\.(?:test|spec)\.[mc]?[jt]sx?(?:\s+>\s+.+?)?)\s*(?:\d+ms)?$", re.M)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
