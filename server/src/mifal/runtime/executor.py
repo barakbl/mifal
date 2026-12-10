@@ -117,6 +117,7 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
+from . import spec_review
 from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -2647,6 +2648,11 @@ class RunExecutor:
         outcome: Outcome = "done"
         if reviewer:
             verdict: VerdictOutput = parsed
+            if spec_review.is_spec_agent(node.agent):  # #606: the runtime keeps the table honest (missing rows and shots)
+                verdict = spec_review.enforce(
+                    verdict, self._issue.body if self._issue is not None else "",
+                    spec_review.built_shots(self.run_dir), self._latest_plan_md(),
+                )
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
@@ -2720,21 +2726,27 @@ class RunExecutor:
         return _PLANNER_OUTCOMES[plan.next]
 
     def _flag_plan_gaps(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
-        """A design ticket's plan must list an e2e test per owned transition (#531): name the ones it lacks in a
-        `## Plan gaps` section the Coder and the reviewers read, and warn."""
+        """A design ticket's plan must list an e2e test per owned transition (#531) and a screenshot test per owned
+        `verify: screenshot` requirement (#606): name the ones it lacks in a `## Plan gaps` section the Coder and the
+        reviewers read, and warn."""
         from . import design_wiring
         from .design_state import DESIGN_MARKER_RE
 
         body = self._issue.body if self._issue is not None else ""
         m = DESIGN_MARKER_RE.search(body or "")
         ids = design_wiring.owned_flow_ids(body)
-        if m is None or not ids:
-            return plan
-        owned = [f for f in design_wiring.load_map(self.worktree, m.group(1)) if f.id in ids]
+        owned = [f for f in design_wiring.load_map(self.worktree, m.group(1)) if f.id in ids] if m is not None and ids else []
         gaps = design_wiring.plan_gaps(plan.plan_md, owned)
         for f in gaps:
             self._event("warning", f"{step.node_name}: no e2e test planned for the transition {f.id}")
-        return plan.model_copy(update={"plan_md": design_wiring.with_plan_gaps(plan.plan_md, gaps)})
+        shot_gaps = spec_review.plan_gaps(plan.plan_md, spec_review.parse_requirements(body)) if m is not None else []
+        for q in shot_gaps:
+            self._event("warning", f"{step.node_name}: no screenshot test planned for the requirement {q.id}")
+        if not gaps and not shot_gaps and (m is None or not ids):
+            return plan
+        return plan.model_copy(update={"plan_md": design_wiring.with_plan_gaps(
+            plan.plan_md, gaps, [spec_review.gap_line(q) for q in shot_gaps],
+        )})
 
     def _valid_overlaps(self, plan: PlannerOutput) -> list[Overlap]:
         """The planner's overlaps that name a ticket it was shown as in flight (never this ticket), one per ticket."""
@@ -2774,6 +2786,12 @@ class RunExecutor:
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
         }
+
+    def _latest_plan_md(self) -> str:
+        """The latest successful plan's Markdown ("" when there is none)."""
+        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        return plan.plan_md if plan is not None else ""
 
     def _planner_output(self, step: StepRecord | None) -> PlannerOutput | None:
         if step is None or not step.files.planner:
@@ -3058,6 +3076,8 @@ class RunExecutor:
             check_env.update(progress.plugin_env(check_env, progress_file, self.worktree))
             request.progress_file, request.on_progress, request.on_queue = (
                 progress_file, tracker.on_progress, tracker.on_queue)
+        if kind == "test":  # #606: where a design ticket's state tests save the screenshots the Spec review compares
+            request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
         started = datetime.now(timezone.utc)
         try:
             with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
@@ -3066,6 +3086,11 @@ class RunExecutor:
         finally:
             if tracker is not None:
                 progress.finish(env.project.root, r.ticket, r.seq, step.id)
+            if kind == "test":
+                try:
+                    await asyncio.to_thread(spec_review.copy_fallback_shots, self.worktree, self.run_dir)
+                except OSError as e:
+                    self._event("warning", f"{step.node_name}: could not collect the spec screenshots: {e}", step=step.id)
         step.load_end, step.cpus = load_snapshot()
         result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:

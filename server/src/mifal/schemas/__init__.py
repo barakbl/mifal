@@ -9,6 +9,7 @@ from .agents import (
     Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
+from .spec_review import SpecRow, SpecVerdict
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
@@ -222,7 +223,7 @@ __all__ = [
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
     "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobStatus", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "BulkDecisionRequest", "BulkDecisionResult", "DecisionRequest", "FinishGate", "AnswerItem", "SaveAnswersRequest", "Requirement", "RequirementKind", "Verify", "MissingShot", "ShotOverrideRequest", "FinishRequest", "FinishResult", "FinishTicket", "Flow", "FlowElement", "FlowEnd", "FlowFrom", "FlowKind", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatMessage", "ChatState", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
-    "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
+    "SpecRow", "SpecVerdict", "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",
     "TraceResultData", "TypeId", "TypeUsage", "UpdateCommit", "UpdateIssueRequest",

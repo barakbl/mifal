@@ -493,13 +493,15 @@ def _design_section(ctx: BriefContext) -> str:
 
 
 def _design_shots(ctx: BriefContext) -> str:
-    """A ticket made from a design (its body starts with `<!-- mifal:design <ref> -->`): the design's screenshots, so the
-    reviewers check the result against them. "" for any other ticket; a missing folder (the docs are not on this
-    branch yet) is a one-line note, never a failure."""
+    """The Spec review's `## Design` section (#606): for a ticket made from a design (its body starts with
+    `<!-- mifal:design <ref> -->`) the design's screenshots next to the screenshots of the built app, per screen ×
+    state × viewport, at most 40 images. "" for any other ticket or reviewer; a missing folder (the docs are not on
+    this branch yet) is a one-line note, never a failure."""
+    from . import spec_review
     from .design_state import DESIGN_MARKER_RE
 
     issue = ctx.issue
-    if issue is None or ctx.role != "reviewer":
+    if issue is None or ctx.role != "reviewer" or not spec_review.is_spec_agent(getattr(ctx.node, "agent", None)):
         return ""
     m = DESIGN_MARKER_RE.search(issue.body or "")
     if m is None:
@@ -507,24 +509,34 @@ def _design_shots(ctx: BriefContext) -> str:
     ref = m.group(1)
     head = f"## Design\n\nThis ticket was made from the design `docs/design/{ref}/`. "
     root = ctx.worktree / "docs" / "design" / ref
+    design: list[dict] = []
+    note = ""
     try:
         index = json.loads((root / "screenshots" / "index.json").read_text(encoding="utf-8"))
         shots = [x for x in index.get("shots", []) if isinstance(x, dict)] if isinstance(index, dict) else []
+        for x in shots:
+            path = root / "screenshots" / f"{x.get('viewport')}-{x.get('theme')}" / str(x.get("file"))
+            if path.is_file():
+                design.append({**x, "path": path})
     except (OSError, ValueError):
-        return head + "Its folder is not in this worktree (the docs may not be merged yet): there are no screenshots to compare with."
+        note = "Its folder is not in this worktree (the docs may not be merged yet): there are no design screenshots to compare with. "
+    built = spec_review.built_shots(ctx.run_dir)
+    pairs = spec_review.pair_shots(design, built, _DESIGN_SHOTS_MAX)
+    if not pairs:
+        return head + (note or "Its folder has no screenshots to compare with. ") + (
+            "The tests saved no screenshots of the built app (`<run>/spec-shots/`): a requirement with `verify: screenshot` is `missing`."
+        )
     lines = []
-    for x in shots[:_DESIGN_SHOTS_MAX]:
-        path = root / "screenshots" / f"{x.get('viewport')}-{x.get('theme')}" / str(x.get("file"))
-        if path.is_file():
-            lines.append(f"- {x.get('screen', '')}" + (f" · {x['state']}" if x.get("state") else "") + f" · {x.get('viewport')} · {x.get('theme')}: {path}")
-    if not lines:
-        return head + "Its folder has no screenshots to compare with."
+    for p in pairs:
+        label = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "") + f" · {p['viewport']} · {p['theme']}"
+        lines.append(f"- {label}: design {p['design'] or 'none'} | built {p['built'] or 'NOT BUILT'}")
     return _cap("\n".join([
-        head + "Open the screenshots with the Read tool and check the result against them: report a finding for a deviation "
-        "in layout, flow, states or copy. The demo code in that folder is a reference, not the implementation. The brief is "
-        f"`{root / 'brief.md'}`; lines that start with `Decided:` are settled (rejected: do not raise them). "
-        "Items under `Carry into implementation` were not rejected: they are open work the result should address, "
-        "and you may raise one that is still missing.", "", *lines,
+        head + note + "Open the pairs with the Read tool (design | built, at most 40 images) and compare the built app with the "
+        "design: report a finding tied to the requirement ID for a deviation in layout, states, copy or a missing element. "
+        "A screen × state × viewport marked `NOT BUILT` has no built screenshot. The demo code in that folder is a "
+        f"reference, not the implementation. The brief is `{root / 'brief.md'}`; lines that start with `Decided:` are "
+        "settled (rejected: do not raise them). Items under `Carry into implementation` were not rejected: they are "
+        "open work the result should address, and you may raise one that is still missing.", "", *lines,
     ]), 8 * 1024)
 
 
@@ -572,6 +584,42 @@ def _flows_rule_section(ctx: BriefContext) -> str:
         "## Flows this ticket wires: e2e tests\n\n"
         f"{who} one Playwright e2e test per transition in `## Flows this ticket wires` (name each by its title): start on the "
         "`from` screen with fake data, activate the element, and assert the `to` route and a landmark of the target screen."
+    )
+
+
+def _spec_rule_section(ctx: BriefContext) -> str:
+    """The planner's and Coder's rule (#606): one Playwright e2e test per owned `verify: screenshot` requirement, which
+    saves the screenshots the Spec review compares with the design's. "" for any other ticket."""
+    from . import spec_review
+    from .design_state import DESIGN_MARKER_RE
+
+    issue = ctx.issue
+    if issue is None or ctx.role not in ("planner", "coder") or DESIGN_MARKER_RE.search(issue.body or "") is None:
+        return ""
+    reqs = [r for r in spec_review.parse_requirements(issue.body) if r.verify == "screenshot"]
+    if not reqs:
+        return ""
+    ids = ", ".join(r.id for r in reqs)
+    if ctx.role == "planner":
+        return (
+            "## Requirements to verify by screenshot\n\n"
+            f"List in `## Tests` one Playwright e2e test per requirement with `verify: screenshot` ({ids}), by its ID "
+            "(screen × state): it brings the real app to that state with fake data (`--fake` or fixtures; error, empty "
+            "and many-items states included) and saves screenshots. A requirement the app cannot show yet is declared a "
+            "stub on its own line: `Stub: R7 (why)`. The Spec review marks a requirement without a built screenshot "
+            "`missing`."
+        )
+    return (
+        "## Requirements to verify by screenshot\n\n"
+        f"Write one Playwright e2e test per requirement with `verify: screenshot` ({ids}): bring the real app to that state "
+        "with fake data (`--fake` or fixtures; error, empty and many-items states included) and save screenshots at 360 px "
+        "and desktop, light and dark, to "
+        f"`$%s/<screen>--<state>/<viewport>-<theme>.png` (`<viewport>` is `360` or `desktop`, `<theme>` `light` or `dark`; "
+        f"fall back to `{spec_review.FALLBACK_SHOTS_DIR}/` when the variable is unset), and list each in "
+        f"`index.json` of that folder: `{{\"shots\": [{{\"requirement\": \"R7\", \"screen\": \"inbox\", \"state\": \"empty\", "
+        "\"viewport\": \"360\", \"theme\": \"light\", \"file\": \"inbox--empty/360-light.png\"}]}`. Merge into the "
+        "index when it exists (several tests write to it). The tests stay in the repo as regression tests. A requirement "
+        "without a built screenshot is `missing` in the Spec review." % spec_review.SHOTS_ENV
     )
 
 
@@ -1126,7 +1174,7 @@ def build_brief(ctx: BriefContext) -> Brief:
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _flows_rule_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

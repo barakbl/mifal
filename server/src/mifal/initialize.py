@@ -5,6 +5,7 @@ There is no `mifal init`: `hub.add` calls `seed_repo` (idempotent).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import stat
 from datetime import datetime, timezone
@@ -42,6 +43,42 @@ def _write_if_absent(path: Path, text: str, executable: bool = False) -> bool:
     if executable:
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return True
+
+
+#: sha256 of every earlier shipped version of a seed agent prompt that was edited later (#606). A repo's copy that
+#: still equals one of them was never edited by a person: it is replaced by the current seed. Any other file is left alone.
+OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
+    "agent-ui.md": frozenset({
+        "a3cffc51f1dcec8b1dabe65d1d82cc66c5648fc1f4be02d8dfda974c7077b195", "4faa117205af13423db682d6e0e300c9000b425cb044de44b8296847a19d4cb3",
+        "4f4730555ea1bc8e9ec7bca0933ddb08ec9daee7c5f39709adba3c5d1bbb9d80", "7803e15f47916eef339a505f0536768f5cca04352954f2632c2ede00ecd77a39",
+        "87fc9e74fba18c004d71578b1c39059b911be2d358631a3afb80b29794f7fce1", "eb88b21f915a0987dc8fd78900f6eacacb3f805aa4a5f24ffaa1ef09d062cba0",
+    }),
+    "agent-ux.md": frozenset({
+        "9c67d6a90f8fb378afa19b8787b1820959d40220b485279c8c16a71f13759efa", "5b4988c3aca51510319bea3c8a4bca30dcd26260e0eb61ff5ba6f93fa657e170",
+        "d0bf058cb2d698ed01bfd06640a3b6dcf6cef6f90dc8c8a56abd4c9a1d467bd4", "0e5db9464ee25e010f0e0e5a1e9cdccbb807dbc7c1aaeee4b184c098807d74fd",
+        "02e586d9c203fb7dfcf1e2cc9b1f809d6e44453bdb33f5bba7f3c58058dfe522", "6d8f215c05d85f2cfc088e65264834a8c1280ddd9cb7efab562d552d363cef13",
+        "54b5987f4a613f0e0e2f8ca0fa28f65af853baf50b8fde2bf1f3948e6bbde06e",
+    }),
+}
+
+
+def refresh_seed_agents(project: Project) -> list[str]:
+    """Replace `agents/agent-ui.md` and `agent-ux.md` with the current seed when the file is an unedited earlier seed
+    (the design comparison moved to the Spec review, #606). A file a person edited is never touched."""
+    notes: list[str] = []
+    current = dict(_seed_files("agents"))
+    for name, old in OLD_AGENT_SEED_HASHES.items():
+        path, new = project.agents_dir / name, current.get(name)
+        if new is None or not path.is_file():
+            continue
+        try:
+            h = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        if h in old and h != hashlib.sha256(new.encode()).hexdigest():
+            atomic_write(path, new)
+            notes.append(f"Updated agents/{name} (the Spec review compares with the design)")
+    return notes
 
 
 GITIGNORE = """\
@@ -84,6 +121,7 @@ def seed_repo(project: Project) -> list[str]:
         _write_if_absent(project.agents_dir / name, text)
     for name, text in _seed_files("checks"):
         _write_if_absent(project.checks_dir / name, text, executable=True)
+    notes += refresh_seed_agents(project)
 
     engine = make_engine(project.db_path)
     create_tables(engine)

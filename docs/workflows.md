@@ -315,6 +315,39 @@ Existing workflows are not rewritten. Seed agents are written only if absent, so
 earlier keeps its old `agent-coder.md`, `agent-docs.md` and `agent-release.md` (old Coder still edits docs, old
 Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/` by hand to pick up this change. Reviewers that read too little are retried, see `docs/phase2.md` §6.
 
+## Spec review (issue #606)
+
+The `dev` template has a seventh reviewer, **Spec review** (`agent-spec.md`, node `n_rev_spec`, Sonnet, about $1.50 a
+round). It fans out from Run tests `pass` like the others and joins at `n_join`. The other reviewers judge quality; the
+Spec review ticks off the spec. Its input is the ticket body (the acceptance criteria and, for a ticket made in Design
+Studio, `## Requirements`), the plan, the diff and the test results. A ticket with no `## Requirements` is judged on the
+bullets under `## Acceptance criteria`.
+
+- **Output.** One row per requirement ID (or acceptance bullet): `met | partial | missing | cant_verify`, with evidence
+  (`file:line`, a test name or a screenshot path) and one line of why. The table is stored as `spec` in the step's
+  `verdict.json` and shown on the run page (step panel, "Spec coverage": requirement, verdict, evidence).
+- **Findings.** `partial` and `missing` are `blocking` and go through the join's fail edge to the Coder like any other
+  finding. `cant_verify` is `should_fix` and names the evidence needed. The runtime keeps the table honest
+  (`runtime/spec_review.py`): a requirement with no row is `missing`, a row that is not `met` always has a finding, and the
+  verdict is `request_changes` whenever one is blocking or should-fix. It does not judge quality, style or security, and
+  never re-raises a `Decided:` item.
+- **Design tickets: screenshots.** For each owned requirement with `verify: screenshot` the Planner lists one Playwright
+  e2e test in `## Tests` (a plan without one gets a `## Plan gaps` line, as for flows); the Coder writes it: it brings
+  the real app to that screen × state with fake data (error, empty and many-items states included) and saves
+  screenshots at 360 px and desktop, light and dark, to `$MIFAL_SPEC_SHOTS_DIR/<screen>--<state>/<viewport>-<theme>.png`
+  (`<run>/spec-shots/`; a test that does not know the variable writes `test-results/spec-shots/`, which Run tests copies
+  into the run), with an `index.json` (`{"shots": [{"requirement": "R7", "screen", "state", "viewport", "theme",
+  "file"}]}`). The tests stay in the repo as regression tests. Spec review gets the design's and the built screenshots side by
+  side (at most 40 images: 360 px and desktop in light first) and opens them with the Read tool. A `verify: screenshot`
+  requirement with **no built screenshot** is `missing` (blocking) unless the plan declares it a stub (a plan line
+  `Stub: R7 (why)`).
+- **UI and UX reviews** no longer compare with the design's screenshots; they keep reviewing quality and may read the
+  built screenshots when present.
+- **Repos that are already set up.** `seed_repo` writes `agent-spec.md` when it is absent, and replaces `agent-ui.md` and
+  `agent-ux.md` only when the file is still an earlier seed (its hash is a known one); a person's edits are never
+  overwritten. Workflow versions are immutable: an existing workflow keeps its graph. Add the node to a new version
+  (`n_rev_spec`, agent `agent-spec.md`, an edge from Run tests `pass` and one to the join) or create a new workflow from the template.
+
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
 blocked by"). There is no body syntax and nothing is stored only in mifal. The Create task tabs (`POST /issues/batch`) write this relationship through `GitHub.add_blocked_by`; `FakeGitHub.add_blocked_by` does the same in fake mode.

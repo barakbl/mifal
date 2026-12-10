@@ -184,6 +184,11 @@ def render_verdict_md(v: VerdictOutput, reviewer: str | None = None) -> str:
                 lines.append(f"  - Fix: {f.fix.strip()}")
             if f.evidence:
                 lines.append(f"  - Evidence: {'; '.join(e.strip() for e in f.evidence)}")
+    if v.spec:
+        lines += ["", f"### Spec coverage ({len(v.spec)})", ""]
+        for r in v.spec:
+            ev = f" ({'; '.join(e.strip() for e in r.evidence)})" if r.evidence else ""
+            lines.append(f"- **{r.requirement.strip()}**: {r.verdict}{ev}" + (f" - {r.why.strip()}" if r.why.strip() else ""))
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -38,7 +38,7 @@ def test_reviewers_get_the_flow_map_with_the_tickets_transitions_marked(project:
 
 def test_the_flow_map_needs_no_screenshots_and_a_missing_flows_file_is_a_note(project: Project, tmp_path: Path) -> None:
     p, _, _ = ticket(project, tmp_path, "reviewer")
-    assert "### Flow map" in p and "not in this worktree" in p  # no screenshots folder: still the map
+    assert "### Flow map" in p and "## Design" not in p  # no screenshots folder: still the map; the shots are the Spec review's
     (tmp_path / "wt" / "docs" / "design" / REF / "flows.json").unlink()
     issue = GhIssueDetail(number=7, title="x", body=f"<!-- mifal:design {REF} -->\n- x <!-- mifal:flow f1 -->\n", comments=[])
     p2 = build_brief(make_ctx(project, tmp_path / "again", role="reviewer", issue=issue)).prompt

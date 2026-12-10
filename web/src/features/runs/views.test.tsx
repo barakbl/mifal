@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import { CheckResultView } from './CheckResultView'
 import { DiffBody } from './DiffView'
-import { checkResult, diffPatch, trace, verdict } from './fixtures'
+import { checkResult, diffPatch, specRows, trace, verdict } from './fixtures'
 import { JsonTree } from './JsonTree'
 import { renderWithProviders } from './testUtils'
 import { TraceView } from './TraceView'
@@ -167,6 +167,21 @@ describe('VerdictView', () => {
     const badges = screen.getAllByTestId('finding-raised')
     expect(badges).toHaveLength(1)
     expect(badges[0]).toHaveTextContent('raised 3×')
+  })
+  it('shows the Spec review table with a verdict badge and evidence per requirement, and nothing without one', () => {
+    const { unmount } = renderWithProviders(<VerdictView verdict={verdict} />)
+    expect(screen.queryByTestId('spec-coverage')).not.toBeInTheDocument()
+    unmount()
+    renderWithProviders(<VerdictView verdict={{ ...verdict, spec: specRows }} />)
+    const rows = screen.getAllByTestId('spec-row')
+    expect(rows).toHaveLength(4)
+    expect(screen.getByTestId('spec-coverage-count')).toHaveTextContent('1 of 4 met')
+    expect(within(rows[0]).getByTestId('spec-verdict')).toHaveTextContent('Met')
+    expect(within(rows[0]).getByText('src/inbox.tsx:42')).toBeInTheDocument()
+    expect(within(rows[1]).getByTestId('spec-verdict')).toHaveTextContent('Partial')
+    expect(within(rows[2]).getByTestId('spec-verdict')).toHaveTextContent('Missing')
+    expect(within(rows[2]).queryByTestId('spec-evidence')).not.toBeInTheDocument()
+    expect(within(rows[3]).getByTestId('spec-verdict')).toHaveTextContent("Can't verify")
   })
   it('handles an approval without findings', () => {
     renderWithProviders(<VerdictView verdict={{ verdict: 'approve', summary: 'LGTM', findings: [] }} />)

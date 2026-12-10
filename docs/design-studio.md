@@ -358,9 +358,14 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   4. ends the run (`Engine.finish_design`).
   A part that fails is reported in the answer (`errors`, per-item `error`) and the run stays parked. `design/finish.json`
   remembers the PR, the umbrella and the tickets made, so sending the same request again only does what is missing.
-- **Dev reviewers use the design**: the brief of a reviewer of a ticket with the marker has a `## Design` section listing
-  the screenshots of `docs/design/<ref>/` (read from the worktree, so the docs must be on the branch; a missing folder is a
-  one-line note) and asking to check the result against them. `agent-ui` and `agent-ux` say so in their rules.
+- **Spec review uses the design** (#606, `agent-spec.md`, see `docs/workflows.md` "Spec review"): the brief of the Spec
+  review of a ticket with the marker has a `## Design` section that pairs the screenshots of `docs/design/<ref>/` (read
+  from the worktree, so the docs must be on the branch; a missing folder is a one-line note) with the screenshots the
+  built app produced, per screen × state × viewport, at most 40 images, and asks it to report deviations (layout,
+  states, copy, missing elements) as findings tied to the requirement ID. The Planner lists one Playwright e2e test per
+  owned `verify: screenshot` requirement, the Coder writes them, and Run tests collects their screenshots. A
+  `verify: screenshot` requirement with no built screenshot is `missing` (blocking) unless the plan declares it a stub.
+  `agent-ui` and `agent-ux` no longer compare with the design: they review quality, and may read the built screenshots.
 - **No UI**: when the brief says no UI the studio hides the build and review (and there is no gate): after **Approve brief**,
   **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the
   design issue is closed with a note listing the tickets, and they are unblocked.

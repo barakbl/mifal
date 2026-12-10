@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .checks import DetectedCommand
+from .spec_review import SpecRow
 from .common import ENV_NAME_PATTERN, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
 
 
@@ -74,6 +75,8 @@ class VerdictOutput(BaseModel):
     #: required in the schema sent to the agent (roles.VERDICT_SCHEMA), defaulted here so old files load
     files_read: list[str] = Field(default_factory=list)
     claims_checked: list[str] = Field(default_factory=list)
+    #: the Spec review's verdict table (agent-spec.md): one row per requirement; empty for every other reviewer
+    spec: list[SpecRow] = Field(default_factory=list)
 
 
 KnowledgeDestination = Literal["claude_md", "memory"]
