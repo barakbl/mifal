@@ -69,6 +69,7 @@ from ..schemas import (
     TokenUsage,
     TraceEntry,
     TraceResultData,
+    SpecRow,
     VerdictOutput,
 )
 from . import usage_limit
@@ -533,6 +534,8 @@ def _role_default(req: AgentRequest) -> _Base:
                     impact="high", effort="S", category="flow",
                 )],
             })
+        if "**Spec reviewer**" in req.prompt:  # #606: the Spec review's table (`[fake:spec-missing]`: the first row is missing)
+            verdict = _spec_verdict(req.prompt, verdict)
         if shallow:
             calls = [{"tool": "Bash", "input": {"command": "git diff --stat"}, "output": " 1 file changed"}]
         elif deep:
@@ -600,6 +603,22 @@ def _tldr_turn(req: AgentRequest, structured: dict[str, Any] | None) -> dict[str
 
 
 _CHECK_ID_RE = re.compile(r"^(\d+)\. \*\*blocking\*\*(.*)$", re.MULTILINE)
+
+
+def _spec_verdict(prompt: str, base: VerdictOutput) -> VerdictOutput:
+    """The fake Spec review: one `met` row per requirement (or acceptance bullet) of the ticket in the prompt;
+    `[fake:spec-missing]` makes the first one `missing`, with a blocking finding."""
+    from .spec_review import spec_items
+
+    items = spec_items(prompt)
+    rows = [SpecRow(requirement=key, verdict="met", evidence=["README.md:1"], why="Done in the change.") for key, _ in items]
+    if rows and "[fake:spec-missing]" in prompt:
+        rows[0] = SpecRow(requirement=rows[0].requirement, verdict="missing", why="Nothing in the change does this.")
+        return base.model_copy(update={
+            "verdict": "request_changes", "summary": "A requirement is missing.", "spec": rows,
+            "findings": [Finding(severity="blocking", summary=f"[{rows[0].requirement}] Not met. Nothing in the change does this.")],
+        })
+    return base.model_copy(update={"spec": rows, "summary": f"{len(rows)} of {len(rows)} requirements are met."})
 
 
 def _checker_default(req: AgentRequest) -> _Base:

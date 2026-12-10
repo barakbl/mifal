@@ -1,5 +1,5 @@
 import { CircleCheckIcon, MessageSquareWarningIcon } from 'lucide-react'
-import type { Finding, FindingOutcome, FindingSeverity, VerdictOutput } from '@/lib/api/types'
+import type { Finding, FindingOutcome, FindingSeverity, SpecRow, SpecVerdict, VerdictOutput } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export const SEVERITY: Record<FindingSeverity, { label: string; text: string; card: string; dot: string }> = {
@@ -130,16 +130,61 @@ function EvidenceList({ title, items, mono, testId }: { title: string; items: st
   )
 }
 
+export const SPEC_VERDICT: Record<SpecVerdict, { label: string; cls: string }> = {
+  met: { label: 'Met', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  partial: { label: 'Partial', cls: 'bg-status-warn/15 text-status-warn-text ring-status-warn/30' },
+  missing: { label: 'Missing', cls: 'bg-status-fail/10 text-status-fail-text ring-status-fail/25' },
+  cant_verify: { label: "Can't verify", cls: 'bg-muted text-muted-foreground ring-foreground/10' },
+}
+
+/** The Spec review's coverage: one row per requirement with its verdict and evidence (stacked cards on a phone). */
+export function SpecCoverage({ rows }: { rows: SpecRow[] }) {
+  const met = rows.filter((r) => r.verdict === 'met').length
+  return (
+    <section aria-label="Spec coverage" data-testid="spec-coverage" className="space-y-2">
+      <h4 className="text-xs font-semibold text-muted-foreground">
+        Spec coverage <span className="font-normal" data-testid="spec-coverage-count">{met} of {rows.length} met</span>
+      </h4>
+      <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+        {rows.map((r, i) => {
+          const s = SPEC_VERDICT[r.verdict] ?? SPEC_VERDICT.cant_verify
+          return (
+            <li key={i} data-testid="spec-row" className="grid gap-1.5 p-3 sm:grid-cols-[minmax(0,10rem)_auto_minmax(0,1fr)] sm:items-start sm:gap-3">
+              <p className="text-[13px] leading-snug font-medium break-words">{r.requirement}</p>
+              <span
+                data-testid="spec-verdict"
+                className={cn('inline-flex h-[18px] w-fit items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', s.cls)}
+              >
+                {s.label}
+              </span>
+              <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
+                {r.why && <p className="leading-snug">{r.why}</p>}
+                {r.evidence.length > 0 && (
+                  <p data-testid="spec-evidence">
+                    {r.evidence.map((x, j) => <code key={j} className="mr-2 font-mono break-all text-foreground/80">{x}</code>)}
+                  </p>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export function VerdictView({ verdict }: { verdict: VerdictOutput }) {
   const counts = countBySeverity(verdict.findings)
   const filesRead = verdict.files_read ?? []
   const claims = verdict.claims_checked ?? []
+  const spec = verdict.spec ?? []
   return (
     <div className="space-y-4" data-testid="verdict-view">
       <div className="space-y-2 rounded-lg border bg-card p-3">
         <VerdictChip verdict={verdict.verdict} />
         <p className="text-[13px] leading-relaxed">{verdict.summary}</p>
       </div>
+      {spec.length > 0 && <SpecCoverage rows={spec} />}
       {verdict.findings.length === 0 && <p className="text-sm text-muted-foreground">No findings.</p>}
       {ORDER.filter((k) => counts[k] > 0).map((k) => (
         <section key={k} aria-label={SEVERITY[k].label} className="space-y-2">

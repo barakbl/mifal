@@ -114,6 +114,18 @@ export interface VerdictOutput {
   files_read?: string[]
   /** issue #25: the coder's claims the reviewer verified, with how; absent in older verdicts */
   claims_checked?: string[]
+  /** #606: the Spec review's table, one row per requirement; absent for every other reviewer and older verdicts */
+  spec?: SpecRow[]
+}
+
+export type SpecVerdict = 'met' | 'partial' | 'missing' | 'cant_verify'
+
+export interface SpecRow {
+  requirement: string
+  verdict: SpecVerdict
+  /** `path:line`, a test name or a screenshot path */
+  evidence: string[]
+  why: string
 }
 
 export interface ExploreResult {

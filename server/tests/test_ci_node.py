@@ -95,7 +95,7 @@ def test_green_ci_passes_and_done_marks_the_draft_ready_without_a_second_push(tm
         (ci,) = ci_steps(h, n)
         assert ci.outcome == "pass" and ci.summary.startswith("CI passed on ") and ci.ci_heads
         join = next(s for s in rec.steps if s.node_type == "join")
-        assert join.outcome == "pass" and "7 of 7 approved" in join.summary  # six reviewers and the CI step
+        assert join.outcome == "pass" and "8 of 8 approved" in join.summary  # seven reviewers and the CI step
         assert [e["type"] for e in h.events(n)].count("git.push") == 1  # Done did not push again
         pr = h.gh.state.prs[0]
         assert not pr.draft and "## Steps" in pr.body  # ready, with the body of the finished run

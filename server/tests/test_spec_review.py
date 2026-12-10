@@ -1,0 +1,314 @@
+"""#606 Spec review: the pure rules (requirement list, built shots, enforcement), the seed refresh, and the node through
+the engine with fake agents."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from engine_stubs import Harness
+from test_phase6_runtime import PAD, run, steps
+
+from mifal.design_spec import apply_requirements
+from mifal.initialize import OLD_AGENT_SEED_HASHES, refresh_seed_agents, seed_repo
+from mifal.runtime import spec_review
+from mifal.runtime.paths import VERDICT_JSON
+from mifal.runtime.roles import render_verdict_md
+from mifal.schemas import Finding, Requirement, SpecRow, VerdictOutput
+
+REF = "7-settings"
+
+
+def reqs(*items: tuple[str, str]) -> list[Requirement]:
+    return [Requirement(id=i, text=f"Requirement {i}", kind="state", verify=v) for i, v in items]  # type: ignore[arg-type]
+
+
+def body_of(*items: tuple[str, str], design: bool = False) -> str:
+    head = f"<!-- mifal:design {REF} -->\n" if design else ""
+    return head + apply_requirements("## Goal\n\nBuild it.\n", reqs(*items))
+
+
+def verdict(*rows: SpecRow, findings: list[Finding] | None = None) -> VerdictOutput:
+    return VerdictOutput(verdict="approve", summary="Checked the spec against the change.", spec=list(rows), findings=findings or [])
+
+
+def met(rid: str) -> SpecRow:
+    return SpecRow(requirement=rid, verdict="met", evidence=["a.py:1"], why="done")
+
+
+def write_shots(run_dir: Path, *items: tuple[str, str, str]) -> None:
+    """items: (requirement, screen, state) at 360 light."""
+    root = run_dir / spec_review.SHOTS_DIR
+    shots = []
+    for rid, screen, state in items:
+        f = f"{screen}--{state}/360-light.png"
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_bytes(b"png")
+        shots.append({"requirement": rid, "screen": screen, "state": state, "viewport": "360", "theme": "light", "file": f})
+    (root / "index.json").write_text(json.dumps({"shots": shots}))
+
+
+# ---- pure ------------------------------------------------------------------------------------------------------------
+
+
+def test_requirements_are_read_from_the_ticket_body() -> None:
+    body = body_of(("R1", "screenshot"), ("R2", "e2e"))
+    assert [(r.id, r.verify) for r in spec_review.parse_requirements(body)] == [("R1", "screenshot"), ("R2", "e2e")]
+    assert spec_review.spec_items(body) == [("R1", "Requirement R1"), ("R2", "Requirement R2")]
+    assert spec_review.parse_requirements("## Goal\n\nNothing.") == []
+
+
+def test_a_ticket_without_requirements_falls_back_to_its_acceptance_bullets() -> None:
+    body = "## Goal\n\nx\n\n## Acceptance criteria\n\n- [ ] First thing works\n- Second thing works\n\n## Notes\n\n- not a criterion\n"
+    assert spec_review.acceptance_bullets(body) == ["First thing works", "Second thing works"]
+    assert spec_review.spec_items(body) == [("1", "First thing works"), ("2", "Second thing works")]
+    # with `## Requirements` the criteria are covered by it: the pointer line is not a bullet of its own
+    assert [k for k, _ in spec_review.spec_items(body_of(("R1", "e2e")))] == ["R1"]
+    assert spec_review.acceptance_bullets(body_of(("R1", "e2e"))) == []
+
+
+def test_built_shots_come_from_the_index_and_ignore_missing_files(tmp_path: Path) -> None:
+    assert spec_review.built_shots(tmp_path) == []
+    write_shots(tmp_path, ("R1", "inbox", "empty"))
+    index = tmp_path / "spec-shots" / "index.json"
+    data = json.loads(index.read_text())
+    data["shots"].append({"requirement": "R2", "screen": "inbox", "state": "gone", "viewport": "360", "theme": "light", "file": "inbox--gone/360-light.png"})
+    data["shots"].append({"requirement": "R3", "file": "../../outside.png"})
+    index.write_text(json.dumps(data))
+    got = spec_review.built_shots(tmp_path)
+    assert [s["requirements"] for s in got] == [["R1"]] and got[0]["path"].is_file()
+
+
+def test_pairs_are_capped_at_forty_images_and_light_comes_first() -> None:
+    design = [{"screen": f"S{i}", "state": "", "viewport": v, "theme": t, "path": Path(f"/d/{i}-{v}-{t}.png")}
+              for i in range(12) for v in ("360", "desktop") for t in ("light", "dark")]
+    built = [{**d, "path": Path(str(d["path"]).replace("/d/", "/b/"))} for d in design]
+    pairs = spec_review.pair_shots(design, built)
+    images = sum((p["design"] is not None) + (p["built"] is not None) for p in pairs)
+    assert images == 40 and len(pairs) == 20
+    assert all(p["theme"] == "light" for p in pairs[:20]) and all(p["theme"] == "light" for p in pairs)  # 24 light pairs fit first
+
+
+def test_enforce_adds_a_missing_row_and_a_blocking_finding_for_a_requirement_without_a_verdict() -> None:
+    body = body_of(("R1", "e2e"), ("R2", "e2e"))
+    out = spec_review.enforce(verdict(met("R1")), body, [], "")
+    assert [(r.requirement, r.verdict) for r in out.spec] == [("R1", "met"), ("R2", "missing")]
+    assert [(f.severity, f.summary.startswith("[R2]")) for f in out.findings] == [("blocking", True)]
+
+
+def test_enforce_marks_a_screenshot_requirement_without_a_built_shot_missing_unless_the_plan_stubs_it() -> None:
+    body = body_of(("R1", "screenshot"), ("R2", "screenshot"), ("R3", "unit"))
+    shots = [{"requirements": ["R1"], "screen": "a", "state": "", "viewport": "360", "theme": "light", "path": Path("/x.png")}]
+    out = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "")
+    assert [r.verdict for r in out.spec] == ["met", "missing", "met"]
+    assert "No built screenshot" in out.spec[1].why
+    assert [f.severity for f in out.findings] == ["blocking"] and out.findings[0].summary.startswith("[R2]")
+    stub = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "## Plan\n\nStub: R2 (the screen is built in #9)\n")
+    assert [r.verdict for r in stub.spec] == ["met", "met", "met"] and stub.findings == []
+
+
+def test_enforce_synthesizes_findings_for_rows_without_one_and_keeps_the_reviewers_own() -> None:
+    body = body_of(("R1", "e2e"), ("R2", "e2e"), ("R3", "e2e"))
+    own = Finding(severity="blocking", summary="[R1] The filter is missing", file="a.py", line=3)
+    v = verdict(
+        SpecRow(requirement="R1", verdict="missing", why="no filter"), SpecRow(requirement="R2", verdict="partial", why="no undo"),
+        SpecRow(requirement="[R3] Requirement R3", verdict="cant_verify", why="needs a screenshot"), findings=[own],
+    )
+    out = spec_review.enforce(v, body, [], "")
+    by_id = {f.summary[:4]: f.severity for f in out.findings}
+    assert by_id == {"[R1]": "blocking", "[R2]": "blocking", "[R3]": "should_fix"} and len(out.findings) == 3
+    assert out.findings[0] is own
+
+
+def test_without_requirements_the_acceptance_rows_get_findings_but_no_screenshot_rule() -> None:
+    body = "## Acceptance criteria\n\n- Bulk undo works\n"
+    out = spec_review.enforce(verdict(SpecRow(requirement="Bulk undo works", verdict="missing", why="gone")), body, [], "")
+    assert len(out.findings) == 1 and out.findings[0].severity == "blocking" and "Bulk undo works" in out.findings[0].summary
+
+
+def test_plan_gaps_name_screenshot_requirements_the_tests_section_lacks() -> None:
+    rs = spec_review.parse_requirements(body_of(("R1", "screenshot"), ("R2", "screenshot"), ("R3", "e2e"), ("R4", "screenshot")))
+    plan = "## Goal\n\nx\n\n## Tests\n\n- e2e R1: inbox empty state\n\n## Notes\n\nR2 is mentioned here only\n\nStub: R4 (not built yet)\n"
+    assert [r.id for r in spec_review.plan_gaps(plan, rs)] == ["R2"]
+
+
+def test_the_verdict_table_is_rendered_in_the_markdown() -> None:
+    md = render_verdict_md(verdict(met("R1"), SpecRow(requirement="R2", verdict="missing", why="gone")))
+    assert "### Spec coverage (2)" in md and "**R1**: met (a.py:1) - done" in md and "**R2**: missing - gone" in md
+
+
+# ---- seeds -----------------------------------------------------------------------------------------------------------
+
+
+def test_seed_agent_is_written_when_absent_and_a_persons_edits_to_ui_ux_are_kept(project) -> None:
+    assert (project.agents_dir / "agent-spec.md").is_file()
+    ui, ux = project.agents_dir / "agent-ui.md", project.agents_dir / "agent-ux.md"
+    for p in (ui, ux):
+        assert "Spec review owns the comparison" in p.read_text()
+    ui.write_text("my own UI rules\n")
+    ux.write_text(ux.read_text() + "\n- my extra rule\n")
+    (project.agents_dir / "agent-spec.md").unlink()
+    seed_repo(project)
+    assert (project.agents_dir / "agent-spec.md").is_file()
+    assert ui.read_text() == "my own UI rules\n" and "my extra rule" in ux.read_text()
+    assert refresh_seed_agents(project) == []
+
+
+def test_an_unedited_old_prompt_is_replaced_by_the_current_seed(project, monkeypatch) -> None:
+    ui = project.agents_dir / "agent-ui.md"
+    old_text = "an older seed\n"
+    monkeypatch.setitem(OLD_AGENT_SEED_HASHES, "agent-ui.md", frozenset({hashlib.sha256(old_text.encode()).hexdigest()}))
+    ui.write_text(old_text)
+    assert refresh_seed_agents(project) == ["Updated agents/agent-ui.md (the Spec review compares with the design)"]
+    assert "Spec review owns the comparison" in ui.read_text()
+    assert refresh_seed_agents(project) == []
+
+
+# ---- through the engine ----------------------------------------------------------------------------------------------
+
+
+def plan_with(tests: str) -> dict:
+    return {"match": {"role": "planner"}, "structured": {
+        "plan_md": "## Goal\n\nBuild it." + PAD + f"\n## Tests\n\n{tests}\n", "risk": {"level": "low", "note": ""}, "next": "code"}}
+
+
+def spec_verdicts(h: Harness, rec, n: int) -> list[dict]:
+    out = []
+    for s in steps(rec, "Spec review"):
+        out.append(json.loads((h.paths.step_dir(str(n), rec.seq, s.id) / VERDICT_JSON).read_text()))
+    return out
+
+
+def test_a_missing_requirement_blocks_and_goes_back_to_the_coder(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit R1 and R2")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "e2e"), ("R2", "unit")) + "\n[fake:spec-missing]\n", labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        joins = [s for s in rec.steps if s.node_type == "join"]
+        assert joins[0].outcome == "fail"
+        coders = steps(rec, "Coder")
+        assert len(coders) >= 2 and coders[1].via_edge == "e_join_code"
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["verdict"] == "request_changes" and [r["verdict"] for r in v["spec"]] == ["missing", "met"]
+        assert any(f["severity"] == "blocking" and f["summary"].startswith("[R1]") for f in v["findings"])
+        prompt = (h.paths.step_dir(str(n), 1, coders[1].id) / "prompt.md").read_text()
+        assert "[R1]" in prompt and "Not met" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_every_requirement_met_approves(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit R1 and R2")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "e2e"), ("R2", "unit")), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["verdict"] == "approve" and [r["verdict"] for r in v["spec"]] == ["met", "met"]
+        assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_screenshot_requirement_without_a_built_shot_blocks(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state, saves screenshots")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["spec"][0]["verdict"] == "missing" and "No built screenshot" in v["spec"][0]["why"]
+        assert v["verdict"] == "request_changes" and any(f["severity"] == "blocking" and f["summary"].startswith("[R1]") for f in v["findings"])
+        assert [j.outcome for j in rec.steps if j.node_type == "join"][0] == "fail"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_screenshot_requirement_with_a_built_shot_or_a_declared_stub_does_not_block(tmp_path, monkeypatch) -> None:
+    # the run folder does not exist before the run (a folder made first moves the run to seq 2): the shots are faked
+    shot = {"requirements": ["R1"], "screen": "inbox", "state": "empty", "viewport": "360", "theme": "light", "path": tmp_path / "x.png"}
+    monkeypatch.setattr(spec_review, "built_shots", lambda run_dir: [shot])
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state\n\nStub: R2 (the screen waits for #9)")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), ("R2", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        v = spec_verdicts(h, rec, n)[0]
+        assert [r["verdict"] for r in v["spec"]] == ["met", "met"] and v["verdict"] == "approve", v
+        assert rec.status == "succeeded", rec.error
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_plan_without_a_screenshot_test_gets_a_plan_gap(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit: something else")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        out = (h.paths.step_dir(str(n), 1, steps(rec, "Planner")[0].id) / "output.md").read_text()
+        assert "## Plan gaps" in out and "No screenshot test planned for: R1" in out
+        assert any("no screenshot test planned" in str(e) for e in h.events(n))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ticket_without_requirements_is_judged_on_its_acceptance_bullets(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit tests")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body="## Goal\n\nx\n\n## Acceptance criteria\n\n- Bulk undo works\n- Filters work\n", labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        v = spec_verdicts(h, rec, n)[0]
+        assert [r["requirement"] for r in v["spec"]] == ["1", "2"] and v["verdict"] == "approve"
+        await h.rt.stop()
+
+    run(main())
+
+
+# ---- briefs and collection -------------------------------------------------------------------------------------------
+
+
+def test_planner_and_coder_get_the_screenshot_test_rule_only_for_design_tickets_with_screenshot_requirements(project, tmp_path) -> None:
+    from test_runner_brief import make_ctx
+
+    from mifal.runtime.brief import build_brief
+    from mifal.runtime.ports import GhIssueDetail
+
+    def issue(body: str) -> GhIssueDetail:
+        return GhIssueDetail(number=7, title="Build", body=body, comments=[])
+
+    design = issue(body_of(("R1", "screenshot"), ("R2", "unit"), design=True))
+    plan = build_brief(make_ctx(project, tmp_path / "p", role="planner", issue=design)).prompt
+    assert "one Playwright e2e test per requirement with `verify: screenshot` (R1)" in plan and "Stub: R7" in plan
+    code = build_brief(make_ctx(project, tmp_path / "c", role="coder", issue=design)).prompt
+    assert "$MIFAL_SPEC_SHOTS_DIR/<screen>--<state>/<viewport>-<theme>.png" in code and "360 px and desktop, light and dark" in code
+    assert "test-results/spec-shots/" in code
+    for name, i in (("plain", issue("## Goal\n\nx")), ("unit", issue(body_of(("R2", "unit"), design=True))), ("nodesign", issue(body_of(("R1", "screenshot"))))):
+        assert "Requirements to verify by screenshot" not in build_brief(make_ctx(project, tmp_path / name, role="coder", issue=i)).prompt
+    rev = build_brief(make_ctx(project, tmp_path / "rev", role="reviewer", issue=design)).prompt
+    assert "Requirements to verify by screenshot" not in rev
+
+
+def test_screenshots_a_test_wrote_to_the_fallback_folder_are_copied_into_the_run(tmp_path) -> None:
+    wt, run_dir = tmp_path / "wt", tmp_path / "run"
+    assert spec_review.copy_fallback_shots(wt, run_dir) is False
+    write_shots(wt / "test-results", ("R1", "inbox", "empty"))  # -> wt/test-results/spec-shots/
+    assert spec_review.copy_fallback_shots(wt, run_dir) is True
+    assert [s["requirements"] for s in spec_review.built_shots(run_dir)] == [["R1"]]
+    assert spec_review.copy_fallback_shots(wt, run_dir) is False  # the run already has its index

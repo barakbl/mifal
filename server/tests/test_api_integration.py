@@ -52,7 +52,7 @@ def test_board_move_run_and_views(live: TestClient):
 
     run = live.get(f"{R}/runs/3/1").json()
     assert run["record"]["status"] == "succeeded" and run["record"]["workflow_id"] == "default" and run["record"]["workflow_version"] == 1
-    assert run["columns"][-1]["title"] == "All reviews · 6"
+    assert run["columns"][-1]["title"] == "All reviews · 7"
     steps = {s["node_name"]: s for s in run["record"]["steps"]}
     planner = live.get(f"{R}/runs/3/1/steps/{steps['Planner']['id']}").json()
     assert planner["output"] and planner["trace_lines"] > 0

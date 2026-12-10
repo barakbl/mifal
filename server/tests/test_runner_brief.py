@@ -283,7 +283,11 @@ def _design_issue(ref: str = "7-settings") -> GhIssueDetail:
     return GhIssueDetail(number=7, title="Build settings", body=f"<!-- mifal:design {ref} -->\n## Goal\n\nBuild it.", comments=[])
 
 
-def test_reviewers_of_a_ticket_made_from_a_design_get_its_screenshots(project: Project, tmp_path: Path) -> None:
+def spec_node() -> AgentNode:
+    return AgentNode.model_validate({"id": "n_rev_spec", "type": "agent", "name": "Spec review", "agent": "agent-spec.md", "position": {"x": 0, "y": 0}})
+
+
+def test_the_spec_reviewer_of_a_ticket_made_from_a_design_gets_its_screenshots_next_to_the_built_ones(project: Project, tmp_path: Path) -> None:
     import json
 
     shots = tmp_path / "wt" / "docs" / "design" / "7-settings" / "screenshots"
@@ -293,17 +297,24 @@ def test_reviewers_of_a_ticket_made_from_a_design_get_its_screenshots(project: P
         {"screen": "Main", "state": "empty", "viewport": "360", "theme": "light", "file": "main--empty.png"},
         {"screen": "Main", "state": "gone", "viewport": "360", "theme": "dark", "file": "main--gone.png"},  # no file
     ]}))
-    p = build_brief(make_ctx(project, tmp_path, role="reviewer", issue=_design_issue())).prompt
+    built = tmp_path / "run" / "spec-shots"
+    (built / "main--empty").mkdir(parents=True)
+    (built / "main--empty" / "360-light.png").write_bytes(b"png")
+    (built / "index.json").write_text(json.dumps({"shots": [
+        {"requirement": "R1", "screen": "Main", "state": "empty", "viewport": "360", "theme": "light", "file": "main--empty/360-light.png"}]}))
+    p = build_brief(make_ctx(project, tmp_path, role="reviewer", issue=_design_issue(), node=spec_node())).prompt
     assert "## Design" in p and "docs/design/7-settings/" in p
-    assert f"Main · empty · 360 · light: {shots / '360-light' / 'main--empty.png'}" in p
+    assert f"Main · empty · 360 · light: design {shots / '360-light' / 'main--empty.png'} | built {built / 'main--empty' / '360-light.png'}" in p
     assert "main--gone.png" not in p and "reference, not the implementation" in p
     assert p.index("## Design") < p.index("## Your step")
 
 
-def test_the_design_section_is_for_reviewers_of_marked_tickets_and_never_fails(project: Project, tmp_path: Path) -> None:
+def test_the_design_section_is_for_the_spec_reviewer_of_marked_tickets_and_never_fails(project: Project, tmp_path: Path) -> None:
     coder = build_brief(make_ctx(project, tmp_path / "coder", issue=_design_issue())).prompt
     assert "## Design" not in coder
-    plain = build_brief(make_ctx(project, tmp_path / "plain", role="reviewer")).prompt
+    plain = build_brief(make_ctx(project, tmp_path / "plain", role="reviewer", node=spec_node())).prompt
     assert "## Design" not in plain
-    missing = build_brief(make_ctx(project, tmp_path / "missing", role="reviewer", issue=_design_issue())).prompt  # docs not merged yet
-    assert "## Design" in missing and "not in this worktree" in missing
+    ui = build_brief(make_ctx(project, tmp_path / "ui", role="reviewer", issue=_design_issue())).prompt  # any other reviewer
+    assert "## Design" not in ui
+    missing = build_brief(make_ctx(project, tmp_path / "missing", role="reviewer", issue=_design_issue(), node=spec_node())).prompt  # docs not merged yet
+    assert "## Design" in missing and "not in this worktree" in missing and "`missing`" in missing

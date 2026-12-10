@@ -1,7 +1,7 @@
 // Realistic fixtures for the run view (unit tests, and handy for local development without a backend).
 import type {
   BoardColumn, CheckRunResult, RunDetail, RunEvent, RunRecord, StepDetail, StepRecord, TraceEntry, WorkflowGraph,
-  VerdictOutput,
+  SpecRow, VerdictOutput,
 } from '@/lib/api/types'
 
 export const T0 = Date.parse('2026-11-18T10:00:00Z')
@@ -285,3 +285,11 @@ export function buildPhase6Run(over: Partial<RunRecord> = {}): RunDetail {
     ...over,
   }, buildPhase6Steps())
 }
+
+/** #606: the Spec review's table */
+export const specRows: SpecRow[] = [
+  { requirement: 'R1', verdict: 'met', evidence: ['src/inbox.tsx:42', 'e2e: inbox empty state'], why: 'The empty state is built and tested.' },
+  { requirement: 'R2', verdict: 'partial', evidence: ['src/inbox.tsx:88'], why: 'Bulk undo works, the toast does not name the count.' },
+  { requirement: 'R3', verdict: 'missing', evidence: [], why: 'No built screenshot for this requirement.' },
+  { requirement: 'R4', verdict: 'cant_verify', evidence: [], why: 'Needs a screenshot of the error state.' },
+]

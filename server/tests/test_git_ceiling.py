@@ -6,7 +6,7 @@ import asyncio
 
 from engine_stubs import Harness
 
-# Measured with the default workflow (planner, coder, lint, tests, six reviewers, deliver) on 3 Dec 2026, plus margin.
+# Measured with the default workflow (planner, coder, lint, tests, seven reviewers, deliver) on 3 Dec 2026, plus margin.
 MAX_GIT_PROCESSES = 42
 
 
@@ -27,7 +27,7 @@ def test_a_fake_run_stays_under_the_git_ceiling(tmp_path):
     asyncio.run(main())
 
 
-def test_six_reviewers_share_one_stat_and_one_patch(tmp_path):
+def test_seven_reviewers_share_one_stat_and_one_patch(tmp_path):
     async def main():
         h = Harness(tmp_path)
         calls: dict[str, int] = {"diff_stat": 0, "diff_patch": 0}
@@ -44,7 +44,7 @@ def test_six_reviewers_share_one_stat_and_one_patch(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
-        assert len([s for s in rec.steps if s.role == "reviewer"]) == 6
+        assert len([s for s in rec.steps if s.role == "reviewer"]) == 7
         commits = len({s.commit for s in rec.steps if s.commit})
         assert calls["diff_patch"] <= commits and calls["diff_stat"] <= commits + 1, calls
         await h.rt.stop()

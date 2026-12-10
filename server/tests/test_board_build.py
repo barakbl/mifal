@@ -56,13 +56,13 @@ def cards_by_number(board):
 def test_default_template_columns(project, engine, runtime):
     board = build_board(project, engine, runtime, "default")
     assert [c.title for c in board.columns] == [
-        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Lint", "Typecheck", "Run tests", "All reviews · 6", "Merge", "Failed",
+        "Backlog", "Ready", "Planner", "Research", "Coder", "Review", "Lint", "Typecheck", "Run tests", "All reviews · 7", "Merge", "Failed",
     ]
     assert [c.id for c in board.columns[:2]] == ["backlog", "ready"]
     assert (board.columns[5].id, board.columns[5].kind) == ("review", "review")
     group = board.columns[9]
     assert group.kind == "group" and group.id == "group:n_join"
-    assert group.node_ids == ["n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig"]
+    assert group.node_ids == ["n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig", "n_rev_spec"]
     coder = board.columns[4]
     assert (coder.id, coder.kind, coder.node_type) == ("node:n_code", "node", "agent")
     assert (board.columns[3].id, board.columns[3].node_type) == ("node:n_research", "research")
@@ -201,6 +201,7 @@ def test_group_column_branches_use_latest_wave(project, engine, runtime):
         "n_rev_sec": ("pending", None),
         "n_rev_docs": ("pending", None),
         "n_rev_mig": ("pending", None),
+        "n_rev_spec": ("pending", None),
     }
     assert [b.name for b in card.run.branches][3] == "Security review"
 

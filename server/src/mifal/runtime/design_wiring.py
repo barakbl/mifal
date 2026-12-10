@@ -54,10 +54,11 @@ def plan_gaps(plan_md: str, owned: list[Flow]) -> list[Flow]:
     return [f for f in owned if f.id not in text and flow_title(f) not in text]
 
 
-def with_plan_gaps(plan_md: str, gaps: list[Flow]) -> str:
-    """The plan with a `## Plan gaps` section naming each transition without an e2e test (an earlier one is replaced)."""
+def with_plan_gaps(plan_md: str, gaps: list[Flow], extra: list[str] | None = None) -> str:
+    """The plan with a `## Plan gaps` section naming each transition without an e2e test (an earlier one is replaced);
+    `extra` are more ready-made gap lines (a screenshot requirement without a state test, #606)."""
     base = _GAPS_RE.sub("", plan_md or "").rstrip()
-    if not gaps:
+    lines = [f"- No e2e test planned for: {flow_title(f)} (id {f.id})" for f in gaps] + list(extra or [])
+    if not lines:
         return base
-    items = "\n".join(f"- No e2e test planned for: {flow_title(f)} (id {f.id})" for f in gaps)
-    return f"{base}\n\n{PLAN_GAPS_HEADING}\n\n{items}\n"
+    return f"{base}\n\n{PLAN_GAPS_HEADING}\n\n" + "\n".join(lines) + "\n"
