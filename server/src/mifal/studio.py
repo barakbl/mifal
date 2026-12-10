@@ -337,24 +337,32 @@ class Studio:
         self, number: int, seq: int, job: StudioJob, jdir: Path, *, role: Any, agent_file: str | None, cwd: Path,
         tools: list[str], system_prompt: str, prompt: str, max_turns: int, timeout_s: int, effort: str | None,
         output_schema: dict[str, Any] | None = None, read_dirs: Sequence[Path] | None = None,
+        images: Sequence[Path] | None = None, again: bool = False,
     ) -> tuple[StudioJob, AgentResult | None]:
-        """Run the agent of a begun job and record its end (cost replaces the hold). Returns the entry and the result."""
+        """Run the agent of a begun job and record its end (cost replaces the hold). Returns the entry and the result.
+
+        `again` (#612, the designer's self-check): a second pass inside the same job. Its trace goes to `jdir/selfcheck`, its
+        cost is added to the job's, it gets what is left of the job's cap, and it never changes the job's status."""
+        if again:
+            jdir = jdir / "selfcheck"
+            jdir.mkdir(parents=True, exist_ok=True)
+        cap = round(max(job.cap_usd - job.cost_usd, 0.0), 6) if again else job.cap_usd
         writer = TraceWriter(jdir, project_redactor(self.project))
         t0 = time.monotonic()
         try:
             result = await self.agents.run(AgentRequest(
                 step_dir=jdir, cwd=cwd, role=role, agent_file=agent_file, node_name=f"Studio: {job.kind}",
                 system_prompt=system_prompt, prompt=prompt, model=job.model or load_settings(self.project).default_model,
-                tools=tools, max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=job.cap_usd, effort=effort,
-                output_schema=output_schema, ticket=str(number), read_dirs=list(read_dirs or []),
+                tools=tools, max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=cap, effort=effort,
+                output_schema=output_schema, ticket=str(number), read_dirs=list(read_dirs or []), images=list(images or []),
             ), writer.sink)
         except BaseException as exc:  # incl. a cancelled request: the held back budget must not stay held
             error = f"{type(exc).__name__}: {exc}"
-            self._finish(number, seq, job.id, None, error, int((time.monotonic() - t0) * 1000), jdir)
+            self._finish(number, seq, job.id, None, error, int((time.monotonic() - t0) * 1000), jdir, again=again)
             raise
         finally:
             writer.close()
-        return self._finish(number, seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir), result
+        return self._finish(number, seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir, again=again), result
 
     def fail_job(self, number: int, seq: int, job_id: str, reason: str) -> StudioJob:
         """A job whose agent run ended but whose result could not be used: the cost stays, the entry says failed."""
@@ -372,10 +380,16 @@ class Studio:
 
     def _finish(
         self, number: int, seq: int, job_id: str, result: AgentResult | None, error: str | None, duration_ms: int,
-        jdir: Path,
+        jdir: Path, again: bool = False,
     ) -> StudioJob:
         record = self.index.load(str(number), seq)  # fresh: the budget may have been raised meanwhile
         job = next(j for j in record.studio_jobs if j.id == job_id)
+        if again:  # a second pass: only its cost counts
+            extra = round(min(result.cost_usd, max(job.cap_usd - job.cost_usd, 0.0)), 6) if result is not None else 0.0  # within the cap
+            job.cost_usd = round(job.cost_usd + extra, 6)
+            record.cost_usd = round(record.cost_usd + extra, 6)
+            self._save(record, f"Studio job {job.id} self-check (${extra:.2f})", "studio.job.selfcheck", job=job.id, cost_usd=extra)
+            return job
         job.ended_at = now_iso()
         job.duration_ms = duration_ms
         if result is not None:

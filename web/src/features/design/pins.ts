@@ -69,14 +69,21 @@ export function groupFindings(findings: Pin[]): { severity: FindingSeverity; ite
 export const validReason = (reason: string): boolean => reason.trim().length > 0 && !reason.trim().includes('\n') && reason.length <= 200
 
 /** The round's counts: "Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided". No running total. */
-export function roundLine(review: { id: string; status: string; findings?: number; bumped?: number; dropped?: number; reopened?: number }): string | null {
+export function roundLine(review: {
+  id: string; status: string; findings?: number; bumped?: number; dropped?: number; reopened?: number
+  nothing_changed?: boolean; previous?: string | null; skipped_nice?: number; no_shot?: number
+}): string | null {
   if (review.status !== 'done') return null
+  if (review.nothing_changed) return `Nothing changed since ${review.previous ?? 'the last review'}: no review was needed`
   const fresh = review.findings ?? 0
   const bumped = review.bumped ?? 0
   const dropped = review.dropped ?? 0
   const reopened = review.reopened ?? 0
   const round = `Round ${review.id.replace(/^r/, '')}`
+  const nice = review.skipped_nice ?? 0
+  const noShot = review.no_shot ?? 0
   return `${round}: ${fresh} new, ${bumped} ${bumped === 1 ? 'repeat' : 'repeats'} (bumped), ${dropped} dropped as decided` + (reopened > 0 ? `, ${reopened} reopened` : '')
+    + (nice > 0 ? `, ${nice} nice-to-have${nice === 1 ? '' : 's'} left out` : '') + (noShot > 0 ? `, ${noShot} named no screenshot (dropped)` : '')
 }
 
 /** The demo's own link to a screen and state (`#screen=<slug>&state=<slug>`: the lower-case, dash-separated names). */

@@ -201,6 +201,11 @@ export interface ReviewInfo {
   merge?: string
   /** mifal's own notes about the demo build (an unreachable screen or state) */
   warnings?: string[]
+  /** #612: the screens this round covered, the earlier round when nothing changed since it, and what the bar dropped */
+  scope?: string[]
+  nothing_changed?: boolean
+  skipped_nice?: number
+  no_shot?: number
 }
 export interface FinishGate {
   can_finish: boolean; review_version: string | null; blockers: string[]
@@ -212,7 +217,24 @@ export interface FinishGate {
   overrides?: Record<string, string>
   /** open questions of the brief with no answer: each blocks Finish */
   open_questions?: number
+  /** screens that are neither approved nor not needed */
+  unapproved?: string[]
 }
+
+export type ScreenStatusName = 'not reviewed' | 'has open items' | 'approved' | 'not needed'
+export interface ScreenStateShots { state: string; file: string; reached: boolean; override: string }
+/** One screen of the brief on the screens list (#612) */
+export interface ScreenStatus {
+  screen: string
+  status: ScreenStatusName
+  /** "changed by v3: …" after a reopen; the reasons of a not-needed screen */
+  reason: string
+  /** the version an approved screen was approved on (its thumbnails come from there) */
+  version: string
+  states: ScreenStateShots[]
+  open_items: number
+}
+export interface ScreensState { screens: ScreenStatus[]; version: string }
 /** The answer to one open question of the brief: text, or "Coder decides" with an optional constraint. */
 export interface AnswerItem { question: string; answer: string; coder_decides: boolean; constraint: string }
 export interface SaveAnswersRequest { answers: AnswerItem[] }

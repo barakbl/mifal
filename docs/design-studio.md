@@ -40,6 +40,9 @@ design/changes.json           the changes list: {option: [change]} (before #610 
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
+design/approvals.json         {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}}: the approved screens (#612);
+                              a reopened one holds `reopened: {version, reason}` instead
+design/shots-check/<job>/     the designer's self-check shots of a running job (removed when the job ends)
 design/flows/<k>/<v>.json     the flow map of a version (cache of `flows.json`)
 design/profile.json           a reference to the repo profile
 design/jobs/<id>/             prompt.md, output.md, trace.jsonl of a studio job
@@ -208,6 +211,44 @@ All versions are kept. `GET .../options/a` lists them with how they were made (`
 the job, its summary and warnings. **Restore** (`POST .../restore {version}`) copies a version as the newest one: no agent,
 no cost, no pins. **Compare** puts two versions side by side (two sandboxed frames); it is desktop only (`hidden md:block`).
 
+## Approving a screen
+
+Code: `design_approvals.py` (store, screens list, the pixel diff), routes `GET .../options/a/screens`, `POST .../screens/approve`
+and `.../screens/reopen` (`{screen}`; they return the list), UI `ScreensList.tsx` + `ApproveDialog.tsx`.
+
+Each screen of the brief is one of **`not reviewed`**, **`has open items`** (an item on the changes list is `proposed` or
+`approved` for that screen, or a screenshot diff reopened it: the row says "changed by v3: <the items applied>"),
+**`approved`** or **`not needed`** (every state of it is overridden with a reason; the reason shows). A screen that was
+reviewed and has nothing open is `not reviewed` with the hint "approve it". The list is on the studio page above the review
+controls; `ScreensList` is a reusable component (the focus view's picker mounts the same one).
+
+**Approve** covers every state of the screen. The dialog shows each state's thumbnail (360 px and desktop) first; a state
+with no reached shot cannot be approved unless it is overridden as "not needed" (today's shot override, one state at a
+time). The shots must exist (else 422 `bad_pin` "take the screenshots first"). Approving stores the version and the
+SHA-256 of every shot of the screen in `approvals.json`.
+
+**Approved means frozen.** Reviewers skip the screen (later rounds do not list it, and a finding about it is dropped); the
+Apply prompt has a `## Do not change` section naming the approved screens; approving an item (or Apply, for one that was
+approved earlier) that targets an approved screen is refused with 409 `screen_frozen` "reopen the screen first".
+
+**Reopen by screenshot diff.** After every Apply that made a version, when a screen is approved, mifal retakes the new
+version's shots in the background (the gate says "Screenshots are being taken" meanwhile) and compares each approved shot
+with the approved one, pixel by pixel with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
+most 0.2 % of the pixels may; another size, a missing or an undecodable file counts as changed; a stdlib PNG decoder, no
+new dependency). A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
+unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
+
+### The designer checks its own work
+
+Inside a build or an Apply job, after the agent's edit, `design_selfcheck.py` renders the staging folder (`take_shots` with
+`stage=`, into `design/shots-check/<job>/`), picks the screens the change touched (the screens of the applied items, plus
+those whose shots differ from the version it began from; a build: all) and gives the designer those shots (as images, the
+others by path, the "before" shots by path) for **one correction pass in the same job**: its cost is added to the job and
+clamped to what is left of the job's cap; it has no entry of its own (`jobs/<id>/selfcheck/` holds its trace). Every item the
+designer reports `applied` must **name the after-shot** that shows it (`shot: {screen, state, viewport, theme}`); an item
+without one is reported as not applied: it stays `approved` and waits for the next Apply. Without Chromium (or when the
+pass itself fails) nothing is penalised and the first answer stands.
+
 ## Screenshots
 
 `POST .../options/a/versions/<v>/screenshots` (202) takes the screenshots of a version in the background; `GET` on the
@@ -236,9 +277,20 @@ and the first console or page error (about 300 characters, `why_text`). The warn
 **Review** (`POST .../versions/<v>/review`, 202; only for the latest version, 409 `not_latest`; 409 `review_running`,
 `option_busy` while a build / change runs, 402 at the budget cap) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
 (the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
-each). Reviewers have no browser: the prompt lists the absolute paths of the screenshots (grouped by screen and state), which
-they open with the Read tool (it shows images, `read_dirs` lets them read that folder), with the demo code as their working
-folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state, viewport, selector}]}`.
+each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
+and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 12,
+light and 360 px first; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
+code as their working folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state,
+viewport, theme, selector}]}`. **Every finding must name the shot it is about** (screen, state, viewport and theme of a shot
+in scope); one that names none is dropped and counted (`no_shot`). If the runner cannot attach images
+(`supports_images` false) the prompt keeps the paths and the job's trace is checked: a review that `Read` none of the
+in-scope shots is marked failed and retried once.
+
+**Scope and bar.** *Round 1* (the first finished review of an option) covers every screen with all severities. *Later
+rounds* cover only the screens that are **not approved** and whose screenshots **changed** since the last review (the
+screenshot diff above, against the version that review saw), report only `blocking` and `should_fix` and only about what
+changed (the diff plus those screens): nice-to-haves are dropped and counted (`skipped_nice`). If no screen qualifies, the
+review is `done` with `nothing_changed` ("Nothing changed since r<n>") and **no job starts**. The record has `scope`.
 If there are no shots yet the review takes them first; with no Chromium it fails with the hint and starts no job.
 
 A review is stored in `design/reviews/<option>-<version>.json` (`running`, `done`, `failed`; `done` only when both
@@ -250,7 +302,8 @@ stopped reads as failed "interrupted"). `GET .../versions/<v>/review` gives the 
 `rejected: <reason>`, `carried into implementation`, `undecided`), and `## What changed since the last reviewed
 version`: a unified diff of the demo's text files between the last version a review saw and this one (at most 200 lines).
 The reviewers are told not to re-raise a decided finding unless it got worse and to focus on what changed. They are also
-told that the switcher is not the design and that they never report a screen or state as unreachable.
+told that the switcher is not the design and that they never report a screen or state as unreachable. Both sections are
+kept in every round (bblog converged with them). A review that found nothing changed is not "the last review" for either.
 
 **Scaffolding is never a finding.** A reviewer finding that says a screen or state is unreachable (`is_scaffold_finding`)
 is not made an item: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
@@ -271,6 +324,12 @@ record and the review is still `done`: it never blocks a review. `is_scaffold_fi
 (`ai` or `fallback`) and `previous`: the newest earlier review of the option that finished, whether or not it raised a
 finding (it used to come from the newest finding, so a round after empty rounds said "previous r4"). The panel says
 "Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided".
+
+**Convergence.** The numbers a review is judged by: round 1 raises everything; every later round is small by construction
+(only what changed, only blocking and should-fix, nothing on an approved screen) and its panel line says what the bar
+dropped ("Round 3: 1 new, 2 repeats (bumped), 0 dropped as decided, 3 nice-to-haves left out"). The #499 run (24, 23, 22,
+24, 20 findings per round, 48 of 89 later findings rewordings, nothing converging) is what this replaces: the loop ends
+when every screen is approved, not when a review finds nothing.
 
 **Findings are items on the changes list**: `source` `ui` or `ux`, `severity` (`blocking`, `should_fix`, `nice_to_have`),
 `screen`, `state`, `viewport`, `selector`, `review`, `fix` (full text), status `proposed`. A selector outside the pin subset
@@ -301,13 +360,19 @@ cannot be decided (unknown, or already decided) is listed in `skipped: [{id, err
 
 ## The finish gate
 
-`GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers, carried}`.
-**Finish design** is enabled only when the newest review of the **latest** version is `done`, none of the **blocking**
-findings on the list is `proposed` (not decided) and none of its findings is `approved` (approved but not applied: applying
-makes a new version, which is reviewed again). Undecided `should_fix` and `nice_to_have` findings do **not** block: `carried` counts
-them (plus the carried ones) and the blocker text says only blocking findings need a decision. Rejected, carried and
-applied findings count as decided. Any later version (a change request or a restore) makes the review
-stale ("the demo changed after the last review: review it again"). A running review or change also blocks.
+`GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers, carried,
+unapproved}`. **Finish design** is enabled only when:
+
+- every screen is `approved` or `not needed` (`unapproved` names the others);
+- no item is `approved` and waiting to be applied;
+- no build, change, review or screenshot job is running;
+- the open questions are answered (#605, below);
+- every approved screen's approved shots are still on disk.
+
+**A fresh review of the latest version is not required** (it was, before #612): the approvals plus the screenshot diff cover
+later versions (an approved screen that a later version changed is reopened, so it blocks again). Undecided findings need no
+decision either: `carried` counts them (plus the carried ones) and Finish carries them into the tickets, blocking ones too,
+since the person approved the screens knowing about them. Rejected, carried and applied findings count as decided.
 
 **A required state without a screenshot blocks Finish.** Every screen x state of the version's brief (the 30-item cap
 applies) needs a shot that reached it (any viewport or theme), once the screenshots are `ok`. Otherwise the blocker says
@@ -324,7 +389,7 @@ unanswered": every item of the brief's `## Open questions` needs an entry under 
 IDs"). A brief with no open questions is never blocked; the no-UI path ("Split into tickets") refuses the same way (409
 `gate_blocked`).
 
-When Finish runs (after the gate), the undecided non-blocking findings of the list become `carried`
+When Finish runs (after the gate), the undecided findings of the list become `carried`
 ("carried at finish") and are written under `## Carry into implementation` (so `brief.md` in the docs PR holds them). The
 split proposal reads them without changing anything.
 
@@ -332,6 +397,8 @@ split proposal reads them without changing anything.
 
 Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, the dialog in `web/src/features/design/FinishDialog.tsx`.
 
+- **The ticket bodies and the docs PR use the approved screenshots** of each screen (`approvals.json`: the files of the version
+  it was approved on, `screenshots/index.json` rewritten to match), not the latest version's.
 - **Split proposal** `POST /issues/{n}/design/split/propose`: a short read-only studio job (kind `split`, Sonnet, at most
   6 tickets, $0.50) drafts one ticket or several (with blocked-by between them) from the brief, the screens and the decided
   points. If it fails or the budget is used up the answer is one ticket made from the brief (`fallback`, `paused`): the flow

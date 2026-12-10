@@ -11,6 +11,7 @@ from engine_stubs import Harness
 from test_design_run import run, setup_design, studio_of
 
 from mifal import design_build as db
+from mifal import design_shots as shots
 from mifal.design_profile import DesignProfileStore
 from mifal.design_profile import drain as dp_drain
 from mifal.design_selector import parse_selector, selector_matches
@@ -138,7 +139,12 @@ def test_missing_brief_states_are_warnings_not_failures(tmp_path):
     run(main())
 
 
-def test_jobs_hold_their_cap_and_stop_at_the_budget(tmp_path):
+def test_jobs_hold_their_cap_and_stop_at_the_budget(tmp_path, monkeypatch):
+    async def no_browser(*_a):
+        raise shots.ChromiumMissing("no browser")  # no self-check pass: this test is about the first pass's cost
+
+    monkeypatch.setattr(shots, "SHOOTER", no_browser)
+
     async def main():
         h, studio, n = await parked(tmp_path, defaults={"cost_usd": 4.0})
         b = db.DesignBuilder(studio)
@@ -480,6 +486,13 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         assert api.get(f"{R}/issues/5/design").json()["options"] == [{"id": "a", "versions": ["v1", "v2"]}]
         restored = api.post(f"{o}/restore", json={"version": "v1"})
         assert restored.status_code == 200 and restored.json()["id"] == "v3" and restored.json()["kind"] == "restore"
+        # #612: the screens list and approving a screen (the shots were taken by the build's self-check only: take them first)
+        screens = api.get(f"{o}/screens").json()
+        assert screens["version"] == "v3" and {x["status"] for x in screens["screens"]} == {"not reviewed"}
+        no_shots = api.post(f"{o}/screens/approve", json={"screen": "Detail"})
+        assert no_shots.status_code == 422 and no_shots.json()["reason"] == "bad_pin", no_shots.text
+        assert api.post(f"{o}/screens/reopen", json={"screen": "Detail"}).status_code == 422  # not approved
+        assert api.post(f"{o}/screens/approve", json={"screen": ""}).status_code == 422
         assert api.get(f"{R}/issues/5/design/options/%2e%2e").status_code in (404, 422)
         assert api.post(f"{R}/issues/5/design/options/A/restore", json={"version": "v1"}).status_code == 404
         costs = [j["cost_usd"] for j in api.get(f"{R}/issues/5/design").json()["jobs"]]
@@ -567,7 +580,7 @@ def test_the_build_prompt_carries_profile_fake_data_rules_and_types(tmp_path):
         assert "# Design change request" in prompt2 and "## Fake data" in prompt2 and "customer_name" in prompt2
         assert "--primary: #ff0000" in prompt2
         assert "--primary:#ff0000" in (design_of(h, n) / "options" / "a" / "v2" / "design-profile.css").read_text()
-        assert seen[-1].read_dirs == [store.shots_dir]
+        assert [r for r in seen if r.prompt.startswith("# Design change request")][-1].read_dirs == [store.shots_dir]
         await h.rt.stop()
 
     run(main())

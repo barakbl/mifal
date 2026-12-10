@@ -217,6 +217,7 @@ class Pin(BaseModel):
     screen: str = ""
     state: str = ""
     viewport: str = ""
+    theme: str = ""
     #: the review (`r1`) a finding came from, and what the reviewer suggested
     review: str | None = None
     fix: str = ""
@@ -332,6 +333,12 @@ class ReviewInfo(BaseModel):
     merge: str = ""
     #: mifal's own notes about the demo build (an unreachable screen or state): never findings
     warnings: list[str] = Field(default_factory=list)
+    #: #612: the screens this round covered (round 1: all), the earlier round when nothing changed since it, nice-to-haves
+    #: dropped after round 1 and findings dropped for naming no shot
+    scope: list[str] = Field(default_factory=list)
+    nothing_changed: bool = False
+    skipped_nice: int = 0
+    no_shot: int = 0
 
 
 class MissingShot(BaseModel):
@@ -351,7 +358,7 @@ class ShotOverrideRequest(BaseModel):
 
 
 class FinishGate(BaseModel):
-    """Whether the design may be finished: a complete review of the latest version, every finding decided."""
+    """Whether the design may be finished: every screen approved or not needed, nothing approved waiting, no job running."""
 
     can_finish: bool = False
     review_version: str | None = None
@@ -364,6 +371,8 @@ class FinishGate(BaseModel):
     missing_shots: list[MissingShot] = Field(default_factory=list)
     #: the owner's overrides: "<screen> · <state>" → reason
     overrides: dict[str, str] = Field(default_factory=dict)
+    #: #612: screens that are neither approved nor not needed
+    unapproved: list[str] = Field(default_factory=list)
 
 
 class ReviewState(BaseModel):

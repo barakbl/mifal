@@ -1,0 +1,305 @@
+"""#612: approving a screen (frozen, reopened by screenshot diff), the designer's self-check, and reviews of what changed."""
+
+from __future__ import annotations
+
+import struct
+import zlib
+
+import pytest
+from test_design_build import built, design_of
+from test_design_review import COLORS, SCREEN_COLORS, _png, again, asked, fake_shots, reviewed  # noqa: F401  (autouse fixture)
+from test_design_run import run
+
+from mifal import design_approvals as da
+from mifal import design_build as db
+from mifal import design_review as dr
+from mifal import design_shots as shots
+from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, ScreenRequest
+
+
+def _wide(path, width: int, bad: set[int] = frozenset(), delta: int = 100):
+    """A `width` x 1 RGB PNG, grey 50; the pixels in `bad` are brighter by `delta`."""
+    raw = b"\x00" + b"".join(bytes([50 + (delta if x in bad else 0)] * 3) for x in range(width))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 1, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    )
+    return path
+
+
+def test_the_pixel_diff_has_a_small_tolerance(tmp_path):
+    a = _wide(tmp_path / "a.png", 1000)
+    assert not da.png_changed(a, _wide(tmp_path / "same.png", 1000))
+    assert not da.png_changed(a, _wide(tmp_path / "faint.png", 1000, set(range(1000)), delta=da.TOLERANCE))  # within tolerance
+    assert not da.png_changed(a, _wide(tmp_path / "one.png", 1000, {5}))  # 0.1% of the pixels: noise
+    assert da.png_changed(a, _wide(tmp_path / "few.png", 1000, {1, 2, 3}))  # 0.3%: a change
+    assert da.png_changed(a, _wide(tmp_path / "all.png", 1000, set(range(1000)), delta=da.TOLERANCE + 1))
+    assert da.png_changed(a, _wide(tmp_path / "wider.png", 1001))  # another size
+    (tmp_path / "junk.png").write_bytes(b"junk")
+    assert da.png_changed(a, tmp_path / "junk.png") and da.png_changed(a, tmp_path / "missing.png")
+    (tmp_path / "junk2.png").write_bytes(b"junk")
+    assert not da.png_changed(tmp_path / "junk.png", tmp_path / "junk2.png")  # the same bytes are the same
+
+
+def _approve(rv, n, *screens):
+    for name in screens:
+        rv.approve_screen(n, "a", ScreenRequest(screen=name))
+
+
+def _by_name(rv, n):
+    return {x.screen: x for x in rv.screens(n, "a").screens}
+
+
+def test_screens_are_listed_with_four_statuses_and_a_state_can_be_not_needed(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path, brief=asked("[fake:blocking]"))
+        rv = dr.DesignReview(b)
+        assert {x.status for x in rv.screens(n, "a").screens} == {"not reviewed"}
+        with pytest.raises(dr.BadPin, match="screenshots"):
+            _approve(rv, n, "Detail")  # nothing was shot yet
+        rv.start(n, "a", "v1")
+        await db.drain()
+        states = _by_name(rv, n)
+        assert states["Main screen"].status == "has open items" and states["Main screen"].open_items == 4
+        assert [s.state for s in states["Main screen"].states] == ["Empty", "Error"]
+        _approve(rv, n, "Detail")
+        assert _by_name(rv, n)["Detail"].status == "approved" and _by_name(rv, n)["Detail"].version == "v1"
+        assert ds_read(h, n)["a"]["Detail"]["version"] == "v1" and ds_read(h, n)["a"]["Detail"]["shots"]
+        rv.set_shot_override(n, "a", "Main screen", "Empty", "not needed here")
+        assert _by_name(rv, n)["Main screen"].status == "has open items"  # one state overridden is not the whole screen
+        rv.set_shot_override(n, "a", "Main screen", "Error", "not needed either")
+        assert _by_name(rv, n)["Main screen"].status == "not needed"  # every state is overridden
+        rv.reopen_screen(n, "a", ScreenRequest(screen="Detail"))
+        assert _by_name(rv, n)["Detail"].status != "approved"
+        with pytest.raises(dr.BadPin):
+            rv.reopen_screen(n, "a", ScreenRequest(screen="Detail"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def ds_read(h, n):
+    return da.read(design_of(h, n))
+
+
+def test_a_screen_whose_states_are_all_overridden_is_not_needed(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        rv.set_shot_override(n, "a", "Detail", "", "a plain page")
+        item = _by_name(rv, n)["Detail"]
+        assert item.status == "not needed" and "a plain page" in item.reason
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_approved_screen_that_a_later_version_changes_is_reopened_with_the_reason(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        _approve(rv, n, "Main screen", "Detail")
+        pin = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Make the heading bigger"))
+        SCREEN_COLORS[("v2", "detail")] = (9, 9, 200)  # only Detail looks different on v2
+        b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        got = _by_name(rv, n)
+        assert got["Main screen"].status == "approved" and got["Main screen"].version == "v2"  # unchanged: moved to v2
+        assert got["Detail"].status == "has open items"
+        assert got["Detail"].reason.startswith("changed by v2: ") and pin.id in got["Detail"].reason
+        assert "Make the heading bigger" in got["Detail"].reason
+        gate = rv.finish_gate(n, "a")
+        assert not gate.can_finish and gate.unapproved == ["Detail"]
+        _approve(rv, n, "Detail")  # approved again, on v2
+        assert rv.finish_gate(n, "a").can_finish
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_approved_screen_is_frozen_for_apply_and_for_approving_a_change(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        on_main = next(p for p in found if p.screen == "Main screen")
+        _approve(rv, n, "Main screen")
+        with pytest.raises(db.ScreenFrozen, match="reopen the screen first"):
+            rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
+        # an item that was approved first is refused by Apply
+        rv.reopen_screen(n, "a", ScreenRequest(screen="Main screen"))
+        rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
+        _approve(rv, n, "Main screen")
+        with pytest.raises(db.ScreenFrozen):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        # the Apply prompt names the approved screens: do not change
+        rv.reopen_screen(n, "a", ScreenRequest(screen="Main screen"))
+        _approve(rv, n, "Detail")
+        rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "## Do not change" in prompt and "- Detail" in prompt and "- Main screen" not in prompt
+        await db.drain()
+        await h.rt.stop()
+
+    run(main())
+
+
+def _review_jobs(h, n):
+    return [j for j in h.record(n).studio_jobs if j.kind == "review"]
+
+
+def test_a_later_round_reviews_only_changed_unapproved_screens_and_none_when_nothing_changed(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        first = rv.review_state(n, "a", "v1").review
+        assert first.scope == ["Main screen", "Detail"] and not first.nothing_changed
+        jobs = len(_review_jobs(h, n))
+        # nothing changed in the shots: the review says so and starts no job
+        rv.start(n, "a", "v1")
+        await db.drain()
+        again_ = rv.review_state(n, "a", "v1").review
+        assert again_.id == "r2" and again_.nothing_changed and again_.previous == "r1" and again_.scope == []
+        assert len(_review_jobs(h, n)) == jobs
+        # a new version where only Detail changed
+        b.restore(n, "a", "v1")
+        SCREEN_COLORS[("v2", "detail")] = (200, 9, 9)
+        rv.start(n, "a", "v2")
+        await db.drain()
+        r3 = rv.review_state(n, "a", "v2").review
+        assert r3.scope == ["Detail"] and r3.previous == "r1" and len(_review_jobs(h, n)) == jobs + 2
+        prompt = "\n".join((design_of(h, n) / j.prompt_file).read_text() for j in _review_jobs(h, n)[-2:])
+        assert "### Detail" in prompt and "### Main screen" not in prompt and "LATER round" in prompt
+        # an approved screen is skipped even when it changed
+        _approve(rv, n, "Detail")
+        b.restore(n, "a", "v2")
+        SCREEN_COLORS[("v3", "detail")] = (90, 90, 90)
+        SCREEN_COLORS[("v3", "main-screen")] = (90, 90, 90)
+        rv.start(n, "a", "v3")
+        await db.drain()
+        r4 = rv.review_state(n, "a", "v3").review
+        assert r4.scope == ["Main screen"]
+        assert "Approved screens, frozen: do not review or mention them: Detail" in (design_of(h, n) / _review_jobs(h, n)[-1].prompt_file).read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_after_round_one_only_blocking_and_should_fix_findings_are_kept_and_a_finding_without_a_shot_is_dropped(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-shot]"))
+        r1 = rv.review_state(n, "a", "v1")
+        assert r1.review.no_shot == 2 and r1.review.skipped_nice == 0  # one per reviewer; round 1 keeps every severity
+        assert len(r1.findings) == 4 and {p.severity for p in r1.findings} == {"should_fix", "nice_to_have"}
+        v2 = await again(b, rv, n)
+        r2 = rv.review_state(n, "a", v2).review
+        assert r2.skipped_nice == 2 and r2.no_shot == 2
+        assert all(p.severity != "nice_to_have" for p in rv.review_state(n, "a", v2).findings)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_changed_screens_shots_are_attached_as_images(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        seen = [i for i in h.agents.images_seen if "shots-check" not in str(i[0])]  # (the designer's self-check has some too)
+        assert len(seen) == 2 and all(1 <= len(imgs) <= dr.MAX_REVIEW_IMAGES for imgs in seen)  # both reviewers got them
+        assert all(p.suffix == ".png" and p.is_file() for p in seen[0])
+        assert "attached to this message as images" in (design_of(h, n) / _review_jobs(h, n)[0].prompt_file).read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_without_image_support_a_review_that_opened_no_shot_is_failed_and_retried_once(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        h.agents.supports_images = False  # the fake opens nothing: no Read in its trace
+        rv = dr.DesignReview(b)
+        rv.start(n, "a", "v1")
+        await db.drain()
+        review = rv.review_state(n, "a", "v1").review
+        assert review.status == "failed" and "opened none of the screenshots" in review.error
+        jobs = _review_jobs(h, n)
+        assert len(jobs) == 4 and [j.status for j in jobs].count("failed") == 4  # each reviewer: tried, retried once
+        assert [i for i in h.agents.images_seen if "shots-check" not in str(i[0])] == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_opened_shot_reads_the_trace_of_the_job(tmp_path):
+    (tmp_path / "trace.jsonl").write_text(
+        '{"seq":0,"ts":"","kind":"tool_use","tool":"Read","input":{"file_path":"/x/a.png"}}\n'
+        '{"seq":1,"ts":"","kind":"tool_use","tool":"Grep","input":{"file_path":"/x/b.png"}}\n'
+    )
+    assert dr.opened_shot(tmp_path, {"/x/a.png"}) and not dr.opened_shot(tmp_path, {"/x/b.png"})
+
+
+def _apply_with_pin(b, n, text):
+    pin = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text=text))
+    return pin, b.apply(n, "a", ApplyRequest(version="v1"))
+
+
+def test_the_designer_names_the_after_shot_for_every_applied_item(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin, job = _apply_with_pin(b, n, "Make the heading bigger")
+        await db.drain()
+        item = next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id)
+        assert item.status == "applied" and item.applied_in == "v2"
+        run_job = next(j for j in h.record(n).studio_jobs if j.id == job.id)
+        assert run_job.cost_usd == pytest.approx(0.02)  # the correction pass is in the same job
+        assert not (design_of(h, n) / "shots-check").exists()  # its shots are gone
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_item_the_designer_shows_in_no_shot_is_reported_as_not_applied_and_stays_approved(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin, job = _apply_with_pin(b, n, "Make the heading bigger [fake:selfcheck-noshot]")
+        await db.drain()
+        item = next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id)
+        assert item.status == "approved" and item.applied_in is None  # not applied: it waits for the next Apply
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_self_check_is_skipped_without_a_browser_and_nothing_is_penalised(tmp_path, monkeypatch):
+    async def missing(*_a):
+        raise shots.ChromiumMissing("no browser")
+
+    monkeypatch.setattr(shots, "SHOOTER", missing)
+
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin, job = _apply_with_pin(b, n, "Make the heading bigger [fake:selfcheck-noshot]")
+        await db.drain()
+        assert next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id).status == "applied"
+        assert next(j for j in h.record(n).studio_jobs if j.id == job.id).cost_usd == pytest.approx(0.01)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_finish_writes_the_approved_screenshots_of_each_screen(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        _approve(rv, n, "Main screen", "Detail")
+        entry = da.approved(design_of(h, n), "a")["Detail"]
+        assert entry["version"] == "v1" and set(entry["shots"]) == {
+            "360-light/detail--default.png", "360-dark/detail--default.png", "desktop-light/detail--default.png",
+            "desktop-dark/detail--default.png",
+        }
+        assert da.missing_files(design_of(h, n), "a") == []
+        (design_of(h, n) / "shots" / "a" / "v1" / "360-light" / "detail--default.png").unlink()
+        assert da.missing_files(design_of(h, n), "a") == ["Detail"]
+        assert any("approved screenshots of Detail are gone" in x for x in rv.finish_gate(n, "a").blockers)
+        await h.rt.stop()
+
+    run(main())

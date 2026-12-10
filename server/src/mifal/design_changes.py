@@ -71,7 +71,7 @@ def to_pins(changes: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, lis
     out: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for option, items in changes.items():
         for c in items:
-            p = {k: v for k, v in c.items() if k not in ("version", "notes", "bumps", "applied_in", "screen", "state", "viewport")}
+            p = {k: v for k, v in c.items() if k not in ("version", "notes", "bumps", "applied_in", "screen", "state", "viewport", "theme")}
             p["status"] = _PIN_STATUS.get(str(c.get("status")), "open")
             p["source"] = "user" if c.get("source") in ("you", "chat", "brief") else c.get("source", "user")
             out.setdefault(option, {}).setdefault(str(c.get("version") or "v1"), []).append(p)

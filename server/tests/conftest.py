@@ -154,6 +154,28 @@ def no_real_process_scan(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_browser_for_design_shots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The designer's self-check and the approvals' screenshot diff (#612) take screenshots inside a build or an Apply:
+    a test never starts Chromium for that. This shooter writes the same tiny PNG for every shot; a test that needs other
+    pictures (or Chromium missing, or a failure) sets `design_shots.SHOOTER` itself."""
+    from mifal import design_shots
+
+    async def tiny(design, option, version, items, out):  # noqa: ANN001
+        made = []
+        for item, viewport, theme in design_shots.matrix(items):
+            folder = out / f"{viewport}-{theme}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / item.file).write_bytes(design_shots.TINY_PNG)
+            made.append({
+                "screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme, "file": item.file,
+                "reached": True,
+            })
+        return made
+
+    monkeypatch.setattr(design_shots, "SHOOTER", tiny)
+
+
+@pytest.fixture(autouse=True)
 def reset_telegram_rate_limit() -> None:
     """`_BLOCKED_UNTIL` is module-level: a 429 provoked by one test would otherwise block the next test that uses the
     same bot token (order-dependent failure under xdist)."""

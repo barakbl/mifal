@@ -130,7 +130,8 @@ def _png_width(path) -> int:
 
 
 @needs_chromium
-def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path):
+def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path, monkeypatch):
+    monkeypatch.setattr(shots, "SHOOTER", None)  # the real Chromium
     design = tmp_path / "design"
     v1 = design / "options" / "a" / "v1"
     v1.mkdir(parents=True)
@@ -169,7 +170,8 @@ def test_the_shot_script_hides_the_demos_state_switcher():
 
 
 @needs_chromium
-def test_a_switcher_marked_as_scaffold_is_hidden_and_does_not_make_a_state_reached(tmp_path):
+def test_a_switcher_marked_as_scaffold_is_hidden_and_does_not_make_a_state_reached(tmp_path, monkeypatch):
+    monkeypatch.setattr(shots, "SHOOTER", None)  # the real Chromium
     design = tmp_path / "design"
     v1 = design / "options" / "a" / "v1"
     v1.mkdir(parents=True)

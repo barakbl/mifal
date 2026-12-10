@@ -18,13 +18,14 @@ import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
   useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDecideFindings, useDesignChat, useDesignOption, usePatchPin,
-  usePins, useRestoreVersion, useReview, useSendChat, useShots, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
+  usePins, useRestoreVersion, useReview, useSendChat, useShots, useScreenApproval, useScreens, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
   usePickOption,
 } from './hooks'
 import { activeOptions, bringChoices, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
 import { OptionsSetup } from './OptionsSetup'
 import { ChangesPanel } from './ChangesPanel'
 import { ReviewStatus } from './ReviewStatus'
+import { ScreensList } from './ScreensList'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
 import { applyLabel, applyPreview, demoHash, framePins, isFromFrame, parsePinMessage, type PinClick } from './pins'
@@ -153,6 +154,8 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const shotsQ = useShots(number, option, version, view === 'shots')
   const takeShots = useTakeShots(number, option, version)
   const shotOverride = useShotOverride(number, option, version)
+  const screensQ = useScreens(number, option, parked)
+  const approval = useScreenApproval(number, option)
   const reviewQ = useReview(number, option, version, parked)
   const startReview = useStartReview(number, option, version)
   const decide = useDecideFinding(number, option, version)
@@ -327,6 +330,14 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
             onDecide={(p, action, reason) => decide.mutate({ id: p.id, body: { action, ...(reason ? { reason } : {}) } })}
             onBulk={(body) => decideMany.mutate(body)}
           >
+            <ScreensList
+              number={number} option={option} version={latest} state={screensQ.data} loading={screensQ.isPending}
+              editable={editable && !reviewRunning} busy={approval.isPending || shotOverride.isPending}
+              onApprove={(screen) => approval.mutate({ screen })} onReopen={(screen) => approval.mutate({ screen, reopen: true })}
+              onOverride={(screen, state, reason) => shotOverride.mutate(
+                reason === null ? { body: { screen, state }, clear: true } : { body: { screen, state, reason } },
+              )}
+            />
             <ReviewStatus
               state={reviewQ.data} loading={reviewQ.isPending} error={reviewQ.isError ? errorText(reviewQ.error, 'Could not load the review') : null}
               editable={editable} paused={state.paused} starting={startReview.isPending} cost={reviewCost}

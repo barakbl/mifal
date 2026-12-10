@@ -15,6 +15,7 @@ from mifal import design_build as db
 from mifal import design_finish as df
 from mifal import design_review as dr
 from mifal import design_shots as shots
+from mifal.schemas import ScreenRequest
 from mifal import merge_manager
 from mifal.runtime import design_state as ds
 from mifal.schemas import (
@@ -80,6 +81,11 @@ async def ready(tmp_path, *, brief: str = BRIEF, dismiss_all: bool = True):
     if dismiss_all:
         for p in rv.review_state(n, "a", "v1").findings:
             dismiss(rv, n, p.id, "fine as it is")
+    for sc in rv.screens(n, "a").screens:  # #612: Finish wants every screen approved
+        try:
+            rv.approve_screen(n, "a", ScreenRequest(screen=sc.screen))
+        except dr.BadPin:  # a state no shot reached: the test overrides it, then approves
+            pass
     fin = df.DesignFinisher(rv, git=h.git, workflows=["default"], default_workflow="default")
     return h, studio, rv, fin, n
 
@@ -485,6 +491,7 @@ def test_an_override_lets_finish_pass_and_the_ticket_shows_the_reason_never_a_ba
         unlisted = _state_lines((await fin.propose(n)).tickets[0].body)  # no override: the state is not listed
         assert unlisted and not any("Error" in ln for ln in unlisted)
         rv.set_shot_override(n, "a", "Main screen", "Error", "not needed")
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen"))
         lines = _state_lines((await fin.propose(n)).tickets[0].body)
         assert "- Main screen · Error: no screenshot: not needed" in lines
         assert all("](" in ln or "no screenshot:" in ln for ln in lines)

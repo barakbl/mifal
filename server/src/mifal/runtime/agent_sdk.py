@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import os
 import re
@@ -522,8 +523,33 @@ def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
     return "subscription" if src.strip().lower() == "none" else "api"
 
 
+def _prompt_input(req: AgentRequest) -> Any:
+    """The prompt as text, or (#612) a streaming user message with the images attached as base64 blocks. An image that
+    cannot be read is left out (its path is in the prompt text); with none left the prompt is plain text."""
+    blocks: list[dict[str, Any]] = []
+    for path in req.images:
+        try:
+            data = base64.b64encode(path.read_bytes()).decode("ascii")
+        except OSError:
+            continue
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+    if not blocks:
+        return req.prompt
+
+    async def stream() -> Any:
+        yield {
+            "type": "user", "parent_tool_use_id": None, "session_id": "default",
+            "message": {"role": "user", "content": [{"type": "text", "text": req.prompt}, *blocks]},
+        }
+
+    return stream()
+
+
 class SdkAgentRunner:
     """Runs one agent step through `ClaudeSDKClient`; never raises except `CancelledError`."""
+
+    #: `AgentRequest.images` reach the model as image blocks (design_review.py checks the trace of a runner without this)
+    supports_images = True
 
     async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
         started = time.monotonic()
@@ -552,7 +578,7 @@ class SdkAgentRunner:
         """Connect, query and stream in one task (the SDK's task groups must open and close in the same task)."""
         try:
             await client.connect()
-            await client.query(req.prompt)
+            await client.query(_prompt_input(req))
             async for msg in client.receive_response():
                 if isinstance(msg, SystemMessage) and msg.subtype == "init":
                     state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing

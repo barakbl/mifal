@@ -17,6 +17,7 @@ and a retry only does what is missing. The run ends only when everything exists.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import shutil
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import design_approvals as da
 from . import design_changes as dc
 from .design_brief import CARRY_HEADING, answers, clip, parse_brief_markdown, section_items, unanswered
 from .design_build import BriefNotApproved, DesignError, NotLatest
@@ -160,6 +162,8 @@ class _Ctx:
     #: every item of the brief with an id (`spec.json`), and the ticket key that owns each id
     requirements: list[Requirement] = field(default_factory=list)
     req_owner: dict[str, str] = field(default_factory=dict)
+    #: #612: `<viewport>-<theme>/<file>` → the approved shot file of an approved screen (the tickets show these)
+    approved_shots: dict[str, Path] = field(default_factory=dict)
 
 
 def decided_lines(brief_md: str) -> list[str]:
@@ -433,6 +437,7 @@ class DesignFinisher:
             if index.get("status") == "ok":
                 c.shots = [s for s in index.get("shots", []) if isinstance(s, dict) and s.get("reached", True)]
             c.overrides = self.rv.shot_overrides(design, option)
+            self._use_approved_shots(c)
             if not gate:  # a proposal reads what Finish would carry: the brief's items and the undecided ones
                 extra = self.rv.carry_lines(number, option)
             else:
@@ -444,6 +449,21 @@ class DesignFinisher:
             n = len(unanswered(c.brief_md))
             raise GateBlocked(f"{n} open question{' is' if n == 1 else 's are'} unanswered: answer each, or set it to \"Coder decides\".")
         return c
+
+    def _use_approved_shots(self, c: _Ctx) -> None:
+        """The tickets show each approved screen as it was approved (its approved version's shots), not as the latest
+        version happens to look (#612)."""
+        for screen, entry in da.approved(c.design, c.option).items():
+            version = str(entry.get("version"))
+            base = ds.shots_dir(c.design, c.option, version)
+            mine = [s for s in read_index(c.design, c.option, version).get("shots", []) if isinstance(s, dict) and s.get("screen") == screen and s.get("reached", True)]
+            if base is None or not mine:
+                continue
+            c.shots = [s for s in c.shots if s.get("screen") != screen] + mine
+            for s in mine:
+                key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
+                if (base / key).is_file():
+                    c.approved_shots[key] = base / key
 
     async def _load_flows(self, c: _Ctx) -> None:
         """The flow map of the version (cached): none for a design without UI or of one screen."""
@@ -501,11 +521,18 @@ class DesignFinisher:
                 for p in sorted(root.rglob("*")):
                     if p.is_symlink() or not p.is_file() or any(part.startswith(".") for part in p.relative_to(root).parts):
                         continue
+                    if prefix == "screenshots" and c.approved_shots and (
+                        p.relative_to(root).as_posix() in c.approved_shots or p.name == "index.json"
+                    ):
+                        continue  # an approved screen's files come from its approved version (below)
                     try:
                         p.resolve().relative_to(base)
                     except (ValueError, OSError):
                         continue
                     files.append((f"{prefix}/{p.relative_to(root).as_posix()}", p))
+            if c.approved_shots:
+                files += [(f"screenshots/{key}", path) for key, path in sorted(c.approved_shots.items())]
+                files.append(("screenshots/index.json", json.dumps({"status": "ok", "shots": c.shots}, indent=1).encode()))
             if c.flows:
                 files.append((FLOWS_JSON, dump_flows(c.flows)))
         if c.requirements:

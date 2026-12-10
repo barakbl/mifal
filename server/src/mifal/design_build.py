@@ -26,7 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
+from . import design_approvals as da
 from . import design_changes as dc
+from . import design_selfcheck as sc
 from .config import Project
 from .design_brief import parse_brief_markdown
 from .design_profile import DEMO_CSS, DesignProfileStore
@@ -138,6 +140,12 @@ class BadPin(DesignError):
 
 class PinClosed(DesignError):
     reason = "pin_closed"
+
+
+class ScreenFrozen(DesignError):
+    """The change is about an approved screen: reopen the screen first (#612)."""
+
+    reason = "screen_frozen"
 
 
 class NotPicked(DesignError):
@@ -533,12 +541,18 @@ class DesignBuilder:
         def finish(done: StudioJob, result: Any) -> None:
             self._finalize(number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=_first_line(result.text if result else ""), profile=fingerprint)
 
+        async def check(done: StudioJob, result: Any) -> Any:
+            return await sc.run(
+                self, number, record, done, jdir, stage, option=option, version=version, before=None, brief_text=text,
+                result=result, agent_file=file, body=body, tools=tools, read_dirs=read_dirs,
+            )
+
         def start() -> None:
             _ACTIVE.add((record.ticket, record.seq, job.id))
             stage.mkdir(parents=True, exist_ok=True)
             self._stage_css(stage)
             _spawn(self._job_task(
-                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs,
+                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs, check,
             ))
 
         return job, start
@@ -671,6 +685,11 @@ class DesignBuilder:
                 refs.setdefault(str(src["option"]), str(src["version"]))
         for src_option, src_version in refs.items():  # still there? (a bring-over was validated when it was written)
             self._version_dir(design, src_option, src_version)
+        frozen = da.approved(design, option)
+        for item in pins:
+            hit = da.screen_key(set(frozen), str(item.get("screen", "")))
+            if hit is not None:
+                raise ScreenFrozen(f"{item['id']} is about {hit}, which is approved: reopen the screen first")
         diff = self._brief_diff(design, option, latest, approved_only=True)
         note = req.note.strip()
         if not (pins or diff or note):
@@ -703,6 +722,12 @@ class DesignBuilder:
                     + _bring_note(p, refs)
                 )
             lines.append("")
+        if frozen:
+            lines += [
+                "## Do not change", "",
+                "These screens are approved: leave them exactly as they are (their markup, styles and data). A shared "
+                "style or script you touch must not change how they look:", *[f"- {name}" for name in frozen], "",
+            ]
         if note:
             lines += ["## Note", "", red.text(note), ""]
         if diff:
@@ -745,15 +770,21 @@ class DesignBuilder:
                 outcomes=outcomes, pin_ids=pin_ids, profile=fingerprint,
             )
 
+        async def check(done: StudioJob, result: Any) -> Any:
+            return await sc.run(
+                self, number, record, done, jdir, stage, option=option, version=version, before=latest, brief_text=text,
+                result=result, agent_file=file, body=body, tools=tools, read_dirs=read_dirs,
+            )
+
         _spawn(self._job_task(
-            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish, read_dirs,
+            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish, read_dirs, check,
         ))
         return job
 
     async def _job_task(
         self, number: int, record: RunRecord, job: StudioJob, jdir: Path, stage: Path, file: str | None, body: str,
         prompt: str, tools: list[str], turns: int, timeout: int, schema: dict[str, Any] | None, finish: Any,
-        read_dirs: list[Path] | None = None,
+        read_dirs: list[Path] | None = None, selfcheck: Callable[[StudioJob, Any], Coroutine[Any, Any, Any]] | None = None,
     ) -> None:
         key = (record.ticket, record.seq, job.id)
         try:
@@ -771,6 +802,10 @@ class DesignBuilder:
             try:
                 shutil.rmtree(stage / "_ref", ignore_errors=True)  # a read-only reference, never part of a version
                 reason = ds.validate_demo(stage)
+                if reason is None and selfcheck is not None:  # #612: one correction pass on the rendered screens
+                    result = await selfcheck(done, result)
+                    done = next((j for j in self.studio.latest(number).studio_jobs if j.id == job.id), done)  # its cost counts
+                    reason = ds.validate_demo(stage)
                 if reason is None:
                     finish(done, result)
                 else:
@@ -819,7 +854,22 @@ class DesignBuilder:
                 self._write_plan(design, plan)
         if from_version is not None:
             self._settle_changes(design, option, version, target, outcomes or {}, set(pin_ids or []))
+        if kind == "apply" and da.approved(design, option):  # #612: retake the approved screens' shots and compare
+            done_items = [c for c in dc.items(design, option) if c.get("applied_in") == version]
+            what = "; ".join(f"{c['id']} {' '.join(str(c.get('text', '')).split())[:60]}" for c in done_items[:5]) or "the change request"
+            da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, version))  # the gate says so at once
+            _spawn(self._retake(record, design, option, version, brief, what))
         self.studio.bus.run(record.ticket, record.seq)
+
+    async def _retake(self, record: RunRecord, design: Path, option: str, version: str, brief: Any, what: str) -> None:
+        """After an Apply: retake the approved screens' shots on the new version and reopen the ones that changed."""
+        try:
+            await da.retake_and_compare((record.ticket, record.seq, option, version), design, option, version, brief, what)
+        except Exception:  # noqa: BLE001 - the approvals stay as they were; the person can retake the shots
+            log.exception("design: comparing the approved screens of %s/%s failed", option, version)
+        finally:
+            da.SHOTS_ACTIVE.discard((record.ticket, record.seq, option, version))
+            self.studio.bus.run(record.ticket, record.seq)
 
     def _write_meta(self, design: Path, option: str, version: str, meta: dict[str, Any]) -> None:
         data = self._meta(design)
