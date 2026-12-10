@@ -136,6 +136,8 @@ describe('Sandbox column', () => {
     await userEvent.click(c.getByTestId('card-82-sandbox-fix'))
     expect(m.sandboxDecision).toHaveBeenCalledWith('test', '82', 2, 'fix', undefined)
     await userEvent.click(c.getByTestId('card-82-sandbox-stop'))
+    expect(m.sandboxDecision).toHaveBeenCalledTimes(1) // Stop asks first
+    await userEvent.click(c.getByTestId('card-82-sandbox-stop-yes'))
     expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '82', 2, 'stop', undefined)
     await userEvent.click(c.getByTestId('card-82-sandbox-deploy'))
     expect(c.getByTestId('card-82-sandbox-yes-go')).toBeDisabled()

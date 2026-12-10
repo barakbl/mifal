@@ -187,17 +187,18 @@ class VerifyExecutor:
         sb = info.sandbox
         if sb is None:
             name = await asyncio.to_thread(self._pick_sandbox)
-            if not name:
-                return  # no sandbox: straight to prod, as before
-            sb = info.sandbox = SandboxStage(name=name)
-        if sb.hold is not None and sb.decision is not None:
-            self._apply_decision(sb)
-        if not sb.without_sandbox and sb.passed_sha != info.sha:
-            await self._sandbox_run(sb)
+            if name:
+                sb = info.sandbox = SandboxStage(name=name)
+        if sb is not None:
+            if sb.hold is not None and sb.decision is not None:
+                self._apply_decision(sb)
+            if not sb.without_sandbox and sb.passed_sha != info.sha:
+                await self._sandbox_run(sb)
+        # Ask before deploy: asked here, with the sandbox result (also when the sandbox vanished since queueing)
         if info.mode == "ask" and not info.approved_at:  # Ask before deploy: asked now, with the sandbox result
             info.awaiting_approval = True
             self.record.status, self.record.waiting_since = "waiting", now_iso()
-            self._event("info", "The sandbox passed: waiting for the approval to deploy")
+            self._event("info", "Waiting for the approval to deploy" if sb is None else "The sandbox passed: waiting for the approval to deploy")
             self._save()
             self._notify("approval")
             raise _Parked()

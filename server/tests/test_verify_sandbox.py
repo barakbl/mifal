@@ -212,6 +212,15 @@ def test_ask_before_deploy_asks_after_the_sandbox_passed(live, prod, sandbox_env
     assert len(sandbox_env.calls) == 1  # the resumed run did not smoke the sandbox again
 
 
+def test_ask_before_deploy_still_asks_when_the_sandbox_is_gone_by_the_time_the_run_starts(live, prod, sandbox_env, monkeypatch):
+    monkeypatch.setattr("mifal.runtime.verify.VerifyExecutor._pick_sandbox", lambda self: "")  # queued with a sandbox, run without
+    start(live, 612, mode="ask")
+    run = parked(live, 612)
+    assert run.verify.awaiting_approval is True and calls(prod) == [] and sandbox_env.calls == []
+    assert live.post(f"{R}/runs/612/{run.seq}/approve-deploy").status_code == 200
+    assert finished(live, 612).status == "succeeded" and len(calls(prod)) == 1
+
+
 def test_ask_mode_with_a_failed_sandbox_asks_about_the_sandbox_first(live, prod, sandbox_env):
     sandbox_env.ok = False
     start(live, 611, mode="ask")

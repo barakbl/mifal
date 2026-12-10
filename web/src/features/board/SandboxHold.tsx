@@ -63,6 +63,7 @@ export function SandboxHoldPanel({
   const decide = useSandboxDecision(workflow)
   const [typing, setTyping] = useState<SandboxDecisionAction | null>(null)
   const [yes, setYes] = useState('')
+  const [stopping, setStopping] = useState(false)
   const canFix = hold.hold === 'smoke_failed' || hold.hold === 'crash'
   const send = (action: SandboxDecisionAction, confirm?: string) => {
     decide.mutate({ ticket, seq, action, confirm })
@@ -106,10 +107,19 @@ export function SandboxHoldPanel({
         <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-deploy`} disabled={decide.isPending} onClick={() => setTyping(anyway)}>
           <RocketIcon /> {hold.hold === 'smoke_failed' ? 'Deploy anyway' : 'Deploy without the sandbox'}
         </Button>
-        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-stop`} disabled={decide.isPending} onClick={() => send('stop')}>
+        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-stop`} disabled={decide.isPending} onClick={() => setStopping(true)}>
           <SquareIcon /> Stop
         </Button>
       </div>
+      {stopping && (
+        <div className="flex flex-wrap items-center gap-2" role="group" data-testid={`${testPrefix}-sandbox-stop-confirm`}>
+          <span>Stop and mark the task failed?</span>
+          <Button size="sm" variant="destructive" className={btn} data-testid={`${testPrefix}-sandbox-stop-yes`} disabled={decide.isPending} onClick={() => { setStopping(false); send('stop') }}>
+            Stop the task
+          </Button>
+          <Button size="sm" variant="outline" className={btn} onClick={() => setStopping(false)}>Cancel</Button>
+        </div>
+      )}
       {typing && (
         <form
           className="flex flex-wrap items-center gap-2"
