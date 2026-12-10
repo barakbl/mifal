@@ -1,4 +1,4 @@
-"""Client side of `mifal issue …`: talk to a running `mifal ui` server, watch a run, format its state.
+"""Client side of `mifal issue …`: talk to a running `mifal serve` server, watch a run, format its state.
 
 Standard library only (`urllib`, a hand-written event-stream reader). The formatting is pure: run detail ->
 lines (`format_status`), previous run + current run -> lines (`diff_lines`), so it is tested without a server.
@@ -445,7 +445,7 @@ def watch(
                 emit([f"error: {exc.detail}"])
                 return 1
             if not announced_down:
-                emit([f"mifal server unreachable ({exc}); retrying (is `mifal ui` running?)"])
+                emit([f"mifal server unreachable ({exc}); retrying (is `mifal serve` running?)"])
                 announced_down = True
             sleep(backoff[min(failures, len(backoff) - 1)])
             failures += 1

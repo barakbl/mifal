@@ -231,7 +231,7 @@ class GlobalSettings(BaseModel):
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
     brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
-    #: read by `mifal ui` at start (changing them needs a restart)
+    #: read by `mifal serve` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
     port: int = Field(8765, ge=1, le=65535)
     #: self-update of mifal's own checkout (docs/self-update.md): off | notify (banner) | auto (when idle)

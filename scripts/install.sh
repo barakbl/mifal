@@ -33,4 +33,4 @@ case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on your PATH; add it, e.g.  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
-printf '\n  Next:\n    %smifal repo add ~/dev/my-project%s\n    %smifal ui --open%s\n\n' "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET"
+printf '\n  Next:\n    %smifal repo add ~/dev/my-project%s\n    %smifal serve --open%s\n\n' "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET"

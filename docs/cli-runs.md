@@ -1,6 +1,6 @@
 # Watching and driving a run from the CLI and Claude Code
 
-`mifal issue …` talks to a running `mifal ui` server (it never starts one) and works on the run behind a board
+`mifal issue …` talks to a running `mifal serve` server (it never starts one) and works on the run behind a board
 card. The `mifal` Claude Code plugin wraps it in a skill, so a Claude Code session can follow a run live and
 answer its User reviews. The server needs nothing new: the commands use the existing `/api/repos/{repo}` API and
 the global `/api/events` stream.
@@ -10,7 +10,7 @@ the global `/api/events` stream.
 - `--repo ID` picks the repo. Without it, the one registered repo (`mifal repo list`) whose path contains the
   current directory is used; no match, or several, is an error.
 - The server is `http://127.0.0.1:<port>`, with the port from the global settings (default 8765). `--url`
-  overrides it. When it cannot be reached the command says so and suggests `mifal ui`.
+  overrides it. When it cannot be reached the command says so and suggests `mifal serve`.
 - `--home` selects another mifal home, as for `mifal repo`.
 
 ## Commands

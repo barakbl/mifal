@@ -5,7 +5,7 @@ description: Watch and drive a mifal run from Claude Code. Use when the user wan
 
 # Watch and drive a mifal run
 
-This skill drives the run behind a mifal board card through the `mifal issue` CLI. The CLI talks to a running `mifal ui` server and never starts one. If a command says the server is unreachable, tell the user to run `mifal ui` and stop.
+This skill drives the run behind a mifal board card through the `mifal issue` CLI. The CLI talks to a running `mifal serve` server and never starts one. If a command says the server is unreachable, tell the user to run `mifal serve` and stop.
 
 Run the commands from inside the repo (it is detected from the current directory), or pass `--repo ID` (see `mifal repo list`).
 

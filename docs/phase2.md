@@ -237,7 +237,7 @@ error texts on both.
 
 ## 5. Engine
 
-One engine (`mifal.runtime.engine.Runtime`) is hosted either by `mifal ui` (FastAPI lifespan) or by
+One engine (`mifal.runtime.engine.Runtime`) is hosted either by `mifal serve` (FastAPI lifespan) or by
 `mifal run` (headless, `--once` processes the queue until empty then exits). It acquires `runtime/.lock`; if a
 live process holds it, the server runs in **observer** mode (`RuntimeStatus.state = "external"`): read APIs work,
 label moves go straight to GitHub, and cancel/retry/explore are written as `runtime/requests/*.json` (cancel also
@@ -297,7 +297,7 @@ wait). Pause state persists in `settings.runtime_paused`.
 6. After every transition the run's `frontier`, `joins`, `retries` and steps are persisted in `run.json`, so a
    crashed run resumes exactly: on engine start, runs with status `running` (a crash) or `interrupted` (a graceful
    stop) get their running steps marked `interrupted` (with their duration so far), those activations are re-queued,
-   and the run continues (status `running`, event `run.resumed`). A **graceful** engine stop (`mifal ui` / `mifal
+   and the run continues (status `running`, event `run.resumed`). A **graceful** engine stop (`mifal serve` / `mifal
    run` exiting) marks its in-flight runs `interrupted` right away, so the files never claim a run is running while
    no engine owns it; the board keeps such cards in their flow column and the run view explains that the run
    continues when the runtime starts again. `interrupted` runs count as active (nothing new is queued for the issue).
@@ -655,7 +655,7 @@ lists the factory name and every file written. UI: first open with no active fac
 | `POST /api/explore` | | `RunSummary` |
 | `GET /api/events` | | `text/event-stream` of `ServerEvent` (`event: message`, `data: <json>`); heartbeat comment every 15 s |
 
-**Local-only guard** (`app.py` middleware): when `mifal ui` binds a specific host, requests whose `Host` is not
+**Local-only guard** (`app.py` middleware): when `mifal serve` binds a specific host, requests whose `Host` is not
 localhost / that host / `MIFAL_ALLOWED_HOSTS` get `400` (DNS rebinding); state-changing requests carrying a foreign
 `Origin` (not the server itself and not the Vite dev origins) get `403` (cross-site POSTs need no CORS preflight).
 Binding `0.0.0.0` (LAN / phone use) keeps only the Origin check.

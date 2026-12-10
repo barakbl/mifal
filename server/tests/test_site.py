@@ -97,7 +97,7 @@ def test_the_readme_has_the_commands_the_page_documents() -> None:
         "git clone https://github.com/barakbl/mifal.git && cd mifal",
         "scripts/install.sh",
         "mifal repo add ~/dev/my-project",
-        "mifal ui --open",
+        "mifal serve --open",
         "mifal service install",
     ):
         assert expected in cmds, f"README's Install/Usage blocks lost {expected!r}: update the page too"
@@ -114,7 +114,7 @@ def test_install_commands_on_the_page_are_the_readmes() -> None:
         "git clone https://github.com/barakbl/mifal.git && cd mifal",
         "scripts/install.sh",
         "mifal repo add ~/dev/my-project",
-        "mifal ui --open",
+        "mifal serve --open",
         "mifal service install",
     ]
 

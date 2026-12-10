@@ -15,7 +15,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   - `notify` (default): a banner "mifal update available: N commits" with the commit subjects and an
     **Update & restart** button.
   - `auto`: does the same steps on its own as soon as it is safe.
-  - It is always off with `mifal ui --reload` (as `scripts/dev.sh` runs it), because uvicorn reloads the code already.
+  - It is always off with `mifal serve --reload` (as `scripts/dev.sh` runs it), because uvicorn reloads the code already.
   - **Under `mifal service`** ([service.md](service.md)) the server runs without `--reload`, so self-update works.
     The restart re-execs the same interpreter and arguments in the same process, so launchd keeps tracking it and
     `boot_id` changes; interrupted runs resume as after any restart. `mifal service stop` is a normal stop and
@@ -40,7 +40,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
 - **Restart** is a re-exec. First the new code is smoke-checked in a subprocess (`python -c "import mifal.app"` with
   the same interpreter); if that fails there is no restart, the code stays pulled, the old process keeps running and
   the banner shows the error and the commit. Otherwise the server shuts down gracefully (like Ctrl+C) and `os.execv`s
-  the same interpreter with the same arguments, so it works for `mifal ui` started in a terminal without a supervisor.
+  the same interpreter with the same arguments, so it works for `mifal serve` started in a terminal without a supervisor.
   Before restarting, the repos this update paused are recorded in `<MIFAL_HOME>/self-update.json`; the new process
   resumes them on start (a crash in between can't leave repos paused forever) and logs `self-update: <old> -> <new>`.
   Repos you had paused yourself stay paused.
@@ -48,7 +48,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   It fetches the latest `main` first, pulls and rebuilds when there is something new (a web-only change included),
   and always restarts. It does not wait for runs: the restart is graceful (like Ctrl+C), so running runs are marked
   `interrupted` and resumed by the new process. The button asks for confirmation naming how many runs will be stopped.
-  It is enabled when self-update is available (not off, not `--reload`, running under `mifal ui` from a checkout), the
+  It is enabled when self-update is available (not off, not `--reload`, running under `mifal serve` from a checkout), the
   checkout is not `blocked` (on the base branch, clean, no local commits) and no update is already being applied.
   Running runs do not disable it. It is refused (409) otherwise, and when the fetch fails (never restarts onto old code
   silently).
@@ -68,4 +68,4 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
 ## Turning it off
 
 Set Self-update to **Off** in Settings, or `"self_update": "off"` in the global settings. Update by hand as before:
-`git pull`, `cd web && npm run build`, and restart `mifal ui` when `server/` changed.
+`git pull`, `cd web && npm run build`, and restart `mifal serve` when `server/` changed.

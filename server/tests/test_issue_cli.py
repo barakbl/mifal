@@ -271,7 +271,7 @@ def test_watch_reconnects_after_stream_drop(server):
     code, lines = do_watch(server)
     assert code == 0 and server.stream_connects == 2
     unreachable = [i for i, x in enumerate(lines) if "unreachable" in x]
-    assert len(unreachable) == 1 and "mifal ui" in lines[unreachable[0]]
+    assert len(unreachable) == 1 and "mifal serve" in lines[unreachable[0]]
     assert lines[unreachable[0] + 1].startswith("reconnected: run #12/1 running")
 
 
@@ -378,7 +378,7 @@ def test_status_no_run(server, repo_root):
 
 def test_unreachable_suggests_mifal_ui(repo_root):
     res = runner.invoke(app, ["issue", "status", "12", "--url", "http://127.0.0.1:1"])
-    assert res.exit_code == 1 and "mifal ui" in res.output
+    assert res.exit_code == 1 and "mifal serve" in res.output
 
 
 # -- repo detection -----------------------------------------------------------------------------------

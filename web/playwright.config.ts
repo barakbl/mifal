@@ -20,7 +20,7 @@ export default defineConfig({
   webServer: [
   {
     // Build the UI, then serve it from a fresh isolated home with two registered repos.
-    command: `node e2e/prepare.ts && npm run build && cd ../server && uv run mifal ui --home "${E2E_HOME}" --no-open --port ${E2E_PORT}`,
+    command: `node e2e/prepare.ts && npm run build && cd ../server && uv run mifal serve --home "${E2E_HOME}" --no-open --port ${E2E_PORT}`,
     url: `http://127.0.0.1:${E2E_PORT}/api/health`,
     env: {
       MIFAL_WEB_DIST: webDist,
