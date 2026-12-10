@@ -1,6 +1,6 @@
 // Feature design 8/8: the studio, end to end with the fake agent and the fake GitHub. One happy path: an approved brief,
-// two options built, switching option and version, a pin, a chat message, "Apply changes", a review whose findings are
-// all decided, then "Finish design" into a docs PR and a ticket. The second half runs at 360 px (the viewport is
+// two options built, switching option and version, a request for a change, a chat suggestion, "Apply changes" (it sends the
+// approved changes only), a review whose findings join the one changes list and are all decided, then "Finish design" into a docs PR and a ticket. The second half runs at 360 px (the viewport is
 // resized in the same test, so one issue and one workflow serve both): no sideways scroll, 44 px touch targets, the
 // "no compare on a phone" note and the overflow menu. Issue 60 belongs to this spec.
 import { expect, test, type Page } from '@playwright/test'
@@ -49,17 +49,22 @@ test.describe('design studio', () => {
     if (await pick.isVisible()) await pick.click()
     await expect(page.getByTestId('pin-mode')).toBeVisible()
 
-    // a pin on the demo, a chat message, then apply both into version 2
+    // a change requested on the demo (it starts approved), a chat suggestion (it starts proposed: approve it), then apply both into version 2
     await page.getByTestId('pin-mode').click()
     await page.frameLocator('[data-testid=demo-frame]').locator('body').click({ position: { x: 40, y: 40 } })
     const draft = page.getByTestId('pin-draft')
     await expect(draft).toBeVisible()
     await page.getByTestId('pin-draft-text').fill('Make this heading bigger')
     await page.getByTestId('pin-draft-save').click()
-    await expect(page.getByTestId('pins-panel')).toContainText('Make this heading bigger')
+    await expect(page.getByTestId('changes-panel')).toContainText('Make this heading bigger')
     await page.getByTestId('chat-input').fill('Also tighten the spacing')
     await page.getByTestId('chat-send').click()
     await expect(page.getByTestId('chat-panel')).toContainText('Also tighten the spacing')
+    const suggestion = page.getByTestId('changes-panel').locator('li', { hasText: 'Also tighten the spacing' })
+    await expect(suggestion).toContainText('To decide')
+    await expect(page.getByTestId('apply-changes')).toContainText('1 approved') // the suggestion is not sent until it is approved
+    await suggestion.getByRole('button', { name: 'Approve' }).click()
+    await expect(page.getByTestId('apply-changes')).toContainText('2 approved')
     await expect(page.getByTestId('apply-changes')).toBeEnabled()
     await page.getByTestId('apply-changes').click()
     await expect(page.getByTestId('version-select').locator('option')).toHaveCount(2, { timeout: 90_000 })
@@ -68,21 +73,20 @@ test.describe('design studio', () => {
     await expect(page.getByTestId('restore-version')).toBeVisible()
     await page.getByTestId('version-select').selectOption('v2')
 
-    // review: every finding is decided
-    await page.getByTestId('view-review').click()
+    // review: its findings join the changes list, and every one is decided there (no separate review panel)
     await page.getByTestId('start-review').click()
-    await expect(page.locator('[data-testid^="findings-"]').first()).toBeVisible({ timeout: 120_000 })
+    await expect(page.getByTestId('review-round')).toContainText('new', { timeout: 120_000 })
     await expect(page.getByTestId('review-running')).toBeHidden()
     let n = 0
-    while ((await page.locator('[data-testid^="accept-"]').count()) > 0) {
-      const accept = page.locator('[data-testid^="accept-"]').first()
-      const id = (await accept.getAttribute('data-testid'))!.replace('accept-', '')
-      // Accept would need "Apply changes" and a new review before the gate opens; dismissing every finding opens it
+    while ((await page.locator('[data-testid^="approve-"]').count()) > 0) {
+      const approve = page.locator('[data-testid^="approve-"]').first()
+      const id = (await approve.getAttribute('data-testid'))!.replace('approve-', '')
+      // Approving would need "Apply changes" and a new review before the gate opens; rejecting every finding opens it
       n++
-      await page.getByTestId(`dismiss-${id}`).click()
-      await page.getByTestId(`dismiss-reason-${id}`).fill('Not needed for this feature')
-      await page.getByTestId(`dismiss-confirm-${id}`).click()
-      await expect(page.getByTestId(`finding-status-${id}`)).toBeVisible()
+      await page.getByTestId(`reject-${id}`).click()
+      await page.getByTestId(`reject-reason-${id}`).fill('Not needed for this feature')
+      await page.getByTestId(`reject-confirm-${id}`).click()
+      await expect(page.getByTestId(`pin-status-${id}`)).toContainText('Rejected')
     }
     expect(n).toBeGreaterThan(0)
 
@@ -93,7 +97,7 @@ test.describe('design studio', () => {
     await expect(page.getByTestId('no-compare-note')).toBeVisible()
     await expect(page.getByTestId('compare-toggle')).toBeHidden()
     expect(await noHorizontalScroll(page)).toBe(true)
-    await expectTouchSized(page, ['more-actions', 'view-demo', 'view-review', 'version-select', 'pin-mode', 'apply-changes', 'chat-send'])
+    await expectTouchSized(page, ['more-actions', 'view-demo', 'view-shots', 'version-select', 'pin-mode', 'apply-changes', 'chat-send'])
     await page.getByTestId('more-actions').click()
     await expect(page.getByTestId('close-design-menu')).toBeVisible()
     await expect(page.getByTestId('raise-budget-menu')).toBeVisible()

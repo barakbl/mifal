@@ -359,6 +359,26 @@ def _review_default(prompt: str) -> _Base:
     return _Base(text=f"Fake {agent} review.", structured={"summary": f"Fake {agent} review.", "findings": findings})
 
 
+def _merge_default(prompt: str) -> _Base:
+    """The merge job of a design review (design_review.py): a finding repeats an existing item or an earlier new finding
+    when its text is the same (so a repeated fake review merges); `[fake:merge-fail]` anywhere in the prompt fails the job."""
+    if "[fake:merge-fail]" in prompt:
+        return _Base(text="", error="Fake merge failure")
+    existing = {}
+    for m in re.finditer(r"^- (p\d+) · \w+ · .*? · `[^`]*` · (.*)$", prompt.split("## New findings")[0], re.M):
+        existing.setdefault(m.group(2).strip(), m.group(1))
+    seen: dict[str, str] = {}
+    matches = []
+    for m in re.finditer(r"^- n(\d+) · .*? · `[^`]*` · (.*)$", prompt.split("## New findings")[1], re.M):
+        text = m.group(2).strip()
+        same = existing.get(text) or seen.get(text)
+        if same:
+            matches.append({"new": int(m.group(1)), "same_as": same})
+        else:
+            seen[text] = f"n{m.group(1)}"
+    return _Base(text="Fake merge.", structured={"matches": matches})
+
+
 def _design_default(req: AgentRequest) -> _Base | None:
     """The design studio's demo jobs (design_build.py): they key on the header of the prompt. Flags in the prompt:
     `[fake:bad-demo]` (writes a file type a demo may not have), `[fake:inline-script]` (an inline script),
@@ -370,6 +390,8 @@ def _design_default(req: AgentRequest) -> _Base | None:
     prompt = req.prompt.lstrip()
     if prompt.startswith("# Design review"):
         return _review_default(prompt)
+    if prompt.startswith("# Design merge"):
+        return _merge_default(prompt)
     if prompt.startswith("# Design split"):
         # `[fake:two-tickets]`: the second ticket is blocked by the first; `[fake:bad-split]`: no usable answer
         if "[fake:bad-split]" in prompt:

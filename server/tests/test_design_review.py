@@ -7,6 +7,7 @@ from test_design_build import BRIEF, FakeGithub, built, design_of, parked
 from test_design_run import run
 
 from mifal import design_build as db
+from mifal import design_changes as dc
 from mifal import design_flows as flows
 from mifal import design_review as dr
 from mifal import design_shots as shots
@@ -49,11 +50,11 @@ async def reviewed(tmp_path, **kw):
 
 
 def accept(rv, n, pin_id):
-    return rv.decide(n, "a", "v1", pin_id, DecisionRequest(action="accept"))
+    return rv.decide(n, "a", "v1", pin_id, DecisionRequest(action="approve"))
 
 
 def dismiss(rv, n, pin_id, reason="not needed here"):
-    return rv.decide(n, "a", "v1", pin_id, DecisionRequest(action="dismiss", reason=reason))
+    return rv.decide(n, "a", "v1", pin_id, DecisionRequest(action="reject", reason=reason))
 
 
 def test_a_review_runs_both_reviewers_and_the_findings_become_pins(tmp_path):
@@ -67,9 +68,10 @@ def test_a_review_runs_both_reviewers_and_the_findings_become_pins(tmp_path):
         assert {p.source for p in state.findings} == {"ui", "ux"}
         assert all(p.status == "proposed" and p.review == "r1" and p.severity for p in state.findings)
         assert {p.severity for p in state.findings} == {"should_fix", "nice_to_have"}
-        # a finding with a selector outside the pin subset falls back to the page, and keeps where it was seen in its text
+        # a finding with a selector outside the pin subset falls back to the page, and keeps where it was seen
         bad = next(p for p in state.findings if "bad selector" in p.text)
-        assert bad.selector == "body" and "desktop" in bad.text
+        assert bad.selector == "body" and bad.viewport == "desktop" and bad.screen and "desktop" not in bad.text
+        assert state.review.findings == 4 and state.review.bumped == 0 and state.review.merge == "ai"
         good = next(p for p in state.findings if "spacing" in p.text and p.source == "ui")
         assert good.selector == "#main" and good.fix
         jobs = [j for j in h.record(n).studio_jobs if j.kind == "review"]
@@ -212,7 +214,7 @@ def test_accepting_makes_the_finding_part_of_the_next_change_request(tmp_path):
         h, studio, b, rv, n = await reviewed(tmp_path)
         findings = rv.review_state(n, "a", "v1").findings
         pin = next(p for p in findings if p.source == "ui" and p.selector == "#main")
-        assert accept(rv, n, pin.id).status == "open"
+        assert accept(rv, n, pin.id).status == "approved"
         job = b.apply(n, "a", ApplyRequest(version="v1"))
         prompt = (design_of(h, n) / job.prompt_file).read_text()
         assert f"id: {pin.id}" in prompt and "suggested fix" in prompt and "Use the spacing scale" in prompt
@@ -235,16 +237,16 @@ def test_dismissing_needs_a_one_line_reason_and_writes_it_into_the_brief(tmp_pat
                 dismiss(rv, n, pin.id, reason)
         assert b.list_pins(n, "a", "v1")[0].status == "proposed"
         done = dismiss(rv, n, pin.id, "The spacing is on purpose")
-        assert done.status == "dismissed" and done.reason == "The spacing is on purpose"
+        assert done.status == "rejected" and done.reason == "The spacing is on purpose"
         design = design_of(h, n)
         brief = (design / "brief.md").read_text()
-        assert "## Decided" in brief and "Decided: " in brief and "dismissed: The spacing is on purpose" in brief
-        assert pin.text.split(" (")[0] in brief
+        assert "## Decided" in brief and "Decided: " in brief and "rejected: The spacing is on purpose" in brief
+        assert pin.text[:60] in brief
         # the version's snapshot got the same line, so this is no brief change and asks for no "Apply brief edit"
-        assert "dismissed: The spacing is on purpose" in (design / "briefs" / "a-v1.md").read_text()
+        assert "rejected: The spacing is on purpose" in (design / "briefs" / "a-v1.md").read_text()
         assert b.state(n, "a").brief_changed is False
         assert studio.get_brief(n).approved is True
-        assert len(gh.updates) == 1 and "dismissed: The spacing is on purpose" in gh.updates[0]
+        assert len(gh.updates) == 1 and "rejected: The spacing is on purpose" in gh.updates[0]
         with pytest.raises(db.PinClosed):
             dismiss(rv, n, pin.id)
         with pytest.raises(db.PinClosed):
@@ -263,22 +265,22 @@ def test_a_failing_comment_update_never_fails_the_dismissal(tmp_path):
         h, studio, b, rv, n = await reviewed(tmp_path)
         studio.github = Broken()
         pin = rv.review_state(n, "a", "v1").findings[0]
-        assert dismiss(rv, n, pin.id).status == "dismissed"
-        assert "dismissed: not needed here" in (design_of(h, n) / "brief.md").read_text()
+        assert dismiss(rv, n, pin.id).status == "rejected"
+        assert "rejected: not needed here" in (design_of(h, n) / "brief.md").read_text()
         await h.rt.stop()
 
     run(main())
 
 
-def test_only_findings_are_decided_and_a_finding_is_not_resolved_by_hand(tmp_path):
+def test_every_change_is_decided_on_one_list_and_a_finding_is_not_approved_by_a_patch(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         mine = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Mine"))
-        with pytest.raises(db.BadPin):
-            accept(rv, n, mine.id)
+        assert mine.status == "approved" and mine.source == "you"  # your own request starts approved
+        assert accept(rv, n, mine.id).status == "approved"  # any change is decided on the one list
         finding = rv.review_state(n, "a", "v1").findings[0]
         with pytest.raises(db.BadPin):
-            b.patch_pin(n, "a", "v1", finding.id, PatchPinRequest(status="resolved"))
+            b.patch_pin(n, "a", "v1", finding.id, PatchPinRequest(status="approved"))
         with pytest.raises(db.NotFound):
             accept(rv, n, "p999")
         await h.rt.stop()
@@ -293,7 +295,7 @@ def test_the_brief_edit_flow_ignores_the_decided_section(tmp_path):
         job = b.apply(n, "a", ApplyRequest(version="v1", note="x"))
         assert "Brief changes" not in (design_of(h, n) / job.prompt_file).read_text()
         await db.drain()
-        assert "dismissed: not needed here" in (design_of(h, n) / "briefs" / "a-v2.md").read_text()
+        assert "rejected: not needed here" in (design_of(h, n) / "briefs" / "a-v2.md").read_text()
         await h.rt.stop()
 
     run(main())
@@ -320,7 +322,7 @@ def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
         assert not gate.can_finish and any("not applied yet" in x for x in gate.blockers)  # accepted is not done
         dismiss(rv, n, blocking[0])
         assert not rv.finish_gate(n, "a").can_finish  # one is left
-        rv.decide(n, "a", "v1", blocking[1], DecisionRequest(action="defer"))
+        rv.decide(n, "a", "v1", blocking[1], DecisionRequest(action="carry"))
         gate = rv.finish_gate(n, "a")
         assert gate.can_finish is True and gate.blockers == [] and gate.review_version == "v1"
         assert rv.review_state(n, "a", "v1").gate.can_finish is True
@@ -359,15 +361,17 @@ def test_the_gate_is_closed_while_a_change_runs(tmp_path):
     run(main())
 
 
-def test_a_new_review_replaces_the_undecided_findings_of_the_old_one(tmp_path):
+def test_a_repeated_finding_bumps_the_item_instead_of_adding_a_new_one(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         old = [p.id for p in rv.review_state(n, "a", "v1").findings]
         rv.start(n, "a", "v1")
         await db.drain()
         state = rv.review_state(n, "a", "v1")
-        assert state.review.id == "r2" and len(state.findings) == 4 and not set(old) & {p.id for p in state.findings}
-        assert {p.status for p in b.list_pins(n, "a", "v1") if p.id in old} == {"lost"}
+        assert state.review.id == "r2" and state.findings == []  # nothing new
+        assert (state.review.findings, state.review.bumped, state.review.dropped) == (0, 4, 0)
+        items = b.list_pins(n, "a", "v1")
+        assert [p.id for p in items] == old and all(p.bumps == 1 and p.status == "proposed" and p.notes for p in items)
         assert rv.finish_gate(n, "a").can_finish  # nothing blocking: the should-fix ones are carried
         await h.rt.stop()
 
@@ -386,19 +390,19 @@ def test_a_second_review_is_told_what_the_first_found_and_how_each_finding_was_d
         h, studio, b, rv, n = await reviewed(tmp_path)
         found = rv.review_state(n, "a", "v1").findings
         dismiss(rv, n, found[0].id, "The spacing is on purpose")
-        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="defer"))
+        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="carry"))
         rv.start(n, "a", "v1")
         await db.drain()
         prompt = _review_prompts(h, n)
         assert "## Earlier reviews" in prompt and "## What changed since the last reviewed version" in prompt
-        assert found[0].text.split(" (")[0] in prompt and "→ dismissed: The spacing is on purpose" in prompt
+        assert found[0].text[:60] in prompt and "→ rejected: The spacing is on purpose" in prompt
         assert "→ carried into implementation (not rejected)" in prompt and "→ undecided" in prompt
         assert "do not raise one again" in prompt and "never report a screen or state as unreachable" in prompt
         assert "data-mifal-scaffold" in prompt and "the demo is the same version as review r1" in prompt
-        # a third review sees the first one's undecided findings as lost
+        # a third review still sees the undecided findings of the first one: they stay on the list
         rv.start(n, "a", "v1")
         await db.drain()
-        assert "→ lost (replaced by review r2)" in _review_prompts(h, n)
+        assert "→ undecided" in _review_prompts(h, n)
         # the first review of an option has nothing to compare with
         first = (design_of(h, n) / [j for j in h.record(n).studio_jobs if j.kind == "review"][0].prompt_file).read_text()
         assert "(none: this is the first review of this option)" in first and "first review: nothing to compare" in first
@@ -480,25 +484,145 @@ def test_shots_that_did_not_reach_their_state_are_warnings_and_listed_for_a_reta
     run(main())
 
 
-def test_the_499_case_the_loop_repeats_itself_and_finish_is_reachable_without_deciding_anything(tmp_path):
+def test_the_499_case_the_loop_repeats_itself_and_counts_say_so(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         r1 = rv.review_state(n, "a", "v1")
-        assert r1.review.findings == 4 and r1.review.repeats == 0 and r1.review.previous is None
-        assert all(p.repeat_of is None for p in r1.findings)
+        assert (r1.review.findings, r1.review.bumped, r1.review.dropped, r1.review.previous) == (4, 0, 0, None)
         rv.start(n, "a", "v1")
         await db.drain()
         r2 = rv.review_state(n, "a", "v1")
-        assert r2.review.id == "r2" and r2.review.findings == 4 and r2.review.repeats == 4 and r2.review.previous == "r1"
-        assert all(p.repeat_of and p.repeat_of.startswith("r1/v1/") for p in r2.findings)
+        assert r2.review.id == "r2" and (r2.review.findings, r2.review.bumped, r2.review.dropped) == (0, 4, 0)
+        assert r2.review.previous == "r1"
         rv.start(n, "a", "v1")
         await db.drain()
         r3 = rv.review_state(n, "a", "v1")
-        assert r3.review.repeats == 4 and r3.review.previous == "r2"
-        assert all(p.repeat_of.startswith("r2/") for p in r3.findings)  # the newest earlier one
+        assert (r3.review.findings, r3.review.bumped) == (0, 4) and r3.review.previous == "r2"
+        assert [p.bumps for p in b.list_pins(n, "a", "v1")] == [2, 2, 2, 2]  # the list did not grow
         gate = rv.finish_gate(n, "a")
         assert gate.can_finish and gate.carried == 4 and gate.blockers == []
-        assert all(p.status == "proposed" for p in b.list_pins(n, "a", "v1") if p.review == "r3")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_previous_is_the_newest_earlier_review_even_when_it_found_nothing(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        design = design_of(h, n)
+        file = design / "reviews" / "a-v1.json"
+        reviews = ds.read_json(file, [])
+        ds.write_json(file, [*reviews, {"id": "r2", "version": "v1", "status": "done"}, {"id": "r3", "version": "v1", "status": "done"}])
+        assert rv._previous_review(design, "a", "r4") == "r3"
+        assert rv._previous_review(design, "a", "r1") is None
+        await h.rt.stop()
+
+    run(main())
+
+
+def _found(summary: str, **kw):
+    return ("ui", {"severity": "should_fix", "summary": summary, "fix": "", "screen": "Main screen", "state": "Empty",
+                   "viewport": "360", "selector": "#main", **kw})
+
+
+async def _merge(rv, h, b, n, found, matches=None, fail=False):
+    """Run the merge step on `found` with the merge job's answer fixed (`matches`), or failing."""
+    record = h.record(n)
+    design = design_of(h, n)
+
+    async def job(*_a):
+        if fail:
+            raise db.DesignError("the merge job failed")
+        return matches or {}
+
+    rv._merge_job = job
+    return await rv._add_findings(n, record, design, "a", "v1", "r9", found)
+
+
+def test_the_merge_step_bumps_a_duplicate_drops_one_of_a_rejected_item_and_reopens_an_applied_one(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        open_item, rejected, applied = rv.review_state(n, "a", "v1").findings[:3]
+        dismiss(rv, n, rejected.id, "On purpose")
+        design = design_of(h, n)
+        data = dc.read(design)
+        next(c for c in data["a"] if c["id"] == applied.id).update(status="applied", applied_in="v1")
+        dc.write(design, data)
+        found = [_found("The same point in other words"), _found("Again, said differently"), _found("And once more"), _found("Brand new")]
+        counts = await _merge(rv, h, b, n, found, {"n0": open_item.id, "n1": rejected.id, "n2": applied.id})
+        assert (counts["findings"], counts["bumped"], counts["dropped"], counts["reopened"], counts["merge"]) == (1, 1, 1, 1, "ai")
+        by_id = {p.id: p for p in b.list_pins(n, "a", "v1")}
+        assert by_id[open_item.id].bumps == 1 and by_id[open_item.id].notes == ["The same point in other words"]
+        assert by_id[rejected.id].status == "rejected" and by_id[rejected.id].bumps == 0  # dropped: counted, not bumped
+        assert by_id[applied.id].status == "proposed" and by_id[applied.id].reason == "raised again after v1"
+        assert len(by_id) == 5 and next(p for p in by_id.values() if p.text == "Brand new").review == "r9"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_new_findings_that_repeat_each_other_become_one_item(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        rv = dr.DesignReview(b)
+        counts = await _merge(rv, h, b, n, [_found("Badge hidden"), _found("The badge is hidden", severity="blocking")], {"n1": "n0"})
+        assert (counts["findings"], counts["bumped"]) == (1, 1)
+        (item,) = b.list_pins(n, "a", "v1")
+        assert item.bumps == 1 and item.severity == "blocking" and item.notes == ["The badge is hidden"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failed_merge_job_falls_back_to_word_overlap_and_never_blocks_the_review(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        first = rv.review_state(n, "a", "v1").findings[0]
+        counts = await _merge(rv, h, b, n, [_found(first.text + " badly"), _found("Nothing alike zebra")], fail=True)
+        assert (counts["findings"], counts["bumped"], counts["merge"]) == (1, 1, "fallback")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_decision_made_while_the_merge_job_runs_survives_the_review(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        open_item, other = rv.review_state(n, "a", "v1").findings[:2]
+        design = design_of(h, n)
+
+        async def job(*_a):
+            # a decision and a new item land while the job is awaited
+            data = dc.read(design)
+            next(c for c in data["a"] if c["id"] == other.id)["status"] = "approved"
+            data["a"].append({**next(c for c in data["a"] if c["id"] == other.id), "id": "p99", "text": "Added meanwhile", "status": "approved"})
+            dc.write(design, data)
+            return {"n0": open_item.id}
+
+        rv._merge_job = job
+        counts = await rv._add_findings(n, h.record(n), design, "a", "v1", "r9", [_found("Same point"), _found("Brand new")])
+        assert (counts["findings"], counts["bumped"]) == (1, 1)
+        by_id = {p.id: p for p in b.list_pins(n, "a", "v1")}
+        assert by_id[other.id].status == "approved" and by_id["p99"].text == "Added meanwhile"
+        assert by_id[open_item.id].bumps == 1
+        assert len({p.id for p in by_id.values()}) == len(by_id)  # no id collision with the item added meanwhile
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_merge_job_that_fails_in_a_real_review_leaves_the_review_done(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+
+        async def broken(*_a):
+            raise RuntimeError("no model")
+
+        rv._merge_job = broken
+        rv.start(n, "a", "v1")
+        await db.drain()
+        state = rv.review_state(n, "a", "v1")
+        assert state.review.status == "done" and state.review.merge == "fallback" and state.review.bumped == 4
         await h.rt.stop()
 
     run(main())
@@ -511,17 +635,17 @@ def test_deciding_many_findings_is_one_write_and_one_comment_update(tmp_path):
         studio.github = hub
         ids = [p.id for p in rv.review_state(n, "a", "v1").findings]
         with pytest.raises(db.BadPin):
-            rv.decide_many(n, "a", "v1", BulkDecisionRequest(action="dismiss", pin_ids=ids, reason=""))
+            rv.decide_many(n, "a", "v1", BulkDecisionRequest(action="reject", pin_ids=ids, reason=""))
         dismiss(rv, n, ids[3])  # already decided: the bulk call skips it
         before = len(hub.updates)
-        req = BulkDecisionRequest(action="dismiss", pin_ids=[*ids, "p999", ids[0]], reason="Polish: later")
+        req = BulkDecisionRequest(action="reject", pin_ids=[*ids, "p999", ids[0]], reason="Polish: later")
         res = rv.decide_many(n, "a", "v1", req)
         assert [p.id for p in res.decided] == ids[:3]
-        assert all(p.status == "dismissed" and p.reason == "Polish: later" for p in res.decided)
+        assert all(p.status == "rejected" and p.reason == "Polish: later" for p in res.decided)
         assert {s["id"] for s in res.skipped} == {ids[3], "p999"}  # the decided one and the unknown one
         brief = (design_of(h, n) / "brief.md").read_text()
-        assert brief.count("dismissed: Polish: later") == 3 and brief.count("dismissed: not needed here") == 1
-        assert len(hub.updates) == before + 1 and hub.updates[-1].count("dismissed: Polish: later") == 3
+        assert brief.count("rejected: Polish: later") == 3 and brief.count("rejected: not needed here") == 1
+        assert len(hub.updates) == before + 1 and hub.updates[-1].count("rejected: Polish: later") == 3
         await h.rt.stop()
 
     run(main())
@@ -531,22 +655,22 @@ def test_a_deferred_finding_is_carried_not_decided_and_a_dismissed_one_is_the_re
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         found = rv.review_state(n, "a", "v1").findings
-        done = rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="defer"))
-        assert done.status == "deferred"
+        done = rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="carry"))
+        assert done.status == "carried"
         dismiss(rv, n, found[1].id, "Rejected for good")
         brief = (design_of(h, n) / "brief.md").read_text()
         carry = brief.split("## Carry into implementation")[1].split("## Decided")[0]
         decided = brief.split("## Decided")[1].split("## Carry into implementation")[0]
-        assert found[0].text.split(" (")[0] in carry and "Decided:" not in carry and "fix: Use the spacing scale" in carry
-        assert found[1].text.split(" (")[0] in decided and "Rejected for good" in decided
-        assert found[0].text.split(" (")[0] not in decided
+        assert found[0].text[:60] in carry and "Decided:" not in carry and "fix: Use the spacing scale" in carry
+        assert found[1].text[:60] in decided and "Rejected for good" in decided
+        assert found[0].text[:60] not in decided
         assert "## Carry into implementation" in (design_of(h, n) / "briefs" / "a-v1.md").read_text()
         with pytest.raises(db.PinClosed):
-            rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="accept"))
+            rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="approve"))
         # deferring in bulk, with an optional note
-        req = BulkDecisionRequest(action="defer", pin_ids=[found[2].id, found[3].id], reason="after launch")
+        req = BulkDecisionRequest(action="carry", pin_ids=[found[2].id, found[3].id], reason="after launch")
         res = rv.decide_many(n, "a", "v1", req)
-        assert [p.status for p in res.decided] == ["deferred", "deferred"]
+        assert [p.status for p in res.decided] == ["carried", "carried"]
         assert "— note: after launch" in (design_of(h, n) / "brief.md").read_text()
         await h.rt.stop()
 
@@ -556,7 +680,7 @@ def test_a_deferred_finding_is_carried_not_decided_and_a_dismissed_one_is_the_re
 def test_the_brief_edit_flow_ignores_the_carry_section_too(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
-        rv.decide(n, "a", "v1", rv.review_state(n, "a", "v1").findings[0].id, DecisionRequest(action="defer"))
+        rv.decide(n, "a", "v1", rv.review_state(n, "a", "v1").findings[0].id, DecisionRequest(action="carry"))
         job = b.apply(n, "a", ApplyRequest(version="v1", note="x"))
         assert "Brief changes" not in (design_of(h, n) / job.prompt_file).read_text()
         await db.drain()

@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import design_changes as dc
 from .design_brief import CARRY_HEADING, answers, clip, parse_brief_markdown, section_items, unanswered
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
@@ -701,10 +702,9 @@ class DesignFinisher:
                       + [f"Tickets: {', '.join(t.title for t in tickets)}", "", source]),
         ))
         if c.has_ui and c.version:
-            pins = ds.read_json(c.design / ds.PINS_JSON, {}).get(c.option, {})
             dismissed = [
                 f"- {clip(str(p.get('text', '')))} — {_one_line(str(p.get('reason', '')), 200)}"
-                for pins_of in pins.values() for p in pins_of if isinstance(p, dict) and p.get("status") == "dismissed"
+                for p in dc.items(c.design, c.option) if p.get("status") == "rejected"
             ]
             if dismissed:
                 notes.append((f"Design of #{c.number}: why review findings were dismissed", "\n".join([*dismissed, "", source])))

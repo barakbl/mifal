@@ -1,5 +1,5 @@
 // Pins on a demo: validating what the sandboxed frame says, numbering, grouping and what "Apply changes" would send.
-import type { ChatMessage, FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
+import type { FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
 
 /** A click the pin script in the demo reports (`source: 'mifal-pin'`, see server seeds/design-kit/pin.js). */
 export interface PinClick { selector: string; rx: number; ry: number; label: string }
@@ -33,45 +33,30 @@ export function isFromFrame(source: MessageEventSource | null, frame: HTMLIFrame
   return frame !== null && frame.contentWindow !== null && source === frame.contentWindow
 }
 
-/** The pins the frame draws: open ones and review findings waiting for a decision (not dismissed, applied, lost or
- * resolved ones), numbered like the side panel (position in the list, from 1). */
+/** The pins the frame draws: changes still to do or decide (approved or proposed) that point at a spot, not chat
+ * suggestions or finished ones; numbered like the side panel (position in the list, from 1). */
 export function framePins(pins: Pin[]): { id: string; n: number; selector: string; rx: number; ry: number }[] {
-  return pins.flatMap((p, i) => (p.status === 'open' || p.status === 'proposed' ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry }] : []))
+  return pins.flatMap((p, i) => ((p.status === 'approved' || p.status === 'proposed') && p.source !== 'chat' ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry }] : []))
 }
 
-export type PinGroups = Record<PinStatus, Pin[]>
-
-export function groupPins(pins: Pin[]): PinGroups {
-  const out: PinGroups = { open: [], resolved: [], applied: [], lost: [], proposed: [], dismissed: [], deferred: [] }
-  for (const p of pins) out[p.status].push(p)
-  return out
+/** What "Apply changes" would send: the approved changes (nothing else). */
+export function applyPreview(pins: Pin[]): number {
+  return pins.filter((p) => p.status === 'approved').length
 }
 
-/** What "Apply changes" would send: the open pins and the chat messages no version has applied yet. */
-export function applyPreview(pins: Pin[], messages: ChatMessage[]): { pins: number; messages: number } {
-  return {
-    pins: pins.filter((p) => p.status === 'open').length,
-    messages: messages.filter((m) => m.role === 'user' && !m.applied_in).length,
-  }
-}
-
-/** "Apply changes (2 pins, 1 message)" */
-export function applyLabel(n: { pins: number; messages: number }, briefChanged: boolean): string {
-  const parts = [
-    n.pins > 0 ? `${n.pins} ${n.pins === 1 ? 'pin' : 'pins'}` : '',
-    n.messages > 0 ? `${n.messages} ${n.messages === 1 ? 'message' : 'messages'}` : '',
-    briefChanged ? 'brief edit' : '',
-  ].filter(Boolean)
+/** "Apply changes (2 approved)" */
+export function applyLabel(approved: number, briefChanged: boolean): string {
+  const parts = [approved > 0 ? `${approved} approved` : '', briefChanged ? 'brief edit' : ''].filter(Boolean)
   return parts.length ? `Apply changes (${parts.join(', ')})` : 'Apply changes'
 }
 
 export const STATUS_LABEL: Record<PinStatus, string> = {
-  open: 'Open', resolved: 'Resolved', applied: 'Applied', lost: 'Lost', proposed: 'To decide', dismissed: 'Dismissed', deferred: 'Carried to dev',
+  proposed: 'To decide', approved: 'Approved', applied: 'Applied', rejected: 'Rejected', carried: 'Carried to dev',
 }
 
 export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocking: 'Blocking', should_fix: 'Should fix', nice_to_have: 'Nice to have' }
 export const SEVERITY_ORDER: FindingSeverity[] = ['blocking', 'should_fix', 'nice_to_have']
-export const SOURCE_LABEL: Record<PinSource, string> = { user: 'You', ui: 'UI review', ux: 'UX review' }
+export const SOURCE_LABEL: Record<PinSource, string> = { you: 'You', chat: 'Chat', ui: 'UI review', ux: 'UX review', brief: 'Brief' }
 
 /** Findings by severity, most severe first; one without a severity counts as `should_fix`. */
 export function groupFindings(findings: Pin[]): { severity: FindingSeverity; items: Pin[] }[] {
@@ -82,3 +67,31 @@ export function groupFindings(findings: Pin[]): { severity: FindingSeverity; ite
 
 /** The dismissal reason must be one non-empty line (the server writes it into the brief as one bullet). */
 export const validReason = (reason: string): boolean => reason.trim().length > 0 && !reason.trim().includes('\n') && reason.length <= 200
+
+/** The round's counts: "Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided". No running total. */
+export function roundLine(review: { id: string; status: string; findings?: number; bumped?: number; dropped?: number; reopened?: number }): string | null {
+  if (review.status !== 'done') return null
+  const fresh = review.findings ?? 0
+  const bumped = review.bumped ?? 0
+  const dropped = review.dropped ?? 0
+  const reopened = review.reopened ?? 0
+  const round = `Round ${review.id.replace(/^r/, '')}`
+  return `${round}: ${fresh} new, ${bumped} ${bumped === 1 ? 'repeat' : 'repeats'} (bumped), ${dropped} dropped as decided` + (reopened > 0 ? `, ${reopened} reopened` : '')
+}
+
+/** The demo's own link to a screen and state (`#screen=<slug>&state=<slug>`: the lower-case, dash-separated names). */
+export function demoHash(screen?: string, state?: string): string {
+  const slug = (t: string) => t.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  if (!screen) return ''
+  return `#screen=${slug(screen)}${state ? `&state=${slug(state)}` : ''}`
+}
+
+export type ChangeFilters = { source: PinSource | 'all'; severity: FindingSeverity | 'all'; screen: string; status: PinStatus | 'all' }
+export const NO_FILTERS: ChangeFilters = { source: 'all', severity: 'all', screen: 'all', status: 'all' }
+
+/** The list under the filters: by source, severity, screen and status. */
+export function filterChanges(pins: Pin[], f: ChangeFilters): Pin[] {
+  return pins.filter((p) =>
+    (f.source === 'all' || p.source === f.source) && (f.severity === 'all' || (p.severity ?? 'should_fix') === f.severity)
+    && (f.screen === 'all' || (p.screen ?? '') === f.screen) && (f.status === 'all' || p.status === f.status))
+}

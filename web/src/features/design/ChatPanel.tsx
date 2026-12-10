@@ -1,4 +1,5 @@
-// The side chat about one version of a demo. A message waits for "Apply changes" until a version applies it.
+// The side chat about one version of a demo. A message you send is also a suggestion on the changes list: it is sent by
+// "Apply changes" only once you approve it there.
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlertIcon, MessageSquareIcon, SendIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -36,7 +37,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
           : loading ? <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
           : messages.length === 0 ? (
             <p data-testid="chat-empty" className="text-sm text-muted-foreground">
-              Ask about this version or describe a change. Your messages are applied together with the pins.
+              Ask about this version or describe a change. Your messages join the changes list as suggestions: approve one there to apply it.
             </p>
           ) : messages.map((m) => (
             <div key={m.id} data-testid={`chat-${m.id}`} className={cn('flex flex-col gap-0.5', m.role === 'user' ? 'items-end' : 'items-start')}>
@@ -45,7 +46,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
               </p>
               {m.bring_from && <span data-testid={`chat-bring-${m.id}`} className="text-xs text-muted-foreground">from Option {m.bring_from.option.toUpperCase()}</span>}
               {m.role === 'user' && (
-                <span className="text-xs text-muted-foreground">{m.applied_in ? `Applied in ${m.applied_in}` : 'Waiting for Apply changes'}</span>
+                <span className="text-xs text-muted-foreground">On the changes list</span>
               )}
             </div>
           ))}

@@ -36,13 +36,13 @@ const version = (id: string, over: Partial<DesignVersion> = {}): DesignVersion =
   id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1.25, summary: '', warnings: [], created_at: '', ...over,
 })
 const option = (versions: DesignVersion[], over: Partial<DesignOptionState> = {}): DesignOptionState => ({
-  id: 'a', versions, building: null, failed: null, brief_changed: false, pending_messages: 0, ...over,
+  id: 'a', versions, building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0, ...over,
 })
 const brief = (over: Partial<BriefState> = {}): BriefState => ({
   markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: false, ...over,
 })
 const pin = (id: string, over: Partial<Pin> = {}): Pin => ({
-  id, selector: '#main', rx: 0.5, ry: 0.5, text: `comment ${id}`, status: 'open', reason: '', carried_from: null, created_at: '', ...over,
+  id, selector: '#main', rx: 0.5, ry: 0.5, text: `comment ${id}`, status: 'approved', reason: '', created_at: '', source: 'you', ...over,
 })
 const chat = (over: Partial<ChatState> = {}): ChatState => ({ messages: [], paused: false, ...over })
 
@@ -186,20 +186,22 @@ describe('a built demo', () => {
     expect(screen.queryByTestId('pin-draft')).not.toBeInTheDocument()
   })
 
-  it('lists the pins with their status and reason, resolves and reopens', async () => {
+  it('lists the changes with their status and reason, holds one back and puts it in again', async () => {
     two()
     m.listPins.mockResolvedValue([
-      pin('p1'), pin('p2', { status: 'applied', reason: 'applied in v2' }),
-      pin('p3', { status: 'lost', reason: 'the target no longer exists in v2' }), pin('p4', { carried_from: 'v1/p1' }),
+      pin('p1'), pin('p2', { status: 'applied', reason: 'applied in v2', applied_in: 'v2', version: 'v1' }),
+      pin('p3', { status: 'rejected', reason: 'the target no longer exists in v2' }), pin('p4', { source: 'chat', status: 'proposed' }),
     ])
-    m.patchPin.mockResolvedValue(pin('p1', { status: 'resolved' }))
+    m.patchPin.mockResolvedValue(pin('p1', { status: 'proposed' }))
     renderPage()
     expect(await screen.findByTestId('pin-status-p2')).toHaveTextContent('Applied')
+    expect(screen.getByTestId('pin-p2')).toHaveTextContent('raised on v1, applied in v2')
     expect(screen.getByTestId('pin-reason-p3')).toHaveTextContent('no longer exists')
-    expect(screen.getByTestId('pin-p4')).toHaveTextContent('Carried over from v1 · p1')
-    expect(screen.queryByTestId('pin-toggle-p2')).not.toBeInTheDocument() // applied / lost are closed
-    await userEvent.click(screen.getByTestId('pin-toggle-p1'))
-    await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'resolved' }))
+    expect(screen.getByTestId('pin-source-p4')).toHaveTextContent('Chat')
+    expect(screen.queryByTestId('hold-p2')).not.toBeInTheDocument() // applied / rejected are closed
+    expect(screen.queryByTestId('approve-p1')).not.toBeInTheDocument() // already approved
+    await userEvent.click(screen.getByTestId('hold-p1'))
+    await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
   })
 
   it('shows an empty pin and chat state', async () => {
@@ -218,23 +220,30 @@ describe('a built demo', () => {
     await userEvent.type(await screen.findByTestId('chat-input'), 'Why blue?')
     await userEvent.click(screen.getByTestId('chat-send'))
     await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'Why blue?'))
-    expect(await screen.findByTestId('chat-m1')).toHaveTextContent('Waiting for Apply changes')
+    expect(await screen.findByTestId('chat-m1')).toHaveTextContent('On the changes list')
     expect(screen.getByTestId('chat-paused')).toBeInTheDocument()
   })
 
-  it('Apply changes counts open pins and unapplied messages, and sends the version it was looking at', async () => {
+  it('Apply changes counts the approved changes only, and sends the version it was looking at', async () => {
     two()
-    m.listPins.mockResolvedValue([pin('p1'), pin('p2', { status: 'resolved' })])
-    m.getDesignChat.mockResolvedValue(chat({ messages: [
-      { id: 'm1', role: 'user', text: 'a', at: '', applied_in: null }, { id: 'm2', role: 'user', text: 'b', at: '', applied_in: 'v2' },
-    ] }))
+    m.listPins.mockResolvedValue([pin('p1'), pin('p2', { status: 'proposed' }), pin('p3', { source: 'chat', status: 'proposed' })])
+    m.getDesignChat.mockResolvedValue(chat({ messages: [{ id: 'm1', role: 'user', text: 'a', at: '', applied_in: null }] }))
     m.applyDesignChanges.mockResolvedValue(job({ id: 'j3', kind: 'apply', version: 'v3' }))
     renderPage()
     const btn = await screen.findByTestId('apply-changes')
-    await waitFor(() => expect(btn).toHaveTextContent('Apply changes (1 pin, 1 message)'))
+    await waitFor(() => expect(btn).toHaveTextContent('Apply changes (1 approved)')) // not the proposed finding, not the chat message
     expect(screen.getByTestId('apply-hint')).toHaveTextContent('Up to $2.00')
     await userEvent.click(btn)
     await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalledWith('test', 9, 'a', { version: 'v2' }))
+  })
+
+  it('Apply changes is off when only proposed changes are on the list', async () => {
+    two()
+    m.listPins.mockResolvedValue([pin('p1', { status: 'proposed', source: 'ui', severity: 'blocking' })])
+    renderPage()
+    await screen.findByTestId('pin-p1')
+    expect(screen.getByTestId('apply-changes')).toBeDisabled()
+    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Approve changes')
   })
 
   it('Apply changes is off with nothing to apply, and offers the brief edit when the brief changed', async () => {

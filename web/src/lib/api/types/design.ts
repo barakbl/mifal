@@ -57,10 +57,11 @@ export interface BriefState {
 }
 export interface SaveBriefRequest { markdown: string; has_ui: boolean }
 
-/** `proposed`: a review finding nobody decided on; `dismissed`: turned down with a reason */
-export type PinStatus = 'open' | 'resolved' | 'applied' | 'lost' | 'proposed' | 'dismissed' | 'deferred'
-/** who made a pin: the person, or a review (`ui` / `ux`) */
-export type PinSource = 'user' | 'ui' | 'ux'
+/** The changes list: `proposed` nobody decided yet; `approved` is what Apply sends; `rejected` turned down with a reason;
+ * `carried` goes into the dev tickets */
+export type PinStatus = 'proposed' | 'approved' | 'applied' | 'rejected' | 'carried'
+/** who raised a change: you (a pin), a chat suggestion, a review (`ui` / `ux`) or a brief edit */
+export type PinSource = 'you' | 'chat' | 'ui' | 'ux' | 'brief'
 export type VersionKind = 'build' | 'apply' | 'restore'
 
 /** One version of a demo option (`options/<k>/v<n>/`). */
@@ -113,32 +114,44 @@ export interface DesignOptionState {
   failed: StudioJob | null
   /** the approved brief changed since the latest version was made */
   brief_changed: boolean
+  /** chat suggestions still proposed */
   pending_messages: number
+  /** approved changes: what Apply sends */
+  approved?: number
 }
 
-/** A comment on a spot of a demo version; its selector is a tiny CSS subset (`#id`, `tag.class`, `tag:nth-of-type(n)`). */
+/** One item of the changes list: a pin of yours, a chat suggestion or a review finding. A pin's selector is a tiny CSS subset
+ * (`#id`, `tag.class`, `tag:nth-of-type(n)`). */
 export interface Pin {
   id: string
   selector: string
   rx: number
   ry: number
+  /** the full text, never cut */
   text: string
   status: PinStatus
+  /** why it was rejected or carried; "raised again after v2" on a reopened one */
   reason: string
-  carried_from: string | null
   created_at: string
-  /** a review finding is a pin on the reviewed version (absent: the person's own pin) */
-  source?: PinSource
+  source: PinSource
   severity?: FindingSeverity | null
-  /** a finding that repeats an earlier review's: `r4/v3/p12` */
-  repeat_of?: string | null
+  /** where a finding is about */
+  screen?: string
+  state?: string
+  viewport?: string
   /** the review (`r1`) a finding came from, and what the reviewer suggested */
   review?: string | null
   fix?: string
+  /** the version it was raised on, and the one that applied it */
+  version?: string
+  applied_in?: string | null
+  /** how many later reviews raised the same thing again (the merge step), and their wording */
+  bumps?: number
+  notes?: string[]
   bring_from?: BringFrom | null
 }
 export interface AddPinRequest { selector: string; rx: number; ry: number; text: string; bring_from?: BringFrom }
-export interface PatchPinRequest { status?: 'open' | 'resolved'; text?: string }
+export interface PatchPinRequest { status?: 'approved' | 'proposed'; text?: string }
 
 export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null; bring_from?: BringFrom | null }
 export interface ChatState { messages: ChatMessage[]; /** the budget ran out: the message was kept, not answered */ paused: boolean }
@@ -177,10 +190,15 @@ export interface ReviewInfo {
   started_at: string
   error: string
   summaries: Record<string, string>
-  /** how many findings this review made, how many repeat an earlier review's, and the review before this one */
+  /** the round's counts: new changes, repeats that bumped an item, duplicates of a rejected one that were dropped, applied
+   * ones reopened, and the review before this one */
   findings?: number
-  repeats?: number
+  bumped?: number
+  dropped?: number
+  reopened?: number
   previous?: string | null
+  /** `ai` (the merge job) or `fallback` (word overlap: the job failed) */
+  merge?: string
   /** mifal's own notes about the demo build (an unreachable screen or state) */
   warnings?: string[]
 }
@@ -201,8 +219,9 @@ export interface SaveAnswersRequest { answers: AnswerItem[] }
 export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
-export interface DecisionRequest { action: 'accept' | 'dismiss' | 'defer'; reason?: string }
-export interface BulkDecisionRequest { action: 'accept' | 'dismiss' | 'defer'; pin_ids: string[]; reason?: string }
+export type DecisionAction = 'approve' | 'reject' | 'carry'
+export interface DecisionRequest { action: DecisionAction; reason?: string }
+export interface BulkDecisionRequest { action: DecisionAction; pin_ids: string[]; reason?: string }
 export interface BulkDecisionResult { decided: Pin[]; skipped: { id: string; error: string }[] }
 
 /** An image of the real app uploaded for the design profile. */

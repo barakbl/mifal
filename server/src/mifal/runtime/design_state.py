@@ -3,7 +3,8 @@
     <run>/design/brief.md
     <run>/design/options/<k>/v<n>/…      the files of one demo version
     <run>/design/options/<k>/.build-<job>/   a job's staging folder (never listed or served; renamed to v<n+1> on success)
-    <run>/design/pins.json               {option: {version: [pin, …]}}
+    <run>/design/changes.json            {option: [change, …]}: the one list every change is decided on (#610)
+    <run>/design/pins.json               the old {option: {version: [pin, …]}}: read once, to make `changes.json`, never written
     <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, warnings, brief_sha, …}}}
     <run>/design/briefs/<k>-<v>.md       the brief a version was made from (a later brief edit is a change request)
     <run>/design/chat/<k>-<v>.json       the side chat about one version
@@ -27,7 +28,8 @@ from typing import Any
 BRIEF_MD = "brief.md"
 BRIEF_META_JSON = "brief.json"  # {has_ui, approved, comment_id, comment_url}
 OPTIONS_JSON = "options.json"
-PINS_JSON = "pins.json"
+PINS_JSON = "pins.json"  # before #610: read for the migration only
+CHANGES_JSON = "changes.json"
 #: {option: {"<screen>::<state>": reason}}: states the owner said need no screenshot
 SHOT_OVERRIDES_JSON = "shot-overrides.json"
 PROFILE_JSON = "profile.json"
@@ -52,12 +54,12 @@ def design_marker(ref: str) -> str:
 
 
 def ensure_design_dirs(design: Path) -> None:
-    """Create the layout (idempotent); `pins.json` starts empty."""
+    """Create the layout (idempotent); `changes.json` starts empty (a design that has only `pins.json` is converted when
+    it is first written: design_changes.py)."""
     for sub in ("options", "reviews", "jobs"):
         (design / sub).mkdir(parents=True, exist_ok=True)
-    pins = design / PINS_JSON
-    if not pins.exists():
-        pins.write_text("{}\n", encoding="utf-8")
+    if not (design / CHANGES_JSON).exists() and not (design / PINS_JSON).exists():
+        (design / CHANGES_JSON).write_text("{}\n", encoding="utf-8")
 
 
 def version_dir(design: Path, option: str, version: str) -> Path | None:

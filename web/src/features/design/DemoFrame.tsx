@@ -13,9 +13,11 @@ export const DEMO_SANDBOX = 'allow-scripts'
  * the network (docs/design-studio.md); a test pins both.
  */
 export function DemoFrame({
-  number, option, version, className, frameRef, onLoad,
+  number, option, version, hash = '', className, frameRef, onLoad,
 }: {
   number: number; option: string; version: string; className?: string
+  /** `#screen=…&state=…`: the screen and state to show (the demo listens to its hash) */
+  hash?: string
   /** the studio page talks to the demo with postMessage through this frame (pins.ts) */
   frameRef?: Ref<HTMLIFrameElement>; onLoad?: () => void
 }) {
@@ -26,7 +28,7 @@ export function DemoFrame({
       onLoad={onLoad}
       data-testid="demo-frame"
       title={`Demo ${option} ${version}`}
-      src={designUrl(repo, number, option, version)}
+      src={designUrl(repo, number, option, version) + hash}
       sandbox={DEMO_SANDBOX}
       referrerPolicy="no-referrer"
       loading="lazy"
