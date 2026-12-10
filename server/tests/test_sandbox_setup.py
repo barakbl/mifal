@@ -131,10 +131,10 @@ def test_a_second_proof_is_refused_while_one_runs(repo, tmp_path):
     wait_for_sync(lambda: sandbox_setup._running == {})
 
 
-def test_proof_of_an_ssh_draft_is_not_available_yet(repo):
-    job = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh")}).json()
-    done = finished(repo, job["id"])
-    assert done["state"] == "failed" and "not available yet" in done["summary"]
+def test_an_ssh_draft_without_host_details_is_refused(repo):
+    # #638: sandbox.yaml of kind ssh needs host, remote_dir and remote_port
+    res = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh")})
+    assert res.status_code == 422 and "required for kind ssh" in res.json()["detail"]
 
 
 def test_an_invalid_draft_is_refused_before_any_proof(repo):
