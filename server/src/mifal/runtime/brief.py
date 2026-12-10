@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import claude_memory
+from .. import autonomy_plan, claude_memory
 from ..config import Project
 from ..schemas import (
     MAX_PLANNER_QUESTIONS,
@@ -112,6 +112,8 @@ class BriefContext:
     where_to_look: str = ""
     #: the reviewers' `## Declared stubs` section (issue #532)
     stubs: str = ""
+    #: issue #622 (planner steps): the ticket's autonomy level (3 decide for me, 2 ask when it matters, 1 ask everything)
+    autonomy: int = 3
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
     issue_change: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
@@ -329,11 +331,14 @@ def _planner_contract(ctx: BriefContext) -> str:
     if "ask" in options:
         lines.append(
             f"- `ask`: ask the person up to {MAX_PLANNER_QUESTIONS} questions in `questions` when the issue is "
-            "ambiguous or you need information you cannot get. The run waits for their answer, then you plan again."
+            "ambiguous or you need information you cannot get. Each question is `{id, question, options: [{id, label, "
+            "description}], recommended}` with 2 to 4 options (free text is always allowed too) and the id of the "
+            "option you recommend. The run waits for their answer, then you plan again."
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
     lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning(), "", _decisions_planning()]
+    lines += ["", _autonomy_planning(ctx)]
     return "\n".join(lines)
 
 
@@ -349,6 +354,14 @@ def _decisions_planning() -> str:
         "should have made, `technical`). The Coder implements them as fixed and does not re-decide. On a re-plan, "
         "keep the earlier decisions (listed in `## Earlier decisions`) unless the feedback changes them."
     )
+
+
+def _autonomy_planning(ctx: BriefContext) -> str:
+    """Planner rule for the ticket's autonomy level (issue #622, docs/autonomy.md)."""
+    if ctx.autonomy != 3 and "ask" not in (ctx.planner_options or ["code"]):
+        return (f"Autonomy level {ctx.autonomy}. This step cannot ask the owner: decide everything yourself and record "
+                "each decision in `decisions`.")
+    return "Autonomy level " + str(ctx.autonomy) + ". " + autonomy_plan.RULES.get(ctx.autonomy, autonomy_plan.RULES[3])
 
 
 def _decision_lines(decisions: list[Any]) -> list[str]:
@@ -925,6 +938,9 @@ def _review_text(step: StepRecord) -> str:
         lines = ["Questions asked of the person, and their answers:", ""]
         for i, q in enumerate(r.questions, 1):
             a = r.answers[i - 1].strip() if i - 1 < len(r.answers) else ""
+            item = r.question_items[i - 1] if i - 1 < len(r.question_items) else None
+            if item is not None and a:
+                a = autonomy_plan.label_of(item, a)  # an option id becomes its label
             lines.append(f"{i}. {q.strip()}\n   Answer: {a or '(no answer)'}")
         if note:
             lines += ["", f"Additional note from the person: {note}"]

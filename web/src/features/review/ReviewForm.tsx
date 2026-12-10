@@ -299,6 +299,27 @@ function ReviewFormBody({
                   <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-medium text-muted-foreground tabular-nums" aria-hidden>{i + 1}</span>
                   <div className="min-w-0 flex-1 text-sm" id={`${formId}-q${i}`}><MarkdownPreview source={qn} /></div>
                 </div>
+                {(review.question_items?.[i]?.options ?? []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pl-7" role="group" aria-label={`Options for question ${i + 1}`}>
+                    {review.question_items![i].options.map((o) => {
+                      const recommended = review.question_items![i].recommended === o.id || review.question_items![i].recommended === o.label
+                      return (
+                        <Button
+                          key={o.id}
+                          type="button"
+                          size="sm"
+                          variant={(draft.answers[i] ?? '') === o.label ? 'default' : 'outline'}
+                          disabled={stale}
+                          title={o.description || undefined}
+                          data-testid={`option-${i}-${o.id}`}
+                          onClick={() => update({ ...draft, answers: draft.answers.map((a, j) => (j === i ? o.label : a)) })}
+                        >
+                          {o.label}{recommended ? ' (recommended)' : ''}
+                        </Button>
+                      )
+                    })}
+                  </div>
+                )}
                 <Textarea
                   value={draft.answers[i] ?? ''}
                   onChange={(e) => update({ ...draft, answers: draft.answers.map((a, j) => (j === i ? e.target.value : a)) })}

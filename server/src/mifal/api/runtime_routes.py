@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .. import autonomy as autonomy_mod
 from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
@@ -62,6 +63,8 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    ChangeDecisionRequest,
+    DecisionHold,
     Finding,
     FindingsCheckReport,
     STEP_ID_PATTERN,
@@ -536,6 +539,52 @@ async def approve_deploy(ticket: TicketParam, seq: SeqParam, request: Request) -
         return await _runtime(request).approve_deploy(int(ticket), seq)
     except NotWaiting as exc:
         raise ApiError(409, "This run is not waiting for a deploy approval", "not_waiting") from exc
+
+
+def _decision_run(request: Request, ticket: str, seq: int) -> tuple[Any, int]:
+    if not ticket.isdigit():
+        raise HTTPException(404, "only a task's run has decisions to approve")
+    return ctx_of(request), int(ticket)
+
+
+@router.get("/runs/{ticket}/{seq}/decisions-hold")
+def decisions_hold(ticket: TicketParam, seq: SeqParam, request: Request) -> DecisionHold:
+    """The high-risk decisions of the run that hold its merge at autonomy 3 (issue #622, docs/autonomy.md)."""
+    ctx, number = _decision_run(request, ticket, seq)
+    return autonomy_mod.hold_status(ctx.project, ctx.engine, number, seq)
+
+
+@router.post("/runs/{ticket}/{seq}/approve-decisions")
+async def approve_decisions(ticket: TicketParam, seq: SeqParam, request: Request) -> DecisionHold:
+    """Approve all the high-risk decisions of the run at once: the merge hold is released."""
+    ctx, number = _decision_run(request, ticket, seq)
+    await asyncio.to_thread(autonomy_mod.approve, ctx.engine, number, seq)
+    ctx.bus.run(ticket, seq)
+    ctx.bus.board()
+    _runtime(request).wake()
+    return await asyncio.to_thread(autonomy_mod.hold_status, ctx.project, ctx.engine, number, seq)
+
+
+@router.post("/runs/{ticket}/{seq}/decisions/{decision_id}/change")
+async def change_decision(
+    ticket: TicketParam, seq: SeqParam, decision_id: str, body: ChangeDecisionRequest, request: Request,
+) -> RunSummary:
+    """Change one decision instead of approving: a feedback run carries the new choice to the Planner and the Coder."""
+    ctx, number = _decision_run(request, ticket, seq)
+    record = await asyncio.to_thread(_runtime(request).index.load, ticket, seq)
+    decisions = await asyncio.to_thread(autonomy_mod.plan_decisions, ctx.project, record)
+    decision = next((d for d in decisions if d.id == decision_id), None)
+    if decision is None:
+        raise HTTPException(404, f"run {seq} of #{ticket} has no decision {decision_id!r}")
+    note = autonomy_mod.change_note(decision, body.choice, body.note)
+    try:
+        return await _runtime(request).send_back(number, note)
+    except WorkflowInactive as exc:
+        raise ApiError(409, str(exc), "workflow_inactive") from exc
+    except MoveRefused as exc:
+        raise ApiError(409, str(exc), exc.code, code=exc.code) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} has no run") from exc
 
 
 class ConfirmRequest(BaseModel):

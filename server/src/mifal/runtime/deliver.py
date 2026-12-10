@@ -43,6 +43,7 @@ class DeliverEnv:
     github: GitHub | None
     emit: Callable[..., None]  # (type, message, **data)
     risk_rules: RiskRules | None = None  # the repo's rules for the risk from the diff; None or mode off: not scored
+    autonomy: int = 3  # issue #622: at 3 the PR lists the high-risk decisions as "needs your approval before merge"
 
 
 @dataclass
@@ -210,6 +211,8 @@ def _decisions_section(env: DeliverEnv, record: RunRecord) -> list[str]:
         line = f"- **{_cell(d.title)}** — {_cell(d.choice)} ({d.risk} risk, {'reversible' if d.reversible else 'irreversible'})"
         if d.id in changes:
             line += f"; changed by the Coder: {_cell(changes[d.id].new_choice)}"
+        if d.risk == "high" and env.autonomy == 3:
+            line += "; **needs your approval before merge**"
         out.append(line)
     return [*out, ""]
 

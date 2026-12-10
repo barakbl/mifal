@@ -1098,6 +1098,18 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         )
     elif "[fake:deep]" in req.prompt and "deep" in options:
         out.update(next="deep", plan=plan.replace("None.", "Needs a deep investigation."))
+    elif "[fake:ask-options]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:  # issue #622
+        out.update(
+            next="ask", plan=plan.replace("None.", "Needs answers."),
+            questions=[{
+                "id": "q1", "question": f"Which transport for {title}?",
+                "options": [
+                    {"id": "sse", "label": "SSE", "description": "One-way, simple."},
+                    {"id": "ws", "label": "WebSocket", "description": "Two-way."},
+                ],
+                "recommended": "sse",
+            }],
+        )
     elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
         out.update(
             next="ask", plan=plan.replace("None.", "Needs answers."),

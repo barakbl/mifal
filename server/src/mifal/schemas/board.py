@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .agents import Risk
+from .autonomy import Autonomy
 from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, ProdVerifyMode, ReviewKind, RunKind, RunStatus, StepStatus, ValidationIssue, Verdict, WorkflowId
 from .merge import BaseHealth, MergeOutcomeKind
 from .progress import StepProgressData
@@ -283,6 +284,9 @@ class CreateIssueRequest(BaseModel):
     workflow: WorkflowId | None = None  # the board it is created from (default: the first active workflow)
     #: "Behind a toggle": auto = the planner decides; yes / no override it (kept as a `mifal:toggle:*` label)
     toggle: ToggleMode = "auto"
+    #: issue #622: the autonomy level of the ticket (3 decide for me, 2 ask when it matters, 1 ask me everything);
+    #: None = the board default
+    autonomy: Autonomy | None = None
 
 
 class NewTask(BaseModel):
@@ -299,6 +303,7 @@ class NewTask(BaseModel):
     start: bool | None = None
     #: `<issue>-<slug>` of the design it is made from: the server puts the marker the dev reviewers look for in the body
     design: str | None = Field(default=None, max_length=80, pattern=r"^\d+-[a-z0-9-]+$")
+    autonomy: Autonomy | None = None  # overrides the request's `autonomy`
 
 
 class CreateBatchOptions(BaseModel):
@@ -307,6 +312,7 @@ class CreateBatchOptions(BaseModel):
     start: bool = False
     workflow: WorkflowId | None = None
     toggle: ToggleMode = "auto"
+    autonomy: Autonomy | None = None  # issue #622: for every task that has none of its own
     umbrella_title: str | None = Field(default=None, max_length=MAX_NEW_ISSUE_TITLE)
     #: issues the umbrella names in its body (a design issue): `Design: #N`
     link_issues: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)

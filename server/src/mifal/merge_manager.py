@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from . import autonomy
 from . import board as board_mod
 from . import merge_store
 from . import merge_summary
@@ -570,6 +571,8 @@ def _decide(
                 return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
                                            f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
+    if project is not None and (hold := autonomy.merge_hold(project, engine, number, run_seq)) is not None:
+        return out("needs_review", hold), False  # issue #622: autonomy 3, high-risk decisions the owner has not approved
     if stage:
         read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None  # one read for both
         if not conflicted and pr.mergeable_state not in _OK_STATES and not (read and _only_optional_not_green(pr, read)):

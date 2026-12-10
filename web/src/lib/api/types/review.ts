@@ -24,13 +24,23 @@ export interface Decision {
   reversible: boolean
   kind: 'product' | 'technical'
 }
+/** #622: one answer a question offers (2 to 4 per question; free text is always allowed too) */
+export interface QuestionOption { id: string; label: string; description: string }
+/** #622: a Planner question; an old plain string loads as a question without options */
+export interface PlannerQuestion { id: string; question: string; options: QuestionOption[]; recommended: string | null }
+/** #622: 3 decide for me (default), 2 ask when it matters, 1 ask me everything */
+export type Autonomy = 1 | 2 | 3
+export interface AutonomySettings { level: Autonomy }
+export interface IssueAutonomy { level: Autonomy | null; effective: Autonomy }
+/** `GET /runs/{ticket}/{seq}/decisions-hold`: the high-risk decisions that hold the merge at autonomy 3 */
+export interface DecisionHold { pending: number; unreadable?: boolean; approved: boolean; ids: string[] }
 export interface DecisionChange { id: string; new_choice: string; why: string }
 export interface PlannerOutput {
   plan_md: string
   risk: Risk
   next: PlannerNext
   research_questions: string[]
-  questions: string[]
+  questions: PlannerQuestion[]
   toggle?: { name: string; reason: string } | null
   migration?: boolean
   migration_reason?: string
@@ -43,6 +53,8 @@ export interface Overlap { ticket: number; files: string[]; kind: 'same_change' 
 export interface StepReview {
   kind: ReviewKind
   questions: string[]
+  /** #622: the same questions with their options and the recommended one (absent on old reviews) */
+  question_items?: PlannerQuestion[]
   source_step: string | null
   instructions: string | null
   comment_id: number | null

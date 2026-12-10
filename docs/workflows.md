@@ -608,3 +608,8 @@ When the PR of `waits_on` (`mifal/issue-N`) merges, the stub's owner ticket gets
 that #N merged"), or, if it is closed, a follow-up ticket claimed for the same workflow. The reviewer's brief lists the
 declared stubs, and a comment or code that says "until #N", "when … lands", "placeholder" or "TODO(#N)" with no
 matching stub is a `should_fix`.
+
+## Autonomy
+
+Every ticket has an autonomy level (3 decide for me, 2 ask when it matters, 1 ask me everything), with a default per
+board. See [autonomy.md](autonomy.md).

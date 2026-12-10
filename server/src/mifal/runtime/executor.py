@@ -26,6 +26,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
+from .. import autonomy as autonomy_mod
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from .. import triage as triage_mod
@@ -2619,6 +2620,7 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
+            autonomy=self._autonomy() if planner else 3,
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             failure_notes=failure_notes, branch_stat=branch_stat,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
@@ -2706,7 +2708,10 @@ class RunExecutor:
             if plan is None:
                 raise RunFailure("invalid_output", PLANNER_INVALID, step.id)
         else:
-            plan, note = normalize_planner(parsed, options, max_research)
+            plan, note = normalize_planner(
+                parsed, options, max_research, autonomy=self._autonomy(), answered=self._answered_question_ids(),
+                asked_before=self._asked_before(),
+            )
             if note:
                 self._event("info", f"{step.node_name}: {note}")
             plan = apply_override(
@@ -2734,6 +2739,30 @@ class RunExecutor:
         self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         return _PLANNER_OUTCOMES[plan.next]
+
+    def _autonomy(self) -> int:
+        """The autonomy level of this ticket for the Planner step now (issue #622): its own, else the board's, else 3.
+        Read per step, so a change applies to the next Planner step and not to one that is running."""
+        r = self.record
+        if not r.ticket.isdigit():
+            return autonomy_mod.get_default(self.env.engine, r.workflow_id)
+        return autonomy_mod.effective(self.env.engine, int(r.ticket), r.workflow_id)
+
+    def _answered_reviews(self) -> list[StepReview]:
+        return [
+            s.review for s in self.record.steps
+            if s.review is not None and s.review.kind == "questions" and s.review.answered_at
+        ]
+
+    def _answered_question_ids(self) -> frozenset[str]:
+        """Ids and texts of the questions the owner already answered in this run (autonomy 1 and 2 do not ask them again)."""
+        return frozenset(
+            x for rv in self._answered_reviews() for q in rv.question_items for x in (q.id, q.question) if x
+        )
+
+    def _asked_before(self) -> bool:
+        """The owner already answered a round of questions in this run."""
+        return bool(self._answered_reviews())
 
     def _keep_earlier_decisions(self, plan: PlannerOutput) -> PlannerOutput:
         """A re-plan that returns no decisions keeps the earlier plan's (issue #621); otherwise the new list stands."""
@@ -2938,7 +2967,8 @@ class RunExecutor:
             except OSError:
                 source_text = parent.summary or None
         review = StepReview(
-            kind=kind, questions=list(planner.questions) if planner and kind == "questions" else [],  # type: ignore[arg-type]
+            kind=kind, questions=[q.question for q in planner.questions] if planner and kind == "questions" else [],  # type: ignore[arg-type]
+            question_items=list(planner.questions) if planner and kind == "questions" else [],
             source_step=parent.id if parent else None, instructions=node.instructions,
         )
         await self._wait_for_answer(step, review, render_review_md(review, source_text))
@@ -4117,7 +4147,8 @@ class RunExecutor:
         from .. import merge_manager  # late: the merge manager imports the runtime
 
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
-                          risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine))
+                          risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine),
+                          autonomy=await asyncio.to_thread(self._autonomy))
         if r.kind != "feedback":
             await self._refresh_where_to_look()
         async with self.env.git_lock:

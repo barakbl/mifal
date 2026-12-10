@@ -113,7 +113,7 @@ export function PlannerView({ planner, decisionChanges }: { planner: PlannerOutp
       {planner.next === 'ask' && planner.questions.length > 0 && (
         <section className="space-y-1.5">
           <SectionLabel>Questions for you</SectionLabel>
-          <NumberedList items={planner.questions} label="Questions for you" />
+          <NumberedList items={planner.questions.map((q) => (typeof q === 'string' ? q : q.question))} label="Questions for you" />
         </section>
       )}
       <section className="space-y-1.5">

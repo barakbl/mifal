@@ -87,6 +87,8 @@ class IssueRow(SQLModel, table=True):
     #: signature of the last hand edit of a mifal label that sync reverted with a comment (so one change gets one
     #: comment); cleared when the labels are in line again. Added with `ensure_columns`
     label_revert_sig: str | None = None
+    #: issue #622: the autonomy level of this ticket (1, 2 or 3); None = the board default. Added with `ensure_columns`
+    autonomy: int | None = None
 
 
 class RunRow(SQLModel, table=True):

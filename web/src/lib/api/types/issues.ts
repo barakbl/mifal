@@ -107,6 +107,8 @@ export interface CreateIssueRequest {
   workflow?: string | null
   /** "Behind a toggle": auto = the planner decides, yes / no override it */
   toggle?: ToggleMode
+  /** #622: the ticket's autonomy level (null/absent = the board default) */
+  autonomy?: 1 | 2 | 3 | null
 }
 /** `POST /issues/suggest-board`: Haiku's board for the text of a ticket that is not created yet (null: unsure) */
 export interface SuggestBoardRequest { title: string; body: string }

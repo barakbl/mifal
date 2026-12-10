@@ -796,6 +796,7 @@ class DesignFinisher:
             ]
             opts = CreateBatchOptions(
                 umbrella_title=req.umbrella_title or f"Design: {c.brief.title}", link_issues=[number],
+                autonomy=3,  # issue #622: the design already made the product decisions
             )
             existing = [(v["number"], v["title"]) for v in created.values()]
             batch = await create_tickets(tasks, opts, existing, saved.get("umbrella"))

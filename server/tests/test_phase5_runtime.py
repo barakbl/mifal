@@ -188,7 +188,7 @@ def test_ask_waits_frees_slot_and_answer_continues(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[
             {**planner_rule(), "match": {"role": "planner", "ticket": "2"}}, *ask_rules()
-        ], runtime_settings={"max_concurrent": 1})
+        ], runtime_settings={"max_concurrent": 1}, autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -242,7 +242,7 @@ def test_ask_waits_frees_slot_and_answer_continues(tmp_path):
 
 def test_github_reply_answers(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -266,7 +266,7 @@ def test_github_reply_answers(tmp_path):
 
 def test_close_nothing_to_do(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -293,7 +293,7 @@ def test_return_to_backlog_cancels_waiting_run(tmp_path):
     async def main():
         from mifal.schemas import MoveIssueRequest
 
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -317,7 +317,7 @@ def test_return_to_backlog_cancels_waiting_run(tmp_path):
 
 def test_issue_closed_on_github_cancels_waiting_run(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -449,7 +449,7 @@ def test_coder_no_changes_goes_to_verify_then_start_again(tmp_path):
 
 def test_drain_keeps_waiting_runs_and_restart_keeps_waiting(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -479,7 +479,7 @@ def test_drain_keeps_waiting_runs_and_restart_keeps_waiting(tmp_path):
 
 def test_observer_forwards_answer_and_close(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -629,7 +629,7 @@ def test_planner_brief_lists_every_research_round_newest_first(tmp_path):
 def test_github_reply_ordering_uses_comment_ids(tmp_path):
     """A reply stamped before mifal's comment (clock skew) still answers; a comment before the question does not."""
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         h.gh.add_comment(n, "An old remark from before the question.", author="alice")
@@ -654,7 +654,7 @@ def test_github_reply_ordering_uses_comment_ids(tmp_path):
 
 def test_issue_closed_while_the_answer_waits_to_continue(tmp_path):
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -678,7 +678,7 @@ def test_answering_twice_is_refused(tmp_path):
     async def main():
         from mifal.runtime.engine import NotWaiting
 
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -712,7 +712,7 @@ def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
 
         from mifal.schemas import MoveIssueRequest
 
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         slow = {"on": False}
         original = h.gh.update_comment
 
@@ -742,7 +742,7 @@ def test_cancel_while_the_run_parks_is_not_lost(tmp_path):
 def test_github_reply_from_mifals_own_login_counts(tmp_path):
     """mifal often runs under the user's own `gh` login: their reply must answer (only markers mark mifal)."""
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()
@@ -764,7 +764,7 @@ def test_waiting_time_is_excluded_from_duration(tmp_path):
     from mifal.runtime.runindex import run_duration_ms, save_record
 
     async def main():
-        h = Harness(tmp_path, responses=ask_rules())
+        h = Harness(tmp_path, responses=ask_rules(), autonomy=2)
         await h.rt.start()
         n = h.issue("Pick a format")
         await h.rt.sync_now()

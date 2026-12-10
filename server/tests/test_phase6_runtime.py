@@ -613,7 +613,7 @@ def test_empty_answers_are_only_allowed_for_environment_reviews(tmp_path):
         h = harness(tmp_path, {"run-tests.sh": ["env"]}, responses=[
             {"match": {"role": "planner"}, "structured": {
                 "plan_md": "p" + PAD, "risk": {"level": "low", "note": ""}, "next": "ask", "questions": ["Which one?"]}},
-        ])
+        ], autonomy=2)
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle()
