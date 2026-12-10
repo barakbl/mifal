@@ -3,9 +3,14 @@ import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInbox
 import { MoreSheet } from '@/components/more-sheet'
 import { cn } from '@/lib/utils'
 
-/** Routes that bring their own mobile chrome (the editor) and so hide the tab bar. */
+/** The design studio's focus view: a full-screen page with no app chrome (no tab bar, no update banner). */
+export function isFocusView(pathname: string) {
+  return /^\/r\/[^/]+\/design\/[^/]+\/view\/?$/.test(pathname)
+}
+
+/** Routes that bring their own mobile chrome (the editor, the focus view) and so hide the tab bar. */
 export function hasOwnMobileChrome(pathname: string) {
-  return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname)
+  return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname) || isFocusView(pathname)
 }
 
 const TAB_CLASS = 'relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10.5px] font-medium text-muted-foreground outline-none transition-colors focus-visible:bg-muted active:bg-muted'

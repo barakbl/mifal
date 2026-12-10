@@ -270,6 +270,7 @@ v.commit_pending('seed')`,
     `defaults: {delay_s: 0.3, cost_usd: 0.01, turns: 3}
 responses:
   - match: {issue: 60}
+  - match: {issue: 61}
   - match: {issue: 19, role: coder, attempt: 1}
     text: "Nothing to change: the config module is already tidy."
     edits: []

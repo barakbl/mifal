@@ -167,7 +167,9 @@ def test_every_served_page_gets_the_pin_script_and_nothing_else_does(parked):
     assert page.text.count('<script src="/api/design-kit/pin.js"></script>') == 1
     assert page.headers["content-security-policy"] == DEMO_CSP  # the policy is not loosened for it
     assert 'pin.js' not in parked.get(f"{DEMO}/app.js").text
-    assert "mifal-pin" in parked.get("/api/design-kit/pin.js").text
+    served = parked.get("/api/design-kit/pin.js").text
+    assert "mifal-pin" in served
+    assert '"theme"' in served and "inspect" in served and "mousemove" in served  # the focus view's inspector and theme switch
 
 
 def test_the_pin_script_is_a_message_channel_only():
@@ -175,3 +177,25 @@ def test_the_pin_script_is_a_message_channel_only():
     for bad in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "import(", "localStorage", "eval(", "document.cookie"):
         assert bad not in text, bad
     assert "e.source !== parent" in text  # it only listens to the page that frames it
+
+
+def test_the_sandbox_and_csp_of_the_demo_are_what_they_were_before_the_focus_view():
+    """The focus view frames the demo exactly as the studio page does: scripts only, no origin token, no network."""
+    assert DEMO_CSP == (
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+        "form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+    )
+    assert "allow-same-origin" not in DEMO_CSP
+
+
+def test_a_linked_sheet_is_themed_on_request_and_nothing_else_changes(parked, project: Project):
+    css = RuntimePaths(project).design_dir("5", 1) / "options" / "a" / "v1" / "style.css"
+    css.write_text("body{background:#fff}@media (prefers-color-scheme: dark){body{background:#111}}", encoding="utf-8")
+    plain = parked.get(f"{DEMO}/style.css")
+    assert plain.status_code == 200
+    dark = parked.get(f"{DEMO}/style.css?mifal-theme=dark")
+    assert dark.status_code == 200 and "prefers-color-scheme" not in dark.text
+    assert "(min-width: 0px)" in dark.text and "(min-width: 100000px)" not in dark.text  # the dark rule applies, nothing else was dark
+    assert dark.headers["content-security-policy"] == DEMO_CSP  # the policy is not loosened for it
+    assert parked.get(f"{DEMO}/style.css?mifal-theme=sepia").text == plain.text  # an unknown theme is ignored
+    assert parked.get(f"{DEMO}/app.js?mifal-theme=dark").text == parked.get(f"{DEMO}/app.js").text  # only stylesheets

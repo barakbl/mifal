@@ -96,7 +96,7 @@ def test_apply_with_nothing_approved_is_refused_even_with_a_proposed_finding_and
         await b.send_chat(n, "a", "v1", "Make the header calmer")
         design = design_of(h, n)
         data = dc.read(design)
-        data["a"].append({"id": "p9", "selector": "body", "text": "A finding", "status": "proposed", "source": "ui"})
+        data.setdefault("a", []).append({"id": "p9", "selector": "body", "text": "A finding", "status": "proposed", "source": "ui"})
         dc.write(design, data)
         with pytest.raises(db.NothingToApply) as err:
             b.apply(n, "a", ApplyRequest(version="v1"))

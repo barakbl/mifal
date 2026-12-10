@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -326,8 +326,10 @@ export const api = {
     req<Pin>('PATCH', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}`), body),
   getDesignChat: (repo: string, n: number, option: string, version: string) =>
     req<ChatState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`)),
-  sendDesignChat: (repo: string, n: number, option: string, version: string, text: string, bring_from?: BringFrom) =>
-    req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), bring_from ? { text, bring_from } : { text }),
+  sendDesignChat: (repo: string, n: number, option: string, version: string, text: string, bring_from?: BringFrom, element?: ChatElement) =>
+    req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), {
+      text, ...(bring_from ? { bring_from } : {}), ...(element ? { element } : {}),
+    }),
   getDesignShots: (repo: string, n: number, option: string, version: string) =>
     req<ShotsState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots`)),
   takeDesignShots: (repo: string, n: number, option: string, version: string) =>

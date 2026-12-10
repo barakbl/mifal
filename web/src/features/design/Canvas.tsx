@@ -1,35 +1,39 @@
-// The canvas of the design studio: build option A from the approved brief, the demo in its sandboxed frame with comment
-// pins, a side chat, the changes list ("Apply changes" sends the approved ones → the next version), versions and compare.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+// The overview canvas of the design studio: build option A from the approved brief, the demo in its sandboxed frame with
+// markers for the open changes, the changes list (decide, review), the screens list, versions and compare. Requesting
+// changes, the chat and "Apply changes" are in the focus view ("Open full screen", FocusViewPage.tsx).
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 import {
-  CameraIcon, CircleAlertIcon, GitCompareIcon, Loader2Icon, MapPinIcon, MonitorIcon, PaletteIcon,
-  RotateCcwIcon, SparklesIcon, CheckCircle2Icon, Columns2Icon,
+  CameraIcon, CircleAlertIcon, ExpandIcon, GitCompareIcon, MonitorIcon, PaletteIcon,
+  RotateCcwIcon, CheckCircle2Icon, Columns2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Toggle } from '@/components/ui/toggle'
 import { OverflowMenu } from './OverflowMenu'
 import { rovingTabs } from './roving'
 import type { Pin, PlannedOption, StudioJob, StudioState } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { formatCost } from '@/lib/format-run'
-import { ChatPanel } from './ChatPanel'
 import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
-  useAddPin, useApplyChanges, useBuildOption, useDecideFinding, useDecideFindings, useDesignChat, useDesignOption, usePatchPin,
+  useApplyChanges, useBrief, useBuildOption, useDecideFinding, useDecideFindings, useDesignOption, usePatchPin,
   usePins, useRestoreVersion, useReview, useSendChat, useShots, useScreenApproval, useScreens, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
   usePickOption,
 } from './hooks'
-import { activeOptions, bringChoices, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
+import { activeOptions, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
 import { OptionsSetup } from './OptionsSetup'
 import { ChangesPanel } from './ChangesPanel'
 import { ReviewStatus } from './ReviewStatus'
 import { ScreensList } from './ScreensList'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
-import { applyLabel, applyPreview, demoHash, framePins, isFromFrame, parsePinMessage, type PinClick } from './pins'
-import { APPLY_CAP_USD, compareDefault, latestVersion, versionLabel } from './versions'
+import { briefScreenStates, demoHash, focusSearch } from './pins'
+import { FocusScreensList } from './FocusScreensList'
+import { useDemoBridge } from './useDemoBridge'
+import { compareDefault, latestVersion, versionLabel } from './versions'
+import { Working } from './Working'
 
 type View = 'demo' | 'shots'
 
@@ -42,16 +46,6 @@ function EmptyCard({ children }: { children: React.ReactNode }) {
         <PaletteIcon className="mx-auto size-6 text-muted-foreground" aria-hidden />
         {children}
       </div>
-    </div>
-  )
-}
-
-/** A running build / apply job: what it is, its cap and a spinner. The page polls until it ends. */
-function Working({ job, what }: { job: StudioJob; what: string }) {
-  return (
-    <div role="status" data-testid="design-working" className="flex items-center gap-2.5 rounded-xl border bg-card p-3 text-sm">
-      <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden />
-      <span className="min-w-0 flex-1">{what} <span className="break-words text-muted-foreground">(job {job.id}, up to {formatCost(job.cap_usd)}; {formatCost(job.cost_usd)} so far)</span></span>
     </div>
   )
 }
@@ -114,23 +108,19 @@ function JobsList({ jobs }: { jobs: StudioJob[] }) {
 
 type OptionInfo = { name: string; direction: string; picked: boolean; archived: boolean; multi: boolean }
 
-function OptionView({ number, state, option, parked, versions, info, bring = [], picking = false, onPick }: {
+function OptionView({ number, state, option, parked, versions, info, picking = false, onPick }: {
   number: number; state: StudioState; option: string; parked: boolean; versions: string[]
-  info?: OptionInfo; bring?: { id: string; label: string }[]; picking?: boolean; onPick?: () => void
+  info?: OptionInfo; picking?: boolean; onPick?: () => void
 }) {
   const detail = useDesignOption(number, option, parked)
   const [picked, setPicked] = useState<string | null>(null)
-  const [pinMode, setPinMode] = useState(false)
-  // a draft or a focused pin belongs to the version it was made on: another version starts clean
-  const [draftOn, setDraftOn] = useState<{ version: string; click: PinClick } | null>(null)
+  // a focused item belongs to the version it was picked on: another version starts clean
   const [focusOn, setFocusOn] = useState<{ version: string; id: string } | null>(null)
   const [pair, setPair] = useState<[string, string] | null>(null)
-  const [loaded, setLoaded] = useState(0)
   const [view, setView] = useState<View>('demo')
   const [askedReview, setAskedReview] = useState<string | null>(null)
   // the screen and state the demo shows: an item of the changes list jumps it there (`#screen=…&state=…`)
   const [hash, setHash] = useState('')
-  const frameRef = useRef<HTMLIFrameElement>(null)
 
   const latest = latestVersion(versions) ?? versions[0]
   const version = picked && versions.includes(picked) ? picked : latest
@@ -141,17 +131,15 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const editable = parked && version === latest && !building && !info?.archived && !needsPick
 
   const pinsQ = usePins(number, option, version)
-  const chatQ = useDesignChat(number, option, version)
   const pins: Pin[] = useMemo(() => pinsQ.data ?? [], [pinsQ.data])
-  const draft = draftOn?.version === version ? draftOn.click : null
   const focused = focusOn?.version === version ? focusOn.id : null
-  const setDraft = (click: PinClick | null) => setDraftOn(click ? { version, click } : null)
-  const addPin = useAddPin(number, option, version)
   const patchPin = usePatchPin(number, option, version)
   const send = useSendChat(number, option, version)
   const apply = useApplyChanges(number, option)
   const restore = useRestoreVersion(number, option, setPicked)
-  const shotsQ = useShots(number, option, version, view === 'shots')
+  const shotsQ = useShots(number, option, version, parked)
+  const briefQ = useBrief(number, parked)
+  const repo = useRepoId()
   const takeShots = useTakeShots(number, option, version)
   const shotOverride = useShotOverride(number, option, version)
   const screensQ = useScreens(number, option, parked)
@@ -164,30 +152,9 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
   const reviewJobs = new Set((reviewQ.data?.review?.reviewers ?? []).map((r) => r.job).filter(Boolean))
   const reviewCost = state.jobs.filter((j) => reviewJobs.has(j.id)).reduce((sum, j) => sum + j.cost_usd, 0)
 
-  const approved = applyPreview(pins)
-  const briefChanged = detail.data?.brief_changed ?? false
-  const hasWork = approved > 0 || briefChanged
-  const canApply = editable && hasWork && !state.paused && !apply.isPending
+  const startApply = () => apply.mutate(version, { onSuccess: () => setPicked(null) })
+  const { frameRef, onLoad } = useDemoBridge({ mode: false, pins, focused })
 
-  const post = useCallback((msg: Record<string, unknown>) => {
-    frameRef.current?.contentWindow?.postMessage({ source: 'mifal-studio', ...msg }, '*')
-  }, [])
-  useEffect(() => { post({ type: 'mode', on: pinMode && editable }) }, [post, pinMode, editable, loaded])
-  useEffect(() => { post({ type: 'pins', pins: framePins(pins) }) }, [post, pins, loaded])
-  useEffect(() => { post({ type: 'focus', id: focused }) }, [post, focused])
-  useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      if (!isFromFrame(e.source, frameRef.current)) return
-      const d = e.data as { source?: unknown; type?: unknown } | null
-      if (d && d.source === 'mifal-pin' && d.type === 'ready') { setLoaded((n) => n + 1); return }
-      const click = parsePinMessage(e.data)
-      if (click && pinMode && editable) setDraftOn({ version, click })
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [pinMode, editable, version])
-
-  const startApply = () => apply.mutate(version, { onSuccess: () => { setPicked(null); setDraft(null) } })
   const viewTabs = rovingTabs(['demo', 'shots'], view, (id) => setView(id as View))
   const comparing = pair !== null
   const toggleCompare = () => setPair((p) => (p ? null : compareDefault(versions)))
@@ -241,14 +208,12 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
               <CheckCircle2Icon /> Pick this option
             </Button>
           )}
-          {editable && (
-            <Toggle
-              pressed={pinMode} onPressedChange={setPinMode} variant="outline" size="sm" className="max-md:h-11" data-testid="pin-mode"
-              aria-label="Request change"
-            >
-              <MapPinIcon /> Request change
-            </Toggle>
-          )}
+          <Button
+            variant="outline" size="sm" className="max-md:h-11" data-testid="open-focus" nativeButton={false}
+            render={<Link to={repoPath(repo, `/design/${number}/view`) + focusSearch({ option, version })} target="_blank" rel="noopener" />}
+          >
+            <ExpandIcon /> Open full screen
+          </Button>
         </div>
       </div>
 
@@ -294,38 +259,20 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
               canTake={parked && !reviewRunning} taking={takeShots.isPending} onTake={() => takeShots.mutate()}
             />
           )}
-          <div className={`overflow-hidden rounded-xl border ${pinMode && editable ? 'ring-2 ring-brand/50' : ''} ${view === 'demo' ? '' : 'hidden'}`}>
+          <div className={`overflow-hidden rounded-xl border ${view === 'demo' ? '' : 'hidden'}`}>
             <DemoFrame
-              number={number} option={option} version={version} hash={hash} className="h-[60dvh]" frameRef={frameRef}
-              onLoad={() => setLoaded((n) => n + 1)}
+              number={number} option={option} version={version} hash={hash} className="h-[60dvh]" frameRef={frameRef} onLoad={onLoad}
             />
           </div>
-          {view === 'demo' && pinMode && editable && <p className="text-xs text-muted-foreground" data-testid="pin-mode-hint">Click a spot in the demo to drop a pin.</p>}
         </div>
         <div className="space-y-3">
-          <div className="space-y-1.5 rounded-xl border bg-card p-3.5">
-            <Button
-              className="w-full max-md:h-11" data-testid="apply-changes" disabled={!canApply} onClick={startApply}
-            >
-              <SparklesIcon /> {applyLabel(approved, briefChanged)}
-            </Button>
-            <p className="text-xs text-muted-foreground" data-testid="apply-hint">
-              {state.paused ? 'The run budget is used up. Raise it to go on.'
-                : info?.archived ? 'This option is from an earlier round: you can view it, not change it.'
-                : needsPick ? 'Pick this option to change it.'
-                : !editable ? (version === latest ? 'A job is running.' : `Only ${latest} can be changed. Restore ${version} to start from it.`)
-                : !hasWork ? 'Approve changes on the list below, then apply them together.'
-                : `Writes ${briefChanged && !approved ? 'the brief edit' : 'the approved changes'} into a new version. Up to ${formatCost(APPLY_CAP_USD)}.`}
-            </p>
-          </div>
           <ChangesPanel
             pins={pins} loading={pinsQ.isPending} error={pinsQ.isError ? errorText(pinsQ.error, 'Could not load the changes') : null}
-            editable={editable} draft={draft} saving={addPin.isPending} focused={focused} deciding={decide.isPending || decideMany.isPending}
+            editable={editable} draft={null} saving={false} focused={focused} deciding={decide.isPending || decideMany.isPending}
             onFocus={(id) => setFocusOn({ version, id })}
             onJump={(p) => { setView('demo'); setHash(demoHash(p.screen, p.state)); setFocusOn({ version, id: p.id }) }}
-            bringChoices={bring} blocked={blockedWhy}
-            onSaveDraft={(text, from) => draft && addPin.mutate({ selector: draft.selector, rx: draft.rx, ry: draft.ry, text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: () => setDraft(null) })}
-            onCancelDraft={() => setDraft(null)}
+            blocked={blockedWhy}
+            onSaveDraft={() => undefined} onCancelDraft={() => undefined}
             onHold={(p, status) => patchPin.mutate({ id: p.id, body: { status } })}
             onDecide={(p, action, reason) => decide.mutate({ id: p.id, body: { action, ...(reason ? { reason } : {}) } })}
             onBulk={(body) => decideMany.mutate(body)}
@@ -351,18 +298,17 @@ function OptionView({ number, state, option, parked, versions, info, bring = [],
               onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
                 onSuccess: () => {
                   setAskedReview(reviewQ.data?.review?.id ?? null)
-                  toast.success('Asked the designer', { description: 'Their answer shows in the chat.' })
+                  toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' })
                 },
               })}
             />
           </ChangesPanel>
-          <ChatPanel
-            messages={chatQ.data?.messages ?? []} loading={chatQ.isPending}
-            error={chatQ.isError ? errorText(chatQ.error, 'Could not load the chat') : null}
-            editable={editable} sending={send.isPending} paused={chatQ.data?.paused ?? false}
-            bringChoices={bring} blocked={blockedWhy}
-            onSend={(text, done, from) => send.mutate({ text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: done })}
-          />
+          {parked && (
+            <FocusScreensList
+              number={number} option={option} version={version} screens={briefScreenStates(briefQ.data?.markdown ?? '')}
+              unreached={shotsQ.data?.unreached} shotsStatus={shotsQ.data?.status}
+            />
+          )}
         </div>
       </div>
       <JobsList jobs={state.jobs} />
@@ -398,7 +344,6 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
   const archived = !active.some((o) => o.id === current.id)
   const multi = active.length > 1
   const builtActive = active.filter((o) => versionsOf(o.id).length > 0)
-  const built = new Set(builtActive.map((o) => o.id))
   const picked = active.some((o) => o.id === plan.picked) ? plan.picked : null
   const versions = versionsOf(current.id)
   const doPick = (id: string) => pick.mutate(id, { onSuccess: () => { setSel(id); setSide(false) } })
@@ -436,7 +381,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
     <OptionView
       key={current.id} number={number} state={state} option={current.id} parked={parked} versions={versions}
       info={{ name: current.name, direction: current.direction, picked: picked === current.id, archived, multi }}
-      bring={archived ? [] : bringChoices(plan, current.id, built)} picking={pick.isPending} onPick={() => doPick(current.id)}
+      picking={pick.isPending} onPick={() => doPick(current.id)}
     />
   )
 

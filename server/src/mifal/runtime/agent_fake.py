@@ -431,7 +431,9 @@ def _design_default(req: AgentRequest) -> _Base | None:
         return _Base(text="Split the design.", structured={"tickets": tickets})
     if prompt.startswith("# Design chat"):
         m = re.search(r"version (v\d+)", prompt)
-        return _Base(text=f"Fake chat reply about {m.group(1) if m else 'this version'}.")
+        reply = f"Fake chat reply about {m.group(1) if m else 'this version'}."
+        found = [{"text": "Make the heading larger", "screen": "Main screen", "state": "", "selector": "h1"}] if "[fake:suggest]" in prompt else []
+        return _Base(text=reply, structured={"answer": reply, "suggestions": found})
     if prompt.startswith("# Design profile"):  # design_profile.py: tokens from the prompt become the CSS
         tokens = re.findall(r"^- (--[\w-]+): ([^\n]+)$", prompt, re.M)[:12]
         css = ":root{" + "".join(f"{k}:{v};" for k, v in tokens) + "}\nbody{margin:0}"
@@ -477,7 +479,7 @@ def _design_default(req: AgentRequest) -> _Base | None:
         )
         edits = [] if "[fake:no-index]" in prompt else [{"path": "index.html", "content": html}]
         edits += [
-            {"path": "style.css", "content": "body{font-family:system-ui}"},
+            {"path": "style.css", "content": "body{font-family:system-ui;background:#fff;color:#111}@media (prefers-color-scheme: dark){body{background:#111;color:#eee}}"},
             {"path": "app.js", "content": _FAKE_APP_JS},
             *flags,
         ]

@@ -129,10 +129,7 @@ describe('several options', () => {
     renderPage()
     await waitFor(() => expect(screen.getByTestId('option-title')).toHaveTextContent('A · Dense table'))
     expect(screen.getByTestId('option-direction')).toHaveTextContent('dir a')
-    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Pick this option to change it')
-    expect(screen.getByTestId('apply-changes')).toBeDisabled()
-    expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
-    expect(screen.getByTestId('chat-blocked')).toHaveTextContent('Pick this option to chat and pin')
+    expect(screen.getByTestId('pick-a')).toBeInTheDocument() // a change needs the pick
     await userEvent.click(screen.getByTestId('tab-b'))
     await waitFor(() => expect(screen.getByTestId('option-title')).toHaveTextContent('B · Cards'))
   })
@@ -145,14 +142,14 @@ describe('several options', () => {
     await userEvent.click(await screen.findByTestId('pick-b'))
     await waitFor(() => expect(m.pickOption).toHaveBeenCalledWith('test', 9, 'b'))
     expect(await screen.findByTestId('picked-badge')).toBeInTheDocument()
-    expect(screen.getByTestId('pin-mode')).toBeInTheDocument()
+    expect(screen.queryByTestId('pick-b')).not.toBeInTheDocument()
   })
 
-  it('the picked option shows its badge and the pin tools', async () => {
+  it('the picked option shows its badge and the full screen link', async () => {
     m.getOptionsPlan.mockResolvedValue(plan({ picked: 'a' }))
     renderPage()
     expect(await screen.findByTestId('picked-badge')).toBeInTheDocument()
-    expect(screen.getByTestId('pin-mode')).toBeInTheDocument()
+    expect(screen.getByTestId('open-focus')).toHaveAttribute('href', expect.stringContaining('option=a'))
     expect(screen.queryByTestId('pick-a')).not.toBeInTheDocument()
   })
 
@@ -166,28 +163,6 @@ describe('several options', () => {
     await userEvent.click(within(side).getByTestId('side-pick-a'))
     await waitFor(() => expect(m.pickOption).toHaveBeenCalledWith('test', 9, 'a'))
     await waitFor(() => expect(screen.queryByTestId('side-by-side')).not.toBeInTheDocument())
-  })
-
-  it('a message and a pin can bring an idea over from the other option', async () => {
-    m.getOptionsPlan.mockResolvedValue(plan({ picked: 'a' }))
-    const sent = { messages: [{ id: 'm1', role: 'user', text: 'use its filter bar', at: '', applied_in: null, bring_from: { option: 'b', version: 'v1' } }], paused: false }
-    m.sendDesignChat.mockImplementation(async () => { m.getDesignChat.mockResolvedValue(sent); return sent })
-    renderPage()
-    const select = await screen.findByTestId('bring-select')
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['None', 'Option B'])
-    await userEvent.selectOptions(select, 'b')
-    await userEvent.type(screen.getByTestId('chat-input'), 'use its filter bar')
-    await userEvent.click(screen.getByTestId('chat-send'))
-    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'use its filter bar', { option: 'b' }))
-    expect(await screen.findByTestId('chat-bring-m1')).toHaveTextContent('from Option B')
-  })
-
-  it('no bring-over select when there is no other built option', async () => {
-    m.getDesign.mockResolvedValue(studio(['a']))
-    m.getOptionsPlan.mockResolvedValue(plan({ picked: 'a' }))
-    renderPage()
-    await screen.findByTestId('chat-input')
-    expect(screen.queryByTestId('bring-select')).not.toBeInTheDocument()
   })
 
   it('a building option shows the job; a failed one retries', async () => {
@@ -239,13 +214,9 @@ describe('rebuilding the options', () => {
     m.getOptionsPlan.mockResolvedValue(round2({ picked: 'c' }))
     renderPage()
     expect(await screen.findByTestId('earlier-rounds')).toHaveTextContent('Earlier rounds (2)')
-    expect(screen.getByTestId('pin-mode')).toBeInTheDocument() // the picked c
+    expect(screen.getByTestId('picked-badge')).toBeInTheDocument() // the picked c
     await userEvent.click(screen.getByTestId('tab-a'))
     expect(await screen.findByTestId('archived-badge')).toBeInTheDocument()
-    expect(screen.getByTestId('apply-hint')).toHaveTextContent('earlier round')
-    expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
-    expect(screen.getByTestId('chat-blocked')).toHaveTextContent('Earlier round: view only')
     expect(screen.queryByTestId('pick-a')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('bring-select')).not.toBeInTheDocument()
   })
 })

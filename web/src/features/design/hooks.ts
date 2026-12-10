@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
-  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
+  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -172,6 +172,20 @@ export function useAddPin(number: number, option: string, version: string) {
   })
 }
 
+/** "Add to changes" on a chat suggestion: a `proposed` item from the (edited) line; the message then shows it as added. */
+export function useAddSuggestion(number: number, option: string, version: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: AddPinRequest) => api.addPin(repo, number, option, version, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.chat(repo, number, option, version) })
+    },
+    onError: (e) => toast.error('Could not add the change', { description: errText(e) }),
+  })
+}
+
 export function usePatchPin(number: number, option: string, version: string) {
   const repo = useRepoId()
   const qc = useQueryClient()
@@ -196,8 +210,8 @@ export function useSendChat(number: number, option: string, version: string) {
   const repo = useRepoId()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ text, bring_from }: { text: string; bring_from?: BringFrom }) =>
-      bring_from ? api.sendDesignChat(repo, number, option, version, text, bring_from) : api.sendDesignChat(repo, number, option, version, text),
+    mutationFn: ({ text, bring_from, element }: { text: string; bring_from?: BringFrom; element?: ChatElement }) =>
+      api.sendDesignChat(repo, number, option, version, text, bring_from, element),
     onSuccess: (state) => {
       qc.setQueryData(qk.chat(repo, number, option, version), state)
       void qc.invalidateQueries({ queryKey: qk.design(repo, number) }) // the reply cost something

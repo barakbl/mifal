@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(),
       getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(),
-      listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), listRepos: vi.fn(),
       getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn(),
     },
   }
@@ -60,13 +60,6 @@ function renderPage() {
     </QueryClientProvider>,
   )
 }
-
-/** The demo frame posts a message to the studio page: the source must be the frame's own window. */
-function fromFrame(data: unknown) {
-  const frame = screen.getByTestId('demo-frame') as HTMLIFrameElement
-  act(() => { window.dispatchEvent(new MessageEvent('message', { data, source: frame.contentWindow })) })
-}
-const pinClick = { source: 'mifal-pin', type: 'pin', selector: '#main > p', rx: 0.4, ry: 0.6, label: 'Hello' }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -161,31 +154,6 @@ describe('a built demo', () => {
     expect(await screen.findByTestId('version-warnings')).toHaveTextContent('Detail')
   })
 
-  it('a pin click in the frame opens a draft; saving it adds the pin with its position', async () => {
-    two()
-    m.addPin.mockResolvedValue(pin('p1'))
-    renderPage()
-    await screen.findByTestId('demo-frame')
-    fromFrame(pinClick) // pin mode is off: ignored
-    expect(screen.queryByTestId('pin-draft')).not.toBeInTheDocument()
-    await userEvent.click(await screen.findByTestId('pin-mode'))
-    fromFrame({ ...pinClick, selector: 'a[onclick]' }) // outside the subset: dropped
-    expect(screen.queryByTestId('pin-draft')).not.toBeInTheDocument()
-    fromFrame(pinClick)
-    await userEvent.type(await screen.findByTestId('pin-draft-text'), 'Bigger please')
-    await userEvent.click(screen.getByTestId('pin-draft-save'))
-    await waitFor(() => expect(m.addPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', { selector: '#main > p', rx: 0.4, ry: 0.6, text: 'Bigger please' }))
-    await waitFor(() => expect(screen.queryByTestId('pin-draft')).not.toBeInTheDocument())
-  })
-
-  it('ignores messages from other windows', async () => {
-    two()
-    renderPage()
-    await userEvent.click(await screen.findByTestId('pin-mode'))
-    act(() => { window.dispatchEvent(new MessageEvent('message', { data: pinClick, source: window })) })
-    expect(screen.queryByTestId('pin-draft')).not.toBeInTheDocument()
-  })
-
   it('lists the changes with their status and reason, holds one back and puts it in again', async () => {
     two()
     m.listPins.mockResolvedValue([
@@ -204,62 +172,35 @@ describe('a built demo', () => {
     await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
   })
 
-  it('shows an empty pin and chat state', async () => {
+  it('shows an empty changes list that points to the focus view, and has no chat or apply here', async () => {
     two()
     renderPage()
-    expect(await screen.findByTestId('pins-empty')).toBeInTheDocument()
-    expect(await screen.findByTestId('chat-empty')).toBeInTheDocument()
+    expect(await screen.findByTestId('pins-empty')).toHaveTextContent('full screen')
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('apply-changes')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
   })
 
-  it('chat: sends a message and shows the conversation, then the paused banner when nobody answered', async () => {
+  it('Open full screen opens the focus view of this option and version in a new tab', async () => {
     two()
-    const sent = chat({ messages: [{ id: 'm1', role: 'user', text: 'Why blue?', at: '', applied_in: null }], paused: true })
-    m.sendDesignChat.mockResolvedValue(sent)
-    m.getDesignChat.mockResolvedValueOnce(chat()).mockResolvedValue(sent) // the list is read again after the send
     renderPage()
-    await userEvent.type(await screen.findByTestId('chat-input'), 'Why blue?')
-    await userEvent.click(screen.getByTestId('chat-send'))
-    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'Why blue?'))
-    expect(await screen.findByTestId('chat-m1')).toHaveTextContent('On the changes list')
-    expect(screen.getByTestId('chat-paused')).toBeInTheDocument()
+    const link = await screen.findByTestId('open-focus')
+    expect(link).toHaveAttribute('href', '/r/test/design/9/view?option=a&version=v2')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
+    await userEvent.selectOptions(screen.getByTestId('version-select'), 'v1')
+    expect(screen.getByTestId('open-focus')).toHaveAttribute('href', '/r/test/design/9/view?option=a&version=v1')
   })
 
-  it('Apply changes counts the approved changes only, and sends the version it was looking at', async () => {
+  it('lists every screen and state of the brief, each opening the focus view there', async () => {
     two()
-    m.listPins.mockResolvedValue([pin('p1'), pin('p2', { status: 'proposed' }), pin('p3', { source: 'chat', status: 'proposed' })])
-    m.getDesignChat.mockResolvedValue(chat({ messages: [{ id: 'm1', role: 'user', text: 'a', at: '', applied_in: null }] }))
-    m.applyDesignChanges.mockResolvedValue(job({ id: 'j3', kind: 'apply', version: 'v3' }))
+    m.getBrief.mockResolvedValue(brief({ markdown: '# T\n\n## Screens\n- **Main**: list\n  - Empty\n  - Error\n- **Detail**: one\n\n## Goals\n- x\n' }))
+    m.getDesignShots.mockResolvedValue({ status: 'ok', error: '', shots: [], made_at: '', unreached: [{ screen: 'Main', state: 'Error' }] })
     renderPage()
-    const btn = await screen.findByTestId('apply-changes')
-    await waitFor(() => expect(btn).toHaveTextContent('Apply changes (1 approved)')) // not the proposed finding, not the chat message
-    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Up to $2.00')
-    await userEvent.click(btn)
-    await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalledWith('test', 9, 'a', { version: 'v2' }))
-  })
-
-  it('Apply changes is off when only proposed changes are on the list', async () => {
-    two()
-    m.listPins.mockResolvedValue([pin('p1', { status: 'proposed', source: 'ui', severity: 'blocking' })])
-    renderPage()
-    await screen.findByTestId('pin-p1')
-    expect(screen.getByTestId('apply-changes')).toBeDisabled()
-    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Approve changes')
-  })
-
-  it('Apply changes is off with nothing to apply, and offers the brief edit when the brief changed', async () => {
-    m.getDesign.mockResolvedValue(studio(['v1']))
-    m.getDesignOption.mockResolvedValue(option([version('v1')], { brief_changed: true }))
-    renderPage()
-    const btn = await screen.findByTestId('apply-changes')
-    await waitFor(() => expect(btn).toHaveTextContent('brief edit'))
-    expect(btn).toBeEnabled()
-  })
-
-  it('Apply changes is off when there is nothing to apply and when the budget is used up', async () => {
-    m.getDesign.mockResolvedValue(studio(['v1']))
-    m.getDesignOption.mockResolvedValue(option([version('v1')]))
-    renderPage()
-    expect(await screen.findByTestId('apply-changes')).toBeDisabled()
+    const list = await screen.findByTestId('screens-list')
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(3))
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Main · Empty', 'Main · Errornot reached', 'Detail'])
+    expect(within(list).getByLabelText('Open Main · Error full screen')).toHaveAttribute('href', '/r/test/design/9/view?option=a&version=v2&screen=Main&state=Error')
   })
 
   it('a running apply job disables changes and shows the job', async () => {
@@ -268,8 +209,6 @@ describe('a built demo', () => {
     m.listPins.mockResolvedValue([pin('p1')])
     renderPage()
     expect(await screen.findByTestId('design-working')).toHaveTextContent('Applying changes into v2')
-    expect(screen.getByTestId('apply-changes')).toBeDisabled()
-    expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
   })
 
   it('an older version is read-only and can be restored as a new version', async () => {
@@ -278,9 +217,6 @@ describe('a built demo', () => {
     renderPage()
     await userEvent.selectOptions(await screen.findByTestId('version-select'), 'v1')
     expect(screen.getByTestId('demo-frame')).toHaveAttribute('src', expect.stringContaining('/a/v1/index.html'))
-    expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
-    expect(screen.getByTestId('apply-changes')).toBeDisabled()
-    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Restore v1')
     await userEvent.click(screen.getByTestId('restore-version'))
     await waitFor(() => expect(m.restoreDesignVersion).toHaveBeenCalledWith('test', 9, 'a', 'v1'))
   })

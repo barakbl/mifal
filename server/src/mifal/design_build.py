@@ -29,6 +29,7 @@ from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from . import design_approvals as da
 from . import design_changes as dc
 from . import design_selfcheck as sc
+from . import design_shots as dc_shots
 from .config import Project
 from .design_brief import parse_brief_markdown
 from .design_profile import DEMO_CSS, DesignProfileStore
@@ -39,7 +40,7 @@ from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
 from .schemas import (
-    AddPinRequest, ApplyRequest, BringFrom, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
+    AddPinRequest, ApplyRequest, BringFrom, ChatElement, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
     DirectionsProposal, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
 )
 from .studio import (
@@ -136,6 +137,10 @@ class NothingToApply(DesignError):
 class BadPin(DesignError):
     status = 422
     reason = "bad_pin"
+
+
+class SuggestionAdded(DesignError):
+    reason = "suggestion_added"
 
 
 class PinClosed(DesignError):
@@ -527,7 +532,9 @@ class DesignBuilder:
             "`data-screen=\"<name>\"` and `data-state=\"<name>\"`.",
             "- The demo reads `location.hash` (`#screen=<name>&state=<name>`, names lower-cased with every run of other "
             "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "
-            "mifal takes its screenshots through those links.",
+            "mifal takes its screenshots through those links. Also honour `html[data-theme=\"dark\"]` and "
+            "`html[data-theme=\"light\"]` (the same colours as the media query): the full screen view switches the theme with that "
+            "attribute.",
             "- Fake data in `data.js`, shaped as above. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
         ]
         prompt = "\n".join(lines)
@@ -945,7 +952,7 @@ class DesignBuilder:
         return [Pin(**p) for p in dc.items(design, option)]
 
     def add_pin(self, number: int, option: str, version: str, req: AddPinRequest) -> Pin:
-        """Your own Request change: it starts `approved` (you asked for it)."""
+        """Your own Request change starts `approved` (you asked for it); a chat suggestion you add starts `proposed`."""
         record = self._record(number)
         _parked_step(record)
         design = self._design(record)
@@ -955,12 +962,29 @@ class DesignBuilder:
             raise BadPin("that selector is not one the pin script writes")
         bring = self._validate_bring(design, option, req.bring_from)
         data = dc.read(design)
+        chat_file = ds.chat_file(design, option, version)
+        messages = self._read_chat(design, option, version)
+        suggestion: dict[str, Any] | None = None
+        if req.from_suggestion is not None:
+            ref = req.from_suggestion
+            message = next((m for m in messages if m.get("id") == ref.message and m.get("role") == "assistant"), None)
+            sugg = message.get("suggestions") if message else None
+            if not isinstance(sugg, list) or ref.index >= len(sugg) or not isinstance(sugg[ref.index], dict):
+                raise NotFound("no such suggestion")
+            suggestion = sugg[ref.index]
+            if suggestion.get("added"):
+                raise SuggestionAdded("that suggestion is already on the changes list")
+        chat = req.source == "chat"
         pin = Pin(
-            id=f"p{dc.next_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry, status="approved", source="you",
-            text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(), bring_from=bring, version=version,
+            id=f"p{dc.next_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry, status="proposed" if chat else "approved",
+            source="chat" if chat else "you", text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(),
+            bring_from=bring, version=version, screen=req.screen, state=req.state, viewport=req.viewport,
         )
         data.setdefault(option, []).append(pin.model_dump())
         dc.write(design, data)
+        if suggestion is not None and chat_file is not None:
+            suggestion["added"] = pin.id
+            ds.write_json(chat_file, messages)
         return pin
 
     def patch_pin(self, number: int, option: str, version: str, pin_id: str, req: PatchPinRequest) -> Pin:
@@ -994,34 +1018,57 @@ class DesignBuilder:
         self._version_dir(design, option, version)
         return ChatState(messages=[ChatMessage(**m) for m in self._read_chat(design, option, version)])
 
-    async def send_chat(self, number: int, option: str, version: str, text: str, bring_from: BringFrom | None = None) -> ChatState:
+    def _element_shot(self, design: Path, option: str, version: str, el: ChatElement) -> Path | None:
+        """The existing screenshot of the element's screen, state, viewport and theme (one that reached it), if any."""
+        for shot in dc_shots.read_index(design, option, version).get("shots", []):
+            if not isinstance(shot, dict) or not shot.get("reached", True):
+                continue
+            if (shot.get("screen"), shot.get("state", ""), shot.get("viewport"), shot.get("theme")) == (el.screen, el.state, el.viewport, el.theme):
+                return ds.shot_file(design, option, version, el.viewport, el.theme, Path(str(shot.get("file", ""))).name)
+        return None
+
+    async def send_chat(
+        self, number: int, option: str, version: str, text: str, bring_from: BringFrom | None = None, element: ChatElement | None = None,
+    ) -> ChatState:
         """Store the person's message, then a read-only job answers about that version. At the budget cap the message is
-        kept and the answer skipped (`paused`)."""
+        kept and the answer skipped (`paused`). A message about an element hands the agent the matching screenshot's path.
+        The answer may carry suggestions: nothing joins the changes list until the person adds one."""
         record = self._record(number)
         _parked_step(record)
         design = self._design(record)
         vdir = self._version_dir(design, option, version)
         bring = self._validate_bring(design, option, bring_from)
+        if element is not None and parse_selector(element.selector) is None:
+            raise BadPin("that selector is not one the pin script writes")
         file = ds.chat_file(design, option, version)
         assert file is not None
         messages = self._read_chat(design, option, version)
         message: dict[str, Any] = {"id": f"m{len(messages) + 1}", "role": "user", "text": project_redactor(self.project).text(text.strip()), "at": now_iso()}
         if bring is not None:
             message["bring_from"] = bring.model_dump()
+        redact = project_redactor(self.project)
+        about = ""
+        shot: Path | None = None
+        if element is not None:
+            message["element"] = {**element.model_dump(), "text": redact.text(element.text), "label": redact.text(element.label)}
+            shot = self._element_shot(design, option, version, element)
+            about = (
+                f"\nThe person points at this element: selector `{element.selector}`, text \"{message['element']['text']}\", label "
+                f"\"{message['element']['label']}\", screen \"{element.screen}\", state \"{element.state}\", viewport {element.viewport}, "
+                f"theme {element.theme}."
+            )
+            if shot is not None:
+                about += f" Read this screenshot of it first: {shot.resolve()}"
         messages.append(message)
         ds.write_json(file, messages)
-        changes = dc.read(design)  # your message is a suggestion on the changes list: proposed until you approve it
-        changes.setdefault(option, []).append(Pin(
-            id=f"p{dc.next_number(changes)}", status="proposed", source="chat", text=message["text"], created_at=message["at"],
-            version=version, bring_from=bring,
-        ).model_dump())
-        dc.write(design, changes)
         convo = "\n".join(f"{'Person' if m['role'] == 'user' else 'You'}: {m['text']}" for m in messages[-12:])
         prompt = "\n".join([
             CHAT_HEADER, "",
             f"The person is looking at option {option}, version {version} of a demo. Your working folder is that version's files. "
             "Answer briefly and concretely about this demo. Do not change files: changes are made when the person presses "
-            "\"Apply changes\".", "", "## Conversation", "", convo,
+            "\"Apply changes\". Put your answer in `answer`. Only when the person asks for a change or you see one that is called for, "
+            "also list it in `suggestions` (at most 5): each one sentence with the screen and state it is about, and a selector "
+            f"when it is about one element. Otherwise leave `suggestions` empty.{about}", "", "## Conversation", "", convo,
         ])
         turns, timeout, cap = CHAT_LIMITS
         try:
@@ -1035,16 +1082,61 @@ class DesignBuilder:
         try:
             done, result = await self.studio.execute_job(
                 number, record.seq, job, jdir, role="researcher", agent_file=None, cwd=vdir, tools=list(READ_ONLY_TOOLS),
-                system_prompt="", prompt=prompt, max_turns=turns, timeout_s=timeout, effort="low",
+                system_prompt="", prompt=prompt, max_turns=turns, timeout_s=timeout, effort="low", output_schema=CHAT_SCHEMA,
+                read_dirs=[shot.parent] if shot is not None else None,
             )
         finally:
             _ACTIVE.discard(key)
-        reply = (result.text if result is not None else "").strip() if done.status == "succeeded" else ""
-        reply = project_redactor(self.project).text(reply) or f"I could not answer: {done.error or 'the job failed'}"
+        answer, suggestions = _chat_reply(result if done.status == "succeeded" else None)
+        reply = redact.text(answer) or f"I could not answer: {done.error or 'the job failed'}"
         messages = self._read_chat(design, option, version)  # fresh: an apply may have marked messages meanwhile
-        messages.append({"id": f"m{len(messages) + 1}", "role": "assistant", "text": reply[:8000], "at": now_iso()})
+        reply_msg: dict[str, Any] = {"id": f"m{len(messages) + 1}", "role": "assistant", "text": reply[:8000], "at": now_iso()}
+        checked = [
+            {**s, "text": redact.text(s["text"])[:1000]} for s in suggestions
+            if s["text"] and (not s.get("selector") or parse_selector(s["selector"]) is not None)
+        ][:5]
+        if checked:
+            reply_msg["suggestions"] = checked
+        messages.append(reply_msg)
         ds.write_json(file, messages)
         return ChatState(messages=[ChatMessage(**m) for m in messages])
+
+
+CHAT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string"},
+        "suggestions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"}, "screen": {"type": "string"}, "state": {"type": "string"}, "selector": {"type": "string"},
+                },
+                "required": ["text", "screen", "state"],
+            },
+        },
+    },
+    "required": ["answer"],
+}
+
+
+def _chat_reply(result: Any) -> tuple[str, list[dict[str, Any]]]:
+    """(answer, suggestions) of a chat job: the structured result, or the plain text when there is none."""
+    if result is None:
+        return "", []
+    data = getattr(result, "structured", None)
+    if not isinstance(data, dict) or not isinstance(data.get("answer"), str):
+        return (result.text or "").strip(), []
+    out: list[dict[str, Any]] = []
+    for item in data.get("suggestions") or []:
+        if isinstance(item, dict) and isinstance(item.get("text"), str):
+            sel = item.get("selector")
+            out.append({
+                "text": item["text"].strip(), "screen": str(item.get("screen") or "")[:200], "state": str(item.get("state") or "")[:200],
+                "selector": sel if isinstance(sel, str) and sel.strip() else None, "added": None,
+            })
+    return data["answer"].strip(), out
 
 
 def _current(plan: dict[str, Any]) -> dict[str, Any] | None:

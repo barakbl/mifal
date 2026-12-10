@@ -2,7 +2,12 @@
 import type { FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
 
 /** A click the pin script in the demo reports (`source: 'mifal-pin'`, see server seeds/design-kit/pin.js). */
-export interface PinClick { selector: string; rx: number; ry: number; label: string }
+export interface PinClick {
+  selector: string; rx: number; ry: number; label: string
+  /** inspector mode only: the element's text and its box in the frame's viewport */
+  text?: string; box?: FrameBox
+}
+export interface FrameBox { x: number; y: number; w: number; h: number; vw: number; vh: number }
 
 const SELECTOR_MAX = 300
 const LABEL_MAX = 80
@@ -22,7 +27,24 @@ export function parsePinMessage(data: unknown): PinClick | null {
   if (!d.selector.split(' > ').every((part) => PART_RE.test(part))) return null
   if (!isFraction(d.rx) || !isFraction(d.ry)) return null
   const label = typeof d.label === 'string' ? d.label.slice(0, LABEL_MAX) : ''
-  return { selector: d.selector, rx: d.rx, ry: d.ry, label }
+  const click: PinClick = { selector: d.selector, rx: d.rx, ry: d.ry, label }
+  if (typeof d.text === 'string') click.text = d.text.slice(0, TEXT_MAX)
+  const box = parseBox(d.box)
+  if (box) click.box = box
+  return click
+}
+
+const TEXT_MAX = 200
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** The element's box as the (untrusted) frame reports it: finite numbers, sizes and viewport positive, and kept sane. */
+function parseBox(v: unknown): FrameBox | null {
+  if (typeof v !== 'object' || v === null) return null
+  const b = v as Record<string, unknown>
+  if (!finite(b.x) || !finite(b.y) || !finite(b.w) || !finite(b.h) || !finite(b.vw) || !finite(b.vh)) return null
+  if (b.vw <= 0 || b.vh <= 0 || b.w < 0 || b.h < 0) return null
+  const cap = (n: number) => Math.min(100_000, Math.max(-100_000, n))
+  return { x: cap(b.x), y: cap(b.y), w: cap(b.w), h: cap(b.h), vw: cap(b.vw), vh: cap(b.vh) }
 }
 
 /** Mirrors the server's selector subset (design_selector.py): `tag#id.class:nth-of-type(n)` parts joined by ` > `. */
@@ -101,4 +123,77 @@ export function filterChanges(pins: Pin[], f: ChangeFilters): Pin[] {
   return pins.filter((p) =>
     (f.source === 'all' || p.source === f.source) && (f.severity === 'all' || (p.severity ?? 'should_fix') === f.severity)
     && (f.screen === 'all' || (p.screen ?? '') === f.screen) && (f.status === 'all' || p.status === f.status))
+}
+
+// -- the focus view's URL (docs/design-studio.md, "Focus view") ----------------------------------------------------
+
+export type FocusView = 'phone' | 'desktop'
+export type FocusTheme = 'light' | 'dark'
+export interface FocusParams { option: string; version: string; view: FocusView; theme: FocusTheme; screen: string; state: string }
+export const FOCUS_DEFAULTS: FocusParams = { option: '', version: '', view: 'phone', theme: 'light', screen: '', state: '' }
+
+/** The shot viewport a focus view corresponds to. */
+export const viewportOf = (view: FocusView): '360' | 'desktop' => (view === 'phone' ? '360' : 'desktop')
+
+/** The focus view's state from its query string; an unknown value falls back to its default. */
+export function parseFocusSearch(search: URLSearchParams): FocusParams {
+  const get = (k: string) => search.get(k) ?? ''
+  const option = /^[a-z]$/.test(get('option')) ? get('option') : ''
+  const version = /^v[1-9][0-9]{0,3}$/.test(get('version')) ? get('version') : ''
+  return {
+    option, version, view: get('view') === 'desktop' ? 'desktop' : 'phone', theme: get('theme') === 'dark' ? 'dark' : 'light',
+    screen: get('screen').slice(0, 200), state: get('state').slice(0, 200),
+  }
+}
+
+/** The query string of a focus view (defaults are left out, so a short link stays short). */
+export function focusSearch(p: Partial<FocusParams>): string {
+  const q = new URLSearchParams()
+  if (p.option) q.set('option', p.option)
+  if (p.version) q.set('version', p.version)
+  if (p.view && p.view !== FOCUS_DEFAULTS.view) q.set('view', p.view)
+  if (p.theme && p.theme !== FOCUS_DEFAULTS.theme) q.set('theme', p.theme)
+  if (p.screen) q.set('screen', p.screen)
+  if (p.state) q.set('state', p.state)
+  const text = q.toString()
+  return text ? `?${text}` : ''
+}
+
+export interface ScreenState { screen: string; state: string }
+
+/** Every screen × state of the brief (`## Screens`: a bullet per screen, indented bullets are its states); mirrors design_brief.py. */
+export function briefScreenStates(markdown: string): ScreenState[] {
+  const m = /^##[ \t]+Screens[ \t]*$/im.exec(markdown)
+  if (!m) return []
+  const rest = markdown.slice(m.index + m[0].length)
+  const next = /^##[ \t]+\S/m.exec(rest)
+  const lines = (next ? rest.slice(0, next.index) : rest).split('\n')
+  const screens: { name: string; states: string[] }[] = []
+  for (const line of lines) {
+    const b = /^(\s*)[-*]\s+(.+?)\s*$/.exec(line)
+    if (!b) continue
+    if (b[1] && screens.length > 0) { screens[screens.length - 1].states.push(b[2]); continue }
+    const name = (/^\*\*(.+?)\*\*/.exec(b[2])?.[1] ?? b[2]).replace(/:$/, '').trim()
+    if (name && name.toLowerCase() !== '(none)') screens.push({ name: name.slice(0, 200), states: [] })
+  }
+  return screens.slice(0, 30).flatMap((s) => (s.states.length > 0 ? s.states : ['']).map((state) => ({ screen: s.name, state })))
+}
+
+/** Whether the screenshots say the demo did not reach this screen and state from its link. */
+export function isUnreached(unreached: { screen: string; state: string }[] | undefined, at: ScreenState): boolean {
+  return (unreached ?? []).some((u) => u.screen === at.screen && (u.state ?? '') === at.state)
+}
+
+/** Where the inspector box sits: just under the element in the page, kept inside the page (the frame is scaled and offset). */
+export function boxAnchor(
+  box: FrameBox, frame: { left: number; top: number; width: number; height: number }, page: { width: number; height: number }, size: { width: number; height: number },
+): { left: number; top: number } {
+  const sx = frame.width / box.vw
+  const sy = frame.height / box.vh
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+  const left = frame.left + box.x * sx
+  const below = frame.top + (box.y + box.h) * sy + 8
+  const above = frame.top + box.y * sy - size.height - 8
+  const top = below + size.height <= page.height ? below : above >= 0 ? above : clamp(below, 0, page.height - size.height)
+  return { left: clamp(left, 8, Math.max(8, page.width - size.width - 8)), top: Math.max(0, top) }
 }
