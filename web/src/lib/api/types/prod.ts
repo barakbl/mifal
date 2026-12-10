@@ -148,7 +148,37 @@ export interface SandboxView {
   status: 'idle' | 'busy' | 'broken'
   problems: string[]
   last_job: SandboxJobRef | null
+  /** the last Test of the sandbox (settings list, Repair) */
+  last_test?: SandboxTestResult | null
 }
+export interface SandboxTestResult { ok: boolean; status: 'ok' | 'failed'; summary: string; logs_hint: string | null; log_tail: string; at: string }
+export interface SandboxReason { key: string; text: string }
+/** a whole sandbox as the setup wizard drafts it (docs/sandbox.md) */
+export interface SandboxDraft {
+  name: string
+  kind: 'local' | 'ssh'
+  template: 'process' | 'compose'
+  sandbox_sh: string
+  url: string
+  ready_timeout_s: number
+  env: string[]
+  seed_command: string
+  files: Record<string, string>
+  reasons: SandboxReason[]
+}
+export interface SandboxSetupChatRequest { messages: DraftChatMessage[]; draft: SandboxDraft; repair?: { name: string } | null }
+export interface SandboxSetupChatResponse { reply: string; draft: SandboxDraft; ready: boolean }
+export interface SandboxProofJob {
+  id: string
+  state: 'running' | 'passed' | 'failed'
+  phase: string
+  summary: string
+  log_tail: string
+  smoke: string
+  draft_hash: string
+  started_at: string
+}
+export interface SandboxApplyResult { written: string[]; env_allow: string[]; default: boolean }
 export interface DeployJob {
   id: string
   kind: 'verify' | 'deploy'

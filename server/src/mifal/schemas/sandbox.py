@@ -98,6 +98,15 @@ class SandboxJobRef(BaseModel):
     started_at: str = ""
 
 
+class SandboxTestResult(BaseModel):
+    ok: bool
+    status: Literal["ok", "failed"]
+    summary: str = ""
+    logs_hint: str | None = None
+    log_tail: str = ""
+    at: str = ""  # when the test finished (set when it is recorded)
+
+
 class SandboxView(BaseModel):
     name: str
     kind: Literal["local", "ssh"] = "local"
@@ -107,14 +116,7 @@ class SandboxView(BaseModel):
     status: Literal["idle", "busy", "broken"] = "idle"
     problems: list[str] = Field(default_factory=list)
     last_job: SandboxJobRef | None = None
-
-
-class SandboxTestResult(BaseModel):
-    ok: bool
-    status: Literal["ok", "failed"]
-    summary: str = ""
-    logs_hint: str | None = None
-    log_tail: str = ""
+    last_test: SandboxTestResult | None = None  # the last Test (or setup proof) of this sandbox
 
 
 class SandboxDefaultBody(BaseModel):

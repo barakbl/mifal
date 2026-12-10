@@ -1,0 +1,110 @@
+openapi: 3.1.0
+info:
+  title: Sandbox setup wizard
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/sandboxes/setup/chat:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChatRequest'}
+            example: {messages: [{role: user, content: the app listens on 8080}], draft: {name: local, kind: local, template: process}}
+      responses:
+        '200':
+          description: The redrafted sandbox
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatResponse'}
+              example: {reply: Drafted a local process sandbox, draft: {name: local, kind: local, template: process}, ready: true}
+        '502': {description: The agent failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: agent failed}}}}
+  /api/repos/{repo}/sandboxes/setup/proof:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [draft], properties: {draft: {$ref: '#/components/schemas/Draft'}}}
+            example: {draft: {name: local, kind: local, template: process}}
+      responses:
+        '200':
+          description: The proof job
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProofJob'}
+              example: {id: 20261211T100000Z, state: running, phase: up, summary: '', log_tail: ''}
+        '409': {description: Another proof is running, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: a proof is already running}}}}
+  /api/repos/{repo}/sandboxes/setup/proof/{job_id}:
+    get:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: job_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The job
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProofJob'}
+              example: {id: 20261211T100000Z, state: passed, phase: done, summary: ready in 3s, log_tail: ''}
+        '404': {description: No such job, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: no such job}}}}
+  /api/repos/{repo}/sandboxes/setup/apply:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [draft], properties: {draft: {$ref: '#/components/schemas/Draft'}, overwrite: {type: boolean, default: false}}}
+            example: {draft: {name: local, kind: local, template: process}, overwrite: false}
+      responses:
+        '200':
+          description: Written
+          content:
+            application/json:
+              schema: {type: object, properties: {written: {type: array, items: {type: string}}, env_allow: {type: array, items: {type: string}}, default: {type: boolean}}}
+              example: {written: [.mifal/sandbox/local/sandbox.sh, .mifal/sandbox/local/sandbox.yaml], env_allow: [DATABASE_URL], default: true}
+        '409': {description: Exists without overwrite, or the sandbox is busy, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: sandbox local already exists}}}}
+components:
+  schemas:
+    Error: {type: object, required: [detail], properties: {detail: {type: string}}}
+    Draft:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$'}
+        kind: {type: string, enum: [local, ssh]}
+        template: {type: string, enum: [process, compose]}
+        sandbox_sh: {type: string}
+        url: {type: string}
+        ready_timeout_s: {type: integer}
+        env: {type: array, items: {type: string}}
+        seed_command: {type: string}
+        reasons: {type: array, items: {type: object, properties: {key: {type: string}, text: {type: string}}}}
+    ChatRequest:
+      type: object
+      required: [messages, draft]
+      properties:
+        messages: {type: array, items: {type: object, properties: {role: {type: string}, content: {type: string}}}}
+        draft: {$ref: '#/components/schemas/Draft'}
+    ChatResponse:
+      type: object
+      required: [reply, draft, ready]
+      properties:
+        reply: {type: string}
+        draft: {$ref: '#/components/schemas/Draft'}
+        ready: {type: boolean}
+    ProofJob:
+      type: object
+      required: [id, state]
+      properties:
+        id: {type: string}
+        state: {type: string, enum: [running, passed, failed]}
+        phase: {type: string}
+        summary: {type: string}
+        log_tail: {type: string}

@@ -102,6 +102,42 @@ and the card sits in the Sandbox column with the reason, the failed checks and t
 `sandbox_failed` (the task goes to Failed). Neither touches prod. Answer with
 `POST /api/repos/{repo}/runs/{ticket}/{seq}/sandbox-decision` (`docs/api/639-sandbox-decision/openapi.yaml`).
 
+## Settings section
+
+Repo settings have a **Sandboxes** section, placed before Production. Each sandbox shows its name, Local or SSH, URL,
+a Default chip and a status: the last Test (or setup proof) as "Passed: ..." or "Failed: <reason>", "Never run",
+or the problem of a broken sandbox. Actions: **Test**, **Edit**, **Make default** (not on the default), **Remove**
+(after a confirm) and **Repair**; on a phone (below 768 px) they sit in an overflow menu. With no sandbox the section
+says "No sandbox yet", with **Add a sandbox** and a note that the Deploy screen's Verify and the verify stage need one.
+The last test of a sandbox is kept in `.mifal/runtime/sandbox-last/<name>.json` (`SandboxView.last_test`).
+
+## Setup wizard
+
+**Add a sandbox** (or Edit / Repair of an existing one) opens a wizard:
+
+1. **Local or SSH?** and the name. For SSH the host details come with the remote-sandbox flow (#638): until then an SSH
+   draft can be made and applied, but its proof says "not available yet".
+2. **Explore.** A read-only agent (like the production wizard: at most 12 turns, 5 minutes, $0.50; run files under
+   `.mifal/runtime/sandbox-setup`, the last 20) reads the Dockerfile, compose files, Makefile, package scripts, the
+   how-to-run notes, `.env.example`, health routes and seed / migration commands, and drafts the whole sandbox: the
+   template (`process` or `compose`), `sandbox.sh` (a `process` draft may give only `start.cmd` and mifal's process
+   script is used), `url`, `ready_timeout_s`, the variable **names** (`env`), the seed command and extra files, each
+   choice with a one-line reason. The agent never reads the sandbox or production folders; Repair and Edit put the
+   existing files (read by the server) and the last failure in its brief.
+3. **Proof.** mifal (the server, not the agent) writes the draft to a temporary folder, runs `up` on the head of the
+   default branch, waits for the URL, runs the repo's `smoke/` checks if it has any, and always runs `down`. It runs on
+   a background thread (one proof at a time per repo) and the result, with the log tail, is polled. `.mifal/sandbox/` is
+   not touched.
+4. **Apply.** The draft and the proof result are shown side by side (stacked at 360 px). Apply is offered after a passed
+   proof, or after "Apply without a passing proof". The chat is only for corrections ("the app listens on 8080");
+   each reply redrafts and clears the proof. Apply is done by the server: it writes `sandbox.sh` (executable),
+   `sandbox.yaml`, `seed.cmd` and the extra files, adds the names to `env_allow` (at most 50), git-excludes the folder
+   and makes the sandbox the default if it is the first. An existing sandbox needs `overwrite` (the UI asks first); its
+   `data/` and any `sandbox.yaml` keys the draft does not know (an SSH host) are kept. 409 `busy` while a job holds it.
+
+Secret values are never collected: a draft that contains an allowed value is refused (422), the reply and draft are
+redacted, and the wizard tells you which names to put in `.env`.
+
 ## API
 
 Under `/api/repos/{repo}/sandboxes` (contract: `docs/api/636-sandboxes-api/openapi.yaml`):
@@ -112,6 +148,13 @@ Under `/api/repos/{repo}/sandboxes` (contract: `docs/api/636-sandboxes-api/opena
 - `DELETE /{name}`: removes the folder after a best-effort `down`; 409 `busy` while a job uses it or waits for it.
 - `POST /{name}/test`: `up` on the head of the default branch, wait for ready, `down`; answers `{ok, status, summary, logs_hint, log_tail}`.
   409 `busy` while another job holds the sandbox (a test does not wait).
+
+Wizard (contract: `docs/api/637-637-sandbox-setup-api/openapi.yaml`):
+
+- `POST /setup/chat {messages, draft, repair?}` -> `{reply, draft, ready}`; 502 when the agent fails.
+- `POST /setup/proof {draft}` -> the job (`{id, state: running|passed|failed, phase, summary, log_tail, smoke}`);
+  409 `busy` while another proof runs, 422 for a draft that cannot be written. `GET /setup/proof/{job_id}` -> the job.
+- `POST /setup/apply {draft, overwrite}` -> `{written, env_allow, default}`; 409 `exists` without `overwrite`.
 
 ## Remote sandboxes (ssh)
 
@@ -175,6 +218,11 @@ Endpoints (the host is checked before the sandbox exists, so the bodies carry th
 and `/ssh/config-block/write` (422 without `confirm: true`, 409 `exists`). `POST /{name}/test` checks the access first and shows its hint.
 
 ## Code
+
+The wizard: `sandbox_setup.py` (prompt, chat, proof job, apply), `schemas/sandbox_setup.py`; web
+`features/settings/SandboxesSection.tsx` and `SandboxSetupWizard.tsx`. Tests: `tests/test_sandbox_setup.py`,
+`SandboxesSection.test.tsx`, `SandboxSetupWizard.test.tsx`.
+
 
 `server/src/mifal/sandbox.py` (service: config, default, lock, script runner, migration), `sandbox_ssh.py` (access, prerequisites,
 tunnel, ssh config), `schemas/sandbox.py`, `schemas/sandbox_ssh.py`,
