@@ -1,0 +1,111 @@
+openapi: 3.1.0
+info:
+  title: Remote sandboxes over ssh
+  version: 1.0.0
+  description: Additive to 636-sandboxes-api. SandboxView gains `host`. No key or password is ever sent or stored.
+paths:
+  /api/repos/{repo}/sandboxes/ssh/access:
+    post:
+      summary: Test access (`ssh -o BatchMode=yes <host> true`)
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SshSpec'}}}}
+      responses:
+        '200':
+          description: Always 200; `ok` says whether ssh got in
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SshAccessResult'}
+              example: {ok: false, summary: 'Permission denied (publickey).', hint: 'Load your key into the agent: ssh-add', missing_alias: false}
+        '422': {description: 'Invalid spec (a host that starts with -, whitespace, ...)'}
+  /api/repos/{repo}/sandboxes/ssh/prerequisites:
+    post:
+      summary: Check the host (read-only; nothing is installed or changed)
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SshSpec'}}}}
+      responses:
+        '200':
+          description: One item per requirement, with the command that would fix it (shown, never run)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SshPrereqResult'}
+        '422': {description: 'Invalid spec, or remote_dir / remote_port missing'}
+  /api/repos/{repo}/sandboxes/ssh/config-block:
+    post:
+      summary: Preview the `Host` block for ~/.ssh/config (nothing is written)
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SshSpec'}}}}
+      responses:
+        '200':
+          description: The block and whether the alias is already in the file
+          content: {application/json: {schema: {$ref: '#/components/schemas/SshConfigBlock'}}}
+        '422': {description: 'Invalid spec or an alias with wildcard characters'}
+  /api/repos/{repo}/sandboxes/ssh/config-block/write:
+    post:
+      summary: Append the block to ~/.ssh/config (only with confirm true)
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/SshSpec'}
+                - {type: object, properties: {confirm: {type: boolean, default: false}}}
+      responses:
+        '200':
+          description: Written
+          content: {application/json: {schema: {$ref: '#/components/schemas/SshConfigBlock'}}}
+        '409': {description: 'reason `exists`: the alias is already in the file'}
+        '422': {description: 'confirm is not true, or an invalid spec'}
+components:
+  schemas:
+    SshSpec:
+      type: object
+      required: [host]
+      properties:
+        host: {type: string}
+        hostname: {type: string, description: 'Address behind a new alias (config block only)'}
+        user: {type: string}
+        ssh_port: {type: integer, minimum: 1, maximum: 65535}
+        identity_file: {type: string, description: 'A path, never key material'}
+        remote_dir: {type: string}
+        remote_port: {type: integer, minimum: 1, maximum: 65535}
+        template: {type: string, enum: [ssh-process, ssh-compose], default: ssh-process}
+        ship: {type: string, enum: [auto, git, rsync], default: auto}
+        min_disk_mb: {type: integer, minimum: 0, default: 2048}
+    SshAccessResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean}
+        summary: {type: string}
+        hint: {type: string}
+        missing_alias: {type: boolean}
+    SshPrereqItem:
+      type: object
+      required: [id, label, ok]
+      properties:
+        id: {type: string}
+        label: {type: string}
+        ok: {type: boolean}
+        detail: {type: string}
+        fix: {type: string}
+    SshPrereqResult:
+      type: object
+      required: [ok, items]
+      properties:
+        ok: {type: boolean}
+        items: {type: array, items: {$ref: '#/components/schemas/SshPrereqItem'}}
+        summary: {type: string}
+    SshConfigBlock:
+      type: object
+      required: [path, block]
+      properties:
+        path: {type: string}
+        block: {type: string}
+        exists: {type: boolean}
+    SandboxViewHost:
+      description: SandboxView of 636 gains this field
+      type: object
+      properties:
+        host: {type: string, description: 'ssh host of a kind ssh sandbox, "" otherwise'}

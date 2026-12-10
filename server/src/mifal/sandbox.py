@@ -34,7 +34,7 @@ import yaml
 from pydantic import ValidationError
 from sqlalchemy.engine import Engine
 
-from . import envvars, yamlio
+from . import envvars, sandbox_ssh, yamlio
 from .config import Project
 from .prod import _BASE_ENV, _json_objects, load_config as load_prod_config, ProdError
 from .runtime.redact import Redactor, allowed_values, project_redactor
@@ -230,12 +230,20 @@ class Target:
 
     name: str
     cfg: SandboxConfig
-    port: int
+    port: int  # the port the app listens on (on the host, for ssh)
     url: str
+    local_port: int | None = None  # ssh: the local end of the tunnel
+    tunnel: sandbox_ssh.Tunnel | None = None
 
 
 def new_target(project: Project, name: str) -> Target:
     cfg = load_config(project, name)
+    if cfg.kind == "ssh":
+        assert cfg.remote_port is not None  # the config validator requires it
+        if cfg.tunnel:
+            local = _free_port()
+            return Target(name=name, cfg=cfg, port=cfg.remote_port, url=f"http://127.0.0.1:{local}", local_port=local)
+        return Target(name=name, cfg=cfg, port=cfg.remote_port, url=cfg.url)
     port = _free_port()
     return Target(name=name, cfg=cfg, port=port, url=cfg.url.replace("{port}", str(port)))
 
@@ -247,6 +255,12 @@ def _env(project: Project, target: Target) -> dict[str, str]:
         MIFAL_SANDBOX_DIR=str(sandbox_dir(project, target.name)), MIFAL_SANDBOX_NAME=target.name,
         MIFAL_SANDBOX_PORT=str(target.port), MIFAL_SANDBOX_URL=target.url,
     )
+    cfg = target.cfg
+    if cfg.kind == "ssh":
+        env.update(
+            MIFAL_SANDBOX_HOST=sandbox_ssh.destination(cfg), MIFAL_SANDBOX_SSH_OPTS=" ".join(sandbox_ssh.ssh_opts(cfg)),
+            MIFAL_SANDBOX_REMOTE_DIR=cfg.remote_dir, MIFAL_SANDBOX_LOCAL_PORT=str(target.local_port or ""),
+        )
     return env
 
 
@@ -338,9 +352,17 @@ def wait_ready(url: str, deadline_s: float) -> str:
 
 def start_and_wait(project: Project, target: Target, sha: str, worktree: Path, log_to: Callable[[str], None]) -> SandboxResult:
     """`up <sha> <worktree>` and wait until the app answers. On a failure the summary, `logs_hint` and the `logs`
-    output go to `log_to`, like a failed deploy. The result's `url` (when the script gives one) replaces the target's."""
+    output go to `log_to`, like a failed deploy. The result's `url` (when the script gives one) replaces the target's;
+    with an ssh tunnel the url is the tunnel's and the tunnel is opened once `up` is ok (closed again by `bring_down`)."""
     res = run(project, target, "up", [sha, str(worktree)], cwd=worktree)
-    if res.status == "ok" and res.url:
+    if res.status == "ok" and target.local_port is not None:
+        target.tunnel = sandbox_ssh.Tunnel(
+            target.cfg, target.local_port, target.port, redactor(project, target.cfg),
+        )
+        why = target.tunnel.open()
+        if why:
+            res = SandboxResult(status="failed", summary=why)
+    elif res.status == "ok" and res.url:
         target.url = res.url
     if res.status == "ok":
         log_to(f"sandbox {target.name} is up: {res.summary}" if res.summary else f"sandbox {target.name} is up")
@@ -358,7 +380,11 @@ def start_and_wait(project: Project, target: Target, sha: str, worktree: Path, l
 
 
 def bring_down(project: Project, target: Target, log_to: Callable[[str], None] | None = None) -> SandboxResult:
-    res = run(project, target, "down")
+    try:
+        res = run(project, target, "down")
+    finally:
+        if target.tunnel is not None:
+            target.tunnel.close()
     if log_to is not None:
         log_to(f"sandbox {target.name} is down: {res.summary}" if res.status == "ok" else f"sandbox down failed: {res.summary}")
     return res
@@ -376,6 +402,11 @@ def test(ctx: RepoContext, name: str) -> SandboxTestResult:
     found = problems(project, name)
     if found:
         return SandboxTestResult(ok=False, status="failed", summary="; ".join(found))
+    cfg = load_config(project, name)
+    if cfg.kind == "ssh":
+        access = sandbox_ssh.check_access(cfg, redactor(project, cfg))
+        if not access.ok:
+            return SandboxTestResult(ok=False, status="failed", summary=access.summary, logs_hint=access.hint or None)
     acquire(project, name, SandboxJobRef(holder="test run", kind="test", started_at=now()), wait_s=0)
     tmp = Path(tempfile.mkdtemp(prefix="mifal-sandbox-test-"))
     work = tmp / "src"
@@ -434,13 +465,13 @@ def view_of(project: Project, name: str, default: str, last_job: SandboxJobRef |
     found = problems(project, name)
     try:
         cfg = load_config(project, name)
-        kind, url = cfg.kind, cfg.url
+        kind, url, host = cfg.kind, cfg.url, cfg.host
     except SandboxError:
-        kind, url = "local", ""
+        kind, url, host = "local", "", ""
     held = holder_of(project, name)
     status = "broken" if found else ("busy" if held is not None else "idle")
     return SandboxView(
-        name=name, kind=kind, url=url, default=name == default, status=status,  # type: ignore[arg-type]
+        name=name, kind=kind, url=url, host=host, default=name == default, status=status,  # type: ignore[arg-type]
         problems=found, last_job=last_job,
     )
 
