@@ -24,7 +24,7 @@ const job = (over: Partial<DeployJob> = {}): DeployJob => ({
   smoke: null, smoke_ok: null, release: '', rollback_suggested: false, rollback_to: null, rolled_back: false, ...over,
 })
 const view = (over: Partial<DeployManagerView> = {}): DeployManagerView => ({
-  configured: true, problems: [], settings_link: '', sandbox_configured: true, deploys_paused: false, base: 'main', in_prod_sha: '1'.repeat(40),
+  configured: true, problems: [], settings_link: '', sandbox_configured: true, sandboxes: [], default_sandbox: '', deploys_paused: false, base: 'main', in_prod_sha: '1'.repeat(40),
   last_deployed: deployed(1), deployments: [deployed(1)], commits: [commit(3), commit(2)], job: null, locked: false, ...over,
 })
 

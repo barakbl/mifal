@@ -352,6 +352,27 @@ def test_mifal_prod_is_private_to_the_operator(tmp_path: Path) -> None:
         assert got is not None and "private to the operator" in got, cmd
 
 
+def test_mifal_sandbox_is_private_to_the_operator(tmp_path: Path) -> None:
+    """.mifal/sandbox/ (docs/sandbox.md) is closed to the agents like .mifal/prod/."""
+    cwd = tmp_path / "repo" / ".mifal" / "runtime" / "7" / "worktree"
+    box = tmp_path / "repo" / ".mifal" / "sandbox" / "local"
+    cwd.mkdir(parents=True)
+    box.mkdir(parents=True)
+    (box / "sandbox.yaml").write_text("kind: local")
+    for tool, key in (("Read", "file_path"), ("Write", "file_path"), ("Edit", "file_path"), ("Glob", "path"),
+                      ("Grep", "path")):
+        for value in (str(box / "sandbox.yaml"), str(box), "../../../sandbox/local/sandbox.sh"):
+            reason = tool_denial(tool, {key: value, "pattern": "x"}, cwd, read_dirs=[tmp_path / "repo" / ".mifal"])
+            assert reason is not None and "private to the operator" in reason, (tool, value)
+    assert tool_denial("Glob", {"pattern": f"{box}/*"}, cwd, read_dirs=[tmp_path / "repo"]) is not None
+    for cmd in ("cat .mifal/sandbox/local/sandbox.yaml", f"cat {box}/sandbox.sh", "cat .mifal//sandbox/x",
+                "cat '.mifal'/'sandbox'/x", "grep -r token .MIFAL/SANDBOX", "cat .mifal/sand*/local/sandbox.sh",
+                "cat .mifal/s?ndbox/x"):
+        got = tool_denial("Bash", {"command": cmd}, cwd)
+        assert got is not None and "private to the operator" in got, cmd
+    assert tool_denial("Bash", {"command": f"cd {cwd} && ls src"}, cwd) is None
+
+
 def test_mifal_prod_not_reachable_from_the_worktree_by_shell(tmp_path: Path) -> None:
     """Relative climbs, `cd ..` chains, $PWD forms and globs reach `.mifal/prod/` without naming it."""
     cwd = tmp_path / "repo" / ".mifal" / "runtime" / "7" / "worktree"

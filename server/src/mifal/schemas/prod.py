@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .chat import DraftChatMessage
 from .common import ENV_NAME_PATTERN, ProdVerifyMode
 from .runs import PrRef
+from .sandbox import SandboxView
 
 
 PROD_SHA_PATTERN = r"^[0-9a-f]{7,40}$"
@@ -26,7 +27,7 @@ class ProdConfig(BaseModel):
     smoke_token_env: str | None = Field(default=None, pattern=ENV_NAME_PATTERN)
     deploy_timeout_s: int = Field(default=600, ge=1, le=7200)
     logs: str | None = None  # optional command that prints recent production logs
-    #: the Deploy manager's verify: a shell command that starts the app from a checkout (gets PORT and MIFAL_SANDBOX_URL)
+    #: no longer read after #636 (sandboxes live in `.mifal/sandbox/<name>/`); kept so the migration can read them
     sandbox_start: str | None = None
     sandbox_url: str | None = None  # default `http://127.0.0.1:<port>`
     sandbox_ready_timeout_s: int = Field(default=60, ge=1, le=900)
@@ -317,7 +318,8 @@ class DeployJob(BaseModel):
     id: str
     kind: Literal["verify", "deploy"]
     state: Literal["running", "passed", "failed", "interrupted"]
-    phase: str = ""  # what it is doing now: sandbox | smoke | deploy | post_smoke
+    phase: str = ""  # what it is doing now: waiting | sandbox | smoke | deploy | post_smoke
+    sandbox_name: str = ""  # a verify: the sandbox it ran in
     sha: str
     started_at: str
     finished_at: str | None = None
@@ -335,7 +337,9 @@ class DeployManagerView(BaseModel):
     configured: bool
     problems: list[str] = Field(default_factory=list)
     settings_link: str = ""
-    sandbox_configured: bool = False
+    sandbox_configured: bool = False  # at least one sandbox exists
+    sandboxes: list[SandboxView] = Field(default_factory=list)
+    default_sandbox: str = ""
     deploys_paused: bool = False
     base: str = ""
     in_prod_sha: str | None = None
@@ -355,6 +359,8 @@ class DeployStartRequest(BaseModel):
     exclude: list[Annotated[str, Field(pattern=PROD_SHA_PATTERN)]] = Field(default_factory=list, max_length=200)
     #: a deploy of a commit that was not verified needs the person to type "yes"
     confirm: str = Field("", max_length=50)
+    #: a verify: the sandbox to use ("" = the default one)
+    sandbox: str = Field("", max_length=40)
 
 
 DeployAgentTask = Literal["summary", "risk", "diff", "rollback", "monitor"]

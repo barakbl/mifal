@@ -95,6 +95,7 @@ def test_worktree_new_branch_reuse_and_exclude(repo):
     exclude = (project / ".git" / "info" / "exclude").read_text()
     assert exclude.splitlines().count("/.mifal/runtime/") == 1
     assert exclude.splitlines().count("/.mifal/prod/") == 1  # private to the operator (docs/prod.md)
+    assert exclude.splitlines().count("/.mifal/sandbox/") == 1  # so are the sandboxes (docs/sandbox.md)
 
 
 def test_worktree_existing_local_branch(repo):

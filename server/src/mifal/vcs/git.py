@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..runtime.ports import GitError
 
-_EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/")  # prod/ is private to the operator (docs/prod.md)
+_EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/", "/.mifal/sandbox/")  # private to the operator (docs/prod.md, docs/sandbox.md)
 _MIFAL_IDENTITY = ["-c", "user.name=mifal", "-c", "user.email=mifal@users.noreply.github.com"]
 _REMOTE_PATTERNS = (
     re.compile(r"^https?://(?:[^@/]+@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$"),

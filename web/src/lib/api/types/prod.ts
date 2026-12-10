@@ -120,11 +120,26 @@ export interface DeployAgentResult {
   truncated: boolean
 }
 export interface DeployChatMessage { role: 'user' | 'assistant'; content: string }
+/** who holds a sandbox now, or the last job that used it */
+export interface SandboxJobRef { holder: string; kind: string; sha: string; started_at: string }
+/** a sandbox of the repo (`.mifal/sandbox/<name>/`, docs/sandbox.md) */
+export interface SandboxView {
+  name: string
+  kind: 'local' | 'ssh'
+  url: string
+  default: boolean
+  status: 'idle' | 'busy' | 'broken'
+  problems: string[]
+  last_job: SandboxJobRef | null
+}
 export interface DeployJob {
   id: string
   kind: 'verify' | 'deploy'
   state: 'running' | 'passed' | 'failed' | 'interrupted'
+  /** sandbox | waiting (for a sandbox another job holds) | smoke | deploy | post_smoke */
   phase: string
+  /** a verify: the sandbox it ran in */
+  sandbox_name?: string
   sha: string
   started_at: string
   finished_at: string | null
@@ -141,7 +156,10 @@ export interface DeployManagerView {
   configured: boolean
   problems: string[]
   settings_link: string
+  /** at least one sandbox exists */
   sandbox_configured: boolean
+  sandboxes: SandboxView[]
+  default_sandbox: string
   deploys_paused: boolean
   base: string
   in_prod_sha: string | null

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# .mifal/sandbox/<name>/sandbox.sh: example for an app that runs as a plain process on this machine (docs/sandbox.md).
+# Copy it to .mifal/sandbox/<name>/sandbox.sh and edit the CONFIG block. mifal runs it with `bash`.
+#
+# Subcommands. Each prints exactly ONE JSON object on stdout (everything else goes to stderr or a file):
+#   {"status": "ok"|"failed", "url", "summary", "logs_hint"?}
+#   up <sha> <worktree>  seed a FRESH database, start the app from the checkout <worktree> in the background.
+#                        mifal then waits until the url answers.
+#   down                 stop the app and remove data/ (the data starts fresh every time: never production data).
+#   status               ok when the app runs.
+#   logs                 the app's recent output in "summary".
+#
+# mifal gives the script: MIFAL_SANDBOX_DIR (this folder), MIFAL_SANDBOX_NAME, MIFAL_SANDBOX_PORT (a free port mifal
+# picked), MIFAL_SANDBOX_URL, and the names listed in sandbox.yaml `env` and in the repo's env_allow.
+
+set -euo pipefail
+
+# ---- CONFIG: edit these ------------------------------------------------------------------------------
+# Runs in the checkout before the app starts: create the schema and load seed data into data/.
+SEED_CMD='python3 -m scripts.seed --db "$DATA/app.db"'
+# Starts the app in the foreground; it must listen on $PORT. mifal runs it in the background and stops it on `down`.
+START_CMD='python3 -m app --port "$PORT" --db "$DATA/app.db"'
+# ------------------------------------------------------------------------------------------------------
+
+DIR="${MIFAL_SANDBOX_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+DATA="$DIR/data"      # everything the sandbox writes lives here and is removed by `down`
+PORT="${MIFAL_SANDBOX_PORT:-}"
+export DATA PORT
+
+emit() { # emit <status> <summary> [logs_hint]
+  python3 -c 'import json,sys; print(json.dumps({"status": sys.argv[1], "url": sys.argv[4], "summary": sys.argv[2], "logs_hint": sys.argv[3] or None}))' \
+    "$1" "$2" "${3:-}" "${MIFAL_SANDBOX_URL:-}"
+}
+
+alive() { [ -f "$DATA/app.pid" ] && kill -0 "$(cat "$DATA/app.pid")" 2>/dev/null; }
+
+case "${1:-}" in
+  up)
+    WORK="${3:?usage: up <sha> <worktree>}"
+    rm -rf "$DATA"; mkdir -p "$DATA"
+    cd "$WORK"
+    if ! bash -c "$SEED_CMD" >"$DATA/seed.log" 2>&1; then
+      emit failed "the seed command failed" "$(tail -c 2000 "$DATA/seed.log")"; exit 0
+    fi
+    # a process group of its own, so `down` can stop everything the app started
+    python3 - "$WORK" "$START_CMD" "$DATA" <<'PY'
+import os, subprocess, sys
+work, cmd, data = sys.argv[1:4]
+log = open(os.path.join(data, "app.log"), "wb")
+p = subprocess.Popen(["bash", "-c", cmd], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+open(os.path.join(data, "app.pid"), "w").write(str(p.pid))
+PY
+    emit ok "started $2 on port $PORT"
+    ;;
+  down)
+    if [ -f "$DATA/app.pid" ]; then
+      pid="$(cat "$DATA/app.pid")"
+      kill -TERM -- "-$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+      kill -KILL -- "-$pid" 2>/dev/null || true
+    fi
+    rm -rf "$DATA"
+    emit ok "stopped, data removed"
+    ;;
+  status)
+    if alive; then emit ok "running"; else emit failed "not running"; fi
+    ;;
+  logs)
+    emit ok "$(cat "$DATA/seed.log" "$DATA/app.log" 2>/dev/null | tail -c 8000)"
+    ;;
+  *)
+    echo "usage: sandbox.sh up <sha> <worktree> | down | status | logs" >&2
+    exit 2
+    ;;
+esac

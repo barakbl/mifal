@@ -434,7 +434,8 @@ export const api = {
   /** the Deploy manager: latest commits, what a commit ships, verify / deploy jobs, the suggested rollback */
   getDeploy: (repo: string, refresh = false) => req<DeployManagerView>('GET', r(repo, `/deploy${refresh ? '?refresh=1' : ''}`)),
   getDeployRelease: (repo: string, sha: string) => req<DeployRelease>('GET', r(repo, `/deploy/release/${enc(sha)}`)),
-  startDeployVerify: (repo: string, sha: string, exclude: string[] = []) => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude }),
+  /** `sandbox` is the sandbox to verify in ("" = the default one) */
+  startDeployVerify: (repo: string, sha: string, exclude: string[] = [], sandbox = '') => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude, sandbox }),
   /** `confirm` is "yes" typed by the person: the server needs it for a commit that was not verified in a sandbox */
   startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm }),
   /** record a commit as deployed without deploying it (the page asks "Are you sure?" first) */

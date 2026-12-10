@@ -159,6 +159,7 @@ export default function DeploymentPage() {
   const [results, setResults] = useState<Partial<Record<DeployAgentTask, DeployAgentResult>>>({})
   const [confirming, setConfirming] = useState(false)
   const [marking, setMarking] = useState(false)
+  const [picked, setPicked] = useState('')
 
   const agent = useMutation({
     mutationFn: (task: DeployAgentTask) => api.runDeployAgent(repo, sha, task, exclude),
@@ -167,7 +168,7 @@ export default function DeploymentPage() {
   })
   const after = (job: DeployJob) => { setConfirming(false); qc.setQueryData<DeployManagerView | undefined>(qk.deploy(repo), (v) => (v ? { ...v, job, locked: true } : v)) }
   const verify = useMutation({
-    mutationFn: () => api.startDeployVerify(repo, sha, exclude),
+    mutationFn: () => api.startDeployVerify(repo, sha, exclude, sandboxPick === view?.default_sandbox ? '' : sandboxPick),
     onSuccess: after,
     onError: (e: Error) => toast.error('Could not start the verify', { description: e.message }),
   })
@@ -176,6 +177,9 @@ export default function DeploymentPage() {
     onSuccess: after,
     onError: (e: Error) => { setConfirming(false); toast.error('Could not start the deploy', { description: e.message }) },
   })
+
+  // the picker lists the sandboxes; the default one is preselected
+  const sandboxPick = picked && view?.sandboxes.some((s) => s.name === picked) ? picked : (view?.default_sandbox ?? '')
 
   const mark = useMutation({
     mutationFn: () => api.markDeployed(repo, sha, exclude),
@@ -291,6 +295,18 @@ export default function DeploymentPage() {
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center gap-2">
+                {view.sandboxes.length > 1 ? (
+                  <select
+                    data-testid="deploy-sandbox-picker"
+                    aria-label="Sandbox to verify in"
+                    value={sandboxPick}
+                    disabled={locked}
+                    onChange={(e) => setPicked(e.target.value)}
+                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm max-md:min-h-11"
+                  >
+                    {view.sandboxes.map((s) => <option key={s.name} value={s.name}>{s.name}{s.default ? ' (default)' : ''}{s.status === 'busy' ? ' · busy' : s.status === 'broken' ? ' · broken' : ''}</option>)}
+                  </select>
+                ) : null}
                 <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} aria-describedby={verifyWhy} onClick={() => verify.mutate()} className="max-md:min-h-11">
                   <ShieldCheckIcon className="size-4" aria-hidden />Verify in a sandbox
                 </Button>
@@ -324,7 +340,10 @@ export default function DeploymentPage() {
                 <DeployConfirm sha={sha} busy={deploy.isPending} disabled={!canDeploy} onConfirm={(typed) => deploy.mutate(typed)} onCancel={() => setConfirming(false)} />
               ) : null}
               {!view.sandbox_configured ? (
-                <p data-testid="deploy-no-sandbox" id="deploy-no-sandbox" className="text-xs text-muted-foreground">Verify needs <code className="font-mono">sandbox_start</code> in <code className="font-mono">prod.yaml</code>.</p>
+                <p data-testid="deploy-no-sandbox" id="deploy-no-sandbox" className="text-xs text-muted-foreground">
+                  No sandbox is configured, so Verify is off.{' '}
+                  <Link to={`${repoPath(repo, '/settings')}#sandboxes`} data-testid="deploy-sandbox-settings-link" className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Set one up in the repo settings</Link>
+                </p>
               ) : null}
             </div>
             {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
