@@ -579,7 +579,15 @@ def test_a_resume_after_github_error_in_the_ci_step_continues_there_on_the_same_
         first = h.record(n)
         assert first.status == "failed" and first.error.reason == "github_error"
         pr_before, head_before = first.pr, h.gh.state.prs[0].head_sha
-        steps_before = [s.id for s in first.steps if s.node_type == "agent"]
+        # CI runs in parallel with the reviewers, so reviewers still unfinished when CI failed
+        # legitimately run again under new step ids. Resume only carries over the finished steps
+        # before the failed one; compare against exactly those.
+        failed = next(s for s in first.steps if s.id == first.error.step)
+        steps_before = [
+            s.id for s in first.steps if s.node_type == "agent" and s.status == "succeeded" and s.index < failed.index
+        ]
+        planners_before = [s.id for s in first.steps if s.id in steps_before and s.role == "planner"]
+        assert steps_before and planners_before
 
         h.gh._faults.clear()
         await h.rt.retry_issue(n, "resume")
@@ -595,7 +603,7 @@ def test_a_resume_after_github_error_in_the_ci_step_continues_there_on_the_same_
         assert second.resume_of.from_step == first.error.step
         assert second.pr == pr_before and len(h.gh.state.prs) == 1 and h.gh.state.prs[0].head_sha == head_before
         assert [s.id for s in second.steps if s.node_type == "agent"][: len(steps_before)] == steps_before
-        assert len([s for s in second.steps if s.role == "planner"]) == len([s for s in first.steps if s.role == "planner"])
+        assert [s.id for s in second.steps if s.role == "planner"] == planners_before
         await h.rt.stop()
 
     run(main())
