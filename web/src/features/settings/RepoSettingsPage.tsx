@@ -22,7 +22,7 @@ import { controlCls, describedBy, SettingRow, useFieldIds } from './fields'
 import {
   DEFAULT_REPO_CONCURRENCY, fromRepoForm, INHERIT, isDirty, LIMIT_KEYS, SPECS, toRepoForm, validateRepo, type FormValues,
 } from './forms'
-import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
+import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useHashScroll, useScrollSpy } from './layout'
 import { DesignProfileSection } from './DesignProfileSection'
 import { EnvSection } from './EnvSection'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
@@ -226,6 +226,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
   const [seen, setSeen] = useState(view)
   const [showErrors, setShowErrors] = useState(false)
   const [active, pick] = useScrollSpy(SECTIONS)
+  useHashScroll(SECTIONS, pick)
 
   if (seen !== view) {
     setSeen(view)

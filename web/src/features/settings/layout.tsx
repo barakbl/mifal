@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
-import { useBlocker } from 'react-router'
+import { useBlocker, useLocation } from 'react-router'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -78,6 +78,19 @@ export function useScrollSpy(sections: readonly SectionDef[]): [string, (id: str
     document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
   }
   return [active, pick]
+}
+
+/** Scroll to the section named by the URL hash (e.g. `#sandboxes`) once the sections are mounted; once per hash. */
+export function useHashScroll(sections: readonly SectionDef[], pick: (id: string) => void) {
+  const { hash } = useLocation()
+  const done = useRef<string | null>(null)
+  useEffect(() => {
+    const id = hash.slice(1)
+    if (!id || done.current === id || !sections.some((s) => s.id === id)) return
+    done.current = id
+    pick(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hash])
 }
 
 export function PageHeader({ title, description, children }: { title: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode }) {

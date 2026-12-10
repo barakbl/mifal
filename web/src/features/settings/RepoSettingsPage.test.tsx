@@ -77,6 +77,23 @@ describe('RepoSettingsPage', () => {
     expect(sandboxes.compareDocumentPosition(document.getElementById('production')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('scrolls to the section named by the URL hash once the form is up', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    renderApp(<RepoSettingsPage />, { path: '/r/widgets/settings#sandboxes', route: '/r/:repo/settings' })
+    expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById('sandboxes'))
+  })
+
+  it('does not scroll when the URL has no hash', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    renderPage()
+    expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
   it('has a Skills row that links to the skills page for this repo', async () => {
     renderPage()
     const row = await screen.findByTestId('row-skills')
