@@ -3,6 +3,8 @@
 The foundation for the Feature design workflow: a built-in `design` type, a run parked at a studio stage, one-shot
 studio jobs under a run budget, and demos served in a sandbox. The studio's actions come in later tickets.
 
+See also: `docs/studio.md`, a proposal to grow this studio into views (UI, API, Architecture).
+
 ## The type and the parked run
 
 - Workflow type `design` ("Feature design", icon `palette`) with the template `seeds/templates/design/studio.yaml`:
