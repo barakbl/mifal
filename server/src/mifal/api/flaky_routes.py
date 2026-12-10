@@ -13,7 +13,7 @@ from .deps import ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
-_ORDER = {"quarantined": 0, "active": 1, "fixed": 2}
+_ORDER = {"quarantined": 0, "active": 1, "dormant": 2, "fixed": 3}
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -34,8 +34,8 @@ def view(row: FlakyTest, now: datetime) -> FlakyTestView:
 
 @router.get("/flaky-tests")
 def list_flaky_tests(request: Request) -> list[FlakyTestView]:
-    """Quarantined tests first, then active ones, then fixed; the latest flake first within each."""
+    """Quarantined tests first, then active, dormant, fixed; the latest flake first within each."""
     now = datetime.now(timezone.utc)
     rows = flaky.list_all(ctx_of(request).engine)
-    rows.sort(key=lambda r: (_ORDER.get(r.state, 3), -flaky._aware(r.last_seen).timestamp()))
+    rows.sort(key=lambda r: (_ORDER.get(r.state, 4), -flaky._aware(r.last_seen).timestamp()))
     return [view(r, now) for r in rows]

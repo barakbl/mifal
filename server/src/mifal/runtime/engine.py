@@ -229,7 +229,7 @@ class NotWaiting(LookupError):
         self.number = number
 
 
-FLAKY_PRUNED = "flaky_registry_pruned"
+FLAKY_CLEANED = "flaky_registry_cleaned_614"  # the one-time cleanup of the 7-8 Dec base-run records ran
 
 
 class Runtime:
@@ -1254,16 +1254,66 @@ class Runtime:
         except Exception:  # noqa: BLE001 - the hunt is a bonus: a GitHub error or a bad report never stops the merge loop
             log.exception("flake hunt tick failed")
 
+    async def _flaky_cleanup_once(self) -> None:
+        """Once per repo DB (#614): remove the incident's false base records, clear links to not-planned tickets. The
+        setting is set only when every ticket lookup worked, so an outage retries the link clearing next tick
+        (the occurrence cleanup is idempotent)."""
+        from .. import flaky
+
+        if get_setting(self.engine, FLAKY_CLEANED):
+            return
+        hub = self.ports.github
+        failed = False
+        cache: dict[int, bool] = {}
+
+        def not_planned(number: int) -> bool:
+            nonlocal failed
+            if number not in cache:
+                issue = None
+                try:
+                    issue = hub.get_issue(number) if hub is not None else None
+                except Exception:  # noqa: BLE001 - unknown: keep the link, retry on the next tick
+                    log.warning("flaky-test cleanup: could not read ticket #%d", number, exc_info=True)
+                if issue is None:
+                    failed = True
+                cache[number] = bool(issue is not None and issue.state == "closed" and issue.state_reason == "not_planned")
+            return cache[number]
+
+        res = await asyncio.to_thread(flaky.cleanup_base_incident, self.engine, not_planned)
+        if not failed:
+            set_setting(self.engine, FLAKY_CLEANED, True)
+        log.info("flaky-test registry cleanup: %d occurrences removed, %d rows deleted, %d rows recomputed, %d links cleared%s",
+                 res["occurrences_removed"], res["rows_deleted"], res["rows_recomputed"], res["links_cleared"],
+                 " (will retry the links)" if failed else "")
+        self.bus.board()
+
+    async def _flaky_dormant_sweep(self) -> None:
+        """Once a day: an `active` flaky test not seen for 7 days with no open fix ticket becomes `dormant` (#614)."""
+        from .. import flaky
+
+        now = time.monotonic()
+        if now - getattr(self, "_flaky_dormant_at", float("-inf")) < 86400:
+            return
+        self._flaky_dormant_at = now
+
+        def ticket_open(number: int) -> bool:
+            with Session(self.engine) as s:
+                row = s.get(IssueRow, number)
+                return row is None or row.state != "closed"  # unknown: keep the test active
+
+        gone = await asyncio.to_thread(flaky.retire_dormant, self.engine, ticket_open)
+        log.info("flaky-test registry: %d tests went dormant", len(gone))
+        if gone:
+            self.bus.board()
+
     async def flaky_tick(self) -> list[int]:
         """The fix ticket of a test quarantined for over 7 days moves to the top of Ready (docs/flaky-tests.md). Never
         raises (except cancellation). Returns the tickets moved."""
         from .. import flaky  # local: flaky is DB-only, but keep the runtime's imports light
 
         try:
-            if not get_setting(self.engine, FLAKY_PRUNED):  # once: rows that never repeated are noise (#383)
-                gone = await asyncio.to_thread(flaky.prune, self.engine)
-                set_setting(self.engine, FLAKY_PRUNED, True)
-                log.info("flaky-test registry cleaned: %d rows removed", gone)
+            await self._flaky_cleanup_once()
+            await self._flaky_dormant_sweep()
             moved = await asyncio.to_thread(flaky.escalate_overdue, self.engine)
         except Exception:
             log.exception("flaky-test deadline tick failed")

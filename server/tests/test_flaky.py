@@ -224,13 +224,86 @@ def test_a_run_that_retries_more_than_ten_tests_or_hits_a_full_disk_is_overloade
     assert not flaky.overloaded(2, None)
 
 
-def test_prune_keeps_rows_seen_twice_on_two_days(engine):
-    rec(engine, "a1", test="once", at=T0)
-    rec(engine, "a1", test="same-day", at=T0)
-    rec(engine, "a2", test="same-day", at=T0 + timedelta(hours=1))
-    rec(engine, "a1", test="repeat", at=T0)
-    rec(engine, "a2", test="repeat", at=T0 + timedelta(days=1))
+# ---- the 7-8 Dec cleanup and the dormant state (#614) -----------------------------------------------------------
+
+IN = flaky.INCIDENT_START + timedelta(hours=5)  # inside the incident window
+NEVER = lambda n: False  # noqa: E731
+
+
+def test_the_cleanup_removes_exactly_the_incidents_base_records(engine):
+    rec(engine, "b1", source="base", at=IN, test="only")  # emptied: the row goes
+    rec(engine, "b1", source="base", at=IN, test="mixed")
+    rec(engine, "r1", source="retry", at=IN + timedelta(hours=1), test="mixed")  # another source in the window stays
+    rec(engine, "b0", source="base", at=flaky.INCIDENT_START - timedelta(minutes=1), test="mixed")  # before it stays
+    rec(engine, "b2", source="base", at=flaky.INCIDENT_END + timedelta(minutes=1), test="mixed")  # after it stays
+    flaky.record_flake(engine, "mixed", pr=None, head="b3", run_url="", source="base", now=IN, excerpt="E assert")  # excerpt stays
+    out = flaky.cleanup_base_incident(engine, NEVER)
+    assert out == {"occurrences_removed": 2, "rows_deleted": 1, "rows_recomputed": 1, "links_cleared": 0}
+    assert flaky.get(engine, "only") is None
+    row = flaky.get(engine, "mixed")
+    assert sorted(o["head"] for o in flaky.occurrences(row)) == ["b0", "b2", "b3", "r1"]
+    assert row.count == 4
+    assert flaky._aware(row.first_seen) == flaky.INCIDENT_START - timedelta(minutes=1)
+    assert flaky._aware(row.last_seen) == flaky.INCIDENT_END + timedelta(minutes=1)
+
+
+def test_the_cleanup_is_idempotent(engine):
+    rec(engine, "b1", source="base", at=IN, test="only")
+    rec(engine, "r1", source="retry", at=IN, test="kept")
+    rec(engine, "b1", source="base", at=IN, test="kept")
+    flaky.set_fix_ticket(engine, "kept", 5)
+    flaky.cleanup_base_incident(engine, lambda n: True)
+    before = [(r.test_id, r.count, r.occurrences_json, r.fix_ticket) for r in flaky.list_all(engine)]
+    assert flaky.cleanup_base_incident(engine, lambda n: True) == {
+        "occurrences_removed": 0, "rows_deleted": 0, "rows_recomputed": 0, "links_cleared": 0}
+    assert [(r.test_id, r.count, r.occurrences_json, r.fix_ticket) for r in flaky.list_all(engine)] == before
+
+
+def test_the_cleanup_clears_the_link_to_a_not_planned_ticket_only(engine):
+    for test, ticket in (("np", 10), ("done", 11), ("open", 12)):
+        rec(engine, "r1", test=test)
+        flaky.set_fix_ticket(engine, test, ticket)
+    out = flaky.cleanup_base_incident(engine, lambda n: n == 10)
+    assert out["links_cleared"] == 1
+    assert [flaky.get(engine, t).fix_ticket for t in ("np", "done", "open")] == [None, 11, 12]
+
+
+def test_seven_days_without_an_occurrence_make_a_row_dormant(engine):
+    rec(engine, "a1", test="old", at=T0)
+    rec(engine, "a1", test="recent", at=T0 + timedelta(days=2))
     rec(engine, "a1", test="ticketed", at=T0)
     flaky.set_fix_ticket(engine, "ticketed", 9)
-    assert flaky.prune(engine, T0 + timedelta(days=30)) == 2
-    assert {r.test_id for r in flaky.list_all(engine)} == {"repeat", "ticketed"}
+    rec(engine, "a1", test="closed", at=T0)
+    flaky.set_fix_ticket(engine, "closed", 8)
+    now = T0 + timedelta(days=8)
+    assert sorted(flaky.retire_dormant(engine, lambda n: n == 9, now)) == ["closed", "old"]
+    assert flaky.retire_dormant(engine, lambda n: n == 9, now) == []  # nothing left to retire
+    states = {r.test_id: r.state for r in flaky.list_all(engine)}
+    assert states == {"old": "dormant", "recent": "active", "ticketed": "active", "closed": "dormant"}
+
+
+def test_a_new_occurrence_makes_a_dormant_row_active_again_as_a_new_episode(engine):
+    rec(engine, "a1", at=T0)
+    rec(engine, "a2", at=T0 + timedelta(days=1))
+    assert flaky.retire_dormant(engine, NEVER, T0 + timedelta(days=9)) == [TID]
+    again = rec(engine, "a3", at=T0 + timedelta(days=10))
+    assert again.new and again.added
+    row = flaky.get(engine, TID)
+    assert row.state == "active" and row.count == 1 and row.fix_ticket is None
+
+
+def test_a_dormant_row_is_ignored_by_known_flaky_quarantine_and_fix_tickets(engine):
+    rec(engine, "a1", both=True, at=T0)
+    rec(engine, "a2", both=True, at=T0 + timedelta(hours=1))
+    rec(engine, "a3", at=T0 + timedelta(hours=2))
+    now = T0 + timedelta(hours=3)
+    assert flaky.known_flaky(engine, [TID], now) and flaky.quarantine_due(flaky.get(engine, TID), now)
+    with Session(engine) as s:
+        row = s.get(FlakyTest, TID)
+        row.state = "dormant"
+        s.add(row)
+        s.commit()
+    row = flaky.get(engine, TID)
+    assert flaky.known_flaky(engine, [TID], now) == {}
+    assert not flaky.quarantine_due(row, now) and not flaky.fix_ticket_due(row, now)
+    assert flaky.quarantine(engine, TID) is False

@@ -53,3 +53,17 @@ def test_the_board_counts_tests_quarantined_for_over_a_week(live):
     flaky.mark_fixed(engine, 7)  # its fix merged: no longer counted
     assert board()["quarantine_overdue"] == 1
 
+
+
+def test_a_dormant_row_is_served_after_the_active_ones(live):
+    engine = ctx_of(live).engine
+    from datetime import datetime, timedelta, timezone
+
+    old = datetime.now(timezone.utc) - timedelta(days=9)
+    flaky.record_flake(engine, "tests/a.py::quiet", pr=1, head="x", run_url="", source="base", now=old)
+    flaky.record_flake(engine, "tests/a.py::live", pr=1, head="y", run_url="", source="retry", now=old - timedelta(days=1))
+    flaky.retire_dormant(engine, lambda n: False)
+    flaky.record_flake(engine, "tests/a.py::live", pr=1, head="z", run_url="", source="rerun")
+    rows = live.get(f"{R}/flaky-tests").json()
+    assert [(r["test_id"], r["state"]) for r in rows] == [("tests/a.py::live", "active"), ("tests/a.py::quiet", "dormant")]
+    assert rows[0]["occurrences"][0]["source"] == "rerun"

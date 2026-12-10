@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
@@ -33,17 +33,55 @@ describe('FlakyTestsPanel', () => {
       row({}),
     ])
     renderPanel()
+    const active = await screen.findAllByTestId('flaky-row')
+    expect(active).toHaveLength(1) // Active is the default
+    expect(active[0]).toHaveTextContent('flaky')
+    expect(active[0]).toHaveTextContent('—')
+    expect(screen.getAllByTestId('flaky-card')).toHaveLength(1) // the narrow-screen list carries the same rows
+    fireEvent.click(screen.getByTestId('flaky-tab-quarantined'))
     const rows = await screen.findAllByTestId('flaky-row')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(1)
     expect(rows[0]).toHaveTextContent('tests/test_b.py::test_old')
     expect(rows[0]).toHaveTextContent('quarantined')
     expect(rows[0]).toHaveTextContent('over 7 days')
     expect(rows[0]).toHaveTextContent('9 days')
     expect(rows[0]).toHaveTextContent('#41')
-    expect(rows[1]).toHaveTextContent('flaky')
     expect(screen.getAllByRole('link', { name: '#41' })[0]).toHaveAttribute('href', '/r/widgets?issue=41')
-    expect(rows[1]).toHaveTextContent('—')
-    expect(screen.getAllByTestId('flaky-card')).toHaveLength(2) // the narrow-screen list carries the same rows
+  })
+
+  it('opens on Active, counts every state and filters by the chosen one', async () => {
+    const occ = { pr: null, head: 'abc', run_url: '', date: '2026-11-26T10:00:00Z', source: 'base', both_attempts_failed: false }
+    m.listFlakyTests.mockResolvedValue([
+      row({ test_id: 'a1' }), row({ test_id: 'a2' }),
+      row({ test_id: 'q1', state: 'quarantined', days_quarantined: 1 }),
+      row({ test_id: 'd1', state: 'dormant', last_seen: '2026-11-10T10:00:00Z', occurrences: [occ] }),
+      row({ test_id: 'f1', state: 'fixed' }), row({ test_id: 'f2', state: 'fixed' }), row({ test_id: 'f3', state: 'fixed' }),
+    ])
+    renderPanel()
+    expect(await screen.findAllByTestId('flaky-row')).toHaveLength(2)
+    expect(screen.getByTestId('flaky-tab-active')).toHaveTextContent('Active (2)')
+    expect(screen.getByTestId('flaky-tab-quarantined')).toHaveTextContent('Quarantined (1)')
+    expect(screen.getByTestId('flaky-tab-dormant')).toHaveTextContent('Dormant (1)')
+    expect(screen.getByTestId('flaky-tab-fixed')).toHaveTextContent('Fixed (3)')
+    expect(screen.getByTestId('flaky-tab-active')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByTestId('flaky-tab-dormant'))
+    const dormant = await screen.findAllByTestId('flaky-row')
+    expect(dormant).toHaveLength(1)
+    expect(dormant[0]).toHaveTextContent('d1')
+    expect(dormant[0]).toHaveTextContent('not seen since')
+    expect(dormant[0]).toHaveClass('opacity-60')
+    expect(screen.getByTestId('flaky-last-source')).toHaveTextContent('Base run')
+    fireEvent.click(screen.getByTestId('flaky-tab-fixed'))
+    expect(await screen.findAllByTestId('flaky-row')).toHaveLength(3)
+  })
+
+  it('says so when the chosen state is empty but the registry is not', async () => {
+    m.listFlakyTests.mockResolvedValue([row({ state: 'fixed' })])
+    renderPanel()
+    expect(await screen.findByTestId('flaky-empty')).toHaveTextContent('No active flaky tests')
+    expect(screen.queryAllByTestId('flaky-row')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('flaky-tab-fixed'))
+    expect(await screen.findAllByTestId('flaky-row')).toHaveLength(1)
   })
 
   it('shows the failure text kept for a retried test and labels the nightly hunt', async () => {

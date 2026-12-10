@@ -85,7 +85,7 @@ class FlakyOccurrence(BaseModel):
     head: str = ""
     run_url: str = ""
     date: str = ""
-    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict) | nightly (the nightly flake hunt)
+    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict) | nightly (the nightly flake hunt) | base (a base-commit run)
     run: str = ""  # local sources: "<ticket>/<seq>"
     step: str = ""
     both_attempts_failed: bool = False
@@ -96,7 +96,7 @@ class FlakyTestView(BaseModel):
     """One row of the flaky-test registry (docs/flaky-tests.md)."""
 
     test_id: str
-    state: Literal["active", "quarantined", "fixed"]
+    state: Literal["active", "quarantined", "dormant", "fixed"]
     count: int
     first_seen: str
     last_seen: str
