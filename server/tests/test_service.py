@@ -64,7 +64,7 @@ def test_plist_contents(env) -> None:
     plist = plistlib.loads(svc.plist.read_bytes())
     assert plist["RunAtLoad"] is True and plist["KeepAlive"] is True
     args = plist["ProgramArguments"]
-    assert args[:6] == ["/venv/bin/python", "-m", "mifal", "ui", "--no-open", "--home"]
+    assert args[:6] == ["/venv/bin/python", "-m", "mifal", "serve", "--no-open", "--home"]
     assert "--reload" not in args
     assert args[args.index("--port") + 1] == "8765" and args[args.index("--host") + 1] == "127.0.0.1"
     log = str(svc.home / "logs" / "service.log")
@@ -232,14 +232,22 @@ def test_how_started() -> None:
     assert service.how_started({}) == "manual"
 
 
-def test_ui_refuses_a_second_server(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("command", ["serve", "ui"])
+def test_serve_refuses_a_second_server(tmp_path: Path, monkeypatch, command: str) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("MIFAL_HOME", str(home))
     home.mkdir()
     service.write_server_file(home, host="127.0.0.1", port=8765, how="service", pid=os.getppid())
-    res = CliRunner().invoke(app, ["ui", "--no-open"])
+    res = CliRunner().invoke(app, [command, "--no-open"])
     assert res.exit_code == 1
     assert "already served by" in res.output and str(os.getppid()) in res.output
+    assert ("mifal ui is now mifal serve" in res.output) == (command == "ui")
+
+
+def test_ui_alias_is_hidden_from_help() -> None:
+    out = CliRunner().invoke(app, ["--help"]).output
+    commands = [line.split()[1] for line in out.splitlines() if line.startswith("│ ") and len(line.split()) > 1]
+    assert "serve" in commands and "ui" not in commands
 
 
 def test_cli_service_not_darwin(tmp_path: Path, monkeypatch) -> None:

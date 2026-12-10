@@ -133,7 +133,7 @@ scripts/           dev.sh, build.sh, install-local.sh
 `web/src/lib/api/types.ts` is only an entry point: it holds `export * from './types/<feature>'` lines, so `import … from '@/lib/api/types'` keeps working. A new API type goes into the file of its feature under `web/src/lib/api/types/` (for example `runs.ts`, `workflow.ts`, `merge.ts`, `settings.ts`), never into `types.ts`. Keep each file at about 400 lines or fewer. A guard test (`types/entry.test.ts`) checks this.
 
 Dev: `scripts/dev.sh` runs FastAPI on `127.0.0.1:8765` against a sandbox project (`.sandbox/`) and Vite on
-`5173` with `/api` proxied. Prod: `mifal ui [--project DIR] [--port 8765] [--open]` serves API + built UI
+`5173` with `/api` proxied. Prod: `mifal serve [--project DIR] [--port 8765] [--open]` serves API + built UI
 (looks for `<project>/.mifal/.core/web`, then `$MIFAL_WEB_DIST`, then repo `web/dist`).
 
 ## 6. UX specification (polish bar)

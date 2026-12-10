@@ -1,4 +1,4 @@
-"""`mifal service`: run `mifal ui` in the background as a macOS launchd user agent (docs/service.md).
+"""`mifal service`: run `mifal serve` in the background as a macOS launchd user agent (docs/service.md).
 
 Everything that touches the machine takes its collaborator as a parameter (the `launchctl` runner, the tool
 finder, the LaunchAgents folder, the home), so the tests run on tmp directories with a fake `launchctl`.
@@ -26,7 +26,7 @@ SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 SERVICE_ENV = "MIFAL_SERVICE"  # set to 1 in the plist: `how` in server.json is "service"
 SERVER_FILE = "server.json"
 UNSUPPORTED = "mifal service is not supported yet on this platform (macOS only). Run it yourself with:"
-PLAIN_COMMAND = "mifal ui --no-open"
+PLAIN_COMMAND = "mifal serve --no-open"
 
 
 class ServiceError(Exception):
@@ -140,12 +140,12 @@ def build_plist(
     python: str | None = None,
     workdir: Path | None = None,
 ) -> dict:
-    """The launchd job: `mifal ui --no-open` (never `--reload`), kept alive, logging to `<home>/logs/service.log`."""
+    """The launchd job: `mifal serve --no-open` (never `--reload`), kept alive, logging to `<home>/logs/service.log`."""
     log = str(log_path(home))
     return {
         "Label": label_for(home),
         "ProgramArguments": [
-            python or sys.executable, "-m", "mifal", "ui", "--no-open",
+            python or sys.executable, "-m", "mifal", "serve", "--no-open",
             "--home", str(home), "--host", host, "--port", str(port),
         ],
         "WorkingDirectory": str(workdir or checkout_root()),

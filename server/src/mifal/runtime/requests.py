@@ -30,7 +30,7 @@ class LockInfo(BaseModel):
     started_at: str
 
     def describe(self) -> str:
-        name = "mifal ui" if self.mode == "ui" else "mifal run"
+        name = "mifal serve" if self.mode == "ui" else "mifal run"
         return f"{name} · pid {self.pid} · {self.host}"
 
 

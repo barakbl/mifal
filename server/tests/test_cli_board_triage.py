@@ -102,7 +102,7 @@ def test_server_down_exits_1(fake):
     fake.down = True
     for argv in (["board", "list"], ["triage", "list"], ["merged"], ["triage", "undo", "1"]):
         out = runner.invoke(app, argv)
-        assert out.exit_code == 1 and "mifal ui" in out.output, argv
+        assert out.exit_code == 1 and "mifal serve" in out.output, argv
 
 
 def test_writes_are_refused_inside_an_agent(fake, monkeypatch):

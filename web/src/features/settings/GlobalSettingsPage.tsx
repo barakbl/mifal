@@ -214,8 +214,8 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
               placeholder="your-github-login, you@example.com"
               help="With a node name set, this node takes Ready tasks by itself only when their author is listed (GitHub login or email, comma separated), while it has room under the repo's max running. Other tasks are only taken when moved by hand."
             />
-            <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal ui listens on. Applies after a restart." />
-            <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal ui listens on. Applies after a restart." />
+            <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal serve listens on. Applies after a restart." />
+            <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal serve listens on. Applies after a restart." />
           </SectionCard>
           <ManagerSection scope="global" values={values} set={set} errors={errors} />
           <NotificationsSection />

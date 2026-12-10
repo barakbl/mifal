@@ -60,7 +60,7 @@ def test_no_directory_or_limit_means_no_limit(tmp_path):
 
 
 def test_slots_are_shared_with_another_process(tmp_path, monkeypatch):
-    """A slot held by another mifal process (`mifal run` next to `mifal ui`) counts too."""
+    """A slot held by another mifal process (`mifal run` next to `mifal serve`) counts too."""
     monkeypatch.setattr(check_slots, "POLL_S", 0.01)
     holder = textwrap.dedent(f"""
         import fcntl, os, sys, time

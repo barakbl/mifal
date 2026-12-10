@@ -44,7 +44,7 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
 ## 3. Settings: global defaults + per-repo overrides
 
 - `GlobalSettings` (global): `poll_interval_s` (30), `max_concurrent_total` (5, 1–50), `default_model`,
-  `limits: RuntimeLimits`, `host` (127.0.0.1), `port` (8765). Host/port are read by `mifal ui` (restart needed).
+  `limits: RuntimeLimits`, `host` (127.0.0.1), `port` (8765). Host/port are read by `mifal serve` (restart needed).
 - `RepoSettings` (`runtime:` in `<repo>/.mifal/config.yaml`; every field `None` = inherit): `repo` (GitHub
   override), `base_branch`, `max_concurrent` (None → 3), `idle_poll_interval_s` (None → 180, 5–3600: how often an
   idle repo syncs; equal to `poll_interval_s` = off; on an idle repo a `mifal:ready` label added on GitHub is seen up
@@ -165,7 +165,7 @@ Nothing is changed in the repo. The phase-2 `.core/` and launcher are left alone
 
 ## 9. CLI
 
-`mifal ui [--host --port --open]` (all repos), `mifal run [--repo ID]… [--once --timeout]` (headless; all repos
+`mifal serve [--host --port --open]` (all repos), `mifal run [--repo ID]… [--once --timeout]` (headless; all repos
 by default; `--once` skips paused repos instead of waiting for them), `mifal repo add PATH [--id --name --no-explore]`, `mifal repo list`, `mifal repo remove ID`,
 `mifal repo rename ID NEW`, `mifal doctor [--repo ID]`, `mifal version`. `mifal init` is removed.
 `--home` / `$MIFAL_HOME` everywhere.

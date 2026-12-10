@@ -1,10 +1,13 @@
 # Service mode
 
-`mifal service` keeps `mifal ui` running in the background on macOS, as a launchd user agent. It runs
-`python -m mifal ui --no-open --home H --host X --port P` **without `--reload`**, so a `git pull` or an editor save
+`mifal service` keeps `mifal serve` running in the background on macOS, as a launchd user agent. It runs
+`python -m mifal serve --no-open --home H --host X --port P` **without `--reload`**, so a `git pull` or an editor save
 never restarts the server in the middle of a run, and [self-update](self-update.md) works.
 
-Other platforms print "not supported yet" and the plain command (`mifal ui --no-open`).
+`mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
+
+
+Other platforms print "not supported yet" and the plain command (`mifal serve --no-open`).
 
 ## Install
 
@@ -14,7 +17,7 @@ mifal service install      # writes ~/Library/LaunchAgents/com.mifal.ui.plist an
 mifal service status       # running, pid, uptime, URL, version, whether self-update is available
 ```
 
-`install` uses the home, host and port `mifal ui` would use (`--home`, `--host`, `--port`, else `$MIFAL_HOME` or
+`install` uses the home, host and port `mifal serve` would use (`--home`, `--host`, `--port`, else `$MIFAL_HOME` or
 `~/.mifal` and the global settings). The agent has `RunAtLoad` (starts at login) and `KeepAlive` (starts again when
 it exits). It runs the Python of this clone, so a self-update restart replaces the same process and launchd keeps
 tracking it.
@@ -58,14 +61,14 @@ loads it again. After a reboot or login the agent loads by itself (`RunAtLoad`) 
 
 ## One server per home
 
-`mifal ui` writes `<home>/server.json` (`pid`, `started_at`, `how`, `host`, `port`) and removes it on a clean exit.
-If a live process already owns the home, a second `mifal ui` exits, and `mifal service install|start` says who
+`mifal serve` writes `<home>/server.json` (`pid`, `started_at`, `how`, `host`, `port`) and removes it on a clean exit.
+If a live process already owns the home, a second `mifal serve` exits, and `mifal service install|start` says who
 (pid and how it was started: `service`, `manual` or `dev --reload`) and does nothing. A file left by a crashed
 process is ignored.
 
 ## Phone and other devices (Tailscale)
 
-`mifal ui --tailscale` (or `mifal service install --tailscale`) publishes mifal on your tailnet with `tailscale serve`:
+`mifal serve --tailscale` (or `mifal service install --tailscale`) publishes mifal on your tailnet with `tailscale serve`:
 `https://<name>.ts.net:8443` is proxied to the server, which keeps binding `127.0.0.1`. The flag turns on the global
 setting `tailscale_serve`, so the launchd service keeps it after restarts and self-updates.
 
@@ -85,7 +88,7 @@ setting `tailscale_serve`, so the launchd service keeps it after restarts and se
 - `mifal tailscale status` shows the URL, the serve config and the allowed logins; the URL is also in
   `mifal service status` and `mifal doctor`.
 - **Not ready at boot:** with the setting on (not the flag), a missing or logged-out Tailscale only prints a warning;
-  mifal still starts on loopback, without the tailnet name. `mifal ui --tailscale` typed by hand fails instead, and
+  mifal still starts on loopback, without the tailnet name. `mifal serve --tailscale` typed by hand fails instead, and
   saves the setting only after the checks pass.
 - **Turn off:** `mifal tailscale off` removes the serve entry and the setting (and says so when there is none);
   run `mifal service restart` afterwards.

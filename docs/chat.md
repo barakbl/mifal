@@ -9,7 +9,7 @@ added without touching it.
 1. Talk to [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token it gives you.
 2. Find your numeric Telegram ID (message [@userinfobot](https://t.me/userinfobot), or message your bot while it is
    enabled: an unauthorised user is told their ID).
-3. Put both in the environment of `mifal ui`, or in `<MIFAL_HOME>/.env` (default `~/.mifal/.env`):
+3. Put both in the environment of `mifal serve`, or in `<MIFAL_HOME>/.env` (default `~/.mifal/.env`):
 
    ```
    MIFAL_TELEGRAM_BOT_TOKEN=123456:abc...

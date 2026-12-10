@@ -52,7 +52,7 @@ def patch(monkeypatch, fake):
 def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
     fake = Fake()
     started = patch(monkeypatch, fake)
-    res = runner.invoke(cli.app, ["ui", "--tailscale"])
+    res = runner.invoke(cli.app, ["serve", "--tailscale"])
     assert res.exit_code == 0, res.output
     assert "https://mac.t.ts.net:8443" in res.output
     assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765"] in fake.calls
@@ -65,7 +65,7 @@ def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
 def test_ui_tailscale_refuses_a_wide_bind(monkeypatch):
     fake = Fake()
     started = patch(monkeypatch, fake)
-    res = runner.invoke(cli.app, ["ui", "--tailscale", "--host", "0.0.0.0"])
+    res = runner.invoke(cli.app, ["serve", "--tailscale", "--host", "0.0.0.0"])
     assert res.exit_code != 0 and not started
     assert not any("serve" in c for c in fake.calls)
 
@@ -73,7 +73,7 @@ def test_ui_tailscale_refuses_a_wide_bind(monkeypatch):
 def test_preflight_failure_does_not_start_the_server(monkeypatch):
     fake = Fake(backend="NeedsLogin")
     started = patch(monkeypatch, fake)
-    res = runner.invoke(cli.app, ["ui", "--tailscale"])
+    res = runner.invoke(cli.app, ["serve", "--tailscale"])
     assert res.exit_code == 1 and not started
     assert "tailscale up" in res.output
     assert not any(c[1] == "serve" for c in fake.calls)
@@ -85,7 +85,7 @@ def test_setting_on_but_tailscale_not_ready_still_starts_on_loopback(monkeypatch
     started = patch(monkeypatch, fake)
     h = open_home()
     save_global_settings(h, load_global_settings(h).model_copy(update={"tailscale_serve": True}))
-    res = runner.invoke(cli.app, ["ui"])
+    res = runner.invoke(cli.app, ["serve"])
     assert res.exit_code == 0, res.output
     assert started and "warning" in res.output
     assert not any(c[1] == "serve" for c in fake.calls)
@@ -98,7 +98,7 @@ def test_setting_alone_serves_on_the_next_start(monkeypatch):
     started = patch(monkeypatch, fake)
     h = open_home()
     save_global_settings(h, load_global_settings(h).model_copy(update={"tailscale_serve": True}))
-    assert runner.invoke(cli.app, ["ui"]).exit_code == 0
+    assert runner.invoke(cli.app, ["serve"]).exit_code == 0
     assert started and any(c[1] == "serve" for c in fake.calls)
 
 

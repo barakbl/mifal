@@ -46,16 +46,16 @@ app.add_typer(repo_app, name="repo")
 brain_app = typer.Typer(help="Search the brain (the local knowledge vault).", no_args_is_help=True)
 app.add_typer(brain_app, name="brain")
 
-issue_app = typer.Typer(help="Watch and drive the run behind a board card (talks to a running `mifal ui`).", no_args_is_help=True)
+issue_app = typer.Typer(help="Watch and drive the run behind a board card (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(issue_app, name="issue")
 
 report_app = typer.Typer(help="Reports on how the factory spends its time.", no_args_is_help=True)
 app.add_typer(report_app, name="report")
 
-board_app = typer.Typer(help="View the kanban boards of a repo's workflows (talks to a running `mifal ui`).", no_args_is_help=True)
+board_app = typer.Typer(help="View the kanban boards of a repo's workflows (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(board_app, name="board")
 
-triage_app = typer.Typer(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal ui`).", no_args_is_help=True)
+triage_app = typer.Typer(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(triage_app, name="triage")
 
 HomeOpt = Annotated[
@@ -119,16 +119,44 @@ def _tailscale_preflight_or_exit(settings, bind_host: str) -> str:
         raise typer.Exit(2 if bind_host in ("0.0.0.0", "::") else 1)
 
 
+_HOST_HELP = "Bind host (default: global settings, 127.0.0.1)."
+_PORT_HELP = "Bind port (default: global settings, 8765)."
+
+
 @app.command()
-def ui(
-    host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
-    port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
+def serve(
+    host: Annotated[Optional[str], typer.Option(help=_HOST_HELP)] = None,
+    port: Annotated[Optional[int], typer.Option(help=_PORT_HELP)] = None,
     open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open the browser.")] = False,
     reload: Annotated[bool, typer.Option("--reload", help="Auto-reload on code changes (dev).")] = False,
     tailscale: Annotated[bool, typer.Option("--tailscale", help="Also reach mifal over your tailnet (tailscale serve, port 8443; saved as a setting).")] = False,
     home: HomeOpt = None,
 ) -> None:
     """Serve the API and the built UI for every registered repo."""
+    _serve(host, port, open_browser, reload, home, tailscale)
+
+
+@app.command(hidden=True)
+def ui(
+    host: Annotated[Optional[str], typer.Option(help=_HOST_HELP)] = None,
+    port: Annotated[Optional[int], typer.Option(help=_PORT_HELP)] = None,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open the browser.")] = False,
+    reload: Annotated[bool, typer.Option("--reload", help="Auto-reload on code changes (dev).")] = False,
+    home: HomeOpt = None,
+) -> None:
+    """Deprecated alias of `mifal serve` (old launchd plists and self-update re-execs still run it)."""
+    typer.echo("mifal ui is now mifal serve", err=True)
+    _serve(host, port, open_browser, reload, home, False)
+
+
+def _serve(
+    host: Optional[str],
+    port: Optional[int],
+    open_browser: bool,
+    reload: bool,
+    home: Path | None,
+    tailscale: bool = False,
+) -> None:
     import uvicorn
 
     h = _open_home(home)
@@ -195,7 +223,7 @@ def ui(
     self_update.reexec_if_requested()  # a self-update asked for a restart: same interpreter, same argv
 
 
-# -- mifal service: run `mifal ui` in the background (launchd) ------------------------------------
+# -- mifal service: run `mifal serve` in the background (launchd) ------------------------------------
 
 service_app = typer.Typer(help="Keep mifal running in the background (macOS launchd user agent).", no_args_is_help=True)
 app.add_typer(service_app, name="service")
@@ -453,7 +481,7 @@ def _print_notes(notes: list[str]) -> None:
 async def _repo_add(home: Home, req: AddRepoRequest) -> int:
     # Without explore no runtime is needed. With explore the hub needs one to start the run. The hub is not
     # `start()`ed, so other repos stay closed (`add` opens only the new one); the explore run resumes in the
-    # next `mifal ui` / `mifal run`.
+    # next `mifal serve` / `mifal run`.
     hub = Hub(home, mode="headless", start_runtime=req.explore)
     hub.bus.bind_loop(asyncio.get_running_loop())
     try:
@@ -467,7 +495,7 @@ async def _repo_add(home: Home, req: AddRepoRequest) -> int:
         _print_notes(result.notes)
         if result.explore_run is not None:
             run_ = result.explore_run
-            typer.echo(f"Explore run {run_.ticket}/{run_.seq} is queued; it continues in the next `mifal ui` or `mifal run --repo {repo.id}`.")
+            typer.echo(f"Explore run {run_.ticket}/{run_.seq} is queued; it continues in the next `mifal serve` or `mifal run --repo {repo.id}`.")
         return 0
     finally:
         await hub.stop()
@@ -809,7 +837,7 @@ def _issue_call(fn):
     try:
         return fn()
     except ic.ServerUnreachable as e:
-        typer.echo(f"Cannot reach the mifal server ({e}): start it with `mifal ui`.", err=True)
+        typer.echo(f"Cannot reach the mifal server ({e}): start it with `mifal serve`.", err=True)
         raise typer.Exit(1) from e
     except ic.ApiError as e:
         if e.reason == "not_waiting":
@@ -1125,7 +1153,7 @@ def tui(
     url: UrlOpt = None,
     home: HomeOpt = None,
 ) -> None:
-    """Open the full-screen app: board, triage and merged tickets (needs `mifal ui` running)."""
+    """Open the full-screen app: board, triage and merged tickets (needs `mifal serve` running)."""
     import sys
 
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
