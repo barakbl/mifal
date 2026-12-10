@@ -106,3 +106,7 @@ class Tailscale:
     def serve_status(self) -> str:
         proc = self._call(["serve", "status"])
         return (proc.stdout or proc.stderr or "").strip()
+
+    def is_serving(self) -> bool:
+        """Whether a serve entry exists on mifal's https port."""
+        return f":{HTTPS_PORT}" in self.serve_status()

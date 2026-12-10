@@ -72,7 +72,11 @@ setting `tailscale_serve`, so the launchd service keeps it after restarts and se
 - **What is exposed:** the whole UI and API, which can start agents and push code. Only through your tailnet.
 - **Who can reach it:** a request under the `ts.net` name is served only when the `Tailscale-User-Login` header (set by
   `tailscale serve`, which strips a copy sent by the client) names an allowed login: the node's owner, plus any in the
-  global setting `tailscale_allowed_logins`. Anyone else gets 403. Your tailnet ACLs apply on top. Requests on
+  global setting `tailscale_allowed_logins` (add one with `mifal tailscale allow <login>`, remove with `disallow`; a
+  restart applies it; the setting is kept in the home database). Anyone else gets 403 and should ask the mifal
+  owner. The check does not rely on the Host header: any request carrying `Tailscale-User-Login` or `X-Forwarded-*`
+  headers is treated as tailnet traffic, whatever Host it names (tagged devices have no login and are refused).
+  Your tailnet ACLs apply on top. Requests on
   `localhost` / `127.0.0.1` behave as before.
 - **Why serve and not funnel:** funnel puts the name on the public internet. mifal never runs it.
 - **Port 8443** keeps 443 free for your other serve entries. mifal only touches its own entry (never `serve reset`).
@@ -80,7 +84,11 @@ setting `tailscale_serve`, so the launchd service keeps it after restarts and se
   page). Otherwise the command fails with what to do, and nothing is served. `--tailscale` with `--host 0.0.0.0` is refused.
 - `mifal tailscale status` shows the URL, the serve config and the allowed logins; the URL is also in
   `mifal service status` and `mifal doctor`.
-- **Turn off:** `mifal tailscale off` removes the serve entry and the setting; restart the service afterwards.
+- **Not ready at boot:** with the setting on (not the flag), a missing or logged-out Tailscale only prints a warning;
+  mifal still starts on loopback, without the tailnet name. `mifal ui --tailscale` typed by hand fails instead, and
+  saves the setting only after the checks pass.
+- **Turn off:** `mifal tailscale off` removes the serve entry and the setting (and says so when there is none);
+  run `mifal service restart` afterwards.
 
 ## Logs
 

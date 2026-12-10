@@ -12,9 +12,10 @@ runner = CliRunner()
 
 
 class Fake:
-    def __init__(self, backend="Running"):
+    def __init__(self, backend="Running", serving=False):
         self.calls = []
         self.backend = backend
+        self.serving = serving
 
     def __call__(self, args):
         self.calls.append(list(args))
@@ -26,6 +27,8 @@ class Fake:
                 "User": {"1": {"LoginName": "me@x.com"}},
                 "CertDomains": ["mac.t.ts.net"],
             })
+        if args[1:3] == ["serve", "status"] and self.serving:
+            out = "https://mac.t.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765"
         return subprocess.CompletedProcess(args, 0, out, "")
 
 
@@ -74,6 +77,20 @@ def test_preflight_failure_does_not_start_the_server(monkeypatch):
     assert res.exit_code == 1 and not started
     assert "tailscale up" in res.output
     assert not any(c[1] == "serve" for c in fake.calls)
+    assert load_global_settings(open_home()).tailscale_serve is False  # not saved after a failed attempt
+
+
+def test_setting_on_but_tailscale_not_ready_still_starts_on_loopback(monkeypatch):
+    fake = Fake(backend="NeedsLogin")
+    started = patch(monkeypatch, fake)
+    h = open_home()
+    save_global_settings(h, load_global_settings(h).model_copy(update={"tailscale_serve": True}))
+    res = runner.invoke(cli.app, ["ui"])
+    assert res.exit_code == 0, res.output
+    assert started and "warning" in res.output
+    assert not any(c[1] == "serve" for c in fake.calls)
+    import os
+    assert tailscale.NAME_ENV not in os.environ
 
 
 def test_setting_alone_serves_on_the_next_start(monkeypatch):
@@ -86,11 +103,27 @@ def test_setting_alone_serves_on_the_next_start(monkeypatch):
 
 
 def test_tailscale_off_clears_the_setting(monkeypatch):
-    fake = Fake()
+    fake = Fake(serving=True)
     patch(monkeypatch, fake)
     h = open_home()
     save_global_settings(h, load_global_settings(h).model_copy(update={"tailscale_serve": True}))
     res = runner.invoke(cli.app, ["tailscale", "off"])
     assert res.exit_code == 0, res.output
     assert load_global_settings(h).tailscale_serve is False
-    assert fake.calls == [["tailscale", "serve", "--https=8443", "off"]]
+    assert ["tailscale", "serve", "--https=8443", "off"] in fake.calls
+
+
+def test_tailscale_off_with_no_serve_entry_is_not_an_error(monkeypatch):
+    fake = Fake(serving=False)
+    patch(monkeypatch, fake)
+    res = runner.invoke(cli.app, ["tailscale", "off"])
+    assert res.exit_code == 0, res.output
+    assert not any(c[-1] == "off" for c in fake.calls)
+
+
+def test_allow_and_disallow_edit_the_logins(monkeypatch):
+    patch(monkeypatch, Fake())
+    assert runner.invoke(cli.app, ["tailscale", "allow", "Friend@X.com"]).exit_code == 0
+    assert load_global_settings(open_home()).tailscale_allowed_logins == ["friend@x.com"]
+    assert runner.invoke(cli.app, ["tailscale", "disallow", "friend@x.com"]).exit_code == 0
+    assert load_global_settings(open_home()).tailscale_allowed_logins == []

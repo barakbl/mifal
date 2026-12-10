@@ -166,7 +166,15 @@ def create_app(
             host = forwarded.split(",")[0].strip()
         if hosts is not None and _hostname(host) not in hosts:
             return JSONResponse(status_code=400, content={"detail": f"unknown host {host!r}"})
-        if ts_name and _hostname(host) == ts_name:
+        # `tailscale serve` proxies from this machine, and may pass the client's own Host through, so the Host alone
+        # cannot tell tailnet traffic from a local browser: a login header or any forwarding header marks a proxied
+        # request too. A direct local browser sends none of them.
+        proxied = (
+            TAILSCALE_LOGIN_HEADER in request.headers
+            or "x-forwarded-for" in request.headers
+            or "x-forwarded-host" in request.headers
+        )
+        if ts_name and (_hostname(host) == ts_name or proxied):
             login = request.headers.get(TAILSCALE_LOGIN_HEADER, "").strip().lower()
             if login not in ts_logins:
                 seen = f"the login {login!r}" if login else "no Tailscale login"

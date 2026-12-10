@@ -97,24 +97,26 @@ def _open_home(home: Path | None) -> Home:
     return open_home(home)
 
 
-def _tailscale_preflight(settings, bind_host: str, node_out: list | None = None) -> str:
+def _tailscale_preflight(settings, bind_host: str) -> str:
     """Check that `tailscale serve` can work and set the env the server's identity check reads. Returns the URL.
-    Exits before anything is served when Tailscale is not ready or the server is bound beyond loopback."""
+    Raises `ts_mod.TailscaleError` when Tailscale is not ready or the server is bound beyond loopback."""
     if bind_host in ("0.0.0.0", "::"):
-        typer.echo(
+        raise ts_mod.TailscaleError(
             f"--tailscale needs the server on loopback, not {bind_host}: tailscale serve proxies to 127.0.0.1. "
-            "Use --host 127.0.0.1 (or turn the setting off with `mifal tailscale off`).",
-            err=True,
+            "Use --host 127.0.0.1 (or turn the setting off with `mifal tailscale off`)."
         )
-        raise typer.Exit(2)
-    try:
-        node = ts_mod.Tailscale().status()
-    except ts_mod.TailscaleError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+    node = ts_mod.Tailscale().status()
     os.environ[ts_mod.NAME_ENV] = node.dns_name
     os.environ[ts_mod.LOGINS_ENV] = ",".join(ts_mod.allowed_logins(node, settings.tailscale_allowed_logins))
     return ts_mod.url_for(node)
+
+
+def _tailscale_preflight_or_exit(settings, bind_host: str) -> str:
+    try:
+        return _tailscale_preflight(settings, bind_host)
+    except ts_mod.TailscaleError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2 if bind_host in ("0.0.0.0", "::") else 1)
 
 
 @app.command()
@@ -133,9 +135,16 @@ def ui(
     settings = load_global_settings(h)
     bind_host = host or settings.host
     bind_port = port or settings.port
-    if tailscale and not settings.tailscale_serve:
-        settings = save_global_settings(h, settings.model_copy(update={"tailscale_serve": True}))
-    ts_url = _tailscale_preflight(settings, bind_host) if settings.tailscale_serve else None
+    ts_url = None
+    if tailscale:  # asked on the command line: fail before anything is served, and save the setting only on success
+        ts_url = _tailscale_preflight_or_exit(settings, bind_host)
+        if not settings.tailscale_serve:
+            settings = save_global_settings(h, settings.model_copy(update={"tailscale_serve": True}))
+    elif settings.tailscale_serve:  # asked by the setting (the launchd service): never take loopback access down with it
+        try:
+            ts_url = _tailscale_preflight(settings, bind_host)
+        except ts_mod.TailscaleError as exc:
+            typer.echo(f"warning: not serving on the tailnet: {exc}", err=True)
     os.environ[HOME_ENV] = str(h.root)
     os.environ[BIND_HOST_ENV] = bind_host
     os.environ[self_update.HOST_ENV] = "1"  # this process may update itself (docs/self-update.md)
@@ -153,10 +162,14 @@ def ui(
     if ts_url is not None:
         try:
             ts_mod.Tailscale().serve(bind_port)
+            typer.echo(f"mifal on your tailnet at {ts_url}")
         except ts_mod.TailscaleError as exc:
-            typer.echo(str(exc), err=True)
-            raise typer.Exit(1)
-        typer.echo(f"mifal on your tailnet at {ts_url}")
+            if tailscale:
+                typer.echo(str(exc), err=True)
+                raise typer.Exit(1)
+            typer.echo(f"warning: not serving on the tailnet: {exc}", err=True)
+            os.environ.pop(ts_mod.NAME_ENV, None)
+            os.environ.pop(ts_mod.LOGINS_ENV, None)
 
     service.raise_open_file_limit()  # launchd's 256 broke the base test runs (false flaky tickets); children inherit it
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
@@ -217,7 +230,7 @@ def service_install(
     h = open_home(home)
     settings = load_global_settings(h)
     if tailscale or settings.tailscale_serve:
-        _tailscale_preflight(settings, host or settings.host)  # fails before launchd is touched
+        _tailscale_preflight_or_exit(settings, host or settings.host)  # fails before launchd is touched
     changed = tailscale and not settings.tailscale_serve
     if changed:
         save_global_settings(h, settings.model_copy(update={"tailscale_serve": True}))
@@ -1136,7 +1149,10 @@ def tailscale_status(home: HomeOpt = None) -> None:
     settings = load_global_settings(open_home(home))
     ts = ts_mod.Tailscale()
     typer.echo(f"setting tailscale_serve: {'on' if settings.tailscale_serve else 'off'}")
+    if settings.tailscale_allowed_logins:
+        typer.echo(f"extra allowed logins: {', '.join(settings.tailscale_allowed_logins)}")
     try:
+        typer.echo(f"mifal serve entry (port {ts_mod.HTTPS_PORT}): {'present' if ts.is_serving() else 'absent'}")
         node = ts.status()
         typer.echo(f"url: {ts_mod.url_for(node)}")
         typer.echo(f"allowed logins: {', '.join(ts_mod.allowed_logins(node, settings.tailscale_allowed_logins))}")
@@ -1154,9 +1170,37 @@ def tailscale_off(home: HomeOpt = None) -> None:
     settings = load_global_settings(h)
     if settings.tailscale_serve:
         save_global_settings(h, settings.model_copy(update={"tailscale_serve": False}))
+    ts = ts_mod.Tailscale()
     try:
-        ts_mod.Tailscale().off()
+        if ts.is_serving():
+            ts.off()
+        else:
+            typer.echo(f"no serve entry on port {ts_mod.HTTPS_PORT}: nothing to remove")
     except ts_mod.TailscaleError as exc:
         typer.echo(f"setting turned off, but: {exc}", err=True)
         raise typer.Exit(1)
-    typer.echo("mifal is no longer served on the tailnet (restart the server to drop the ts.net name from its host check)")
+    typer.echo(
+        "mifal is no longer served on the tailnet. A running server keeps the ts.net name in its host check until it "
+        "restarts: `mifal service restart` (or restart `mifal ui`)."
+    )
+
+
+@tailscale_app.command("allow")
+def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, e.g. you@example.com.")], home: HomeOpt = None) -> None:
+    """Let another Tailscale login in (besides the node owner). Applies after a restart."""
+    h = open_home(home)
+    settings = load_global_settings(h)
+    login = login.strip().lower()
+    if login and login not in settings.tailscale_allowed_logins:
+        save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [*settings.tailscale_allowed_logins, login]}))
+    typer.echo(f"{login} is allowed (restart the server to apply: `mifal service restart`)")
+
+
+@tailscale_app.command("disallow")
+def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale login to remove.")], home: HomeOpt = None) -> None:
+    """Remove a login added with `mifal tailscale allow`. Applies after a restart."""
+    h = open_home(home)
+    settings = load_global_settings(h)
+    login = login.strip().lower()
+    save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [x for x in settings.tailscale_allowed_logins if x.lower() != login]}))
+    typer.echo(f"{login} is no longer allowed (restart the server to apply: `mifal service restart`)")
