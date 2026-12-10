@@ -24,7 +24,7 @@ from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
-    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ShotOverrideRequest, ReviewState,
+    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
 )
@@ -426,6 +426,32 @@ async def clear_shot_override(number: IssueParam, option: OptionParam, req: Shot
     """Take an override back (a body on DELETE is not portable, so this is a POST); returns the gate."""
     try:
         return _reviewer(request).clear_shot_override(number, option, req.screen, req.state)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get(_OPT + "/screens")
+async def get_screens(number: IssueParam, option: OptionParam, request: Request) -> ScreensState:
+    """Each screen of the brief: not reviewed, has open items, approved or not needed (#612)."""
+    try:
+        return _reviewer(request).screens(number, option)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/screens/approve")
+async def approve_screen(number: IssueParam, option: OptionParam, req: ScreenRequest, request: Request) -> ScreensState:
+    """Approve every state of a screen: it is frozen until it is reopened or a screenshot diff reopens it."""
+    try:
+        return _reviewer(request).approve_screen(number, option, req)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/screens/reopen")
+async def reopen_screen(number: IssueParam, option: OptionParam, req: ScreenRequest, request: Request) -> ScreensState:
+    try:
+        return _reviewer(request).reopen_screen(number, option, req)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

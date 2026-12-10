@@ -605,6 +605,8 @@ class AgentRequest:
     env: dict[str, str] = field(default_factory=dict)
     #: phase 6: extra read-only roots for Read/Grep/Glob (Claude Code memory dir, Claude Code temp dirs)
     read_dirs: list[Path] = field(default_factory=list)
+    #: #612: PNG files attached to the prompt as images (a studio review gets the changed screens' shots this way)
+    images: list[Path] = field(default_factory=list)
     #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)
     effort: str | None = None
     disallowed_tools: list[str] | None = None

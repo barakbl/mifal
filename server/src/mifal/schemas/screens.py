@@ -1,0 +1,42 @@
+"""The screens list of a design option (docs/design-studio.md, "Approving a screen")."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+ScreenStatusName = Literal["not reviewed", "has open items", "approved", "not needed"]
+
+
+class ScreenStateShots(BaseModel):
+    """One state of a screen: its thumbnails (the shot files, `<viewport>-<theme>/<file>`) and its override, if any."""
+
+    state: str = ""
+    #: the shot file of this state in light theme at 360 px and desktop (None: not taken); under `shots/<option>/<version>/`
+    file: str = ""
+    reached: bool = True
+    override: str = ""
+
+
+class ScreenStatus(BaseModel):
+    screen: str
+    status: ScreenStatusName = "not reviewed"
+    #: why: "changed by v3: …" after a reopen, the override reasons of a `not needed` screen, "" otherwise
+    reason: str = ""
+    #: the version the approval is on (approved screens) and the version whose shots `states` show
+    version: str = ""
+    states: list[ScreenStateShots] = Field(default_factory=list)
+    open_items: int = 0
+
+
+class ScreensState(BaseModel):
+    screens: list[ScreenStatus] = Field(default_factory=list)
+    #: the version whose thumbnails are listed (the latest, or the approved one for an approved screen: `version` of it)
+    version: str = ""
+
+
+class ScreenRequest(BaseModel):
+    """`POST .../options/{option}/screens/approve` and `.../reopen`."""
+
+    screen: str = Field(min_length=1, max_length=200)

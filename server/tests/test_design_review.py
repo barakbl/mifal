@@ -18,9 +18,27 @@ from mifal.studio import StudioBudgetExceeded
 from test_design_shots import _fake_shooter
 
 
+#: version → the colour its fake shots are painted in (a version not listed is painted the same as the others)
+COLORS: dict[str, tuple[int, int, int]] = {}
+
+
+#: (version, screen slug) → a colour for that one screen (over COLORS)
+SCREEN_COLORS: dict[tuple[str, str], tuple[int, int, int]] = {}
+
+
+async def _painting_shooter(design, option, version, items, out):
+    made = await _fake_shooter(design, option, version, items, out)
+    for f in out.rglob("*.png"):
+        slug = f.name.split("--")[0]
+        f.write_bytes(_png(SCREEN_COLORS.get((version, slug)) or COLORS.get(version, (1, 2, 3))))
+    return made
+
+
 @pytest.fixture(autouse=True)
 def fake_shots(monkeypatch):
-    monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)
+    COLORS.clear()
+    SCREEN_COLORS.clear()
+    monkeypatch.setattr(shots, "SHOOTER", _painting_shooter)
 
     async def no_walk(*_args):  # no browser: the flow map holds what the static scan finds
         return []
@@ -47,6 +65,27 @@ async def reviewed(tmp_path, **kw):
     rv.start(n, "a", "v1")
     await db.drain()
     return h, studio, b, rv, n
+
+
+def _png(rgb: tuple[int, int, int]) -> bytes:
+    """A 1x1 RGB PNG of that colour (the fake shooter's shots; a different colour is a changed screen)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    raw = b"\x00" + bytes(rgb)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+async def again(b, rv, n, version="v1", rgb=(200, 10, 10)):
+    """A later review round: a new version whose screens look different (a restore of `version`), reviewed. Returns it."""
+    new = b.restore(n, "a", version).id
+    COLORS[new] = rgb
+    rv.start(n, "a", new)
+    await db.drain()
+    return new
 
 
 def accept(rv, n, pin_id):
@@ -149,7 +188,7 @@ def test_a_failed_reviewer_fails_the_review_and_a_retry_is_allowed(tmp_path):
         jobs = [j for j in h.record(n).studio_jobs if j.kind == "review"]
         assert sorted(j.status for j in jobs) == ["failed", "succeeded"]
         gate = rv.finish_gate(n, "a")
-        assert not gate.can_finish and any("did not finish" in x for x in gate.blockers)
+        assert not gate.can_finish and any("not approved" in x for x in gate.blockers)
         rv.start(n, "a", "v1")
         await db.drain()
         assert rv.review_state(n, "a", "v1").review.id == "r2"
@@ -303,17 +342,21 @@ def test_the_brief_edit_flow_ignores_the_decided_section(tmp_path):
 
 # -- the finish gate --------------------------------------------------------------------------------------------
 
-def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
+def _approve_all(rv, n):
+    from mifal.schemas import ScreenRequest
+
+    for sc in rv.screens(n, "a").screens:
+        rv.approve_screen(n, "a", ScreenRequest(screen=sc.screen))
+
+
+def test_the_gate_wants_every_screen_approved_and_no_approved_change_waiting(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path, brief=asked("[fake:blocking]"))
         rv = dr.DesignReview(b)
         gate = rv.finish_gate(n, "a")
-        assert gate.can_finish is False and gate.review_version is None and gate.blockers == ["No review yet: press Review."]
+        assert gate.can_finish is False and gate.unapproved == ["Main screen", "Detail"]
         rv.start(n, "a", "v1")
         await db.drain()
-        gate = rv.finish_gate(n, "a")
-        assert not gate.can_finish and gate.review_version == "v1" and "2 blocking findings not decided yet" in gate.blockers[0]
-        assert gate.carried == 2  # the two nice-to-have ones need no decision
         found = rv.review_state(n, "a", "v1").findings
         blocking = [p.id for p in found if p.severity == "blocking"]
         assert len(found) == 4 and len(blocking) == 2
@@ -321,30 +364,28 @@ def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
         gate = rv.finish_gate(n, "a")
         assert not gate.can_finish and any("not applied yet" in x for x in gate.blockers)  # accepted is not done
         dismiss(rv, n, blocking[0])
-        assert not rv.finish_gate(n, "a").can_finish  # one is left
-        rv.decide(n, "a", "v1", blocking[1], DecisionRequest(action="carry"))
+        _approve_all(rv, n)  # no fresh review is needed: the screens are approved
         gate = rv.finish_gate(n, "a")
-        assert gate.can_finish is True and gate.blockers == [] and gate.review_version == "v1"
+        assert gate.can_finish is True and gate.blockers == [] and gate.unapproved == [] and gate.carried == 3
         assert rv.review_state(n, "a", "v1").gate.can_finish is True
         await h.rt.stop()
 
     run(main())
 
 
-def test_a_later_change_makes_the_review_stale(tmp_path):
+def test_approvals_carry_later_versions_so_no_fresh_review_is_needed(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
         assert rv.review_state(n, "a", "v1").findings == []
-        assert rv.finish_gate(n, "a").can_finish is True  # a clean review needs no decisions
+        _approve_all(rv, n)
+        assert rv.finish_gate(n, "a").can_finish is True
         b.apply(n, "a", ApplyRequest(version="v1", note="Another tweak"))
         await db.drain()
-        gate = rv.finish_gate(n, "a")
-        assert gate.can_finish is False and gate.blockers == ["The demo changed after the last review: review it again."]
-        b.restore(n, "a", "v1")  # a restore is a new version too
-        assert not rv.finish_gate(n, "a").can_finish
-        rv.start(n, "a", "v3")
+        assert rv.finish_gate(n, "a").can_finish is True  # the shots did not change: still approved, now on v2
+        b.restore(n, "a", "v1")  # a restore is a new version too, compared with the approved screens
         await db.drain()
         assert rv.finish_gate(n, "a").can_finish is True
+        assert {x.version for x in rv.screens(n, "a").screens} == {"v3"}
         await h.rt.stop()
 
     run(main())
@@ -365,14 +406,13 @@ def test_a_repeated_finding_bumps_the_item_instead_of_adding_a_new_one(tmp_path)
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         old = [p.id for p in rv.review_state(n, "a", "v1").findings]
-        rv.start(n, "a", "v1")
-        await db.drain()
-        state = rv.review_state(n, "a", "v1")
+        v2 = await again(b, rv, n)
+        state = rv.review_state(n, "a", v2)
         assert state.review.id == "r2" and state.findings == []  # nothing new
-        assert (state.review.findings, state.review.bumped, state.review.dropped) == (0, 4, 0)
+        assert (state.review.findings, state.review.bumped, state.review.dropped) == (0, 2, 0)
+        assert state.review.skipped_nice == 2  # after round 1 the nice-to-haves are dropped (and counted)
         items = b.list_pins(n, "a", "v1")
-        assert [p.id for p in items] == old and all(p.bumps == 1 and p.status == "proposed" and p.notes for p in items)
-        assert rv.finish_gate(n, "a").can_finish  # nothing blocking: the should-fix ones are carried
+        assert [p.id for p in items] == old and [p.bumps for p in items] == [1, 0, 1, 0]
         await h.rt.stop()
 
     run(main())
@@ -391,17 +431,15 @@ def test_a_second_review_is_told_what_the_first_found_and_how_each_finding_was_d
         found = rv.review_state(n, "a", "v1").findings
         dismiss(rv, n, found[0].id, "The spacing is on purpose")
         rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="carry"))
-        rv.start(n, "a", "v1")
-        await db.drain()
+        await again(b, rv, n)
         prompt = _review_prompts(h, n)
         assert "## Earlier reviews" in prompt and "## What changed since the last reviewed version" in prompt
         assert found[0].text[:60] in prompt and "→ rejected: The spacing is on purpose" in prompt
         assert "→ carried into implementation (not rejected)" in prompt and "→ undecided" in prompt
         assert "do not raise one again" in prompt and "never report a screen or state as unreachable" in prompt
-        assert "data-mifal-scaffold" in prompt and "the demo is the same version as review r1" in prompt
+        assert "data-mifal-scaffold" in prompt and "no text file changed between v1 and v2" in prompt
         # a third review still sees the undecided findings of the first one: they stay on the list
-        rv.start(n, "a", "v1")
-        await db.drain()
+        await again(b, rv, n, "v2", rgb=(10, 200, 10))
         assert "→ undecided" in _review_prompts(h, n)
         # the first review of an option has nothing to compare with
         first = (design_of(h, n) / [j for j in h.record(n).studio_jobs if j.kind == "review"][0].prompt_file).read_text()
@@ -418,6 +456,7 @@ def test_a_review_after_an_apply_gets_the_diff_of_the_versions(tmp_path):
         await db.drain()
         new = design_of(h, n) / "options" / "a" / "v2" / "index.html"
         new.write_text(new.read_text() + "\n<!-- a new line in v2 -->\n")
+        COLORS["v2"] = (9, 9, 200)
         rv.start(n, "a", "v2")
         await db.drain()
         prompt = _review_prompts(h, n)
@@ -458,7 +497,7 @@ def test_an_unreachable_state_becomes_a_warning_and_never_a_finding(tmp_path):
         assert len(state.findings) == 4 and not any("reached" in p.text for p in state.findings)
         assert state.review.findings == 4 and len(state.review.warnings) == 1  # both reviewers said it: listed once
         assert "not reached from the demo link" in state.review.warnings[0] and "retake" in state.review.warnings[0]
-        assert rv.finish_gate(n, "a").can_finish  # a warning never blocks (the fake's "blocking" finding was dropped)
+        assert [x for x in rv.finish_gate(n, "a").blockers if "not approved" not in x] == []  # a warning never blocks
         await h.rt.stop()
 
     run(main())
@@ -489,18 +528,16 @@ def test_the_499_case_the_loop_repeats_itself_and_counts_say_so(tmp_path):
         h, studio, b, rv, n = await reviewed(tmp_path)
         r1 = rv.review_state(n, "a", "v1")
         assert (r1.review.findings, r1.review.bumped, r1.review.dropped, r1.review.previous) == (4, 0, 0, None)
-        rv.start(n, "a", "v1")
-        await db.drain()
-        r2 = rv.review_state(n, "a", "v1")
-        assert r2.review.id == "r2" and (r2.review.findings, r2.review.bumped, r2.review.dropped) == (0, 4, 0)
+        v2 = await again(b, rv, n)
+        r2 = rv.review_state(n, "a", v2)
+        assert r2.review.id == "r2" and (r2.review.findings, r2.review.bumped, r2.review.dropped) == (0, 2, 0)
         assert r2.review.previous == "r1"
-        rv.start(n, "a", "v1")
-        await db.drain()
-        r3 = rv.review_state(n, "a", "v1")
-        assert (r3.review.findings, r3.review.bumped) == (0, 4) and r3.review.previous == "r2"
-        assert [p.bumps for p in b.list_pins(n, "a", "v1")] == [2, 2, 2, 2]  # the list did not grow
+        v3 = await again(b, rv, n, v2, rgb=(10, 200, 10))
+        r3 = rv.review_state(n, "a", v3)
+        assert (r3.review.findings, r3.review.bumped) == (0, 2) and r3.review.previous == "r2"
+        assert [p.bumps for p in b.list_pins(n, "a", "v1")] == [2, 0, 2, 0]  # the list did not grow
         gate = rv.finish_gate(n, "a")
-        assert gate.can_finish and gate.carried == 4 and gate.blockers == []
+        assert gate.carried == 4 and [x for x in gate.blockers if "not approved" not in x] == []
         await h.rt.stop()
 
     run(main())
@@ -619,10 +656,9 @@ def test_a_merge_job_that_fails_in_a_real_review_leaves_the_review_done(tmp_path
             raise RuntimeError("no model")
 
         rv._merge_job = broken
-        rv.start(n, "a", "v1")
-        await db.drain()
-        state = rv.review_state(n, "a", "v1")
-        assert state.review.status == "done" and state.review.merge == "fallback" and state.review.bumped == 4
+        v2 = await again(b, rv, n)
+        state = rv.review_state(n, "a", v2)
+        assert state.review.status == "done" and state.review.merge == "fallback" and state.review.bumped == 2
         await h.rt.stop()
 
     run(main())
@@ -736,8 +772,8 @@ def test_an_override_with_a_reason_lets_the_gate_pass_and_can_be_taken_back(tmp_
         with pytest.raises(dr.BadPin):
             rv.set_shot_override(n, "a", "Main screen", "Nope", "not needed")
         gate = rv.set_shot_override(n, "a", "Main screen", "Error", "not needed")
-        assert gate.can_finish and not gate.missing_shots and gate.overrides == {"Main screen · Error": "not needed"}
-        assert not rv.clear_shot_override(n, "a", "Main screen", "Error").can_finish
+        assert not gate.missing_shots and gate.overrides == {"Main screen · Error": "not needed"}
+        assert rv.clear_shot_override(n, "a", "Main screen", "Error").overrides == {}
         await h.rt.stop()
 
     run(main())

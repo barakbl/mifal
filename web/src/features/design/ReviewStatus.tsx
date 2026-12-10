@@ -94,7 +94,7 @@ function Gate({ gate }: { gate: FinishGate }) {
   return gate.can_finish ? (
     <div className="space-y-1">
       <p data-testid="review-gate-ok" className="flex items-center gap-2 text-sm text-status-ok-text">
-        <CheckCircle2Icon className="size-4 shrink-0" aria-hidden /> The review is complete: the design can be finished.
+        <CheckCircle2Icon className="size-4 shrink-0" aria-hidden /> Every screen is approved: the design can be finished.
       </p>
       {note}
     </div>
@@ -152,7 +152,7 @@ export function ReviewStatus({
         </div>
       ) : review === null ? (
         <p data-testid="review-none" className="text-sm text-muted-foreground">
-          Two reviewers look at the screenshots, the demo code and the brief. Their findings join the list below as proposed changes you approve, carry to dev or reject. Only blocking findings must be decided. Up to about $3.
+          Two reviewers look at the screenshots, the demo code and the brief. Their findings join the list below as proposed changes you approve, carry to dev or reject. Approve each screen when it is right: later rounds review only what changed. Up to about $3.
         </p>
       ) : review.status === 'failed' ? (
         <p role="alert" data-testid="review-failed" className="flex items-start gap-2 text-sm text-status-fail-text">

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult,
+  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
   PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -290,8 +290,37 @@ export function useShotOverride(number: number, option: string, version: string)
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) })
     },
     onError: (e) => toast.error('Could not save the override', { description: errText(e) }),
+  })
+}
+
+/** Each screen of the brief: not reviewed, has open items, approved or not needed (#612). */
+export function useScreens(number: number, option: string, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<ScreensState>({
+    queryKey: qk.screens(repo, number, option),
+    queryFn: () => api.getScreens(repo, number, option),
+    enabled: enabled && Number.isInteger(number) && number > 0,
+    refetchInterval: 5_000,
+    retry: false,
+  })
+}
+
+/** Approve (freeze) or reopen one screen; the list, the review and the gate are stale afterwards. */
+export function useScreenApproval(number: number, option: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ screen, reopen }: { screen: string; reopen?: boolean }) =>
+      reopen ? api.reopenScreen(repo, number, option, screen) : api.approveScreen(repo, number, option, screen),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.screens(repo, number, option), data)
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
+    },
+    onError: (e) => toast.error('Could not change the screen', { description: errText(e) }),
   })
 }
 

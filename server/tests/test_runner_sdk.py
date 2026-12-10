@@ -362,3 +362,26 @@ def test_mifal_prod_not_reachable_from_the_worktree_by_shell(tmp_path: Path) -> 
         assert got is not None and "private to the operator" in got, cmd
     assert tool_denial("Bash", {"command": f"cd {cwd} && ls src"}, cwd) is None
     assert tool_denial("Bash", {"command": "cat ../notes.txt"}, cwd) is None
+
+
+def test_images_go_into_a_streaming_user_message_and_none_means_plain_text(tmp_path: Path) -> None:
+    import base64
+
+    from mifal.runtime.agent_sdk import _prompt_input
+
+    req = agent_request(tmp_path)
+    assert _prompt_input(req) == req.prompt  # no images: the prompt as text
+    png = tmp_path / "a.png"
+    png.write_bytes(b"\x89PNG-bytes")
+    req.images = [png, tmp_path / "missing.png"]  # one cannot be read: it is left out
+
+    async def first() -> dict[str, Any]:
+        return await anext(_prompt_input(req))
+
+    message = asyncio.run(first())
+    content = message["message"]["content"]
+    assert message["type"] == "user" and content[0] == {"type": "text", "text": req.prompt}
+    assert content[1]["source"] == {"type": "base64", "media_type": "image/png", "data": base64.b64encode(b"\x89PNG-bytes").decode()}
+    assert len(content) == 2
+    req.images = [tmp_path / "missing.png"]
+    assert _prompt_input(req) == req.prompt

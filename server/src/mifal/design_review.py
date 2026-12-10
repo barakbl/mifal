@@ -9,7 +9,9 @@
     findings  items on the option's changes list (`source` ui / ux, a severity, status `proposed`; design_changes.py)
     decide    approve (the change is sent by the next Apply), reject with a one-line reason, which is written into the
               brief as "Decided: ..." so nobody raises it again, or carry it into the dev tickets
-    gate      "Finish design" needs a complete review of the latest version with every blocking finding decided
+    screens   each screen of the brief is approved on its own (design_approvals.py); an approved screen is frozen, and
+              a later round reviews only the unapproved screens whose screenshots changed (#612)
+    gate      "Finish design" needs every screen approved (or not needed), no approved change waiting, no job running
 
 The reviewers have no browser: the images reach them through the Read tool (it shows PNGs). A review is a background
 task like a build; its jobs count toward the run budget and `_sweep` frees the hold of an interrupted one."""
@@ -24,21 +26,25 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import design_approvals as da
 from . import design_changes as dc
+from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, parse_brief_markdown, unanswered
 from .design_build import (
-    _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, _spawn,
+    _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, ScreenFrozen, _spawn,
 )
 from .design_selector import parse_selector
 from .design_shots import plan_shots, read_index, take_shots
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
+from .runtime.paths import TRACE_JSONL
 from .runtime.runindex import now_iso
+from .runtime.trace import read_trace
 from .schemas import (
     BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
-    RunRecord, Shot, ShotsState,
+    RunRecord, ScreenRequest, ScreensState, Shot, ShotsState,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
 
@@ -85,17 +91,20 @@ REVIEW_SCHEMA: dict[str, Any] = {
                 "fix": {"type": "string"},
                 "screen": {"type": "string"},
                 "state": {"type": "string"},
-                "viewport": {"type": "string"},
+                "viewport": {"type": "string", "enum": list(ds.SHOT_VIEWPORTS)},
+                "theme": {"type": "string", "enum": list(ds.SHOT_THEMES)},
                 "selector": {"type": "string"},
             },
-            "required": ["severity", "summary"],
+            "required": ["severity", "summary", "screen", "viewport", "theme"],
         }},
     },
     "required": ["summary", "findings"],
 }
 
-#: (ticket, seq, option, version) whose screenshots are being taken by this process
-_SHOTS_ACTIVE: set[tuple[str, int, str, str]] = set()
+#: (ticket, seq, option, version) whose screenshots are being taken by this process (shared with design_approvals)
+_SHOTS_ACTIVE = da.SHOTS_ACTIVE
+#: shots attached to a reviewer's prompt as images (the rest of the scope is listed by path)
+MAX_REVIEW_IMAGES = 12
 #: (ticket, seq, option, version, review id) of the reviews this process runs; a `running` one outside it was interrupted
 _REVIEWS_ACTIVE: set[tuple[str, int, str, str, str]] = set()
 
@@ -106,6 +115,17 @@ class ReviewRunning(DesignError):
 
 class ShotsRunning(DesignError):
     reason = "shots_running"
+
+
+NO_SHOT_OPENED = "the reviewer opened none of the screenshots it was asked to review"
+
+
+def opened_shot(jdir: Path, wanted: set[str]) -> bool:
+    """Whether the job's trace shows a `Read` of one of the wanted shot files."""
+    entries, _ = read_trace(jdir / TRACE_JSONL, 0, 100_000)
+    return any(
+        e.kind == "tool_use" and e.tool == "Read" and str((e.input or {}).get("file_path", "")) in wanted for e in entries
+    )
 
 
 def _one_line(text: str, limit: int = 200) -> str:
@@ -404,47 +424,37 @@ class DesignReview:
         return self._gate(record, design, option)
 
     def _gate(self, record: RunRecord, design: Path, option: str) -> FinishGate:
-        """True only when the newest review of the latest version is complete and none of its blocking findings is
-        undecided (a finding that was accepted but not applied yet is undecided work: applying makes a new version,
-        which is then reviewed again). Should-fix and nice-to-have findings need no decision: Finish carries them into
-        the tickets (`settle_for_finish`)."""
+        """True when every screen is approved (or not needed), no approved change waits to be applied, no job or screenshots
+        run, the open questions are answered and every approved shot is still on disk. A fresh review of the latest version
+        is not required: the approvals and the screenshot diff cover later versions (#612). Findings nobody decided are
+        carried into the tickets (`settle_for_finish`)."""
         versions = self.b._versions(design, option)
         if not versions:
             return FinishGate(blockers=["Nothing is built yet."])
         latest = versions[-1]
         blockers: list[str] = []
-        carried = 0
-        reviews = self._reviews(design, option, latest, record)
-        review = reviews[-1] if reviews else None
-        if review is None:
-            earlier = any(self._reviews(design, option, v, record) for v in versions[:-1])
+        mine = self._findings_of(design, option)
+        carried = sum(1 for p in mine if p.get("status") in ("proposed", "carried"))
+        accepted = sum(1 for c in self._items(design, option) if c.get("status") == "approved")
+        screens = self._screen_list(design, option, latest, record)
+        unapproved = [x.screen for x in screens if x.status not in ("approved", "not needed")]
+        if unapproved:
             blockers.append(
-                "The demo changed after the last review: review it again." if earlier else "No review yet: press Review."
+                f"{len(unapproved)} screen{' is' if len(unapproved) == 1 else 's are'} not approved yet: " + ", ".join(unapproved)
+                + ". Approve each screen (or mark it not needed)."
             )
-        elif review.get("status") == "running":
+        if accepted:
+            blockers.append(
+                f"{accepted} approved change{'s' if accepted != 1 else ''} not applied yet: apply the changes first."
+            )
+        reviews = self._reviews(design, option, latest, record)
+        if reviews and reviews[-1].get("status") == "running":
             blockers.append("A review is running.")
-        elif review.get("status") != "done":
-            blockers.append("The last review did not finish: run it again.")
-        else:
-            mine = self._findings_of(design, option)
-            todo = sum(1 for p in mine if p.get("status") == "proposed" and p.get("severity") == "blocking")
-            carried = sum(
-                1 for p in mine
-                if (p.get("status") == "proposed" and p.get("severity") != "blocking") or p.get("status") == "carried"
-            )
-            accepted = sum(1 for p in mine if p.get("status") == "approved")
-            if todo:
-                blockers.append(
-                    f"{todo} blocking finding{'s' if todo != 1 else ''} not decided yet: approve, reject or carry each. "
-                    "(Should-fix and nice-to-have findings need no decision: Finish carries them into the tickets.)"
-                )
-            if accepted:
-                blockers.append(
-                    f"{accepted} approved finding{'s' if accepted != 1 else ''} not applied yet: apply the changes, then review again."
-                )
         overrides = self.shot_overrides(design, option)
+        approved_screens = da.frozen_screens(design, option)
         missing = [
-            m for m in self.missing_shots(design, option, latest) if _override_key(m.screen, m.state) not in overrides
+            m for m in self.missing_shots(design, option, latest)
+            if _override_key(m.screen, m.state) not in overrides and m.screen not in approved_screens
         ]
         if missing:
             blockers.append(
@@ -452,7 +462,10 @@ class DesignReview:
                 + ", ".join(_state_name(m.screen, m.state) for m in missing)
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
-        if (record.ticket, record.seq, option, latest) in _SHOTS_ACTIVE:
+        gone = da.missing_files(design, option)
+        if gone:
+            blockers.append("The approved screenshots of " + ", ".join(gone) + " are gone: reopen and approve the screen again.")
+        if any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE):
             blockers.append("Screenshots are being taken.")
         if self.b._running(record, option) is not None:
             blockers.append("A build or change is running.")
@@ -462,11 +475,70 @@ class DesignReview:
                 f"{open_questions} open question{' is' if open_questions == 1 else 's are'} unanswered: answer each, "
                 "or set it to \"Coder decides\"."
             )
+        done = [r for r in reviews if r.get("status") == "done"]
         return FinishGate(
-            can_finish=not blockers, open_questions=open_questions, review_version=latest if review is not None and review.get("status") == "done" else None,
-            blockers=blockers, carried=carried, missing_shots=missing,
+            can_finish=not blockers, open_questions=open_questions, review_version=latest if done else None,
+            blockers=blockers, carried=carried, missing_shots=missing, unapproved=unapproved,
             overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
         )
+
+    # -- approving a screen (#612) -------------------------------------------------------------------
+
+    def _any_done_review(self, design: Path, option: str) -> bool:
+        return any(
+            isinstance(r, dict) and r.get("status") == "done"
+            for f in (design / "reviews").glob(f"{option}-v*.json") for r in ds.read_json(f, [])
+        )
+
+    def _screen_list(self, design: Path, option: str, version: str, record: RunRecord) -> list[Any]:
+        shots = self._shots_of(record, design, option, version)
+        index = read_index(design, option, version)
+        return da.screen_list(
+            design, option, self._brief_for(design, option, version), index if shots.status != "running" else {},
+            self.shot_overrides(design, option), self._any_done_review(design, option),
+        )
+
+    def screens(self, number: int, option: str) -> ScreensState:
+        record = self.b._sweep(self.b._record(number))
+        design = self.b._design(record)
+        self.b._check_option(option)
+        versions = self.b._versions(design, option)
+        if not versions:
+            return ScreensState()
+        return ScreensState(screens=self._screen_list(design, option, versions[-1], record), version=versions[-1])
+
+    def _screen_target(self, number: int, option: str, screen: str) -> tuple[RunRecord, Path, str]:
+        record = self.b._record(number)
+        _parked_step(record)
+        design = self.b._design(record)
+        self.b._check_option(option)
+        versions = self.b._versions(design, option)
+        if not versions:
+            raise BadPin("Nothing is built yet.")
+        if self.b._running(record, option) is not None:
+            raise OptionBusy("a build or change is running for this option")
+        if any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE):
+            raise ShotsRunning("the screenshots are being taken: try again in a moment")
+        return record, design, versions[-1]
+
+    def approve_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
+        """Approve every state of a screen on the latest version: it is frozen from now on."""
+        record, design, latest = self._screen_target(number, option, req.screen)
+        try:
+            da.approve(design, option, latest, self._brief_for(design, option, latest), req.screen, self.shot_overrides(design, option))
+        except da.ApprovalError as exc:
+            raise BadPin(str(exc)) from exc
+        self.studio.bus.run(record.ticket, record.seq)
+        return self.screens(number, option)
+
+    def reopen_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
+        record, design, _latest = self._screen_target(number, option, req.screen)
+        try:
+            da.reopen(design, option, req.screen)
+        except da.ApprovalError as exc:
+            raise BadPin(str(exc)) from exc
+        self.studio.bus.run(record.ticket, record.seq)
+        return self.screens(number, option)
 
     # -- starting a review --------------------------------------------------------------------------
 
@@ -541,9 +613,34 @@ class DesignReview:
         top = 0
         for f in (design / "reviews").glob(f"{option}-v*.json"):
             for r in ds.read_json(f, []):
-                if isinstance(r, dict) and r.get("status") == "done" and _review_no(str(r.get("id", ""))) < _review_no(rid):
+                if isinstance(r, dict) and r.get("status") == "done" and not r.get("nothing_changed") and _review_no(str(r.get("id", ""))) < _review_no(rid):
                     top = max(top, _review_no(str(r.get("id", ""))))
         return f"r{top}" if top else None
+
+    def _last_real(self, design: Path, option: str, rid: str) -> tuple[str, str] | None:
+        """(review id, version) of the newest earlier review of the option that finished and looked at the demo."""
+        best: tuple[int, str, str] | None = None
+        for f in (design / "reviews").glob(f"{option}-v*.json"):
+            for r in ds.read_json(f, []):
+                if not isinstance(r, dict) or r.get("status") != "done" or r.get("nothing_changed"):
+                    continue
+                n = _review_no(str(r.get("id", "")))
+                if n < _review_no(rid) and (best is None or n > best[0]):
+                    best = (n, str(r.get("id")), str(r.get("version") or f.stem.split("-", 1)[1]))
+        return (best[1], best[2]) if best else None
+
+    def _changed_screens(self, design: Path, option: str, old: str, new: str, shots: list[dict[str, Any]]) -> list[str]:
+        """The screens with a shot that differs (screenshot diff) from the same shot of the version that was last reviewed."""
+        old_base, new_base = ds.shots_dir(design, option, old), ds.shots_dir(design, option, new)
+        changed: list[str] = []
+        for s in shots:
+            key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
+            name = str(s["screen"])
+            if name in changed:
+                continue
+            if old_base is None or new_base is None or da.png_changed(old_base / key, new_base / key):
+                changed.append(name)
+        return changed
 
     def _history(self, design: Path, option: str, rid: str) -> list[str]:
         """The earlier reviews' findings and how each was decided, as bullet lines for the review prompt (capped)."""
@@ -566,7 +663,7 @@ class DesignReview:
         before = versions[: versions.index(version) + 1] if version in versions else []
         last: tuple[str, str] | None = None
         for v in reversed(before):
-            earlier = [r for r in self._reviews(design, option, v, record) if r.get("id") != rid]
+            earlier = [r for r in self._reviews(design, option, v, record) if r.get("id") != rid and not r.get("nothing_changed")]
             if earlier:
                 last = (v, str(earlier[-1].get("id")))
                 break
@@ -600,14 +697,21 @@ class DesignReview:
 
     def _prompt(
         self, agent: str, label: str, option: str, version: str, brief_md: str, shots: list[dict[str, Any]], root: Path,
-        history: list[str] | None = None, changes: list[str] | None = None,
+        history: list[str] | None = None, changes: list[str] | None = None, first: bool = True,
+        frozen: list[str] | None = None, attached: int = 0,
     ) -> str:
         lines = [
             REVIEW_HEADER, "",
             f"Reviewer: {agent}", "",
             f"You are the {label} reviewer of option {option}, version {version} of a feature demo. Your working folder holds the "
             "demo's files (HTML, CSS, JS): read them as the code under review. There is no browser here and you cannot run "
-            "anything: judge the screenshots below by opening them with the Read tool (it shows images), and the code.", "",
+            "anything: judge the screenshots below, and the code. "
+            + (f"The first {attached} shots are attached to this message as images; open the others with the Read tool "
+               "(it shows images). " if attached else "Open the screenshots with the Read tool (it shows images). ")
+            + ("This is the first review of the option: every screen, every severity." if first else
+               "This is a LATER round: the screens below are the ones that changed since the last review and are not "
+               "approved. Report only what is wrong in them now (the diff below shows what changed)."), "",
+            *([f"Approved screens, frozen: do not review or mention them: {', '.join(frozen)}.", ""] if frozen else []),
             "## Screenshots", "",
             "One per screen and state at 360 px wide (`360`) and desktop (`desktop`), in the `light` and `dark` theme. "
             "A shot marked *not reached: ignore* is the page as it opened: mifal checks that screens and states open "
@@ -641,8 +745,13 @@ class DesignReview:
             "- Review the demo against the brief and the checklist in your instructions; leave out anything under "
             "\"Out of scope\".",
             "- Lines of the brief that start with `Decided:` are findings the person already dismissed: never raise them again.",
-            f"- At most {MAX_FINDINGS} findings, the most important first; each names the `screen` and `state` it is about "
-            "(as in the brief), the `viewport` (`360` or `desktop`) and, where you can, a `selector` of the element.",
+            f"- At most {MAX_FINDINGS} findings, the most important first. Every finding names the shot it is about: the "
+            "`screen` and `state` (as listed above), the `viewport` (`360` or `desktop`) and the `theme` (`light` or "
+            "`dark`); a finding that names none of the listed shots is dropped. Where you can, add a `selector` of the element.",
+            *([] if first else [
+                "- Report only `blocking` and `should_fix` findings: nice-to-haves are dropped after the first round. "
+                "Only what changed (the diff, the screens above): nothing else.",
+            ]),
             "- A `selector` is a CSS selector of this tiny subset only: `#id`, `tag.class`, `tag:nth-of-type(n)`, joined by "
             f"` > `. Use `{FALLBACK_SELECTOR}` when the finding is about the whole page.",
             "- `severity` is `blocking`, `should_fix` or `nice_to_have`; put a concrete suggestion in `fix`.", "",
@@ -668,6 +777,26 @@ class DesignReview:
             return
         root = ds.shots_dir(design, option, version)
         assert root is not None
+        last = self._last_real(design, option, rid)
+        first = last is None
+        frozen = sorted(da.frozen_screens(design, option))
+        every = list(dict.fromkeys(str(s["screen"]) for s in index["shots"]))
+        scope = every if first else [
+            n for n in await asyncio.to_thread(self._changed_screens, design, option, last[1], version, index["shots"])  # type: ignore[index]
+            if n not in frozen
+        ]
+        if not scope:  # later round, nothing changed in an unapproved screen: no job, and the person is told
+            self._update(
+                design, option, version, rid, status="done", nothing_changed=True, previous=last[0] if last else None,
+                scope=[], error="",
+            )
+            return
+        in_scope = [s for s in index["shots"] if s["screen"] in scope]
+        # the shots of the changed screens go into the prompt as images (light theme and the narrow viewport first)
+        images: list[Path] = []
+        if getattr(self.studio.agents, "supports_images", False):
+            order = sorted((s for s in in_scope if s.get("reached", True)), key=lambda s: (s["theme"] != "light", s["viewport"] != "360"))
+            images = [root / ds.shot_key(s["viewport"], s["theme"], s["file"]) for s in order][:MAX_REVIEW_IMAGES]
         brief_md = self.b._brief_text(design)
         turns, timeout, cap = REVIEW_LIMITS
         vdir = self.b._version_dir(design, option, version)
@@ -677,7 +806,10 @@ class DesignReview:
         try:
             for agent, file, label in REVIEWERS:
                 fl, body, model = self._reviewer(file)
-                prompt = self._prompt(agent, label, option, version, brief_md, index["shots"], root, history, changes)
+                prompt = self._prompt(
+                    agent, label, option, version, brief_md, in_scope, root, history, changes, first=first, frozen=frozen,
+                    attached=len(images),
+                )
                 job, jdir = self.studio.begin_job(
                     number, kind="review", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap,
                     option=option, version=version,
@@ -689,19 +821,37 @@ class DesignReview:
                 self.studio.fail_job(number, record.seq, job.id, "the review could not start")
                 _ACTIVE.discard((record.ticket, record.seq, job.id))
             raise
-        self._update(design, option, version, rid, reviewers=[
+        self._update(design, option, version, rid, scope=scope, reviewers=[
             {"agent": a, "job": job.id, "status": "running", "error": ""} for a, _, _, _, job, _ in begun
         ])
 
-        async def one(fl: str | None, body: str, prompt: str, job: Any, jdir: Path) -> Any:
+        wanted = {str(root / ds.shot_key(s["viewport"], s["theme"], s["file"])) for s in in_scope}
+
+        async def execute(fl: str | None, body: str, prompt: str, job: Any, jdir: Path) -> Any:
             try:
                 return await self.studio.execute_job(
                     number, record.seq, job, jdir, role="reviewer", agent_file=fl, cwd=vdir, tools=list(READ_ONLY_TOOLS),
                     system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=None,
-                    output_schema=REVIEW_SCHEMA, read_dirs=[root],
+                    output_schema=REVIEW_SCHEMA, read_dirs=[root], images=images,
                 )
             finally:
                 _ACTIVE.discard((record.ticket, record.seq, job.id))
+
+        async def one(fl: str | None, body: str, prompt: str, job: Any, jdir: Path) -> Any:
+            out = await execute(fl, body, prompt, job, jdir)
+            if images or out[0].status != "succeeded" or opened_shot(jdir, wanted):
+                return out
+            # No images could be attached: the reviewer had to open the shots itself. One that opened none is failed and retried once.
+            self.studio.fail_job(number, record.seq, job.id, NO_SHOT_OPENED)
+            job2, jdir2 = self.studio.begin_job(
+                number, kind="review", prompt=prompt, system_prompt=body, model=job.model, max_budget_usd=cap,
+                option=option, version=version,
+            )
+            _ACTIVE.add((record.ticket, record.seq, job2.id))
+            out = await execute(fl, body, prompt, job2, jdir2)
+            if out[0].status == "succeeded" and not opened_shot(jdir2, wanted):
+                return self.studio.fail_job(number, record.seq, job2.id, NO_SHOT_OPENED), None
+            return out
 
         outcomes = await asyncio.gather(
             *[one(fl, body, prompt, job, jdir) for _, fl, body, prompt, job, jdir in begun], return_exceptions=True,
@@ -714,7 +864,8 @@ class DesignReview:
             if isinstance(out, BaseException):
                 ref.update(status="failed", error=f"{type(out).__name__}: {out}"[:500])
             else:
-                done, result = out
+                done, result = out if isinstance(out, tuple) else (out, None)
+                ref["job"] = done.id
                 structured = result.structured if result is not None and isinstance(result.structured, dict) else None
                 if done.status != "succeeded":
                     ref.update(status="failed", error=done.error or "the reviewer's job failed")
@@ -726,7 +877,9 @@ class DesignReview:
                     found += [(agent, f) for f in structured["findings"][:MAX_FINDINGS] if isinstance(f, dict)]
             refs.append(ref)
         if all(r["status"] == "succeeded" for r in refs):
-            stats = await self._add_findings(number, record, design, option, version, rid, found, index["shots"])
+            stats = await self._add_findings(
+                number, record, design, option, version, rid, found, index["shots"], in_scope=in_scope, first=first,
+            )
             self._update(design, option, version, rid, status="done", reviewers=refs, summaries=summaries, error="", **stats)
         else:
             failed = [f"{r['agent']}: {r['error']}" for r in refs if r["status"] != "succeeded"]
@@ -808,6 +961,7 @@ class DesignReview:
     async def _add_findings(
         self, number: int, record: RunRecord, design: Path, option: str, version: str, rid: str,
         found: list[tuple[str, dict[str, Any]]], shots: list[dict[str, Any]] | None = None,
+        in_scope: list[dict[str, Any]] | None = None, first: bool = True,
     ) -> dict[str, Any]:
         """The findings join the option's changes list, after the merge step. A finding about an unreachable screen or
         state is no item: it is a warning (mifal's build, not the design). Returns the round's counts for the review
@@ -819,6 +973,8 @@ class DesignReview:
         for item in _unreached(taken):
             warnings.append(_unreached_warning(item, _why_of(taken, item["screen"], item["state"])))
         cands: list[dict[str, Any]] = []
+        no_shot = skipped_nice = 0
+        frozen = da.frozen_screens(design, option)
         for agent, f in found:
             summary = red.text(str(f.get("summary", ""))).strip()[:FINDING_CHARS]
             if not summary:
@@ -828,13 +984,21 @@ class DesignReview:
                 if warning not in warnings:
                     warnings.append(warning)
                 continue
+            if in_scope is not None and not sc.names_shot(f, in_scope):  # a finding must name the shot it is about
+                no_shot += 1
+                continue
+            if da.screen_key(frozen, str(f.get("screen", ""))) is not None:
+                continue  # an approved screen is frozen: nobody reviews it
+            if not first and f.get("severity") not in ("blocking", "should_fix"):
+                skipped_nice += 1  # after round 1 the bar is higher: nice-to-haves are dropped (and counted)
+                continue
             selector = str(f.get("selector", "")).strip()
             cands.append({
                 "source": agent, "text": summary, "fix": red.text(str(f.get("fix", "")).strip())[:2000],
                 "severity": f.get("severity") if f.get("severity") in SEVERITIES else "should_fix",
                 "selector": selector if parse_selector(selector) is not None else FALLBACK_SELECTOR,
                 "screen": _one_line(red.text(str(f.get("screen", ""))), 120), "state": _one_line(red.text(str(f.get("state", ""))), 120),
-                "viewport": _one_line(str(f.get("viewport", "")), 20),
+                "viewport": _one_line(str(f.get("viewport", "")), 20), "theme": _one_line(str(f.get("theme", "")), 20),
             })
         snapshot = dc.read(design).get(option, [])
         merge = ""
@@ -874,7 +1038,7 @@ class DesignReview:
             if item is None:  # a new item
                 item = {**Pin(
                     id=f"p{number_}", status="proposed", source=c["source"], created_at=now_iso(), review=rid, version=version,
-                    **{k: c[k] for k in ("text", "fix", "severity", "selector", "screen", "state", "viewport")},
+                    **{k: c[k] for k in ("text", "fix", "severity", "selector", "screen", "state", "viewport", "theme")},
                 ).model_dump()}
                 number_ += 1
                 made[i] = item
@@ -900,17 +1064,23 @@ class DesignReview:
         return {
             "findings": new, "bumped": bumped, "dropped": dropped, "reopened": reopened, "merge": merge,
             "previous": self._previous_review(design, option, rid), "warnings": warnings,
+            "no_shot": no_shot, "skipped_nice": skipped_nice,
         }
 
     # -- approve, reject or carry ---------------------------------------------------------------------
 
-    def _decide_pin(self, pin: dict[str, Any], req: DecisionRequest | BulkDecisionRequest) -> tuple[str, str] | None:
+    def _decide_pin(
+        self, pin: dict[str, Any], req: DecisionRequest | BulkDecisionRequest, frozen: set[str] | None = None,
+    ) -> tuple[str, str] | None:
         """Apply a decision to one change dict. Returns (brief heading, line) to write into the brief, or None (approve)."""
         if pin["status"] not in ("proposed", "approved"):
             raise PinClosed(f"a change that is {pin['status']} cannot be decided")
         red = project_redactor(self.project)
         reason = red.text(_one_line(req.reason.strip(), 200))
         if req.action == "approve":
+            hit = da.screen_key(frozen or set(), str(pin.get("screen", "")))
+            if hit is not None:
+                raise ScreenFrozen(f"{pin.get('id')} is about {hit}, which is approved: reopen the screen first")
             pin["status"] = "approved"
             return None
         if req.action == "reject":
@@ -936,7 +1106,7 @@ class DesignReview:
         if pin is None:
             raise NotFound("no such change")
         self._check_reason(req)
-        entry = self._decide_pin(pin, req)
+        entry = self._decide_pin(pin, req, da.frozen_screens(design, option))
         dc.write(design, data)
         if entry is not None:
             self.studio.add_decision(number, entry[1], entry[0])
@@ -960,8 +1130,8 @@ class DesignReview:
                 result.skipped.append({"id": pin_id, "error": "no such change"})
                 continue
             try:
-                entry = self._decide_pin(pin, req)
-            except (BadPin, PinClosed) as exc:
+                entry = self._decide_pin(pin, req, da.frozen_screens(design, option))
+            except (BadPin, PinClosed, ScreenFrozen) as exc:
                 result.skipped.append({"id": pin_id, "error": str(exc)})
                 continue
             if entry is not None:
@@ -975,17 +1145,12 @@ class DesignReview:
     # -- what Finish carries into the tickets ----------------------------------------------------------
 
     def _undecided_carry(self, design: Path, record: RunRecord, option: str) -> tuple[str, list[dict[str, Any]]] | None:
-        """(latest version, the undecided non-blocking findings of the list), or None when the newest review is not done."""
+        """(latest version, the undecided findings of the list), or None when nothing is built. The screens are approved,
+        so what nobody decided is carried: a fresh review of the latest version is not required (#612)."""
         versions = self.b._versions(design, option)
         if not versions:
             return None
-        latest = versions[-1]
-        reviews = self._reviews(design, option, latest, record)
-        if not reviews or reviews[-1].get("status") != "done":
-            return None
-        return latest, [
-            p for p in self._findings_of(design, option) if p.get("status") == "proposed" and p.get("severity") != "blocking"
-        ]
+        return versions[-1], [p for p in self._findings_of(design, option) if p.get("status") == "proposed"]
 
     def carry_lines(self, number: int, option: str) -> list[str]:
         """Read only: what Finish would carry that the brief does not hold yet (undecided non-blocking findings)."""

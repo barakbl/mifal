@@ -103,8 +103,12 @@ class _Plan:
 
 
 class FakeAgentRunner:
+    #: the fake takes `AgentRequest.images` (a studio review attaches the changed screens' shots) and records them
+    supports_images = True
+
     def __init__(self, script_path: Path | None = None) -> None:
         self._defaults = dict(_DEFAULTS)
+        self.images_seen: list[list[Path]] = []
         self._rules: list[dict[str, Any]] = []
         if script_path is not None:
             data = yamlio.load(script_path.read_text(encoding="utf-8")) or {}
@@ -114,6 +118,8 @@ class FakeAgentRunner:
             self._rules = [r for r in data.get("responses") or [] if isinstance(r, dict)]
 
     async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        if req.images:
+            self.images_seen.append(list(req.images))
         plan = self._plan(req)
         entries: list[TraceEntry] = []
         for n, call in enumerate(plan.tool_calls, 1):
@@ -345,16 +351,22 @@ def _review_default(prompt: str) -> _Base:
     if "[fake:no-findings]" not in prompt:
         findings = [
             {"severity": "should_fix", "summary": f"Fake {agent} finding: spacing is uneven", "fix": "Use the spacing scale",
-             "screen": screen, "state": state, "viewport": "360", "selector": "#main"},
+             "screen": screen, "state": state, "viewport": "360", "theme": "light", "selector": "#main"},
             {"severity": "nice_to_have", "summary": f"Fake {agent} finding with a bad selector", "fix": "", "screen": screen,
-             "state": state, "viewport": "desktop", "selector": "div > > ["},
+             "state": state, "viewport": "desktop", "theme": "light", "selector": "div > > ["},
         ]
+        if "[fake:no-shot]" in prompt:  # `[fake:no-shot]`: one more finding that names no shot (it is dropped)
+            findings.append({
+                "severity": "should_fix", "summary": f"Fake {agent} finding about nothing in particular", "fix": "",
+                "screen": "", "state": "", "viewport": "360", "theme": "light", "selector": "body",
+            })
         if "[fake:blocking]" in prompt:
             findings[0]["severity"] = "blocking"
         if "[fake:unreachable]" in prompt:
             findings.append({
                 "severity": "blocking", "summary": f"The {state or 'default'} state is not reached from the demo link",
-                "fix": "Support #screen=…&state=…", "screen": screen, "state": state, "viewport": "360", "selector": "body",
+                "fix": "Support #screen=…&state=…", "screen": screen, "state": state, "viewport": "360", "theme": "light",
+                "selector": "body",
             })
     return _Base(text=f"Fake {agent} review.", structured={"summary": f"Fake {agent} review.", "findings": findings})
 
@@ -390,6 +402,15 @@ def _design_default(req: AgentRequest) -> _Base | None:
     prompt = req.prompt.lstrip()
     if prompt.startswith("# Design review"):
         return _review_default(prompt)
+    if prompt.startswith("# Design self-check"):  # design_selfcheck.py: every change names the first after-shot (`[fake:selfcheck-noshot]`: none)
+        ids = re.findall(r"^- id: (p\d+)", prompt, re.M)
+        m = re.search(r"^- after · (.+?) · (.+?) · (\w+) · (\w+): ", prompt, re.M)
+        shot = None if m is None or "[fake:selfcheck-noshot]" in prompt else {
+            "screen": m.group(1), "state": "" if m.group(2) == "default" else m.group(2), "viewport": m.group(3), "theme": m.group(4),
+        }
+        return _Base(text="Checked.", structured={"summary": "Checked.", "pins": [
+            {"id": i, "outcome": "applied", "reason": "visible in the after-shot", **({"shot": shot} if shot else {})} for i in ids
+        ]})
     if prompt.startswith("# Design merge"):
         return _merge_default(prompt)
     if prompt.startswith("# Design split"):

@@ -90,6 +90,20 @@ test.describe('design studio', () => {
     }
     expect(n).toBeGreaterThan(0)
 
+    // approve the screen (#612): the dialog shows every state's thumbnails first; an approved screen is frozen, and no
+    // fresh review is needed for the gate afterwards
+    await expect(page.getByTestId('screens-list')).toBeVisible()
+    const row = page.getByTestId('screen-row').first()
+    await expect(row).toHaveAttribute('data-status', /not reviewed|has open items/)
+    await row.getByTestId('screen-approve').click()
+    const approveDialog = page.getByTestId('approve-dialog')
+    await expect(approveDialog.getByTestId('approve-state')).toHaveCount(2) // Empty and Error
+    await expect(approveDialog.getByRole('img')).toHaveCount(4) // each at 360 px and desktop
+    await approveDialog.getByTestId('approve-confirm').click()
+    await expect(row).toHaveAttribute('data-status', 'approved', { timeout: 30_000 })
+    await expect(page.getByTestId('screens-count')).toContainText('1 of 1 approved')
+    await expect(row.getByTestId('screen-reopen')).toBeVisible()
+
     // the phone half, on the same page
     await page.setViewportSize({ width: 360, height: 740 })
     await page.getByTestId('view-demo').click()

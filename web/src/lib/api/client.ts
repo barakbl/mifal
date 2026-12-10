@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -344,6 +344,12 @@ export const api = {
     req<FinishGate>('PUT', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides`), body),
   clearShotOverride: (repo: string, n: number, option: string, body: ShotOverrideRequest) =>
     req<FinishGate>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides/clear`), body),
+  getScreens: (repo: string, n: number, option: string) =>
+    req<ScreensState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/screens`)),
+  approveScreen: (repo: string, n: number, option: string, screen: string) =>
+    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/approve`), { screen }),
+  reopenScreen: (repo: string, n: number, option: string, screen: string) =>
+    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/reopen`), { screen }),
   getFinishGate: (repo: string, n: number, option: string) =>
     req<FinishGate>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/finish-gate`)),
   /** Several options: the plan, directions proposed by a job, parallel builds, pick, and a fresh round */
@@ -507,6 +513,7 @@ export const shotUrl = (repo: string, n: number, option: string, version: string
 export const qk = {
   shots: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'shots'] as const,
   review: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'review'] as const,
+  screens: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option, 'screens'] as const,
   finishGate: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option, 'finish-gate'] as const,
   designProfile: (repo: string) => ['repo', repo, 'design-profile'] as const,
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,

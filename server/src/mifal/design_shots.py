@@ -10,6 +10,7 @@ state from the URL hash (`#screen=<slug>&state=<slug>`); a state it does not sho
 from __future__ import annotations
 
 import base64
+import contextvars
 import logging
 import os
 import re
@@ -126,6 +127,24 @@ TINY_PNG = base64.b64decode(
 )
 
 
+#: set while a job's staging folder is shot (#612: the designer's self-check): the demo is answered from there, not from
+#: the version folder
+STAGE_ROOT: contextvars.ContextVar[Path | None] = contextvars.ContextVar("design_stage_root", default=None)
+
+
+def _stage_file(root: Path, rel: str) -> Path | None:
+    """A regular file strictly inside `root` (no `..`, no symlink), else None."""
+    parts = rel.split("/")
+    if not rel or rel.startswith("/") or "\\" in rel or "\0" in rel or any(p in ("", ".", "..") for p in parts):
+        return None
+    cur = root
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return None
+    return cur if cur.is_file() else None
+
+
 def demo_router(design: Path, option: str, version: str) -> Callable[[Any], Awaitable[None]]:
     """The `page.route` handler that answers every request of the demo page from the version folder (no socket)."""
     from .api.design_routes import DEMO_HEADERS, KIT_FILES, MEDIA  # lazy: the routes import the builder, which imports this
@@ -144,7 +163,9 @@ def demo_router(design: Path, option: str, version: str) -> Callable[[Any], Awai
             body = (resources.files("mifal") / "seeds" / "design-kit" / name).read_bytes()
             await route.fulfill(status=200, headers={**DEMO_HEADERS, "Content-Type": MEDIA[".js"]}, body=body)
             return
-        file = ds.demo_file(design, option, version, path.lstrip("/") or "index.html")
+        rel = path.lstrip("/") or "index.html"
+        stage = STAGE_ROOT.get()
+        file = _stage_file(stage, rel) if stage is not None else ds.demo_file(design, option, version, rel)
         ext = file.suffix.lower() if file is not None else ""
         if file is None or ext not in MEDIA:
             await route.fulfill(status=404, body=b"not found")
@@ -229,10 +250,14 @@ def write_index(design: Path, option: str, version: str, data: dict[str, Any]) -
         ds.write_json(base / INDEX_JSON, data)
 
 
-async def take_shots(design: Path, option: str, version: str, brief: DesignBrief) -> dict[str, Any]:
+async def take_shots(
+    design: Path, option: str, version: str, brief: DesignBrief, *, out: Path | None = None, stage: Path | None = None,
+) -> dict[str, Any]:
     """Take every shot of the version and write `shots/<option>/<version>/index.json`; returns the index. A missing
-    browser is `unavailable`; any other failure is `failed` with the message (the old shots are gone either way)."""
-    base = ds.shots_dir(design, option, version)
+    browser is `unavailable`; any other failure is `failed` with the message (the old shots are gone either way).
+
+    `stage` + `out` (#612): shoot a job's staging folder (it will become `version`) into `out`, a folder of its own."""
+    base = out if out is not None else ds.shots_dir(design, option, version)
     if base is None:
         raise ValueError("bad option or version")
     shutil.rmtree(base, ignore_errors=True)
@@ -240,6 +265,7 @@ async def take_shots(design: Path, option: str, version: str, brief: DesignBrief
     items = plan_shots(brief)
     shooter = SHOOTER or _playwright_shooter
     index: dict[str, Any] = {"status": "ok", "error": "", "shots": [], "made_at": now_iso()}
+    token = STAGE_ROOT.set(stage)
     try:
         index["shots"] = await shooter(design, option, version, items, base)
     except ChromiumMissing as exc:
@@ -249,5 +275,10 @@ async def take_shots(design: Path, option: str, version: str, brief: DesignBrief
     except Exception as exc:  # noqa: BLE001 - the demo or the browser failed: the person sees why, the studio goes on
         log.exception("design: screenshots of %s/%s failed", option, version)
         index.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500], shots=[])
-    write_index(design, option, version, index)
+    finally:
+        STAGE_ROOT.reset(token)
+    if out is not None:
+        ds.write_json(base / INDEX_JSON, index)
+    else:
+        write_index(design, option, version, index)
     return index

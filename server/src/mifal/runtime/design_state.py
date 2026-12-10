@@ -11,6 +11,8 @@
     <run>/design/options.json            the options plan: {rounds: [{n, brief_sha, options: [{id, name, direction}]}], picked}
     <run>/design/options/<k>/_ref/…      never on disk for long: a change request's read-only copy of another option
     <run>/design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   screenshots of one version
+    <run>/design/approvals.json          {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}} (#612: approved screens;
+                                         a reopened one has `reopened: {version, reason}` instead)
     <run>/design/reviews/<k>-<v>.json    the reviews of one version: [{id, status, reviewers, …}]
     <run>/design/profile.json            reference to the repo profile
     <run>/design/jobs/<id>/              prompt and output of one studio job
@@ -32,6 +34,7 @@ PINS_JSON = "pins.json"  # before #610: read for the migration only
 CHANGES_JSON = "changes.json"
 #: {option: {"<screen>::<state>": reason}}: states the owner said need no screenshot
 SHOT_OVERRIDES_JSON = "shot-overrides.json"
+APPROVALS_JSON = "approvals.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
 
@@ -259,3 +262,8 @@ def review_file(design: Path, option: str, version: str) -> Path | None:
 def brief_snapshot_file(design: Path, option: str, version: str) -> Path | None:
     base = version_dir(design, option, version)
     return None if base is None else design / "briefs" / f"{option}-{version}.md"
+
+
+def shot_key(viewport: str, theme: str, file: str) -> str:
+    """The key of one screenshot inside a version's shots folder: `360-light/home--default.png`."""
+    return f"{viewport}-{theme}/{file}"
