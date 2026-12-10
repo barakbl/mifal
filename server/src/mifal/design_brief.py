@@ -127,3 +127,79 @@ def with_has_ui(markdown: str, has_ui: bool) -> str:
     at = 1 if lines and lines[0].startswith("# ") else 0
     lines.insert(at, line)
     return "\n".join(lines)
+
+
+#: a finding is kept whole up to this many characters (the dismiss reason the person types keeps its own, lower cap)
+CLIP_LIMIT = 1000
+
+
+def clip(text: str, limit: int = CLIP_LIMIT) -> str:
+    """One line, whitespace collapsed; longer than `limit`: cut at a word boundary with an ellipsis."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[: max(limit - 1, 1)]
+    head, sep, _ = cut.rpartition(" ")
+    return (head if sep and head else cut).rstrip(" ,;:-—") + "…"
+
+
+ANSWERS_HEADING = "## Answers"
+CODER_DECIDES = "Coder decides"
+_ARROW = " → "
+
+
+def answers(markdown: str) -> dict[str, str]:
+    """question → answer, from the `## Answers` section (`- <question> → <answer>`). "Coder decides" with an optional
+    constraint reads `Coder decides` or `Coder decides: <constraint>`."""
+    out: dict[str, str] = {}
+    for item in section_items(markdown, ANSWERS_HEADING):
+        q, sep, a = item.partition(_ARROW)
+        if sep and q.strip() and a.strip():
+            out[q.strip()] = a.strip()
+    return out
+
+
+def answer_text(answer: str, coder_decides: bool, constraint: str = "") -> str:
+    """The text stored for an answer (one line)."""
+    if coder_decides:
+        extra = " ".join(constraint.split())
+        return f"{CODER_DECIDES}: {extra}" if extra else CODER_DECIDES
+    return " ".join(answer.split())
+
+
+def set_answer(markdown: str, question: str, answer: str, coder_decides: bool = False, constraint: str = "") -> str:
+    """Write `- <question> → <answer>` under `## Answers`, replacing an earlier answer to the same question (never doubled)."""
+    q = " ".join(question.split())
+    line = f"- {q}{_ARROW}{answer_text(answer, coder_decides, constraint)}"
+    lines = markdown.rstrip("\n").split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == ANSWERS_HEADING.lower()), None)
+    if start is None:
+        return "\n".join(lines + ["", ANSWERS_HEADING, line]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    for i in range(start + 1, end):
+        m = _BULLET_RE.match(lines[i])
+        if m and m.group(1).partition(_ARROW)[0].strip() == q:
+            lines[i] = line
+            return "\n".join(lines) + "\n"
+    at = end
+    while at > start + 1 and not lines[at - 1].strip():
+        at -= 1
+    lines.insert(at, line)
+    return "\n".join(lines) + "\n"
+
+
+def unanswered(markdown: str) -> list[str]:
+    """The open questions of the brief that have no answer yet."""
+    given = answers(markdown)
+    return [q for q in section_items(markdown, "## Open questions") if q not in given]
+
+
+def keep_answers(old: str, new: str) -> str:
+    """`new` (an edit of the brief) with the `## Answers` of `old`, when the edit has no such section (the editor was
+    opened before the questions were answered): an edit never drops the answers."""
+    if any(ln.strip().lower() == ANSWERS_HEADING.lower() for ln in new.split("\n")):
+        return new
+    kept = answers(old)
+    for q, a in kept.items():
+        new = set_answer(new, q, a)
+    return new

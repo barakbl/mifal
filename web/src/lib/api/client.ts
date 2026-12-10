@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
+  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -300,6 +300,8 @@ export const api = {
   profileScreenshotUrl: (repo: string, id: string) => r(repo, `/design/profile/screenshots/${enc(id)}`),
   getBrief: (repo: string, n: number) => req<BriefState>('GET', r(repo, `/issues/${n}/design/brief`)),
   saveBrief: (repo: string, n: number, body: SaveBriefRequest) => req<BriefState>('PUT', r(repo, `/issues/${n}/design/brief`), body),
+  /** answer open questions of the brief (or "Coder decides"): they land under `## Answers` */
+  saveAnswers: (repo: string, n: number, body: SaveAnswersRequest) => req<BriefState>('PUT', r(repo, `/issues/${n}/design/answers`), body),
   approveBrief: (repo: string, n: number, body: SaveBriefRequest) =>
     req<BriefState>('POST', r(repo, `/issues/${n}/design/brief/approve`), body),
   /** raise the run budget (it only goes up; 409 otherwise) */

@@ -25,7 +25,7 @@ from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ShotOverrideRequest, ReviewState,
-    SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
+    SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
@@ -118,6 +118,15 @@ def get_design(number: IssueParam, request: Request) -> StudioState:
 def get_brief(number: IssueParam, request: Request) -> BriefState:
     try:
         return _studio(request).get_brief(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.put("/issues/{number}/design/answers")
+def save_answers(number: IssueParam, body: SaveAnswersRequest, request: Request) -> BriefState:
+    """Answer open questions of the brief (or set them to "Coder decides"): they land under `## Answers`."""
+    try:
+        return _studio(request).save_answers(number, body.answers)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

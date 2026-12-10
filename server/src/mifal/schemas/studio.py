@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import FindingSeverity
+from .spec import Requirement
 
 #: a studio job's lifecycle (docs/design-studio.md)
 StudioJobStatus = Literal["running", "succeeded", "failed"]
@@ -337,6 +338,8 @@ class FinishGate(BaseModel):
     blockers: list[str] = Field(default_factory=list)
     #: findings that need no decision and that Finish carries into the tickets
     carried: int = 0
+    #: open questions of the brief with no answer (each blocks Finish until answered or set to "Coder decides")
+    open_questions: int = 0
     #: states with no screenshot and no override (each is also named in a blocker)
     missing_shots: list[MissingShot] = Field(default_factory=list)
     #: the owner's overrides: "<screen> · <state>" → reason
@@ -454,6 +457,8 @@ class SplitDraft(BaseModel):
     start: bool = False
     #: the ids of the transitions of `flows.json` this ticket wires (every transition belongs to exactly one ticket)
     flows: list[str] = Field(default_factory=list, max_length=200)
+    #: the ids of the requirements of `spec.json` this ticket owns (every requirement belongs to exactly one ticket)
+    requirements: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class SplitProposal(BaseModel):
@@ -474,6 +479,8 @@ class SplitProposal(BaseModel):
     #: the flow map of the demo (empty for a design of one screen) and why it may be incomplete
     flows: list[Flow] = Field(default_factory=list)
     flows_note: str = ""
+    #: every item of the brief as a requirement (`spec.json`), each owned by one ticket (`SplitDraft.requirements`)
+    requirements: list[Requirement] = Field(default_factory=list)
 
 
 class FinishTicket(BaseModel):
@@ -484,6 +491,7 @@ class FinishTicket(BaseModel):
     workflow: str | None = None
     start: bool = False
     flows: list[str] = Field(default_factory=list, max_length=200)
+    requirements: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class FinishRequest(BaseModel):

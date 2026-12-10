@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
-from .design_brief import CARRY_HEADING, DECIDED_HEADING, parse_brief_markdown
+from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, parse_brief_markdown, unanswered
 from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, _next_pin_number, _spawn,
 )
@@ -190,8 +190,8 @@ def _unreached_warning(item: dict[str, str], why: str = "") -> str:
 
 
 def _carry_line(pin: dict[str, Any]) -> str:
-    fix = _one_line(str(pin.get("fix", "")), 200)
-    return _one_line(str(pin.get("text", "")), 200) + (f" — fix: {fix}" if fix else "")
+    fix = clip(str(pin.get("fix", "")))
+    return clip(str(pin.get("text", ""))) + (f" — fix: {fix}" if fix else "")
 
 
 class DesignReview:
@@ -437,8 +437,14 @@ class DesignReview:
             blockers.append("Screenshots are being taken.")
         if self.b._running(record, option) is not None:
             blockers.append("A build or change is running.")
+        open_questions = len(unanswered(self.b._brief_text(design)))
+        if open_questions:
+            blockers.append(
+                f"{open_questions} open question{' is' if open_questions == 1 else 's are'} unanswered: answer each, "
+                "or set it to \"Coder decides\"."
+            )
         return FinishGate(
-            can_finish=not blockers, review_version=latest if review is not None and review.get("status") == "done" else None,
+            can_finish=not blockers, open_questions=open_questions, review_version=latest if review is not None and review.get("status") == "done" else None,
             blockers=blockers, carried=carried, missing_shots=missing,
             overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
         )
@@ -721,7 +727,7 @@ class DesignReview:
             warnings.append(_unreached_warning(item, _why_of(taken, item["screen"], item["state"])))
         made = repeats = 0
         for agent, f in found:
-            summary = _one_line(red.text(str(f.get("summary", ""))), 400)
+            summary = clip(red.text(str(f.get("summary", ""))), 850)
             if not summary:
                 continue
             if is_scaffold_finding(summary):
@@ -764,7 +770,7 @@ class DesignReview:
             return None
         if req.action == "dismiss":
             pin["status"], pin["reason"] = "dismissed", reason
-            return DECIDED_HEADING, f"Decided: {_one_line(str(pin.get('text', '')), 200)} — dismissed: {reason}"
+            return DECIDED_HEADING, f"Decided: {clip(str(pin.get('text', '')))} — dismissed: {reason}"
         pin["status"], pin["reason"] = "deferred", reason
         return CARRY_HEADING, _carry_line(pin) + (f" — note: {reason}" if reason else "")
 

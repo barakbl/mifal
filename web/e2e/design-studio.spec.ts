@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { addFakeIssue, api, createWorkflow, noHorizontalScroll, rp, setActive } from './helpers'
 
 const ISSUE = 60
-const BRIEF = '# Gadget list\n<!-- has-ui: true -->\n\n## Goals\n- Find a gadget fast\n\n## Screens\n- **Main screen**: the list\n  - Empty\n  - Error\n\n## Constraints\n- Works on mobile\n'
+const BRIEF = '# Gadget list\n<!-- has-ui: true -->\n\n## Goals\n- Find a gadget fast\n\n## Screens\n- **Main screen**: the list\n  - Empty\n  - Error\n\n## Constraints\n- Works on mobile\n\n## Open questions\n- Who may edit a gadget?\n'
 
 test.describe('design studio', () => {
   test.skip(({ isMobile }) => isMobile, 'one run on the desktop project; it resizes to 360 px itself')
@@ -100,6 +100,16 @@ test.describe('design studio', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('close-design-menu')).toBeHidden()
 
+    // the brief's open question blocks Finish until it is answered (or left to the coder)
+    await expect(page.getByTestId('open-questions')).toBeVisible()
+    await expect(page.getByTestId('finish-design')).toBeDisabled()
+    await expect(page.getByTestId('finish-blockers')).toContainText('open question', { timeout: 30_000 })
+    await expectTouchSized(page, ['question-answer-0', 'question-coder-label-0', 'question-save-0'])
+    await page.getByTestId('question-coder-0').check()
+    await page.getByTestId('question-constraint-0').fill('Only the owner edits')
+    await page.getByTestId('question-save-0').click()
+    await expect(page.getByTestId('question-done-0')).toBeVisible()
+
     // finish at 360 px: the footer is pinned, then the docs PR and the ticket
     await expect(page.getByTestId('finish-design')).toBeEnabled({ timeout: 30_000 })
     await page.getByTestId('finish-design').click()
@@ -107,6 +117,8 @@ test.describe('design studio', () => {
     await expect(dialog.getByTestId('finish-create')).toBeVisible({ timeout: 60_000 })
     expect(await noHorizontalScroll(page)).toBe(true)
     await expectTouchSized(page, ['finish-create'])
+    await expect(dialog.getByTestId('split-requirements')).toBeVisible() // every item of the brief has an id and one owner
+    await expect(dialog.getByTestId('requirements-problems')).toBeHidden()
     await dialog.getByTestId('finish-create').click()
     await expect(dialog.getByTestId('finish-result')).toContainText('The design is finished', { timeout: 60_000 })
     await dialog.getByTestId('finish-done').click()

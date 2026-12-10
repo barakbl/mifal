@@ -287,6 +287,11 @@ handling), and per state **Override…** with a one-line reason (e.g. "not neede
 (`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The button and
 its blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
 
+**Open questions block Finish** (#605). The gate has `open_questions` (the count) and a blocker "N open questions are
+unanswered": every item of the brief's `## Open questions` needs an entry under `## Answers` (see "Spec and requirement
+IDs"). A brief with no open questions is never blocked; the no-UI path ("Split into tickets") refuses the same way (409
+`gate_blocked`).
+
 When Finish runs (after the gate), the undecided non-blocking findings of the latest review become `deferred`
 ("carried at finish") and are written under `## Carry into implementation` (so `brief.md` in the docs PR holds them). The
 split proposal reads them without changing anything.
@@ -336,7 +341,7 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
 - **Wiring is checked in dev** (`runtime/design_wiring.py`): the Planner lists one Playwright e2e test per owned transition (a plan without one gets a `## Plan gaps` section and a warning), the Coder writes them, and the reviewers get the design's whole flow map with the ticket's transitions marked `[OWNED]`. An owned transition that is not wired to a real route (on the branch or main), or has no e2e test, is a **blocking** finding; an unbuilt target is allowed only as a declared stub.
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
   1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
-     (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md` and a README. The body starts with
+     (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md`, `flows.json`, `spec.json` and a README. The body starts with
      `Closes #<n>`; the run ends with this PR, which the normal merge stage merges, and the design issue
      closes when it merges. Limit 25 MB (409 `too_large`). The PR and the issue get `mifal:risk:low` (docs only; `medium`
      when the PR holds a file outside `docs/design/<ref>/`), so the merge rules of that level apply (`review` shows "waits
@@ -359,6 +364,40 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
 - **No UI**: when the brief says no UI the studio hides the build and review (and there is no gate): after **Approve brief**,
   **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the
   design issue is closed with a note listing the tickets, and they are unblocked.
+
+### Spec and requirement IDs
+
+Designs reached the dev tickets with gaps no reviewer could catch (#605: unanswered open questions, requirements that
+span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `schemas/spec.py`.
+
+- **`spec.json`** is written by Finish next to `brief.md` and `flows.json` (in the docs PR, also on the no-UI path):
+  `{"requirements": [{id, text, kind, screen, state, source, ticket, verify}]}`. `id` is `R1`, `R2`… in a fixed order
+  (screens × states, **Data shown**, **Constraints**, flows, `Carry into implementation`), so the proposal and the finish
+  agree. **Nothing in the brief is left without an id**: every screen × state (a screen with no states is one
+  requirement), every Data shown and Constraints bullet, every flow (`source: "flow f3"`) and every carry item.
+  `kind` is `screen|state|constraint|data|flow|carry`; `source` says where it came from (`brief: Constraints #4`);
+  `screen` is set when the text names a screen of the brief; `ticket` is the key of the owning ticket.
+- **`verify`** is the planned evidence: `screenshot` for screens, states, data and carry items; `e2e` for flows and
+  behaviour; `unit` for backend rules (constraints that mention permissions, limits, storage, validation…); `manual` only
+  when nothing else can work (mifal never picks it; the reviewer then says "can't verify").
+- **Ownership, like flows**: the proposal gives each requirement to one ticket (a screen or state to the ticket that
+  covers it, a flow to the ticket that wires it, a constraint or data item to the ticket that owns the screen it names,
+  else the first). The split editor's **Requirements** panel shows each one with its `verify`, source and a ticket
+  choice. Unassigned or doubly assigned ones are listed in red and Create stays off; the server answers 422
+  `bad_requirements` (naming each) before anything is created. Removing a ticket hands its requirements to the first one.
+- **In the tickets** the server writes `## Requirements` between `<!-- mifal:requirements -->` markers (replaced, never
+  doubled): `- [R7] <text> (verify: screenshot)` per owned requirement, plus one acceptance line "Every requirement under
+  Requirements is met: [R1] [R2] …" so the criteria refer to the ids.
+- **Open questions**: each open question takes an **answer** or **Coder decides** with an optional constraint
+  (`PUT /issues/{n}/design/answers` `{answers: [{question, answer, coder_decides, constraint}]}`; 422 `bad_answer` for a
+  question that is not in the brief or an empty answer). The answers are written under `## Answers` as
+  `- <question> → <answer>` (`→ Coder decides: <constraint>`), in `brief.md` and every version's brief snapshot, with no
+  change to the approved flag; an edit of the brief that lacks the section keeps the answers. Each ticket that owns a
+  requirement related to a question (two or more shared words) gets it under `## Decisions` (`<!-- mifal:decisions -->`
+  markers); a question related to nothing goes to the first ticket, so no answer is lost.
+- **No truncation**: findings keep their full text and fix in the brief, `Decided:`, `Carry into implementation` and the
+  tickets. A cap exists only at 1,000 characters (`design_brief.clip`): it cuts at a word and ends with `…`. The dismiss
+  **reason** the person types keeps its 200-character limit.
 
 ### Design acceptance
 

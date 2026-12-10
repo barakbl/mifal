@@ -25,10 +25,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .design_brief import CARRY_HEADING, parse_brief_markdown, section_items
+from .design_brief import CARRY_HEADING, answers, clip, parse_brief_markdown, section_items, unanswered
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview
+from .design_spec import (
+    SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec,
+)
 from .design_shots import read_index
 from .runtime import design_state as ds
 from .runtime.paths import issue_branch
@@ -36,7 +39,7 @@ from .runtime.ports import GitError, GitHubError
 from .runtime.roles import READ_ONLY_TOOLS
 from .schemas import (
     CreateBatchOptions, CreatedIssues, DesignBrief, FinishDesignRequest, FinishPr, FinishRequest, FinishResult,
-    FinishResultItem, Flow, NewTask, SplitDraft, SplitProposal, SplitScreen,
+    FinishResultItem, Flow, NewTask, Requirement, SplitDraft, SplitProposal, SplitScreen,
 )
 from .studio import StudioBudgetExceeded, _parked_step
 
@@ -123,6 +126,11 @@ class BadFlows(FinishError):
     reason = "bad_flows"
 
 
+class BadRequirements(FinishError):
+    status = 422
+    reason = "bad_requirements"
+
+
 def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
     return slug or "design"
@@ -148,6 +156,9 @@ class _Ctx:
     #: the flow map of the demo (screen -> screen transitions) and how far to trust it
     flows: list[Flow] = field(default_factory=list)
     flows_note: str = ""
+    #: every item of the brief with an id (`spec.json`), and the ticket key that owns each id
+    requirements: list[Requirement] = field(default_factory=list)
+    req_owner: dict[str, str] = field(default_factory=dict)
 
 
 def decided_lines(brief_md: str) -> list[str]:
@@ -346,6 +357,30 @@ def check_assignment(flows: list[Flow], tickets: list[Any]) -> None:
         raise BadFlows("Every transition between screens belongs to exactly one ticket: " + ". ".join(problems) + ".")
 
 
+def check_requirements(reqs: list[Requirement], tickets: list[Any]) -> None:
+    """422 unless every requirement belongs to exactly one ticket; the message names each offender."""
+    known = {r.id: r for r in reqs}
+    owners: dict[str, list[str]] = {}
+    for t in tickets:
+        for rid in t.requirements:
+            if rid not in known:
+                raise BadRequirements(f"ticket {t.key!r} owns an unknown requirement {rid!r}: reload the split")
+            owners.setdefault(rid, []).append(t.key)
+
+    def name(r: Requirement) -> str:
+        return f"[{r.id}] {clip(r.text, 80)}"
+
+    unassigned = [name(r) for r in reqs if r.id not in owners]
+    twice = [f"{name(known[rid])} ({', '.join(keys)})" for rid, keys in owners.items() if len(keys) > 1]
+    problems = []
+    if unassigned:
+        problems.append("no ticket owns " + "; ".join(unassigned))
+    if twice:
+        problems.append("more than one ticket owns " + "; ".join(twice))
+    if problems:
+        raise BadRequirements("Every requirement belongs to exactly one ticket: " + ". ".join(problems) + ".")
+
+
 def _one_line(text: str, limit: int = 300) -> str:
     return " ".join(text.split())[:limit]
 
@@ -404,12 +439,27 @@ class DesignFinisher:
         else:
             extra = []
         c.carry = [*dict.fromkeys([*section_items(c.brief_md, CARRY_HEADING), *extra])]
+        if gate and not has_ui and unanswered(c.brief_md):
+            n = len(unanswered(c.brief_md))
+            raise GateBlocked(f"{n} open question{' is' if n == 1 else 's are'} unanswered: answer each, or set it to \"Coder decides\".")
         return c
 
     async def _load_flows(self, c: _Ctx) -> None:
         """The flow map of the version (cached): none for a design without UI or of one screen."""
         if c.has_ui and c.version:
             c.flows, c.flows_note = await extract(c.design, c.option, c.version, c.brief)
+        c.requirements = build_requirements(c.brief, c.flows, c.carry)
+
+    def _render_spec(self, c: _Ctx, drafts: list[Any]) -> None:
+        """Put each draft's `## Requirements` block (and the answers that concern it) into its body."""
+        c.req_owner = {rid: d.key for d in drafts for rid in d.requirements}
+        if not drafts:
+            return
+        by_id = {r.id: r for r in c.requirements}
+        owners = {d.key: list(d.requirements) for d in drafts}
+        decisions = decisions_by_ticket(c.brief_md, c.brief.open_questions, c.requirements, owners, drafts[0].key)
+        for d in drafts:
+            d.body = apply_requirements(d.body, [by_id[i] for i in d.requirements if i in by_id], decisions.get(d.key))
 
     # -- the files of the docs PR ----------------------------------------------------------------------
 
@@ -424,6 +474,8 @@ class DesignFinisher:
             out += ["- Screenshots: `screenshots/` (`index.json` lists them)."]
             if c.flows:
                 out += [f"- Flow map: `flows.json` ({len(c.flows)} transitions between the screens, each wired by one ticket)."]
+        if c.requirements:
+            out += [f"- Spec: `spec.json` ({len(c.requirements)} requirements `R1`…, each owned by one ticket)."]
         out += [
             "- Brief: `brief.md`.", "",
             f"Tickets made from this design start with `<!-- mifal:design {c.ref} -->`: the dev reviewers check the "
@@ -455,6 +507,8 @@ class DesignFinisher:
                     files.append((f"{prefix}/{p.relative_to(root).as_posix()}", p))
             if c.flows:
                 files.append((FLOWS_JSON, dump_flows(c.flows)))
+        if c.requirements:
+            files.append((SPEC_JSON, dump_spec(c.requirements, c.req_owner)))
         total = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
         if total > MAX_DOCS_BYTES:
             raise TooLarge(f"the design files are {total // (1024 * 1024)} MB: over the {MAX_DOCS_BYTES // (1024 * 1024)} MB limit")
@@ -535,10 +589,13 @@ class DesignFinisher:
             f"several (at most {MAX_TICKETS}) when it has parts that can be built and merged separately. A ticket that needs "
             "another one first lists its key in `blocked_by`.", "",
             "## Screens", "", *(known or ["(none: no UI)"]), "",
-            "## Brief (approved)", "", c.brief_md.strip(), "", "## Rules", "",
+            "## Brief (approved)", "", c.brief_md.strip(), "",
+            "## Requirements (every item of the brief has an id; mifal assigns them to tickets itself)", "",
+            *[f"- [{r.id}] {r.text}" for r in c.requirements], "", "## Rules", "",
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
             "as in the brief) it covers, and `out_of_scope`.",
             "- Lines of the brief that start with `Decided:` are decisions: do not reopen them.",
+            "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
             "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
             "to the acceptance criteria itself).",
             "- Reply with the structured result: `tickets`.",
@@ -575,18 +632,26 @@ class DesignFinisher:
             ))
         return _acyclic(drafts)
 
+    def _own(self, c: _Ctx, drafts: list[SplitDraft]) -> None:
+        """Default owners of the flows and the requirements, and their sections in the bodies."""
+        default_owners(drafts, c.flows)
+        order_by_flows(drafts, c.flows)
+        render_flows(drafts, c.flows)
+        default_req_owners(drafts, c.requirements)
+        self._render_spec(c, drafts)
+
     async def propose(self, number: int, option: str = "a", version: str | None = None) -> SplitProposal:
         """The proposal: an agent's split, else (failed, or the budget is used up) one ticket from the brief."""
         c = self._ctx(number, option, version, gate=False)
         await self._load_flows(c)
         proposal = SplitProposal(
             tickets=self._fallback(c), umbrella_title=f"Design: {c.brief.title}"[:200], design_path=c.path,
-            has_ui=c.has_ui, files=[rel for rel, _ in self.collect(c)] if c.has_ui else ["README.md", "brief.md"],
+            has_ui=c.has_ui, files=[],
             workflows=self.workflows, default_workflow=self.default_workflow, flows=c.flows, flows_note=c.flows_note,
+            requirements=c.requirements,
         )
-        default_owners(proposal.tickets, c.flows)
-        order_by_flows(proposal.tickets, c.flows)
-        render_flows(proposal.tickets, c.flows)
+        self._own(c, proposal.tickets)
+        proposal.files = [rel for rel, _ in self.collect(c)] if c.has_ui else ["README.md", "brief.md", *([SPEC_JSON] if c.requirements else [])]
         turns, timeout, cap = SPLIT_LIMITS
         prompt = self._split_prompt(c)
         try:
@@ -612,9 +677,7 @@ class DesignFinisher:
                 self.studio.fail_job(number, c.record.seq, job.id, "the split gave no usable tickets")
             proposal.fallback = True
             return proposal
-        default_owners(drafts, c.flows)
-        order_by_flows(drafts, c.flows)
-        render_flows(drafts, c.flows)
+        self._own(c, drafts)
         proposal.tickets = drafts
         return proposal
 
@@ -640,7 +703,7 @@ class DesignFinisher:
         if c.has_ui and c.version:
             pins = ds.read_json(c.design / ds.PINS_JSON, {}).get(c.option, {})
             dismissed = [
-                f"- {_one_line(str(p.get('text', '')), 200)} — {_one_line(str(p.get('reason', '')), 200)}"
+                f"- {clip(str(p.get('text', '')))} — {_one_line(str(p.get('reason', '')), 200)}"
                 for pins_of in pins.values() for p in pins_of if isinstance(p, dict) and p.get("status") == "dismissed"
             ]
             if dismissed:
@@ -666,6 +729,8 @@ class DesignFinisher:
         check_split(req.tickets)
         await self._load_flows(c)
         check_assignment(c.flows, req.tickets)  # before anything is created
+        check_requirements(c.requirements, req.tickets)
+        c.req_owner = {rid: t.key for t in req.tickets for rid in t.requirements}
         saved = self._saved(c)
         result = FinishResult()
         # 1. the docs PR
@@ -685,9 +750,17 @@ class DesignFinisher:
         todo = [t for t in req.tickets if t.key not in created]
         # no umbrella yet although two tickets exist: an earlier umbrella failed, a retry makes it
         if todo or (len(created) >= 2 and not saved.get("umbrella")):
+            by_id = {r.id: r for r in c.requirements}
+            decisions = decisions_by_ticket(
+                c.brief_md, c.brief.open_questions, c.requirements,
+                {t.key: list(t.requirements) for t in req.tickets}, req.tickets[0].key,
+            )
             tasks = [
                 NewTask(
-                    key=t.key, title=t.title, body=apply_flows(t.body, [f for f in c.flows if f.id in t.flows]) if c.flows else t.body, workflow=t.workflow or self.default_workflow, start=t.start,
+                    key=t.key, title=t.title, body=apply_requirements(
+                        apply_flows(t.body, [f for f in c.flows if f.id in t.flows]) if c.flows else t.body,
+                        [by_id[i] for i in t.requirements if i in by_id], decisions.get(t.key),
+                    ), workflow=t.workflow or self.default_workflow, start=t.start,
                     blocked_by=[k for k in t.blocked_by if k not in created],
                     blocked_by_issues=[number, *[created[k]["number"] for k in t.blocked_by if k in created]],
                     design=c.ref if c.has_ui else None,

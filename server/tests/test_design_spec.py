@@ -1,0 +1,244 @@
+"""#605: the spec of a design (`spec.json`, requirement ids, one owner each), open questions answered before Finish,
+and findings kept whole."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+from test_design_build import BRIEF
+from test_design_finish import Calls, own_requirements, ready  # noqa: F401  (autouse fixture)
+from test_design_review import fake_shots  # noqa: F401  (autouse fixture)
+from test_design_run import run
+
+from mifal import design_brief as brief_md
+from mifal import design_finish as df
+from mifal import design_review as dr
+from mifal import design_spec as sp
+from mifal.schemas import AnswerItem, BriefScreen, DesignBrief, FinishRequest, FinishTicket, Flow, SplitDraft, SplitScreen
+
+QUESTION = "Should Detail show one record only?"
+OTHER = "Which colour is the badge?"
+ASKED = BRIEF + f"\n## Open questions\n- {QUESTION}\n- {OTHER}\n"
+
+
+def _brief() -> DesignBrief:
+    return DesignBrief(
+        title="Triage", has_ui=True,
+        screens=[BriefScreen(name="Triage list", purpose="the queue", states=["Empty", "Loaded"]), BriefScreen(name="Settings")],
+        data_shown=["Untriaged count"],
+        constraints=["Nav entry shows the untriaged count on Triage list", "Only admins may edit: permission check"],
+    )
+
+
+def _flow(i: str, frm: str, to: str) -> Flow:
+    return Flow(**{
+        "id": i, "from": {"screen": frm, "state": "", "element": {"selector": "#go", "label": "Go"}}, "to": {"screen": to, "state": ""},
+    })
+
+
+# -- the requirement list --------------------------------------------------------------------------------------
+
+def test_every_item_of_the_brief_becomes_a_requirement_with_a_stable_id():
+    flows = [_flow("f1", "Triage list", "Settings")]
+    reqs = sp.build_requirements(_brief(), flows, ["Fix the topbar — fix: make it sticky"])
+    assert [r.id for r in reqs] == [f"R{i}" for i in range(1, 9)]
+    assert [(r.kind, r.verify) for r in reqs] == [
+        ("state", "screenshot"), ("state", "screenshot"), ("screen", "screenshot"), ("data", "screenshot"),
+        ("constraint", "e2e"), ("constraint", "unit"), ("flow", "e2e"), ("carry", "screenshot"),
+    ]
+    assert reqs[0].screen == "Triage list" and reqs[0].state == "Empty" and reqs[0].source == "brief: Screens (Triage list)"
+    assert reqs[4].source == "brief: Constraints #1" and reqs[4].screen == "Triage list"  # a constraint names its screen
+    assert reqs[6].source == "flow f1" and reqs[7].source == "brief: Carry into implementation #1"
+    assert [r.id for r in sp.build_requirements(_brief(), flows, ["x"])] == [r.id for r in reqs]  # stable
+
+
+def test_a_requirement_defaults_to_the_ticket_that_owns_its_screen():
+    reqs = sp.build_requirements(_brief(), [_flow("f1", "Triage list", "Settings")], [])
+    drafts = [
+        SplitDraft(key="t1", title="List", screens=[SplitScreen(screen="Triage list", state="Empty"), SplitScreen(screen="Triage list", state="Loaded")]),
+        SplitDraft(key="t2", title="Settings", screens=[SplitScreen(screen="Settings", state="")], flows=["f1"]),
+    ]
+    sp.default_req_owners(drafts, reqs)
+    by = {r.text: r.id for r in reqs}
+    assert by["Triage list: Empty"] in drafts[0].requirements and by["Settings"] in drafts[1].requirements
+    nav = next(r.id for r in reqs if r.kind == "constraint" and "Nav entry" in r.text)
+    assert nav in drafts[0].requirements  # spans screens, names Triage list
+    flow = next(r.id for r in reqs if r.kind == "flow")
+    assert flow in drafts[1].requirements  # the ticket that wires the flow
+    owned = [i for d in drafts for i in d.requirements]
+    assert sorted(owned) == sorted(r.id for r in reqs) and len(owned) == len(set(owned))  # exactly one owner each
+
+
+def test_the_requirements_block_is_replaced_never_doubled():
+    reqs = sp.build_requirements(_brief(), [], [])
+    body = "## Goal\n\nx\n\n## Acceptance criteria\n\n- first\n\n## Out of scope\n\n- y\n"
+    once = sp.apply_requirements(body, reqs[:2], [("Q?", "A")])
+    twice = sp.apply_requirements(once, reqs[:2], [("Q?", "A")])
+    assert once == twice
+    assert once.count(sp.REQ_OPEN) == 1 and once.count("Every requirement under Requirements is met") == 1
+    assert "- [R1] Triage list: Empty (verify: screenshot)" in once and "- Q? → A" in once
+    assert once.index("Every requirement") < once.index("## Out of scope")  # in the acceptance criteria
+    swapped = sp.apply_requirements(twice, reqs[2:3], None)
+    assert "- [R1]" not in swapped and "- [R3]" in swapped and sp.DEC_OPEN not in swapped
+
+
+# -- ownership, spec.json, the tickets -------------------------------------------------------------------------
+
+def _req(*owners: list[str]) -> FinishRequest:
+    return FinishRequest(tickets=[
+        FinishTicket(key=f"t{i}", title=f"Ticket {i}", body="## Goal\n\nx\n", requirements=ids) for i, ids in enumerate(owners, 1)
+    ])
+
+
+def test_unassigned_doubled_and_unknown_requirements_are_refused_before_anything_is_made(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        ids = [r.id for r in prop.requirements]
+        assert len(ids) >= 3
+        calls = Calls(h.gh)
+        for req, text in (
+            (_req(ids[:-1]), f"no ticket owns [{ids[-1]}]"),
+            (_req(ids, ids[:1]), f"more than one ticket owns [{ids[0]}]"),
+            (_req([*ids, "R99"]), "unknown requirement 'R99'"),
+        ):
+            with pytest.raises(df.BadRequirements) as err:
+                await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+            assert err.value.status == 422 and err.value.reason == "bad_requirements" and text in str(err.value)
+        assert calls.calls == [] and h.gh._state.prs == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def _git_show(h, head: str, path: str) -> str:
+    subprocess.run(["git", "fetch", "origin", head], cwd=h.root, check=True, capture_output=True)
+    return subprocess.run(["git", "show", f"origin/{head}:{path}"], cwd=h.root, capture_output=True, text=True, check=True).stdout
+
+
+def test_spec_json_is_in_the_docs_pr_with_the_owner_and_the_ticket_lists_what_it_owns(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        ids = [r.id for r in prop.requirements]
+        assert "spec.json" in prop.files and [d.requirements for d in prop.tickets] == [ids]
+        calls = Calls(h.gh)
+        res = await fin.finish(n, _req(ids[:2], ids[2:]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed and res.pr is not None
+        pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
+        spec = json.loads(_git_show(h, pr.head, f"docs/design/{n}-settings/spec.json"))["requirements"]
+        assert [r["id"] for r in spec] == ids
+        assert {r["ticket"] for r in spec[:2]} == {"t1"} and {r["ticket"] for r in spec[2:]} == {"t2"}
+        assert set(spec[0]) == {"id", "text", "kind", "screen", "state", "source", "ticket", "verify"}
+        bodies = {t.key: t.body for t in calls.calls[0][0]}
+        assert bodies["t1"].count(sp.REQ_OPEN) == 1
+        assert f"- [{ids[0]}] " in bodies["t1"] and f"- [{ids[2]}] " not in bodies["t1"] and f"- [{ids[2]}] " in bodies["t2"]
+        assert f"[{ids[0]}] [{ids[1]}]" in bodies["t1"]  # the acceptance criteria refer to the ids
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- open questions --------------------------------------------------------------------------------------------
+
+def _brief_text(h, studio, n) -> str:
+    rec = h.record(n)
+    return (studio.paths.design_dir(rec.ticket, rec.seq) / "brief.md").read_text()
+
+
+def test_open_questions_block_until_each_is_answered_or_left_to_the_coder(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=ASKED)
+        gate = rv.finish_gate(n, "a")
+        assert not gate.can_finish and gate.open_questions == 2 and "2 open questions are unanswered" in " ".join(gate.blockers)
+        with pytest.raises(df.GateBlocked, match="open questions"):
+            await fin.finish(n, _req(["R1"]), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        studio.save_answers(n, [AnswerItem(question=QUESTION, answer="Yes, one")])
+        assert rv.finish_gate(n, "a").open_questions == 1
+        studio.save_answers(n, [AnswerItem(question=OTHER, coder_decides=True, constraint="stay on the palette")])
+        gate = rv.finish_gate(n, "a")
+        assert gate.can_finish and gate.open_questions == 0 and gate.blockers == []
+        text = _brief_text(h, studio, n)
+        assert f"- {QUESTION} → Yes, one" in text and f"- {OTHER} → Coder decides: stay on the palette" in text
+        studio.save_answers(n, [AnswerItem(question=QUESTION, answer="No, many")])  # an answer is replaced, not doubled
+        text = _brief_text(h, studio, n)
+        assert text.count(QUESTION + " →") == 1 and "No, many" in text and "Yes, one" not in text
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_brief_without_open_questions_is_not_blocked(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        gate = rv.finish_gate(n, "a")
+        assert gate.can_finish and gate.open_questions == 0
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_answer_for_something_that_is_not_an_open_question_is_refused(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=ASKED)
+        with pytest.raises(Exception, match="not an open question") as err:
+            studio.save_answers(n, [AnswerItem(question="Nope?", answer="x")])
+        assert err.value.status == 422
+        with pytest.raises(Exception, match="Coder decides") as err:
+            studio.save_answers(n, [AnswerItem(question=QUESTION)])
+        assert err.value.status == 422
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_answers_reach_the_brief_snapshots_and_the_tickets_that_own_a_related_requirement(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=ASKED)
+        studio.save_answers(n, [AnswerItem(question=QUESTION, answer="Yes, one"), AnswerItem(question=OTHER, coder_decides=True)])
+        rec = h.record(n)
+        snaps = sorted((studio.paths.design_dir(rec.ticket, rec.seq) / "briefs").glob("*.md"))
+        assert snaps and all("## Answers" in s.read_text() and "Yes, one" in s.read_text() for s in snaps)
+        prop = await fin.propose(n)
+        detail = next(r.id for r in prop.requirements if r.text.startswith("Detail"))
+        others = [r.id for r in prop.requirements if r.id != detail]
+        calls = Calls(h.gh)
+        res = await fin.finish(n, _req(others, [detail]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert res.closed
+        bodies = {t.key: t.body for t in calls.calls[0][0]}
+        assert f"- {QUESTION} → Yes, one" in bodies["t2"] and QUESTION not in bodies["t1"]  # the Detail ticket owns it
+        assert f"- {OTHER} → Coder decides" in bodies["t1"]  # related to nothing: the first ticket
+        assert bodies["t2"].count(sp.DEC_OPEN) == 1
+        pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
+        assert f"- {QUESTION} → Yes, one" in _git_show(h, pr.head, f"docs/design/{n}-settings/brief.md")
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- no truncation ---------------------------------------------------------------------------------------------
+
+def test_clip_cuts_at_a_word_with_an_ellipsis_only_above_the_cap():
+    assert brief_md.clip("a  b\nc") == "a b c"
+    out = brief_md.clip(" ".join(["word"] * 400))
+    assert len(out) <= 1000 and out.endswith("word…")
+    assert brief_md.clip("x" * 50, 10) == "x" * 9 + "…"
+    assert brief_md.clip("the sticky topbar and the wizard header overlap", 30) == "the sticky topbar and the…"
+
+
+def test_a_long_finding_reaches_the_brief_and_the_ticket_whole():
+    text = "Sticky topbar and the wizard header cannot be seen without scrolling. " * 8
+    fix = "Make the header static so it is always visible and give the wizard room. " * 6
+    line = dr._carry_line({"text": text, "fix": fix})
+    assert text.strip() in line and fix.strip() in line and not line.endswith("…") and len(line) > 600
+    body = df.ticket_body(
+        goal="g", acceptance=[], screens=[], out_of_scope=[], decided=[], design_path="docs/design/1-x/", shots=[], has_ui=False,
+        carry=[line],
+    )
+    assert line in body
+
+
+def test_the_dismiss_reason_is_still_cut_at_200_characters():
+    assert len(dr._one_line("r " * 300, 200)) == 200

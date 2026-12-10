@@ -27,6 +27,11 @@ def fake_shots(monkeypatch):
     monkeypatch.setattr(flows, "WALKER", no_walk)
 
 
+def asked(question: str) -> str:
+    """The brief with one open question (the fake agents read their cues from it), answered so that it blocks nothing."""
+    return BRIEF + f"\n## Open questions\n- {question}\n\n## Answers\n- {question} → Coder decides\n"
+
+
 class RecordingGithub(FakeGithub):
     def __init__(self) -> None:
         self.updates: list[str] = []
@@ -134,7 +139,7 @@ def test_the_review_is_refused_at_the_budget_cap(tmp_path):
 
 def test_a_failed_reviewer_fails_the_review_and_a_retry_is_allowed(tmp_path):
     async def main():
-        h, studio, b, rv, n = await reviewed(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:review-fail]\n")
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:review-fail]"))
         state = rv.review_state(n, "a", "v1")
         assert state.review.status == "failed" and "ux" in state.review.error
         assert [r.status for r in state.review.reviewers] == ["succeeded", "failed"]
@@ -298,7 +303,7 @@ def test_the_brief_edit_flow_ignores_the_decided_section(tmp_path):
 
 def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
     async def main():
-        h, studio, b, n = await built(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:blocking]\n")
+        h, studio, b, n = await built(tmp_path, brief=asked("[fake:blocking]"))
         rv = dr.DesignReview(b)
         gate = rv.finish_gate(n, "a")
         assert gate.can_finish is False and gate.review_version is None and gate.blockers == ["No review yet: press Review."]
@@ -326,7 +331,7 @@ def test_the_gate_waits_for_a_review_then_for_every_blocking_finding(tmp_path):
 
 def test_a_later_change_makes_the_review_stale(tmp_path):
     async def main():
-        h, studio, b, rv, n = await reviewed(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:no-findings]\n")
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
         assert rv.review_state(n, "a", "v1").findings == []
         assert rv.finish_gate(n, "a").can_finish is True  # a clean review needs no decisions
         b.apply(n, "a", ApplyRequest(version="v1", note="Another tweak"))
@@ -345,7 +350,7 @@ def test_a_later_change_makes_the_review_stale(tmp_path):
 
 def test_the_gate_is_closed_while_a_change_runs(tmp_path):
     async def main():
-        h, studio, b, rv, n = await reviewed(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:no-findings]\n")
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
         b.apply(n, "a", ApplyRequest(version="v1", note="x"))
         assert any("running" in x for x in rv.finish_gate(n, "a").blockers)
         await db.drain()
@@ -444,7 +449,7 @@ def test_a_finding_about_an_unreachable_screen_or_state_is_recognised(text, scaf
 
 def test_an_unreachable_state_becomes_a_warning_and_never_a_finding(tmp_path):
     async def main():
-        h, studio, b, rv, n = await reviewed(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:unreachable]\n")
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:unreachable]"))
         state = rv.review_state(n, "a", "v1")
         assert len(state.findings) == 4 and not any("reached" in p.text for p in state.findings)
         assert state.review.findings == 4 and len(state.review.warnings) == 1  # both reviewers said it: listed once

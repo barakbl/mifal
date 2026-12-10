@@ -192,7 +192,12 @@ export interface FinishGate {
   missing_shots?: { screen: string; state: string; why: string }[]
   /** "Screen · State" → the owner's reason for needing no screenshot */
   overrides?: Record<string, string>
+  /** open questions of the brief with no answer: each blocks Finish */
+  open_questions?: number
 }
+/** The answer to one open question of the brief: text, or "Coder decides" with an optional constraint. */
+export interface AnswerItem { question: string; answer: string; coder_decides: boolean; constraint: string }
+export interface SaveAnswersRequest { answers: AnswerItem[] }
 export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
@@ -235,6 +240,18 @@ export interface Flow {
   ambiguous: boolean
   note: string
 }
+export type RequirementKind = 'screen' | 'state' | 'constraint' | 'data' | 'flow' | 'carry'
+/** One item of the brief (`spec.json`): every requirement belongs to exactly one ticket. */
+export interface Requirement {
+  id: string
+  text: string
+  kind: RequirementKind
+  screen: string | null
+  state: string | null
+  source: string
+  ticket: string | null
+  verify: 'screenshot' | 'e2e' | 'unit' | 'manual'
+}
 export interface SplitDraft {
   key: string
   title: string
@@ -245,6 +262,8 @@ export interface SplitDraft {
   start: boolean
   /** the ids of the transitions this ticket wires */
   flows: string[]
+  /** the ids of the requirements this ticket owns */
+  requirements: string[]
 }
 export interface SplitProposal {
   tickets: SplitDraft[]
@@ -262,8 +281,10 @@ export interface SplitProposal {
   /** the demo's screen -> screen transitions (empty for a design of one screen) */
   flows: Flow[]
   flows_note: string
+  /** every item of the brief with an id (`spec.json`) */
+  requirements: Requirement[]
 }
-export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[] }
+export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[] }
 export interface FinishRequest {
   option: string
   version?: string | null

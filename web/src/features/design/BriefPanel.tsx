@@ -1,5 +1,5 @@
 // The first stage of the design studio: the feature grill, then the Design brief (Markdown with fixed sections) to edit and approve.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleAlertIcon, ExternalLinkIcon, FlameIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -51,8 +51,19 @@ export function BriefPanel({ number, title }: { number: number; title: string })
   useEffect(() => {
     if (brief.data && !loaded) {
       setMarkdown(brief.data.markdown)
+      savedMd.current = brief.data.markdown
       setHasUi(brief.data.has_ui)
       setLoaded(true)
+    }
+  }, [brief.data, loaded])
+  // the answers to the open questions change the saved brief from outside the editor: follow it unless the person is editing
+  const savedMd = useRef('')
+  useEffect(() => {
+    if (!brief.data || !loaded) return
+    const next = brief.data.markdown
+    if (next !== savedMd.current) {
+      setMarkdown((cur) => (cur === savedMd.current ? next : cur))
+      savedMd.current = next
     }
   }, [brief.data, loaded])
   useEffect(() => {

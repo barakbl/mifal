@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ShotOverrideRequest, FinishRequest, FinishResult,
-  PatchPinRequest, Pin, ReviewState, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
+  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -65,6 +65,20 @@ export function useSaveBrief(number: number) {
     mutationFn: (body: SaveBriefRequest) => api.saveBrief(repo, number, body),
     onSuccess: (state) => qc.setQueryData(qk.brief(repo, number), state),
     onError: (e) => toast.error('Could not save the brief', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+/** Answers to the open questions: written into the brief; the finish gate (open questions) is read again. */
+export function useSaveAnswers(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SaveAnswersRequest) => api.saveAnswers(repo, number, body),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.brief(repo, number), state)
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey.includes('finish-gate') && q.queryKey[3] === number })
+    },
+    onError: (e) => toast.error('Could not save the answers', { description: errText(e) }),
   })
 }
 

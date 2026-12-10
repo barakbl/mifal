@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Project
-from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, parse_brief_markdown, with_has_ui
+from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, keep_answers, parse_brief_markdown, set_answer, with_has_ui
 from .runtime import design_state
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
@@ -29,7 +29,7 @@ from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.status_comment import review_comment_url
 from .runtime.runindex import RunIndex, append_event, now_iso, save_record
 from .runtime.trace import TraceWriter
-from .schemas import ApproveBriefRequest, BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
+from .schemas import AnswerItem, ApproveBriefRequest, BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
 from .settings import load_settings
 
 log = logging.getLogger("mifal.studio")
@@ -43,6 +43,11 @@ class StudioError(Exception):
 
     status = 409
     reason = "studio_error"
+
+
+class BadAnswer(StudioError):
+    status = 422
+    reason = "bad_answer"
 
 
 class NotAStudioRun(StudioError):
@@ -157,9 +162,10 @@ class Studio:
         record = self.latest(number)
         _parked_step(record)
         prior = self._brief_state(record)
-        parse_brief_markdown(req.markdown)  # lenient: only proves it is text we can read
-        changed = prior.markdown != with_has_ui(req.markdown, req.has_ui)
-        self._write_brief(record, req.markdown, req.has_ui, prior.approved and not changed, {})
+        markdown = keep_answers(prior.markdown, req.markdown)
+        parse_brief_markdown(markdown)  # lenient: only proves it is text we can read
+        changed = prior.markdown != with_has_ui(markdown, req.has_ui)
+        self._write_brief(record, markdown, req.has_ui, prior.approved and not changed, {})
         append_event(self.paths, record.ticket, record.seq, "info", "Design brief saved", studio="studio.brief.saved")
         self.bus.run(record.ticket, record.seq)
         return self._brief_state(record)
@@ -201,6 +207,47 @@ class Studio:
             except Exception as exc:  # noqa: BLE001 - the decision is saved; the comment catches up on the next approval
                 log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
 
+    def save_answers(self, number: int, items: list[AnswerItem]) -> BriefState:
+        """Write the answers to the open questions into `## Answers` of the brief and of every version's brief snapshot
+        (no brief change: the approved flag stays). A question that is not an open question of the brief is refused."""
+        record = self.latest(number)
+        _parked_step(record)
+        design = self.paths.design_dir(record.ticket, record.seq)
+        red = project_redactor(self.project)
+        brief = design / design_state.BRIEF_MD
+        try:
+            old = brief.read_text(encoding="utf-8")
+        except OSError:
+            old = ""
+        known = parse_brief_markdown(old).open_questions
+        for it in items:
+            if it.question not in known:
+                raise BadAnswer(f"{it.question!r} is not an open question of the brief")
+            if not it.coder_decides and not it.answer.strip():
+                raise BadAnswer(f"answer {it.question!r}, or set it to \"Coder decides\"")
+
+        def write(text: str) -> str:
+            for it in items:
+                text = set_answer(text, it.question, red.text(it.answer), it.coder_decides, red.text(it.constraint))
+            return text
+
+        new = write(old)
+        if new != old:
+            brief.write_text(new, encoding="utf-8")
+        for snap in sorted((design / "briefs").glob("*.md")):
+            text = snap.read_text(encoding="utf-8")
+            if (updated := write(text)) != text:
+                snap.write_text(updated, encoding="utf-8")
+        meta = self._meta(design)
+        comment_id = meta.get("comment_id")
+        if new != old and meta.get("approved") and isinstance(comment_id, int) and self.github is not None:
+            try:
+                self.github.update_comment(comment_id, f"{BRIEF_MARKER}\n{new}")
+            except Exception as exc:  # noqa: BLE001 - the answers are saved; the comment catches up on the next approval
+                log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
+        self.bus.run(record.ticket, record.seq)
+        return self._brief_state(record)
+
     def approve_brief(self, number: int, req: ApproveBriefRequest) -> BriefState:
         """Save `design/brief.md` and post it on the design issue: a marked comment, updated in place on later approvals."""
         record = self.latest(number)
@@ -209,7 +256,7 @@ class Studio:
             raise StudioError("GitHub is not available")
         design = self.paths.design_dir(record.ticket, record.seq)
         # Not approved until the comment is on the issue: a failed post leaves the brief open to a retry.
-        text = self._write_brief(record, req.markdown, req.has_ui, False, {})
+        text = self._write_brief(record, keep_answers(self._brief_state(record).markdown, req.markdown), req.has_ui, False, {})
         body = f"{BRIEF_MARKER}\n{text}"
         meta = self._meta(design)
         comment_id = meta.get("comment_id")
