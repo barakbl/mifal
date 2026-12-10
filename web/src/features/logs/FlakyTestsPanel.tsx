@@ -117,7 +117,7 @@ export function FlakyTestsPanel() {
         {TABS.map((tab) => (
           <button key={tab.state} type="button" data-testid={`flaky-tab-${tab.state}`} aria-pressed={state === tab.state}
             onClick={() => { setState(tab.state); setAll(false) }}
-            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium max-md:min-h-11',
+            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium transition-colors max-md:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               state === tab.state ? 'border-foreground bg-foreground text-background' : 'bg-card text-muted-foreground hover:text-foreground')}>
             {tab.label} ({counts[tab.state]})
           </button>
