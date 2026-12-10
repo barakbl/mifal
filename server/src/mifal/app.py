@@ -181,8 +181,8 @@ def create_app(
                 return JSONResponse(
                     status_code=403,
                     content={
-                        "detail": f"mifal is not open to {seen} here. Add the login to `tailscale_allowed_logins` "
-                        "in the global settings to allow it."
+                        "detail": f"mifal is not open to {seen} here. Ask the mifal owner to run "
+                        f"`mifal tailscale allow {login or '<login>'}` and restart."
                     },
                 )
         origin = request.headers.get("origin")

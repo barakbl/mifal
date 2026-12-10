@@ -31,7 +31,7 @@ def test_missing_header_or_other_login_is_403(client):
     assert get(client, NAME).status_code == 403
     r = get(client, NAME, **{"Tailscale-User-Login": "eve@x.com"})
     assert r.status_code == 403
-    assert "tailscale_allowed_logins" in r.json()["detail"]
+    assert "mifal tailscale allow eve@x.com" in r.json()["detail"]
 
 
 def test_unknown_host_is_400(client):
