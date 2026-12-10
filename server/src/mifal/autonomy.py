@@ -116,6 +116,9 @@ def hold_status(project: Project, engine: Engine, number: int, run_seq: int) -> 
 
     try:
         record = RunIndex(project, engine).load(str(number), run_seq)
+    except FileNotFoundError as exc:  # no run record at all: nothing to hold (a corrupt one still holds)
+        log.info("autonomy: no run record for run %s of #%s: %s", run_seq, number, exc)
+        return DecisionHold(approved=is_approved(engine, number, run_seq))
     except (OSError, ValueError) as exc:
         log.warning("autonomy: could not read run %s of #%s: %s", run_seq, number, exc)
         return _unreadable(engine, number, run_seq)
