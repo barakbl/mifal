@@ -12,7 +12,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, qk } from '@/lib/api/client'
-import type { BoardCard, ProdVerifyMode, RunStatus } from '@/lib/api/types'
+import type { BoardCard, CardVerify, ProdVerifyMode, RunStatus } from '@/lib/api/types'
+import { SandboxHoldPanel, holdTitle } from './SandboxHold'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
@@ -222,6 +223,16 @@ export function DeploysPausedBanner() {
   )
 }
 
+/** The card's state while the merged commit goes through its sandbox (docs/sandbox.md); null outside that stage. */
+export function sandboxStateText(v: CardVerify): string | null {
+  const sb = v.sandbox
+  if (!sb || v.phase !== 'sandbox' || v.awaiting_approval || v.status === 'failed' || v.status === 'cancelled' || v.status === 'succeeded') return null
+  if (sb.hold && v.status === 'waiting') return holdTitle({ name: sb.name, hold: sb.hold })
+  if (sb.phase === 'smoke') return 'Smoke tests in the sandbox'
+  if (sb.phase === 'down') return 'Stopping the sandbox'
+  return `Starting in sandbox ${sb.name}`
+}
+
 /** Below a card after the merge: where its verify run is, the release, the prod link and Approve deploy. */
 export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow: string | null | undefined }) {
   const v = card.verify
@@ -230,13 +241,15 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
   const cancel = useCancelDeploy(workflow)
   if (!v) return null
   const cancelled = v.status === 'cancelled'
+  const sandboxText = sandboxStateText(v)
+  const hold = v.sandbox?.hold && v.status === 'waiting' ? v.sandbox : null
   const failed = v.status === 'failed' || cancelled
   return (
     <div data-testid={`verify-${card.number}`} data-status={v.status} className="flex flex-col gap-1.5 px-3 pb-3 text-xs text-muted-foreground">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex items-center gap-1 rounded-full bg-node-prod/12 px-1.5 py-px text-[11px] font-medium text-foreground ring-1 ring-node-prod/25 ring-inset">
           <RocketIcon className="size-3" aria-hidden />
-          {v.awaiting_approval ? 'Waiting for approval' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying'}
+          {sandboxText ?? (v.awaiting_approval ? 'Waiting for approval' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying')}
         </span>
         {v.release && <span className="font-mono text-foreground/80" data-testid={`verify-release-${card.number}`}>{v.release}</span>}
         {v.url && (
@@ -256,6 +269,12 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
       </span>
       {failed && v.error && <span className="line-clamp-3 break-words text-status-fail-text" data-testid={`verify-error-${card.number}`}>{v.error.message}</span>}
       {recoveryText(v) && <span className="break-words text-foreground/80" data-testid={`verify-recovery-${card.number}`}>{recoveryText(v)}</span>}
+      {hold && hold.hold && (
+        <SandboxHoldPanel
+          ticket={String(card.number)} seq={v.seq} workflow={workflow} testPrefix={`card-${card.number}`} compact
+          hold={{ name: hold.name, hold: hold.hold, reason: hold.reason }}
+        />
+      )}
       <VerifyActionButtons
         ticket={String(card.number)} seq={v.seq} status={v.status} toggle={v.toggle} recovery={v.recovery}
         workflow={workflow} testPrefix={`card-${card.number}`}

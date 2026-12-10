@@ -49,6 +49,7 @@ _VERIFY_TITLES = {
     "passed": "✅ Verify passed",
     "failed": "❌ Verify failed",
     "approval": "🛑 Approve deploy?",
+    "sandbox_hold": "🧪 Sandbox: waiting for you",
     "toggle_off": "🔌 Toggle turned off: prod is safe",
     "rollback_started": "↩️ Rolling prod back",
     "rollback_finished": "↩️ Rollback finished: prod is healthy",
@@ -96,6 +97,14 @@ def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply
         lines.append(f"Fix run {info.fix_seq} started: the one automatic attempt.")
     if event in ("second_failure", "rollback_failed", "revert_failed", "no_rollback"):
         lines.append("Nothing more happens automatically." if event != "no_rollback" else "Prod was left as it is.")
+    sb = info.sandbox if info is not None else None
+    if sb is not None and event in ("approval", "sandbox_hold"):
+        if sb.hold:
+            lines.append(f"Sandbox {sb.name}: " + ("smoke failed" if sb.hold == "smoke_failed" else "could not start"))
+            lines.append(sb.reason[:300])
+            lines.append("Nothing is deployed to prod until you decide (open the run).")
+        elif sb.passed_sha:
+            lines.append(f"Sandbox {sb.name}: the smoke tests passed.")
     if event == "approval":
         lines.append("Ask mode: nothing is deployed until you approve.")
     if info is not None and info.url:

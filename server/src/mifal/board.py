@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 
 from .runtime.states import is_active, is_executing, is_failed_or_cancelled, is_live, needs_run_record, is_failed_ticket, ticket_state
 from . import flaky, merge_summary
+from . import sandbox as sandbox_mod
 from .config import Project
 from .db import IssueRow, RunRow
 from .graph import flow_order, parallel_groups
@@ -38,6 +39,7 @@ from .schemas import (
     BranchStatus,
     CardReview,
     CardRun,
+    CardSandbox,
     CardVerify,
     PrRef,
     Risk,
@@ -193,10 +195,12 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
-def board_columns(flow: list[BoardColumn], prod_verify: bool = False) -> list[BoardColumn]:
+def board_columns(flow: list[BoardColumn], prod_verify: bool = False, sandbox: bool = False) -> list[BoardColumn]:
     """The column before Failed is always Merge (docs/merge-stage.md). `prod_verify`: the workflow has a Prod verify
-    node, so a verified task is Done after Deploying and Verifying (docs/prod.md)."""
+    node, so a verified task is Done after Deploying and Verifying (docs/prod.md). `sandbox`: the repo has a sandbox,
+    so the merged commit waits in Sandbox first (docs/sandbox.md)."""
     after_merge = [
+        *([BoardColumn(id="sandbox", kind="sandbox", title="Sandbox")] if sandbox else []),
         BoardColumn(id="deploying", kind="deploying", title="Deploying"),
         BoardColumn(id="verifying", kind="verifying", title="Verifying"),
         BoardColumn(id="verified", kind="verified", title="Done"),
@@ -359,11 +363,12 @@ def _card_run(
     )
 
 
-def _add_verify_columns(columns: list[BoardColumn], column_by_id: dict[str, BoardColumn]) -> None:
+def _add_verify_columns(columns: list[BoardColumn], column_by_id: dict[str, BoardColumn], sandbox: bool = False) -> None:
     """A board whose mode is Off still shows the tasks that have a verify run: add the columns after Merge."""
-    full = board_columns([], prod_verify=True)
+    full = board_columns([], prod_verify=True, sandbox=sandbox)
     at = next(i for i, c in enumerate(columns) if c.id == "done") + 1
-    for offset, column in enumerate(c for c in full if c.kind in ("deploying", "verifying", "verified")):
+    for offset, column in enumerate(c for c in full if c.kind in ("sandbox", "deploying", "verifying", "verified")
+                                    if c.id not in column_by_id):
         columns.insert(at + offset, column)
         column_by_id[column.id] = column
 
@@ -375,7 +380,9 @@ def _verify_column(record: RunRecord) -> str:
     if record.status == "succeeded":
         return "verified"
     info = record.verify
-    deployed = info is not None and (info.phase != "deploy" or any(s.node_id == "deploy" and s.status == "succeeded" for s in record.steps))
+    if info is not None and info.phase == "sandbox" and not info.awaiting_approval:
+        return "sandbox"
+    deployed = info is not None and (info.phase in ("smoke", "outcome") or any(s.node_id == "deploy" and s.status == "succeeded" for s in record.steps))
     return "verifying" if deployed and record.status != "waiting" else "deploying"
 
 
@@ -383,8 +390,12 @@ def _card_verify(record: RunRecord) -> CardVerify | None:
     info = record.verify
     if info is None:
         return None
+    sb = info.sandbox
     return CardVerify(
-        seq=record.seq, status=record.status, phase=info.phase, awaiting_approval=info.awaiting_approval,
+        seq=record.seq, status=record.status, phase=info.phase,
+        sandbox=None if sb is None else CardSandbox(
+            name=sb.name, phase=sb.phase, hold=sb.hold, result=sb.result, reason=sb.reason[:300],
+            without_sandbox=sb.without_sandbox), awaiting_approval=info.awaiting_approval,
         release=info.release, url=info.url, sha=info.sha, error=record.error, toggle=info.toggle,
         recovery=info.recovery, rolled_back_to=info.rolled_back_to, revert_pr=info.revert_pr, fix_seq=info.fix_seq,
     )
@@ -591,7 +602,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     mode = prod_verify.get_mode(engine, workflow_id) if verifies else "off"
     # the Deploying / Verifying / Done columns show once the board verifies (mode not Off), or for a task that still has
     # a verify run from before it was switched off
-    columns = board_columns(flow_columns(graph), prod_verify=mode != "off")
+    has_sandbox = bool(sandbox_mod.names(project))
+    columns = board_columns(flow_columns(graph), prod_verify=mode != "off", sandbox=has_sandbox)
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
@@ -717,10 +729,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             except (FileNotFoundError, ValueError):
                 vrecord = None
             if vrecord is not None:
-                if "deploying" not in column_by_id:
-                    _add_verify_columns(columns, column_by_id)
                 verify_card = _card_verify(vrecord)
                 column_id = _verify_column(vrecord)
+                if "deploying" not in column_by_id or column_id not in column_by_id:
+                    _add_verify_columns(columns, column_by_id, sandbox=column_id == "sandbox" or has_sandbox)
 
         if not mine:
             record = None

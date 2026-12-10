@@ -22,7 +22,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), getIssue: vi.fn(),
       listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), listRuns: vi.fn(), listRepos: vi.fn(), getProdVerify: vi.fn(), setProdVerify: vi.fn(),
-      approveDeploy: vi.fn(), verifyAction: vi.fn(),
+      approveDeploy: vi.fn(), verifyAction: vi.fn(), sandboxDecision: vi.fn(),
     },
   }
 })
@@ -94,6 +94,71 @@ function setup(board: Board) {
 beforeEach(() => {
   vi.resetAllMocks()
   installMemoryStorage()
+})
+
+const sbx = (over: Partial<NonNullable<CardVerify['sandbox']>> = {}): NonNullable<CardVerify['sandbox']> => ({
+  name: 'local', phase: 'up', hold: null, result: null, reason: '', without_sandbox: false, ...over,
+})
+
+function sandboxBoard(): Board {
+  const base = prodBoard()
+  const columns = [...base.columns]
+  columns.splice(columns.findIndex((c) => c.kind === 'deploying'), 0, column('sandbox', 'Sandbox', 'sandbox'))
+  const issueRun = run({ ticket: '80', status: 'succeeded', current: [], pr: { number: 9, url: 'https://github.com/acme/widgets/pull/9' } })
+  const mk = (n: number, v: CardVerify) => card(n, 'sandbox', { title: `Sandbox ${n}`, run: { ...issueRun, ticket: String(n) }, merge_state: 'merged', verify: v })
+  const cards = [
+    mk(80, verify({ status: 'running', phase: 'sandbox', sandbox: sbx() })),
+    mk(81, verify({ status: 'running', phase: 'sandbox', sandbox: sbx({ phase: 'smoke' }) })),
+    mk(82, verify({ status: 'waiting', phase: 'sandbox', sandbox: sbx({ phase: 'done', hold: 'smoke_failed', result: 'failed', reason: 'GET /api/orders returned 500' }) })),
+    mk(83, verify({ status: 'waiting', phase: 'sandbox', sandbox: sbx({ phase: 'done', hold: 'cannot_start', result: 'cannot_start', reason: 'docker: command not found' }) })),
+  ]
+  return { ...base, columns, cards, prod_verify_mode: 'auto' }
+}
+
+describe('Sandbox column', () => {
+  it('sits between Merge and Deploying and shows what the sandbox is doing', async () => {
+    setup(sandboxBoard())
+    await screen.findByTestId('column-sandbox')
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(titles.slice(titles.indexOf('Merge'), titles.indexOf('Merge') + 3)).toEqual(['Merge', 'Sandbox', 'Deploying'])
+    expect(within(screen.getByTestId('verify-80')).getByText('Starting in sandbox local')).toBeInTheDocument()
+    expect(within(screen.getByTestId('verify-81')).getByText('Smoke tests in the sandbox')).toBeInTheDocument()
+    expect(within(screen.getByTestId('verify-82')).getByText('Waiting for you: sandbox smoke failed')).toBeInTheDocument()
+    expect(within(screen.getByTestId('verify-83')).getByText('Waiting for you: sandbox local could not start')).toBeInTheDocument()
+    expect(isDraggable(sandboxBoard().columns.find((c) => c.kind === 'sandbox'))).toBe(false)
+  })
+
+  it('a failed smoke offers Deploy anyway (typed yes), Fix run and Stop', async () => {
+    m.sandboxDecision.mockResolvedValue({})
+    setup(sandboxBoard())
+    const c = within(await screen.findByTestId('verify-82'))
+    expect(c.queryByTestId('card-82-sandbox-retry')).toBeNull()
+    await userEvent.click(c.getByTestId('card-82-sandbox-fix'))
+    expect(m.sandboxDecision).toHaveBeenCalledWith('test', '82', 2, 'fix', undefined)
+    await userEvent.click(c.getByTestId('card-82-sandbox-stop'))
+    expect(m.sandboxDecision).toHaveBeenCalledTimes(1) // Stop asks first
+    await userEvent.click(c.getByTestId('card-82-sandbox-stop-yes'))
+    expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '82', 2, 'stop', undefined)
+    await userEvent.click(c.getByTestId('card-82-sandbox-deploy'))
+    expect(c.getByTestId('card-82-sandbox-yes-go')).toBeDisabled()
+    await userEvent.type(c.getByTestId('card-82-sandbox-yes'), 'yes')
+    await userEvent.click(c.getByTestId('card-82-sandbox-yes-go'))
+    expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '82', 2, 'deploy_anyway', 'yes')
+  })
+
+  it('a sandbox that cannot start offers the wizard, Retry, Deploy without the sandbox and Stop, but no Fix run', async () => {
+    m.sandboxDecision.mockResolvedValue({})
+    setup(sandboxBoard())
+    const c = within(await screen.findByTestId('verify-83'))
+    expect(c.getByTestId('card-83-sandbox-repair')).toHaveAttribute('href', expect.stringContaining('/settings#sandboxes'))
+    expect(c.queryByTestId('card-83-sandbox-fix')).toBeNull()
+    await userEvent.click(c.getByTestId('card-83-sandbox-retry'))
+    expect(m.sandboxDecision).toHaveBeenCalledWith('test', '83', 2, 'retry', undefined)
+    await userEvent.click(c.getByTestId('card-83-sandbox-deploy'))
+    await userEvent.type(c.getByTestId('card-83-sandbox-yes'), 'yes')
+    await userEvent.click(c.getByTestId('card-83-sandbox-yes-go'))
+    expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '83', 2, 'deploy_without_sandbox', 'yes')
+  })
 })
 
 describe('Prod verify board', () => {

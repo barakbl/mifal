@@ -63,12 +63,24 @@ class CardRun(BaseModel):
     progress: StepProgressData | None = None  # #303: a running test step's live state
 
 
+class CardSandbox(BaseModel):
+    """The sandbox stage of a card's verify run (docs/sandbox.md): the board shows where it is and why it waits."""
+
+    name: str
+    phase: Literal["up", "smoke", "down", "done"] = "up"
+    hold: Literal["smoke_failed", "cannot_start", "crash"] | None = None
+    result: Literal["passed", "failed", "cannot_start"] | None = None
+    reason: str = ""
+    without_sandbox: bool = False
+
+
 class CardVerify(BaseModel):
     """The card's Prod verify run (docs/prod.md): where it is, the release and the prod link."""
 
     seq: int
     status: RunStatus
-    phase: Literal["deploy", "smoke", "outcome"] = "deploy"
+    phase: Literal["sandbox", "deploy", "smoke", "outcome"] = "deploy"
+    sandbox: CardSandbox | None = None
     awaiting_approval: bool = False
     held: bool = False
     release: str = ""

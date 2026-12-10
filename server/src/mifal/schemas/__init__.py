@@ -22,7 +22,7 @@ from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
 )
 from .board import (
-    BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardVerify,
+    BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardSandbox, CardVerify,
     CreateBatchOptions, SuggestBoardRequest, SuggestBoardResponse, CreateIssueRequest, CreateIssuesRequest, CreatedIssue, CreatedIssues, DiskBanner, FlakeBudget, IssueComment, IssueDetail,
     MoveIssueRequest, NewTask, ToggleMode, UpdateIssueRequest, WorkflowCounts, WorkflowDetail,
     WorkflowSummary,
@@ -110,6 +110,7 @@ from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
 )
 from .stubs import Stub
+from .verify_sandbox import SandboxDecisionAction, SandboxHold, SandboxStage
 from .sandbox import (
     SANDBOX_NAME_PATTERN, SandboxConfig, SandboxDefaultBody, SandboxJobRef, SandboxResult, SandboxTestResult, SandboxView,
 )
@@ -170,7 +171,7 @@ __all__ = [
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
-    "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardVerify",
+    "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
     "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
     "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
@@ -220,7 +221,7 @@ __all__ = [
     "ReviewDepth", "ReviewKind", "ReviewNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
     "ApiConventions", "ApiField", "ApiInventory", "ApiModel", "ApiRoute", "ApiStream", "ContractFormat", "ContractFragment",
-    "SANDBOX_NAME_PATTERN", "SandboxConfig", "SandboxDefaultBody", "SandboxJobRef", "SandboxResult", "SandboxTestResult",
+    "SANDBOX_NAME_PATTERN", "SandboxConfig", "SandboxDecisionAction", "SandboxHold", "SandboxStage", "SandboxDefaultBody", "SandboxJobRef", "SandboxResult", "SandboxTestResult",
     "SandboxView", "SshAccessResult", "SshConfigBlock", "SshConfigWriteBody", "SshPrereqItem", "SshPrereqResult", "SshSpec", "Stub", "Decision", "DecisionChange", "PlannerQuestion", "QuestionOption", "MAX_OPTIONS", "MIN_OPTIONS", "Autonomy", "AutonomySettings", "ChangeDecisionRequest", "DecisionHold", "IssueAutonomy", "IssueAutonomyBody", "DEFAULT_AUTONOMY", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",

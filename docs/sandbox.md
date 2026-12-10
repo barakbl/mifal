@@ -76,6 +76,32 @@ Verify uses the default sandbox; with two or more sandboxes a picker lists them.
 verified (`verified.json` records which one). With no sandbox, `POST /deploy/verify` answers 409 `no_sandbox` ("no sandbox is
 configured") and the page links to the repo settings. A failed `up` shows the summary, `logs_hint` and the `logs` output.
 
+## The verify stage
+
+After a merge, when the repo has a sandbox, the verify run (`docs/prod.md`, "After merge: the verify run") first smoke-tests
+the merged commit in the board's sandbox (the board's choice, else the default), then deploys prod:
+
+1. `sandbox`: `up <merged sha>` on a checkout of the commit, wait until the app answers.
+2. `sandbox_smoke`: `run_smoke` against the sandbox URL with the node's suites (both toggle passes with a feature toggle).
+   `toggles_base` is dropped. `sandbox_down` follows in every outcome and the sandbox is released.
+3. Passed: deploy prod (with **Ask before deploy**, the approval is asked now and shows the result), smoke prod, outcome.
+   The release log entry records the sandbox and `sandbox_result` (`passed`, `deployed_anyway` or `without_sandbox`).
+
+A resumed run does not repeat a sandbox smoke that passed for the same commit (`verify.sandbox.passed_sha`).
+
+**Holds.** Prod is never deployed silently after a sandbox problem: the run is `waiting` (needs input), you are notified once,
+and the card sits in the Sandbox column with the reason, the failed checks and the log tail.
+
+| Hold | Meaning | Actions |
+|---|---|---|
+| `smoke_failed` | The app runs, a check failed | **Deploy anyway** (type "yes"), **Fix run**, **Stop** |
+| `cannot_start` | SSH down, Docker missing, a broken `sandbox.sh`, the URL never answers | **Repair with the wizard** then **Retry**, **Deploy without the sandbox** (type "yes"), **Stop** |
+| `crash` | `up` failed and the logs hold a traceback: a code error | the `cannot_start` actions and **Fix run** |
+
+**Fix run** is the existing single automatic fix run with the sandbox report as feedback; **Stop** ends the run `failed` with
+`sandbox_failed` (the task goes to Failed). Neither touches prod. Answer with
+`POST /api/repos/{repo}/runs/{ticket}/{seq}/sandbox-decision` (`docs/api/639-sandbox-decision/openapi.yaml`).
+
 ## API
 
 Under `/api/repos/{repo}/sandboxes` (contract: `docs/api/636-sandboxes-api/openapi.yaml`):
@@ -152,5 +178,6 @@ and `/ssh/config-block/write` (422 without `confirm: true`, 409 `exists`). `POST
 
 `server/src/mifal/sandbox.py` (service: config, default, lock, script runner, migration), `sandbox_ssh.py` (access, prerequisites,
 tunnel, ssh config), `schemas/sandbox.py`, `schemas/sandbox_ssh.py`,
-`api/sandbox_routes.py`, `deploy_manager._verify_job`. The fake ssh host for tests: `tests/ssh_helpers.py`, `tests/test_sandbox_ssh.py`. Tests: `tests/test_sandbox.py`, `tests/test_sandbox_routes.py`,
-`tests/test_deploy_manager.py`.
+`api/sandbox_routes.py`, `deploy_manager._verify_job`, `sandbox_smoke.py` (the smoke of one commit, shared), `runtime/verify.py`
+(the verify stage), `schemas/verify_sandbox.py`. The fake ssh host for tests: `tests/ssh_helpers.py`, `tests/test_sandbox_ssh.py`. Tests: `tests/test_sandbox.py`, `tests/test_sandbox_routes.py`,
+`tests/test_deploy_manager.py`, `tests/test_verify_sandbox.py`.

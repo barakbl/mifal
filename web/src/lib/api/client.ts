@@ -4,7 +4,7 @@ import type {
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
-  BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
+  SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   SuggestBoardRequest, SuggestBoardResponse, CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
@@ -234,6 +234,9 @@ export const api = {
   /** Roll back now / Toggle off / Retry verify of a verify run: the server refuses without `confirm` */
   verifyAction: (repo: string, ticket: string, seq: number, action: 'rollback' | 'toggle-off' | 'retry-verify') =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/${action}`), { confirm: true }),
+  /** answer the sandbox hold of a verify run; deploying without a passed sandbox needs confirm "yes" */
+  sandboxDecision: (repo: string, ticket: string, seq: number, action: SandboxDecisionAction, confirm = '') =>
+    req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/sandbox-decision`), { action, confirm }),
   cancelVerify: (repo: string, ticket: string, seq: number) =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/cancel`)),
   runMerge: (repo: string, workflow: string, number?: number) =>

@@ -18,6 +18,7 @@ const REASONS: Record<string, string> = {
   cancelled: 'Cancelled',
   no_changes: 'No changes to deliver',
   verify_failed: 'Prod verify failed',
+  sandbox_failed: 'Sandbox check failed',
   git_error: 'Git error',
   github_error: 'GitHub error',
   interrupted: 'Interrupted',
@@ -338,7 +339,7 @@ export function planDrop(
 export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined, card?: BoardCard): boolean {
   // Merge: only the cards of the line that are not in turn can be reordered
   if (column?.kind === 'done' && card) return inMergeLine(card) && !inTurn(card)
-  return column?.kind !== 'review' && column?.kind !== 'deploying' && column?.kind !== 'verifying'
+  return column?.kind !== 'review' && column?.kind !== 'sandbox' && column?.kind !== 'deploying' && column?.kind !== 'verifying'
 }
 
 /** Can the card be dropped onto the `target` column at all? (drives the drop affordance). Ready is a target: start

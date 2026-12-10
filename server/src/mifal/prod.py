@@ -216,11 +216,13 @@ class ProdService:
             raise ProdError("production is not set up for this repo")
         return await self._run(["current"], CURRENT_TIMEOUT_S)
 
-    async def deploy(self, sha: str, ticket: str | None = None, run: int | None = None, dry_run: bool = False) -> tuple[ProdRelease, ProdResult]:
+    async def deploy(self, sha: str, ticket: str | None = None, run: int | None = None, dry_run: bool = False,
+                     sandbox: tuple[str, str] | None = None) -> tuple[ProdRelease, ProdResult]:
+        """`sandbox`: (name, result) of the sandbox the commit went through, written on the release log entry."""
         if not _SHA_RE.match(sha):
             raise ProdError(f"not a commit sha: {sha!r}")
         result = await self._exclusive(["deploy", sha, *(["--dry-run"] if dry_run else [])])
-        return self._record("dry_run" if dry_run else "deploy", result, sha=sha, ticket=ticket, run=run), result
+        return self._record("dry_run" if dry_run else "deploy", result, sha=sha, ticket=ticket, run=run, sandbox=sandbox), result
 
     async def rollback(self, release: str, ticket: str | None = None, run: int | None = None) -> tuple[ProdRelease, ProdResult]:
         self._check_release(release)
@@ -287,11 +289,13 @@ class ProdService:
         return list(reversed(out))[:limit]
 
     def _record(self, action: str, result: ProdResult, sha: str | None = None, ticket: str | None = None,
-                run: int | None = None, fallback_release: str = "") -> ProdRelease:
+                run: int | None = None, fallback_release: str = "",
+                sandbox: tuple[str, str] | None = None) -> ProdRelease:
         entry = ProdRelease(
             at=iso(datetime.now(timezone.utc)), action=action,  # type: ignore[arg-type]
             release=result.release or fallback_release, sha=sha, db_revision=result.db_revision, result=result.status,
             summary=result.summary, ticket=ticket, run=run,
+            sandbox=sandbox[0] if sandbox else None, sandbox_result=sandbox[1] if sandbox else None,
         )
         existing = list(reversed(self.history(HISTORY_CAP)))
         existing.append(entry)

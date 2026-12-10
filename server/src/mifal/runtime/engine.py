@@ -37,6 +37,7 @@ from ..config import Project
 from ..db import IssueRow, RunRow, utcnow
 from .. import profile as repo_profile
 from .. import prod_verify
+from .. import sandbox as sandbox_mod
 from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
@@ -1697,9 +1698,10 @@ class Runtime:
             if not force and earlier.kind == "verify" and earlier.verify is not None and earlier.verify.sha == sha:
                 return self.index.load(earlier.ticket, earlier.seq)
         latest = self.index.latest_for_issue(number)
+        # with a sandbox the approval is asked after the sandbox passed (and shows its result), not up front
         info = VerifyInfo(
             sha=sha, pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
-            awaiting_approval=mode == "ask", toggle=self._plan_toggle(number),
+            awaiting_approval=mode == "ask" and not sandbox_mod.names(self.project), toggle=self._plan_toggle(number),
         )
         record = self.create_run(
             "verify", str(number), workflow_id=workflow_id, verify=info,
@@ -1798,6 +1800,41 @@ class Runtime:
             raise RecoveryRefused("This board does not verify (Prod verify is off or prod is not set up)")
         append_event(self.paths, again.ticket, again.seq, "info", f"Retry of verify run {record.seq}")
         return summarize(again)
+
+    #: what a sandbox hold offers (docs/sandbox.md, "The verify stage")
+    SANDBOX_ACTIONS = {
+        "smoke_failed": ("deploy_anyway", "fix", "stop"),
+        "cannot_start": ("retry", "deploy_without_sandbox", "stop"),
+        "crash": ("retry", "deploy_without_sandbox", "fix", "stop"),
+    }
+
+    async def sandbox_decision(self, number: int, action: str, seq: int | None = None) -> RunSummary:
+        """Answer the hold of a verify run's sandbox stage; the run goes on (or ends) from there. `RecoveryRefused`
+        when no hold is waiting or the action is not offered for it (HTTP 409)."""
+        record = next(
+            (r for r in prod_verify.open_verify_runs(self.index)
+             if r.ticket == str(number) and (seq is None or r.seq == seq) and r.status == "waiting"
+             and r.verify is not None and r.verify.sandbox is not None and r.verify.sandbox.hold),
+            None,
+        )
+        if record is None or record.verify is None or record.verify.sandbox is None or record.verify.sandbox.hold is None:
+            raise RecoveryRefused("No sandbox decision is waiting for this task")
+        sb = record.verify.sandbox
+        if action not in self.SANDBOX_ACTIONS[sb.hold]:
+            raise RecoveryRefused(f"{action.replace('_', ' ')} is not offered when the sandbox {sb.hold.replace('_', ' ')}")
+        if self._external is not None:
+            write_request(self.paths, "sandbox_decision", number=number, payload={"seq": record.seq, "action": action})
+            return summarize(record.model_copy(update={"status": "queued"}))
+        sb.decision = action  # type: ignore[assignment]
+        end_wait(record)
+        record.status = "queued"
+        save_record(self.paths, record)
+        append_event(self.paths, record.ticket, record.seq, "info", f"Sandbox: {action.replace('_', ' ')}")
+        self.index.upsert(record)
+        self.bus.run(record.ticket, record.seq)
+        self.bus.board()
+        self._wake.set()
+        return summarize(record)
 
     async def cancel_verify(self, number: int, seq: int) -> RunSummary:
         record = next((r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(number) and r.seq == seq), None)
@@ -1974,6 +2011,10 @@ class Runtime:
         elif req.action == "approve_deploy" and req.number is not None:
             seq = (req.payload or {}).get("seq")
             await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
+        elif req.action == "sandbox_decision" and req.number is not None:
+            seq, action = (req.payload or {}).get("seq"), (req.payload or {}).get("action")
+            if isinstance(action, str):
+                await self.sandbox_decision(req.number, action, seq if isinstance(seq, int) else None)
         elif req.action in ("rollback_now", "toggle_off", "retry_verify") and req.number is not None:
             seq = (req.payload or {}).get("seq")
             await getattr(self, req.action)(req.number, seq if isinstance(seq, int) else None)
