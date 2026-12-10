@@ -25,6 +25,9 @@ class TriageSuggestion(BaseModel):
     reason: str = ""
     confidence: float = Field(ge=0, le=1)
     runner_ups: list[TriageRunnerUp] = Field(default_factory=list)
+    #: issue #622: the autonomy level Haiku suggests (a vague or product-heavy ticket: 2) and why; None = unsure
+    autonomy: Literal[1, 2, 3] | None = None
+    autonomy_reason: str = ""
 
 
 class TriageTicket(BaseModel):
@@ -69,6 +72,7 @@ class TriageRequest(BaseModel):
     board: str = Field(min_length=1, max_length=100)
     priority: TriagePriority = "normal"
     labels: list[str] = Field(default_factory=list, max_length=20)
+    autonomy: Literal[1, 2, 3] | None = None  # issue #622: the ticket's own level (None = leave as it is)
 
 
 class CloseRequest(BaseModel):

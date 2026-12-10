@@ -140,3 +140,8 @@ Table `triage` (`TriageRow`), created by `create_tables` (additive; a missing ta
 column (#522) is a nullable column added by `ensure_columns`; an older release ignores it.
 To roll back, deploy the previous release: it ignores the table. The rows (untriaged state, stored suggestions and the
 undo data of the last triages) are lost only if the table is dropped by hand.
+
+## Autonomy
+
+The triage suggestion also carries a suggested autonomy level (`autonomy`, `autonomy_reason`), and `POST /triage/{n}` takes
+an `autonomy` field. See [autonomy.md](autonomy.md).

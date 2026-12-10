@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .checks import DetectedCommand
 from .spec_review import SpecRow
-from .decisions import Decision
+from .decisions import Decision, PlannerQuestion
 from .common import ENV_NAME_PATTERN, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
 
 
@@ -250,7 +250,8 @@ class PlannerOutput(BaseModel):
     risk: Risk
     next: PlannerNext = "code"
     research_questions: list[str] = Field(default_factory=list)  # next=research: 1..max_agents
-    questions: list[str] = Field(default_factory=list)  # next=ask: 1..MAX_PLANNER_QUESTIONS (for the user)
+    #: next=ask: 1..MAX_PLANNER_QUESTIONS for the user (issue #622: structured; an old string loads as a question)
+    questions: list[PlannerQuestion] = Field(default_factory=list)
     toggle: ToggleDecision | None = None  # set: the new behaviour ships behind this feature toggle
     migration: bool = False  # the change has a schema or data migration (needs a downgrade and a rollback plan)
     migration_reason: str = Field("", max_length=300)  # one line: which migration

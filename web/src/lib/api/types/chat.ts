@@ -11,6 +11,7 @@ export interface CreateIssuesRequest {
   start: boolean
   workflow: string | null
   toggle: ToggleMode
+  autonomy?: 1 | 2 | 3 | null
   umbrella_title?: string | null
 }
 export interface BatchItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }

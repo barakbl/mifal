@@ -104,7 +104,8 @@ from .runs import (
     _ISSUE_URL, pr_url_from_issue,
 )
 from .runtime import RuntimeStatus
-from .decisions import Decision, DecisionChange
+from .decisions import Decision, DecisionChange, MAX_OPTIONS, MIN_OPTIONS, PlannerQuestion, QuestionOption
+from .autonomy import Autonomy, AutonomySettings, ChangeDecisionRequest, DecisionHold, IssueAutonomy, IssueAutonomyBody, DEFAULT_AUTONOMY
 from .stubs import Stub
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
@@ -211,7 +212,7 @@ __all__ = [
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "ReviewDepth", "ReviewKind", "ReviewNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
-    "Stub", "Decision", "DecisionChange", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
+    "Stub", "Decision", "DecisionChange", "PlannerQuestion", "QuestionOption", "MAX_OPTIONS", "MIN_OPTIONS", "Autonomy", "AutonomySettings", "ChangeDecisionRequest", "DecisionHold", "IssueAutonomy", "IssueAutonomyBody", "DEFAULT_AUTONOMY", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
     "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",

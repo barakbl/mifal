@@ -12,6 +12,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from sqlmodel import Session, select
 
+from .. import autonomy as autonomy_mod
 from .. import board as board_mod
 from .. import triage as triage_mod
 from .. import checks, graph, templates
@@ -31,6 +32,9 @@ from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..runtime.status_comment import UMBRELLA_MARKER
 from ..schemas import (
+    AutonomySettings,
+    IssueAutonomy,
+    IssueAutonomyBody,
     RiskPreview,
     RiskPreviewRequest,
     RiskRules,
@@ -486,6 +490,40 @@ def put_prod_verify(workflow_id: WorkflowParam, body: ProdVerifyModeBody, reques
     return _prod_verify_settings(ctx, workflow_id)
 
 
+@router.get("/workflows/{workflow_id}/autonomy")
+def get_autonomy(workflow_id: WorkflowParam, request: Request) -> AutonomySettings:
+    """The board's default autonomy level for its tickets (issue #622, docs/autonomy.md)."""
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    return AutonomySettings(level=autonomy_mod.get_default(ctx.engine, workflow_id))
+
+
+@router.put("/workflows/{workflow_id}/autonomy")
+def put_autonomy(workflow_id: WorkflowParam, body: AutonomySettings, request: Request) -> AutonomySettings:
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    level = autonomy_mod.set_default(ctx.engine, workflow_id, body.level)
+    ctx.bus.board(workflow_id)
+    return AutonomySettings(level=level)
+
+
+@router.get("/issues/{number}/autonomy")
+def get_issue_autonomy(number: IssueParam, request: Request) -> IssueAutonomy:
+    ctx = ctx_of(request)
+    own = autonomy_mod.get_ticket(ctx.engine, number)
+    return IssueAutonomy(level=own, effective=autonomy_mod.effective(ctx.engine, number))
+
+
+@router.put("/issues/{number}/autonomy")
+def put_issue_autonomy(number: IssueParam, body: IssueAutonomyBody, request: Request) -> IssueAutonomy:
+    """Set the ticket's own level (null = the board default). It applies from the next Planner step."""
+    ctx = ctx_of(request)
+    if not autonomy_mod.set_ticket(ctx.engine, number, body.level):
+        raise HTTPException(404, f"issue #{number} not found")
+    ctx.bus.board()
+    return IssueAutonomy(level=body.level, effective=autonomy_mod.effective(ctx.engine, number))
+
+
 @router.post("/issues/{number}/reviewed")
 async def set_issue_reviewed(number: IssueParam, body: ReviewedRequest, request: Request) -> Board:
     """Mark (or unmark) a task as reviewed by a person: the merge manager merges review-rule PRs only then."""
@@ -616,6 +654,7 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
 
 async def _open_issue(
     ctx: RepoContext, title: str, body: str, workflow: str | None, start: bool, toggle: ToggleMode,
+    autonomy: int | None = None,
 ) -> tuple[Any, str | None]:
     """Opens one issue (not started). Returns it and the workflow it will be claimed for. Raises HTTPException.
     The caller then places it (`_place`): on its board, or untriaged."""
@@ -645,6 +684,8 @@ async def _open_issue(
     except GitHubError as exc:
         raise HTTPException(502, f"GitHub refused the new issue: {exc}") from exc
     seed_issue(runtime.engine, issue)  # the list lags behind a create: the placing below needs the card now
+    if autonomy is not None:  # issue #622: the ticket's own level (a sync keeps it)
+        await asyncio.to_thread(autonomy_mod.set_ticket, runtime.engine, issue.number, autonomy)  # type: ignore[arg-type]
     triage_mod.mark_mifal_created(runtime.engine, issue.number)
     if workflow is not None and not start:  # made for a board: claimed for it (its Backlog), not left for the Triage page
         try:
@@ -699,7 +740,9 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest, *, machine: 
     """Opens the issue, places it (triaged on its board, or untriaged: `_place`), then (start) claims it for the
     workflow so it lands in Ready. Raises HTTPException; shared by the Triage page's "New ticket" route and the chat
     integration. `machine=True`: made by mifal itself (a smoke ticket, a setup ticket): it skips triage."""
-    issue, workflow = await _open_issue(ctx, body.title, body.body, body.workflow, body.start, body.toggle)
+    issue, workflow = await _open_issue(
+        ctx, body.title, body.body, body.workflow, body.start, body.toggle, body.autonomy,
+    )
     assert ctx.runtime is not None
     await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
     await _place(ctx, issue.number, issue.url, workflow, machine=machine)
@@ -776,7 +819,10 @@ async def create_batch(
         if t.design:
             task_body = f"{design_marker(t.design)}\n{task_body}"
         try:
-            issue, wf = await _open_issue(ctx, t.title, task_body, t.workflow or workflow, task_start, body.toggle)
+            issue, wf = await _open_issue(
+                ctx, t.title, task_body, t.workflow or workflow, task_start, body.toggle,
+                t.autonomy if t.autonomy is not None else body.autonomy,
+            )
         except HTTPException as exc:
             if exc.status_code in (404, 409, 503) and not items:
                 raise  # nothing was created and every task would fail the same way

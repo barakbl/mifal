@@ -400,7 +400,7 @@ def test_the_suggestion_is_stored_as_json_the_schema_reads(tmp_path):
         n = _new(h)
         await h.run_to_idle()
         data = json.loads(_row(h, n).suggestion_json)  # type: ignore[union-attr, arg-type]
-        assert set(data) == {"board", "reason", "confidence", "runner_ups"}
+        assert set(data) == {"board", "reason", "confidence", "runner_ups", "autonomy", "autonomy_reason"}
 
     run(main())
 

@@ -62,7 +62,9 @@ def test_planner_schema_and_normalize() -> None:
     schema = roles.planner_schema(["research", "ask"], 4)
     assert schema["properties"]["next"]["enum"] == ["code", "research", "ask"]
     assert schema["properties"]["research_questions"]["maxItems"] == 4
-    jsonschema.validate({"plan_md": "p", "risk": {"level": "low", "note": ""}, "next": "ask", "questions": ["q"]}, schema)
+    jsonschema.validate({"plan_md": "p", "risk": {"level": "low", "note": ""}, "next": "ask",
+                         "questions": [{"id": "q1", "question": "q", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}]},
+                        schema)
     only_code = roles.planner_schema([], 4)
     assert only_code["properties"]["next"]["enum"] == ["code"]
 

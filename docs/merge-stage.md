@@ -544,3 +544,8 @@ server stopped is failed with cause `restart` as usual.
    `DELETE FROM merge_marks; DELETE FROM merge_stages; DELETE FROM merge_outcomes; DELETE FROM merge_ci_recovery; DELETE FROM merge_notices;`
 4. Start the older release. What happened after the migration (new marks, stages and outcomes) is lost: the older
    release has nowhere to keep the history.
+
+## Autonomy: the decision hold
+
+At autonomy level 3 a plan with a `high` risk decision holds the merge until the owner approves the decisions (the card
+says "Waiting for your approval of N high-risk decisions"). See [autonomy.md](autonomy.md).

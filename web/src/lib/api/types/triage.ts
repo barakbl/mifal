@@ -13,6 +13,9 @@ export interface TriageSuggestion {
   reason: string
   confidence: number
   runner_ups: TriageRunnerUp[]
+  /** #622: the suggested autonomy level and why; null = unsure */
+  autonomy?: 1 | 2 | 3 | null
+  autonomy_reason?: string
 }
 
 /** An untriaged ticket. `suggestion` is null when none was stored. */
@@ -67,6 +70,7 @@ export interface TriageRequest {
   board: string
   priority: TriagePriority
   labels: string[]
+  autonomy?: 1 | 2 | 3
 }
 
 export interface TriageFilters {

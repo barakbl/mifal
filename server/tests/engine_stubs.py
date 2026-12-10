@@ -14,6 +14,7 @@ import repo_template
 import yaml
 from timing import limit
 
+from mifal import autonomy
 from mifal.config import Project, load_project
 from mifal.db import create_tables, make_engine
 from mifal.github.fake import FakeGitHub
@@ -112,6 +113,8 @@ class Harness:
     workflow: str | None = "default"
     #: keep the seed's `paths` filters (UI/UX reviewers only run for web/** changes); off so every reviewer runs
     keep_paths: bool = False
+    #: issue #622: the board's autonomy default (None = 3, decide for me: the Planner never asks)
+    autonomy: int | None = None
 
     def __post_init__(self) -> None:
         self.root = self.tmp / "proj"
@@ -122,6 +125,8 @@ class Harness:
             save_repo_settings(self.project, RepoSettings.model_validate(self.runtime_settings))
         self.engine = make_engine(self.project.db_path)
         create_tables(self.engine)
+        if self.autonomy is not None:
+            autonomy.set_default(self.engine, self.workflow or "default", self.autonomy)  # type: ignore[arg-type]
         self.paths = RuntimePaths(self.project)
         self.bus = EventBus()
         self.gh = FakeGitHub()

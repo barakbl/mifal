@@ -111,6 +111,7 @@ def test_a_run_saves_the_decisions_and_shows_them_to_the_coder_reviewers_and_the
         assert "## Decisions" in body
         lines = body.split("## Decisions")[1].split("\n## ")[0].strip().splitlines()
         assert lines[0].startswith("- **Retry of POST /issues/batch**") and "high risk, irreversible" in lines[0]  # high risk first
+        assert "needs your approval before merge" in lines[0] and "approval" not in lines[1]  # issue #622: autonomy 3
         assert lines[1].startswith("- **Error format**") and "changed by the Coder: Plain text" in lines[1]
         await h.rt.stop()
 

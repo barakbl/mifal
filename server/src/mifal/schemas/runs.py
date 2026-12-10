@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory, WaitingOn
 from .progress import StepProgressData
+from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
@@ -132,7 +133,8 @@ class StepReview(BaseModel):
     """`StepRecord.review` and `review.json` of a User review step."""
 
     kind: ReviewKind
-    questions: list[str] = Field(default_factory=list)  # kind questions
+    questions: list[str] = Field(default_factory=list)  # kind questions (the text of each)
+    question_items: list[PlannerQuestion] = Field(default_factory=list)  # issue #622: options and the recommended one
     source_step: str | None = None  # the step whose output is reviewed (planner / coder / other parent)
     instructions: str | None = None
     comment_id: int | None = None  # the GitHub issue comment that asks

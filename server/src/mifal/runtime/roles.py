@@ -10,10 +10,13 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from .. import autonomy_plan as autonomy_mod
 from ..agents import AgentMeta
 from ..schemas import (
     Decision,
+    MAX_OPTIONS,
     MAX_PLANNER_QUESTIONS,
+    MIN_OPTIONS,
     AgentNode,
     AgentRole,
     ExplorerOutput,
@@ -21,6 +24,7 @@ from ..schemas import (
     FindingsCheckOutput,
     JoinNode,
     PlannerOutput,
+    PlannerQuestion,
     RepairOutput,
     ResearchFinding,
     ResearchItem,
@@ -241,6 +245,28 @@ RESEARCH_SCHEMA: dict[str, Any] = _schema_of(ResearchFinding)
 _PLANNER_BASE: dict[str, Any] = _schema_of(PlannerOutput)
 
 
+_QUESTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string", "description": "q1, q2, ... (or the id of the decision it asks about)"},
+        "question": {"type": "string"},
+        "options": {
+            "type": "array", "minItems": MIN_OPTIONS, "maxItems": MAX_OPTIONS,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"}, "label": {"type": "string", "description": "A few words."},
+                    "description": {"type": "string", "description": "One line: what it means."},
+                },
+                "required": ["id", "label"],
+            },
+        },
+        "recommended": {"type": "string", "description": "The id of the option you recommend."},
+    },
+    "required": ["id", "question", "options"],
+}
+
+
 def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
     """JSON schema of PlannerOutput with `next.enum` = `options` (always includes "code") and list caps."""
     opts = ["code"] + [o for o in options if o != "code"]
@@ -252,8 +278,8 @@ def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
         "description": f"next=research: 1 to {max(max_research, 1)} focused questions for the researchers.",
     }
     props["questions"] = {
-        "type": "array", "items": {"type": "string"}, "maxItems": MAX_PLANNER_QUESTIONS,
-        "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person.",
+        "type": "array", "items": _QUESTION_SCHEMA, "maxItems": MAX_PLANNER_QUESTIONS,
+        "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person, each with 2 to 4 options.",
     }
     props["decisions"] = {**props["decisions"], "maxItems": MAX_DECISIONS}
     return schema
@@ -293,11 +319,61 @@ def normalize_decisions(items: Any) -> list[Decision]:
     return out
 
 
-def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[Any, str | None]:
+def _clean_questions(items: list[Any]) -> list[PlannerQuestion]:
+    """Questions with trimmed text, unique ids (`q<n>`) and at most MAX_OPTIONS usable options each; capped."""
+    out: list[PlannerQuestion] = []
+    seen: set[str] = set()
+    for q in items:
+        text = " ".join(q.question.split())
+        if not text:
+            continue
+        opts = [
+            o.model_copy(update={"id": o.id.strip() or f"o{i}", "label": " ".join(o.label.split()), "description": " ".join(o.description.split())})
+            for i, o in enumerate(q.options, 1) if o.label.strip()
+        ][:MAX_OPTIONS]
+        qid, n = q.id.strip(), len(out) + 1
+        while not qid or qid in seen:
+            qid, n = f"q{n}", n + 1
+        seen.add(qid)
+        rec = q.recommended if any(q.recommended in (o.id, o.label) for o in opts) else None
+        out.append(PlannerQuestion(id=qid, question=text, options=opts, recommended=rec))
+        if len(out) >= MAX_PLANNER_QUESTIONS:
+            break
+    return out
+
+
+def _questions_md(review: StepReview) -> str:
+    """The questions of a `questions` review as a numbered list; a question with options lists them (the recommended
+    one marked) and ends with the free-text hint. Old string questions (no `question_items`) are plain lines."""
+    if not review.question_items:
+        return "\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1))
+    lines: list[str] = []
+    for i, q in enumerate(review.question_items, 1):
+        lines.append(f"{i}. {q.question.strip()}")
+        for o in q.options:
+            star = " (recommended)" if q.recommended in (o.id, o.label) else ""
+            desc = f": {o.description.strip()}" if o.description.strip() else ""
+            lines.append(f"   - **{o.label}**{desc}{star}")
+        if q.options:
+            lines.append("   - or answer in your own words")
+    return "\n".join(lines)
+
+
+def normalize_planner(
+    out: Any, options: list[str], max_research: int, autonomy: int = 3, answered: frozenset[str] = frozenset(),
+    asked_before: bool = False,
+) -> tuple[Any, str | None]:
     """(PlannerOutput fixed up, note): an unavailable `next` or an empty question list becomes `code`; lists are
-    trimmed (research to `max_research`, questions to MAX_PLANNER_QUESTIONS). `note` explains a downgrade."""
+    trimmed (research to `max_research`, questions to MAX_PLANNER_QUESTIONS). `note` explains a downgrade.
+
+    The autonomy level (issue #622) is enforced here: at 3 `ask` becomes `code` and the questions become recorded
+    decisions; at 1 (every decision) and 2 (product, high risk or irreversible decisions) a plan with such decisions
+    and no questions is turned into questions, except for the `answered` ones (ids or titles asked in an earlier round).
+    Once the owner has answered a round in this run (`asked_before`) no further questions are made from the list: the
+    re-plan has their answers, and a Planner that renumbers its decisions cannot send the run round in circles."""
     research = [q.strip() for q in out.research_questions if q.strip()][: max(max_research, 0)]
-    questions = [q.strip() for q in out.questions if q.strip()][:MAX_PLANNER_QUESTIONS]
+    questions = _clean_questions(out.questions)
+    decisions = normalize_decisions(out.decisions)
     nxt, note = out.next, None
     if nxt == "research" and ("research" not in options or not research):
         nxt = "code"
@@ -312,11 +388,25 @@ def normalize_planner(out: Any, options: list[str], max_research: int) -> tuple[
         note = "Planner asked the person, which is not available here; continuing to code"
         if "ask" in options:
             note = "Planner asked the person without questions; continuing to code"
+    elif nxt == "ask" and autonomy == 3:
+        nxt = "code"
+        note = "Autonomy 3: the questions are recorded as decisions with the recommended choice; continuing to code"
+        decisions = normalize_decisions([*decisions, *(autonomy_mod.decision_for(q, i) for i, q in enumerate(questions, 1))])
+        questions = []
+    elif nxt == "code" and "ask" in options and autonomy in (1, 2) and not questions and not asked_before:
+        pending = [
+            d for d in decisions
+            if d.id not in answered and d.title not in answered and (autonomy == 1 or autonomy_mod.matters(d))
+        ]
+        if pending:
+            nxt = "ask"
+            questions = [autonomy_mod.question_for(d) for d in pending][:MAX_PLANNER_QUESTIONS]
+            note = f"Autonomy {autonomy}: {len(questions)} decision(s) go to the owner before the Coder starts"
     fixed = out.model_copy(update={
         "next": nxt,
         "research_questions": research if nxt == "research" else [],
         "questions": questions if nxt == "ask" else [],
-        "decisions": normalize_decisions(out.decisions),
+        "decisions": decisions,
     })
     return fixed, note
 
@@ -422,7 +512,7 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "marked as blocked by it and goes back to Ready), or **go** ahead anyway. Reply with one of these words."
         )
     elif review.kind == "questions":
-        parts.append("\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1)))
+        parts.append(_questions_md(review))
     elif source_output and source_output.strip():
         parts.append(source_output.strip())
     return "\n\n".join(p for p in parts if p).rstrip() + "\n" if parts else ""

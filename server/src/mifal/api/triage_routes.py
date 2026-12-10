@@ -54,7 +54,9 @@ async def undo_batch(body: UndoBatchRequest, request: Request) -> UndoBatchResul
 @router.post("/{number}")
 async def triage_ticket(number: NumberParam, body: TriageRequest, request: Request) -> TriageResult:
     try:
-        return await triage.triage_one(_runtime(request), number, body.board, body.priority, body.labels)
+        return await triage.triage_one(
+            _runtime(request), number, body.board, body.priority, body.labels, autonomy=body.autonomy,
+        )
     except triage.TriageError as exc:
         raise _refused(exc) from exc
 

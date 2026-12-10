@@ -160,6 +160,7 @@ def test_every_ticket_is_blocked_by_the_design_issue_and_two_get_an_umbrella_nam
         assert tasks[1].blocked_by == ["a"] and tasks[0].start is True and tasks[1].start is False
         assert all(t.design == f"{n}-settings" for t in tasks)
         assert opts.link_issues == [n] and opts.umbrella_title == "Settings page" and existing == [] and umbrella is None
+        assert opts.autonomy == 3  # issue #622: the tickets of a design decide for themselves
         assert res.umbrella is not None and len(res.items) == 2 and all(i.number for i in res.items)
         assert res.closed and res.errors == []
         for item in res.items:
