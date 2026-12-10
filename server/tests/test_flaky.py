@@ -232,11 +232,11 @@ NEVER = lambda n: False  # noqa: E731
 
 
 def test_the_cleanup_removes_exactly_the_incidents_base_records(engine):
-    rec(engine, "b1", source="base", at=IN, test="only")  # emptied: the row goes
-    rec(engine, "b1", source="base", at=IN, test="mixed")
+    rec(engine, "b1", source="base", at=IN, test="only", excerpt="")  # emptied: the row goes
+    rec(engine, "b1", source="base", at=IN, test="mixed", excerpt="")
     rec(engine, "r1", source="retry", at=IN + timedelta(hours=1), test="mixed")  # another source in the window stays
-    rec(engine, "b0", source="base", at=flaky.INCIDENT_START - timedelta(minutes=1), test="mixed")  # before it stays
-    rec(engine, "b2", source="base", at=flaky.INCIDENT_END + timedelta(minutes=1), test="mixed")  # after it stays
+    rec(engine, "b0", source="base", at=flaky.INCIDENT_START - timedelta(minutes=1), test="mixed", excerpt="")  # before it stays
+    rec(engine, "b2", source="base", at=flaky.INCIDENT_END + timedelta(minutes=1), test="mixed", excerpt="")  # after it stays
     flaky.record_flake(engine, "mixed", pr=None, head="b3", run_url="", source="base", now=IN, excerpt="E assert")  # excerpt stays
     out = flaky.cleanup_base_incident(engine, NEVER)
     assert out == {"occurrences_removed": 2, "rows_deleted": 1, "rows_recomputed": 1, "links_cleared": 0}
@@ -249,9 +249,9 @@ def test_the_cleanup_removes_exactly_the_incidents_base_records(engine):
 
 
 def test_the_cleanup_is_idempotent(engine):
-    rec(engine, "b1", source="base", at=IN, test="only")
+    rec(engine, "b1", source="base", at=IN, test="only", excerpt="")
     rec(engine, "r1", source="retry", at=IN, test="kept")
-    rec(engine, "b1", source="base", at=IN, test="kept")
+    rec(engine, "b1", source="base", at=IN, test="kept", excerpt="")
     flaky.set_fix_ticket(engine, "kept", 5)
     flaky.cleanup_base_incident(engine, lambda n: True)
     before = [(r.test_id, r.count, r.occurrences_json, r.fix_ticket) for r in flaky.list_all(engine)]
