@@ -32,9 +32,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.self_update")
 
-#: set by `mifal ui` in the server process: only then does the hub run the self-update loop (and may re-exec)
+#: set by `mifal serve` in the server process: only then does the hub run the self-update loop (and may re-exec)
 HOST_ENV = "MIFAL_UI_PROCESS"
-#: set by `mifal ui --reload`: uvicorn reloads the code itself, so self-update stays off
+#: set by `mifal serve --reload`: uvicorn reloads the code itself, so self-update stays off
 RELOAD_ENV = "MIFAL_RELOAD"
 MARKER_NAME = "self-update.json"
 GIT_TIMEOUT_S = 60
@@ -128,7 +128,7 @@ def install_hint(root: Path) -> str:
 
 
 def request_restart() -> None:
-    """Ask uvicorn to shut down gracefully (what Ctrl+C does); `mifal ui` then re-execs (see `reexec_if_requested`)."""
+    """Ask uvicorn to shut down gracefully (what Ctrl+C does); `mifal serve` then re-execs (see `reexec_if_requested`)."""
     global _restart_requested
     _restart_requested = True
     os.kill(os.getpid(), signal.SIGINT)
@@ -147,7 +147,7 @@ def reexec() -> None:  # pragma: no cover - replaces the process
 
 
 def reexec_if_requested() -> None:
-    """Called by `mifal ui` after uvicorn returned: replace the process when an update asked for a restart."""
+    """Called by `mifal serve` after uvicorn returned: replace the process when an update asked for a restart."""
     if _restart_requested:
         reexec()
 
@@ -204,7 +204,7 @@ class SelfUpdater:
 
     def _unavailable(self) -> str | None:
         if not self.enabled:
-            return "mifal is not running under `mifal ui`"
+            return "mifal is not running under `mifal serve`"
         if self._is_reload():
             return "the server runs with --reload, which already reloads on code changes"
         if self.mode() == "off":

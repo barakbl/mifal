@@ -192,7 +192,7 @@ prefix() { local l="$1" c="$2"; while IFS= read -r line; do printf '%s[%s]%s %s\
 
 # Run each service in its own process group (set -m) so we can kill the whole tree.
 set -m
-( cd "$REPO_ROOT/server" && exec uv run mifal ui --no-open --port "$API_PORT" --reload 2>&1 ) | prefix api "$C_YELLOW" &
+( cd "$REPO_ROOT/server" && exec uv run mifal serve --no-open --port "$API_PORT" --reload 2>&1 ) | prefix api "$C_YELLOW" &
 PIDS+=($!)
 ( cd "$REPO_ROOT/web" && exec npm run dev 2>&1 ) | prefix web "$C_GREEN" &
 PIDS+=($!)

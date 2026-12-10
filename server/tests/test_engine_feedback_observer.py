@@ -101,7 +101,7 @@ def test_observer_mode_and_forwarded_cancel(tmp_path):
         obs = h.make_runtime(mode="headless")
         await obs.start()
         st = obs.status()
-        assert st.state == "external" and "mifal ui" in st.external_owner and not obs.is_owner
+        assert st.state == "external" and "mifal serve" in st.external_owner and not obs.is_owner
         assert h.rt.status().state == "running"
         n = h.issue()
         await h.rt.sync_now()

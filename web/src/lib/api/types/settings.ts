@@ -58,7 +58,7 @@ export interface GlobalSettings {
   limits: RuntimeLimits
   /** phase 6: the post-run retro proposes learnings */
   learn_from_runs: boolean
-  /** read by `mifal ui` at start (restart needed) */
+  /** read by `mifal serve` at start (restart needed) */
   host: string
   port: number
   /** self-update of mifal's own checkout (docs/self-update.md) */

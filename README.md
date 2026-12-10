@@ -43,13 +43,13 @@ touches `~/.mifal`. Old layouts (a phase-2 install, `factories/`) are no longer 
 
 ```sh
 mifal repo add ~/dev/my-project      # register a repo; seeds .mifal/ and queues the explorer (real agent run,
-                                     # it starts with the next `mifal ui` / `mifal run`; a running UI picks the
+                                     # it starts with the next `mifal serve` / `mifal run`; a running UI picks the
                                      # new repo up within 30 s)
 mifal repo add ~/dev/other --no-explore --id other --name "Other"
 mifal repo list                      # id, name, state, github, path
 mifal repo rename other other-app
 mifal repo remove other-app          # unregisters only; files stay
-mifal ui --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
+mifal serve --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
 mifal service install                # keep it running in the background (macOS launchd); see docs/service.md
 mifal service status | logs | restart | stop | uninstall
 mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some
@@ -57,7 +57,7 @@ mifal run --repo my-project --once   # process the queue, then exit (progress li
                                      # paused repos are skipped)
 mifal doctor [--repo ID]             # machine checks (git, gh, Claude), plus the repo's checks with --repo
 mifal board show                     # the cards of a board; `mifal triage list`, `mifal merged`, `mifal tui`: docs/cli.md
-mifal issue watch 12                 # follow the run behind card #12 (needs `mifal ui`); see docs/cli-runs.md
+mifal issue watch 12                 # follow the run behind card #12 (needs `mifal serve`); see docs/cli-runs.md
 mifal version
 ```
 
@@ -146,7 +146,7 @@ repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 
 ## Roadmap
 
-1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal ui`, tests.
+1. **Phase 1** - factory graph editor, FastAPI + SQLite, `mifal serve`, tests.
 2. **Phase 2** - runtime: GitHub issue ingestion, explorer agent, executing agents and checks, kanban board, PRs.
 3. **Phase 3** - multi-repo: one install and UI for every local repo, global settings and run cap, factory import.
 4. **Phase 4** - workflows: many per repo, immutable versions + draft, one board per active workflow, issue

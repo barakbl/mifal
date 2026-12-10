@@ -2,9 +2,12 @@
 
 `mifal --help` lists every command; each command and option has its own `--help` with an example.
 
+`mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
+
+
 ## Boards, triage and merged tickets
 
-These talk to a running `mifal ui` (`--url` to reach another server). `--repo` defaults to the registered repo that
+These talk to a running `mifal serve` (`--url` to reach another server). `--repo` defaults to the registered repo that
 contains the current directory.
 
 | Command | What it does |
@@ -53,7 +56,7 @@ Regenerate the file after upgrading mifal if the commands changed.
 
 ## The full-screen app
 
-`mifal tui` opens a terminal app (needs a real terminal and a running `mifal ui`) with three tabs:
+`mifal tui` opens a terminal app (needs a real terminal and a running `mifal serve`) with three tabs:
 
 - **Board**: the cards of one workflow, by column. `w` next board.
 - **Triage**: untriaged tickets. `a` apply the suggestion, `b` pick a board, `p` cycle the priority used by `b`,
