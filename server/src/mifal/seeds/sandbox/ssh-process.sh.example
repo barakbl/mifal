@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# .mifal/sandbox/<name>/sandbox.sh: example for an app that runs as a plain process on a REMOTE host over ssh (docs/sandbox.md).
+# Copy it to .mifal/sandbox/<name>/sandbox.sh, edit the CONFIG block and set kind: ssh, host, remote_dir, remote_port in
+# sandbox.yaml. mifal runs it with `bash`, on this machine; it reaches the host with your ssh-agent: no key or password is
+# stored anywhere, and nothing is installed on the host.
+#
+# Subcommands. Each prints exactly ONE JSON object on stdout (everything else goes to stderr or a file):
+#   {"status": "ok"|"failed", "url", "summary", "logs_hint"?}
+#   up <sha> <worktree>  on the host: remove data/, ship the commit (git fetch of the sha when the host can reach the repo,
+#                        else rsync of <worktree>), run SEED_CMD, start the app in the background.
+#                        mifal then opens the ssh tunnel (default) and waits until the url answers.
+#   down                 stop the app and remove data/ on the host (src/ stays: the next fetch is faster).
+#   status               ok when the app runs.
+#   logs                 the app's recent output in "summary".
+#
+# mifal gives the script: MIFAL_SANDBOX_DIR, MIFAL_SANDBOX_NAME, MIFAL_SANDBOX_HOST (the ssh destination),
+# MIFAL_SANDBOX_SSH_OPTS (options for ssh), MIFAL_SANDBOX_REMOTE_DIR, MIFAL_SANDBOX_PORT (the port the app listens on, ON THE
+# HOST), MIFAL_SANDBOX_LOCAL_PORT (the tunnel's local port), MIFAL_SANDBOX_URL, and the names in sandbox.yaml `env`.
+
+set -euo pipefail
+
+# ---- CONFIG: edit these ------------------------------------------------------------------------------
+# auto: git when REPO_URL is set and the host can fetch the sha, else rsync. git | rsync to force one.
+SHIP="auto"
+# Where the host clones the repo from (it needs access: deploy key, https token in its own git config...). Empty: rsync.
+REPO_URL=""
+# Runs on the host in src/ before the app starts: create the schema and load seed data into $DATA.
+SEED_CMD='python3 -m scripts.seed --db "$DATA/app.db"'
+# Starts the app in the foreground on the host; it must listen on $PORT. Stopped by `down`.
+START_CMD='python3 -m app --port "$PORT" --db "$DATA/app.db"'
+# ------------------------------------------------------------------------------------------------------
+
+DIR="${MIFAL_SANDBOX_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+HOST="${MIFAL_SANDBOX_HOST:?MIFAL_SANDBOX_HOST is not set (kind: ssh in sandbox.yaml)}"
+RDIR="${MIFAL_SANDBOX_REMOTE_DIR:?MIFAL_SANDBOX_REMOTE_DIR is not set}"
+PORT="${MIFAL_SANDBOX_PORT:?MIFAL_SANDBOX_PORT is not set}"
+read -r -a SSH_OPTS <<<"${MIFAL_SANDBOX_SSH_OPTS:-}"
+LOCAL_LOG="$DIR/ship.log"
+
+emit() { # emit <status> <summary> [logs_hint]
+  python3 -c 'import json,sys; print(json.dumps({"status": sys.argv[1], "url": sys.argv[4], "summary": sys.argv[2], "logs_hint": sys.argv[3] or None}))' \
+    "$1" "$2" "${3:-}" "${MIFAL_SANDBOX_URL:-}"
+}
+
+# remote <script> [args...]: run the script on the host with `bash -s -- args` (the args are quoted for the host's shell)
+remote() {
+  local script="$1" q; shift
+  q="$(printf ' %q' "$@")"
+  printf '%s\n' "$script" | ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s --$q"
+}
+
+# Every remote script starts with this: $1 is the remote dir (a leading ~/ is the host's home).
+read -r -d '' HEAD <<'SH' || true
+RDIR="$1"; shift
+case "$RDIR" in "~/"*) RDIR="$HOME/${RDIR#\~/}";; esac
+DATA="$RDIR/data"
+SH
+
+read -r -d '' PREP <<'SH' || true
+set -e
+rm -rf "$DATA"; mkdir -p "$DATA" "$RDIR/src"
+SH
+
+read -r -d '' GIT_SHIP <<'SH' || true
+set -e
+SHA="$1"; REPO_URL="$2"
+command -v git >/dev/null || { echo "git is not installed on the host" >&2; exit 1; }
+if [ ! -d "$RDIR/src/.git" ]; then
+  [ -n "$REPO_URL" ] || { echo "no git checkout in $RDIR/src and no REPO_URL to clone it from" >&2; exit 1; }
+  git clone --quiet --no-checkout "$REPO_URL" "$RDIR/src"
+fi
+git -C "$RDIR/src" fetch --quiet origin "$SHA"
+git -C "$RDIR/src" checkout --quiet --detach --force "$SHA"
+SH
+
+read -r -d '' START <<'SH' || true
+set -e
+SEED_CMD="$1"; START_CMD="$2"; export PORT="$3" DATA
+cd "$RDIR/src"
+if ! bash -c "$SEED_CMD" >"$DATA/seed.log" 2>&1; then
+  echo "the seed command failed" >&2; tail -c 2000 "$DATA/seed.log" >&2; exit 3
+fi
+set -m   # the app becomes the leader of its own process group: `down` stops everything it started
+bash -c "$START_CMD" >"$DATA/app.log" 2>&1 </dev/null &
+echo $! >"$DATA/app.pid"
+disown
+SH
+
+read -r -d '' STOP <<'SH' || true
+if [ -f "$DATA/app.pid" ]; then
+  pid="$(cat "$DATA/app.pid")"
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+fi
+rm -rf "$DATA"
+SH
+
+read -r -d '' STATUS <<'SH' || true
+[ -f "$DATA/app.pid" ] && kill -0 "$(cat "$DATA/app.pid")" 2>/dev/null
+SH
+
+read -r -d '' LOGS <<'SH' || true
+cat "$DATA/seed.log" "$DATA/app.log" 2>/dev/null | tail -c 8000 || true
+SH
+
+ship_git() { remote "$HEAD"$'\n'"$GIT_SHIP" "$RDIR" "$1" "$REPO_URL"; }
+ship_rsync() { # the worktree's files, without its .git
+  command -v rsync >/dev/null || { echo "rsync is not installed on this machine" >&2; return 1; }
+  rsync -a --delete --exclude /.git -e "ssh ${SSH_OPTS[*]}" "$1"/ "$HOST:$RDIR/src/"
+}
+
+case "${1:-}" in
+  up)
+    SHA="${2:?usage: up <sha> <worktree>}"; WORK="${3:?usage: up <sha> <worktree>}"
+    : >"$LOCAL_LOG"
+    if ! out="$(remote "$HEAD"$'\n'"$PREP" "$RDIR" 2>&1)"; then
+      emit failed "could not reach or prepare the host $HOST" "$out"; exit 0
+    fi
+    case "$SHIP" in
+      git)   ship_git "$SHA" >>"$LOCAL_LOG" 2>&1 || { emit failed "git fetch of $SHA on the host failed" "$(tail -c 2000 "$LOCAL_LOG")"; exit 0; } ;;
+      rsync) ship_rsync "$WORK" >>"$LOCAL_LOG" 2>&1 || { emit failed "rsync to the host failed" "$(tail -c 2000 "$LOCAL_LOG")"; exit 0; } ;;
+      *)     if [ -n "$REPO_URL" ] && ship_git "$SHA" >>"$LOCAL_LOG" 2>&1; then :
+             else
+               echo "(git ship not possible, using rsync)" >>"$LOCAL_LOG"
+               ship_rsync "$WORK" >>"$LOCAL_LOG" 2>&1 || { emit failed "could not ship the commit to the host" "$(tail -c 2000 "$LOCAL_LOG")"; exit 0; }
+             fi ;;
+    esac
+    if ! out="$(remote "$HEAD"$'\n'"$START" "$RDIR" "$SEED_CMD" "$START_CMD" "$PORT" 2>&1)"; then
+      emit failed "starting the app on $HOST failed" "$out"; exit 0
+    fi
+    emit ok "started $SHA on $HOST port $PORT"
+    ;;
+  down)
+    if out="$(remote "$HEAD"$'\n'"$STOP" "$RDIR" 2>&1)"; then emit ok "stopped, data removed on $HOST"; else emit failed "could not stop the app on $HOST" "$out"; fi
+    ;;
+  status)
+    if remote "$HEAD"$'\n'"$STATUS" "$RDIR" >/dev/null 2>&1; then emit ok "running"; else emit failed "not running"; fi
+    ;;
+  logs)
+    emit ok "$( { cat "$LOCAL_LOG" 2>/dev/null; remote "$HEAD"$'\n'"$LOGS" "$RDIR" 2>&1; } | tail -c 8000 )"
+    ;;
+  *)
+    echo "usage: sandbox.sh up <sha> <worktree> | down | status | logs" >&2
+    exit 2
+    ;;
+esac
