@@ -1,0 +1,304 @@
+// The changes list of one demo option: the one place every change is decided and the only input to "Apply changes".
+// Your own pins, chat suggestions and the UI / UX review findings are items on it; each is approved, rejected (a one-line
+// reason, written into the brief) or carried to dev. Filter by source, severity, screen and status; an item jumps the demo
+// to its screen and state.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, XIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import type { BulkDecisionRequest, DecisionAction, FindingSeverity, Pin } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { BringSelect } from './BringSelect'
+import {
+  filterChanges, NO_FILTERS, SEVERITY_LABEL, SEVERITY_ORDER, SOURCE_LABEL, STATUS_LABEL, validReason, type ChangeFilters, type PinClick,
+} from './pins'
+
+const CHIP: Record<Pin['status'], string> = {
+  proposed: 'bg-status-warn/15 text-status-warn-text',
+  approved: 'bg-brand/12 text-brand',
+  applied: 'bg-status-ok/15 text-status-ok-text',
+  rejected: 'bg-muted text-muted-foreground',
+  carried: 'bg-muted text-muted-foreground',
+}
+
+export const SEVERITY_CHIP: Record<FindingSeverity, string> = {
+  blocking: 'bg-status-fail/10 text-status-fail-text',
+  should_fix: 'bg-status-warn/15 text-status-warn-text',
+  nice_to_have: 'bg-muted text-muted-foreground',
+}
+
+const LONG = 280
+
+function Draft({ click, saving, onSave, onCancel, bringChoices }: {
+  click: PinClick; saving: boolean; onSave: (text: string, bring?: string) => void; onCancel: () => void
+  bringChoices: { id: string; label: string }[]
+}) {
+  const [text, setText] = useState('')
+  const [bring, setBring] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+  // on a phone the panel sits far below the demo: bring the draft into view when a pin is dropped
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [click])
+  return (
+    <div ref={ref} data-testid="pin-draft" className="space-y-2 rounded-lg border border-brand/40 bg-brand/5 p-3">
+      <p className="truncate text-xs text-muted-foreground" title={click.selector}>
+        New change on <code className="break-all font-mono">{click.label || click.selector}</code>
+      </p>
+      <Textarea
+        autoFocus data-testid="pin-draft-text" aria-label="Change request" value={text} maxLength={1000} rows={3}
+        placeholder="What should change here?" onChange={(e) => setText(e.target.value)}
+      />
+      {bringChoices.length > 0 && <BringSelect value={bring} choices={bringChoices} onChange={setBring} />}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" className="max-md:h-11" data-testid="pin-draft-save" disabled={saving || !text.trim()} onClick={() => onSave(text.trim(), bring || undefined)}>
+          Request change
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
+  id: string; label: string; confirm: string; busy: boolean; onSubmit: (reason: string) => void; onCancel: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const ok = validReason(reason)
+  const submit = () => { if (ok) onSubmit(reason.trim()) }
+  return (
+    <div className="space-y-2">
+      <label htmlFor={`why-${id}`} className="text-xs font-medium">{label}</label>
+      <Input
+        id={`why-${id}`} data-testid={`reject-reason-${id}`} autoFocus value={reason} maxLength={200} className="max-md:h-11"
+        onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
+      />
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" className="max-md:h-11" data-testid={`reject-confirm-${id}`} disabled={!ok || busy} onClick={submit}>{confirm}</Button>
+      </div>
+    </div>
+  )
+}
+
+function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus, onJump, onDecide, onHold }: {
+  pin: Pin; index: number; focused: boolean; editable: boolean; busy: boolean; selected: boolean
+  onSelect: (on: boolean) => void; onFocus: () => void; onJump: () => void
+  onDecide: (action: DecisionAction, reason?: string) => void; onHold: (status: 'approved' | 'proposed') => void
+}) {
+  const [rejecting, setRejecting] = useState(false)
+  const [more, setMore] = useState(false)
+  const undecided = pin.status === 'proposed'
+  const decidable = editable && (pin.status === 'proposed' || pin.status === 'approved')
+  const long = pin.text.length > LONG
+  const where = [pin.screen, pin.state, pin.viewport].filter(Boolean).join(' · ')
+  const bumps = pin.bumps ?? 0
+  return (
+    <li
+      data-testid={`pin-${pin.id}`}
+      className={cn('space-y-2 rounded-lg border p-2.5 text-sm', focused && 'border-brand ring-1 ring-brand/40', (pin.status === 'rejected' || pin.status === 'applied') && 'opacity-75')}
+    >
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {decidable && undecided && (
+          <label className="-my-2 flex size-8 cursor-pointer items-center justify-center max-md:-my-3 max-md:size-11">
+            <input
+              type="checkbox" data-testid={`select-${pin.id}`} aria-label={`Select change ${pin.id}`} checked={selected} disabled={busy}
+              className="size-4 accent-[var(--brand)]" onChange={(e) => onSelect(e.target.checked)}
+            />
+          </label>
+        )}
+        <button
+          type="button" onClick={onFocus} aria-label={`Show change ${index + 1} in the demo`}
+          className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-brand-foreground max-md:size-11"
+        >
+          {index + 1}
+        </button>
+        <span data-testid={`pin-source-${pin.id}`} className="font-medium text-muted-foreground">{SOURCE_LABEL[pin.source]}</span>
+        {pin.severity && <span className={cn('rounded-full px-2 py-0.5 font-medium', SEVERITY_CHIP[pin.severity])}>{SEVERITY_LABEL[pin.severity]}</span>}
+        {bumps > 0 && (
+          <span data-testid={`pin-bumps-${pin.id}`} className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground">
+            <RepeatIcon className="size-3" aria-hidden /> Raised again ×{bumps}
+          </span>
+        )}
+        <span className={cn('ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium', CHIP[pin.status])} data-testid={`pin-status-${pin.id}`}>
+          {STATUS_LABEL[pin.status]}
+        </span>
+      </div>
+      {(where || pin.version) && (
+        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          {where && <span data-testid={`pin-where-${pin.id}`} className="break-words">{where}</span>}
+          {pin.version && <span>raised on {pin.version}{pin.applied_in ? `, applied in ${pin.applied_in}` : ''}</span>}
+        </p>
+      )}
+      <p className={cn('break-words', long && !more && 'line-clamp-4')} data-testid={`pin-text-${pin.id}`}>
+        {pin.text || <span className="text-muted-foreground">(no comment)</span>}
+      </p>
+      {long && (
+        <Button variant="link" size="sm" className="h-auto p-0 max-md:min-h-11" data-testid={`pin-more-${pin.id}`} onClick={() => setMore((m) => !m)}>
+          {more ? 'Show less' : 'Show all'}
+        </Button>
+      )}
+      {pin.fix && <p className="break-words text-xs text-muted-foreground"><span className="font-medium">Suggested fix:</span> {pin.fix}</p>}
+      {(pin.notes?.length ?? 0) > 0 && (
+        <details className="text-xs text-muted-foreground" data-testid={`pin-notes-${pin.id}`}>
+          <summary className="cursor-pointer max-md:py-2">Raised again in other words ({pin.notes?.length})</summary>
+          <ul className="mt-1 list-disc space-y-1 break-words pl-5">{pin.notes?.map((n, i) => <li key={i}>{n}</li>)}</ul>
+        </details>
+      )}
+      {pin.reason && <p className="text-xs text-muted-foreground" data-testid={`pin-reason-${pin.id}`}>{pin.status === 'rejected' ? 'Why: ' : ''}{pin.reason}</p>}
+      {pin.bring_from && <p className="text-xs text-muted-foreground" data-testid={`pin-bring-${pin.id}`}>Bring an idea over from Option {pin.bring_from.option.toUpperCase()}</p>}
+      {pin.screen && (
+        <Button variant="ghost" size="sm" className="-ml-2 max-md:h-11" data-testid={`jump-${pin.id}`} onClick={onJump}>
+          <CrosshairIcon /> Show in the demo
+        </Button>
+      )}
+      {decidable && (rejecting ? (
+        <ReasonForm
+          id={pin.id} confirm="Reject" busy={busy} onCancel={() => setRejecting(false)}
+          label="Why reject it? One line: it goes into the brief, and nobody raises it again."
+          onSubmit={(r) => { onDecide('reject', r); setRejecting(false) }}
+        />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {undecided && <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`approve-${pin.id}`} disabled={busy} onClick={() => onDecide('approve')}><CheckIcon /> Approve</Button>}
+          <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`carry-${pin.id}`} disabled={busy} onClick={() => onDecide('carry')}><CornerDownRightIcon /> Carry to dev</Button>
+          <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`reject-${pin.id}`} disabled={busy} onClick={() => setRejecting(true)}><XIcon /> Reject</Button>
+          {pin.status === 'approved' && (pin.source === 'you' || pin.source === 'chat') && (
+            <Button variant="ghost" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`hold-${pin.id}`} disabled={busy} onClick={() => onHold('proposed')}><PauseIcon /> Hold back</Button>
+          )}
+        </div>
+      ))}
+    </li>
+  )
+}
+
+/** The bar for the selected changes: one request, one reason. */
+function BulkBar({ count, busy, onClear, onBulk }: {
+  count: number; busy: boolean; onClear: () => void; onBulk: (action: BulkDecisionRequest['action'], reason?: string) => void
+}) {
+  const [asking, setAsking] = useState(false)
+  return (
+    <div data-testid="bulk-bar" className="sticky bottom-2 z-10 space-y-2 rounded-xl border bg-card p-3 shadow-md">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span data-testid="bulk-count" className="font-medium">{count} selected</span>
+        <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onClear}>Clear</Button>
+      </div>
+      {asking ? (
+        <ReasonForm
+          id="bulk" confirm={`Reject ${count}`} busy={busy} onCancel={() => setAsking(false)}
+          label={`One reason for all ${count}: it goes into the brief, and nobody raises them again.`}
+          onSubmit={(r) => { onBulk('reject', r); setAsking(false) }}
+        />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" className="max-md:h-11" data-testid="bulk-approve" disabled={busy} onClick={() => onBulk('approve')}><CheckIcon /> Approve</Button>
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="bulk-carry" disabled={busy} onClick={() => onBulk('carry')}><CornerDownRightIcon /> Carry to dev</Button>
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="bulk-reject" disabled={busy} onClick={() => setAsking(true)}><XIcon /> Reject with one reason</Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Select({ id, label, value, options, onChange }: {
+  id: string; label: string; value: string; options: [string, string][]; onChange: (v: string) => void
+}) {
+  return (
+    <select
+      aria-label={label} data-testid={`filter-${id}`} value={value} onChange={(e) => onChange(e.target.value)}
+      className="h-8 min-w-0 max-w-full flex-1 rounded-lg border bg-background px-2 text-xs max-md:h-11 max-md:text-sm"
+    >
+      {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+  )
+}
+
+export function ChangesPanel({
+  pins, loading, error, editable, draft, saving, focused, deciding, onFocus, onJump, onSaveDraft, onCancelDraft, onHold, onDecide, onBulk,
+  bringChoices = [], blocked, children,
+}: {
+  pins: Pin[]; loading: boolean; error: string | null
+  /** changes can be added and decided only on the version you can still change (the latest one) */
+  editable: boolean
+  draft: PinClick | null; saving: boolean; focused: string | null; deciding: boolean
+  onFocus: (id: string) => void; onJump: (pin: Pin) => void; onSaveDraft: (text: string, bring?: string) => void; onCancelDraft: () => void
+  onHold: (pin: Pin, status: 'approved' | 'proposed') => void
+  onDecide: (pin: Pin, action: DecisionAction, reason?: string) => void
+  onBulk: (body: BulkDecisionRequest) => void
+  /** the other built options of this round: a change can ask to bring an idea over from one of them */
+  bringChoices?: { id: string; label: string }[]
+  /** why nothing can be changed here, when it is not just an old version */
+  blocked?: 'needsPick' | 'archived'
+  /** the review controls, above the list */
+  children?: ReactNode
+}) {
+  const [filters, setFilters] = useState<ChangeFilters>(NO_FILTERS)
+  const [picked, setPicked] = useState<string[]>([])
+  const shown = filterChanges(pins, filters)
+  const undecided = shown.filter((p) => p.status === 'proposed')
+  // only changes that are still undecided can stay selected (a refetch may have decided some)
+  const selected = picked.filter((id) => undecided.some((p) => p.id === id))
+  const toggle = (id: string, on: boolean) => setPicked(on ? [...selected, id] : selected.filter((x) => x !== id))
+  const bulk = (action: DecisionAction, reason?: string) => {
+    onBulk({ action, pin_ids: selected, ...(reason ? { reason } : {}) })
+    setPicked([])
+  }
+  const screens = [...new Set(pins.map((p) => p.screen ?? '').filter(Boolean))]
+  const toDecide = pins.filter((p) => p.status === 'proposed').length
+  const approved = pins.filter((p) => p.status === 'approved').length
+  return (
+    <section aria-label="Changes" data-testid="changes-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
+      <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+        <ListChecksIcon className="size-4 text-muted-foreground" aria-hidden /> Changes
+        <span data-testid="changes-count" className="text-xs font-normal text-muted-foreground tabular-nums">
+          {pins.length}{pins.length > 0 ? ` · ${approved} approved · ${toDecide} to decide` : ''}
+        </span>
+      </h2>
+      {children}
+      {draft && <Draft click={draft} saving={saving} onSave={onSaveDraft} onCancel={onCancelDraft} bringChoices={bringChoices} />}
+      {error ? (
+        <p role="alert" className="text-sm text-status-fail-text">{error}</p>
+      ) : loading ? (
+        <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
+      ) : pins.length === 0 && !draft ? (
+        <p data-testid="pins-empty" className="text-sm text-muted-foreground">
+          {editable ? 'No changes yet. Turn on “Request change”, then click a spot in the demo, or run a review.' : blocked === 'needsPick' ? 'No changes yet. Pick this option to change it.' : blocked === 'archived' ? 'No changes. Earlier round: view only.' : 'No changes on this version.'}
+        </p>
+      ) : (
+        <>
+          {pins.length > 1 && (
+            <div data-testid="change-filters" className="flex flex-wrap gap-1.5">
+              <Select id="source" label="Source" value={filters.source} onChange={(v) => setFilters({ ...filters, source: v as ChangeFilters['source'] })}
+                options={[['all', 'All sources'], ...(Object.entries(SOURCE_LABEL) as [string, string][])]} />
+              <Select id="severity" label="Severity" value={filters.severity} onChange={(v) => setFilters({ ...filters, severity: v as ChangeFilters['severity'] })}
+                options={[['all', 'All severities'], ...SEVERITY_ORDER.map((s): [string, string] => [s, SEVERITY_LABEL[s]])]} />
+              <Select id="screen" label="Screen" value={filters.screen} onChange={(v) => setFilters({ ...filters, screen: v })}
+                options={[['all', 'All screens'], ...screens.map((s): [string, string] => [s, s])]} />
+              <Select id="status" label="Status" value={filters.status} onChange={(v) => setFilters({ ...filters, status: v as ChangeFilters['status'] })}
+                options={[['all', 'All statuses'], ...(Object.entries(STATUS_LABEL) as [string, string][])]} />
+            </div>
+          )}
+          {editable && undecided.length > 1 && (
+            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-medium max-md:min-h-11">
+              <input
+                type="checkbox" data-testid="select-all" className="size-4 accent-[var(--brand)]" disabled={deciding}
+                checked={selected.length === undecided.length} onChange={(e) => setPicked(e.target.checked ? undecided.map((p) => p.id) : [])}
+              />
+              Select all to decide ({undecided.length})
+            </label>
+          )}
+          {shown.length === 0 && <p data-testid="changes-none-match" className="text-sm text-muted-foreground">Nothing matches these filters.</p>}
+          <ol className="space-y-2">
+            {shown.map((p) => (
+              <Item
+                key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding}
+                selected={selected.includes(p.id)} onSelect={(on) => toggle(p.id, on)} onFocus={() => onFocus(p.id)} onJump={() => onJump(p)}
+                onDecide={(action, reason) => onDecide(p, action, reason)} onHold={(status) => onHold(p, status)}
+              />
+            ))}
+          </ol>
+          {editable && selected.length > 0 && <BulkBar count={selected.length} busy={deciding} onClear={() => setPicked([])} onBulk={bulk} />}
+        </>
+      )}
+    </section>
+  )
+}

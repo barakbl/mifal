@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
+from . import design_changes as dc
 from .config import Project
 from .design_brief import parse_brief_markdown
 from .design_profile import DEMO_CSS, DesignProfileStore
@@ -263,10 +264,12 @@ class DesignBuilder:
                 warnings=[str(w) for w in m.get("warnings", [])], created_at=str(m.get("created_at", "")),
             ))
         changed = False
-        pending = 0
+        pending = approved = 0
         if versions:
             changed = self._brief_diff(design, option, versions[-1], approved_only=True) != ""
-            pending = len(self._pending_messages(design, option, versions[-1]))
+            mine = dc.items(design, option)
+            pending = sum(1 for c in mine if c.get("source") == "chat" and c.get("status") == "proposed")
+            approved = sum(1 for c in mine if c.get("status") == "approved")
         plan = self._plan(design)
         info = _planned(plan, option)
         current = _current(plan)
@@ -274,7 +277,7 @@ class DesignBuilder:
             id=option, name=info[1].get("name", "") if info else "", direction=info[1].get("direction", "") if info else "",
             round=int(info[0]["n"]) if info else 0, archived=info is None or info[0] is not current,
             picked=plan.get("picked") == option and info is not None and info[0] is current, versions=out, building=self._running(record, option), failed=self._last_failed(record, option),
-            brief_changed=changed, pending_messages=pending,
+            brief_changed=changed, pending_messages=pending, approved=approved,
         )
 
     # -- the agent ----------------------------------------------------------------------------------
@@ -623,12 +626,10 @@ class DesignBuilder:
 
     # -- apply ------------------------------------------------------------------------------------
 
-    def _open_pins(self, design: Path, option: str, version: str) -> list[dict[str, Any]]:
-        pins = ds.read_json(design / ds.PINS_JSON, {}).get(option, {}).get(version, [])
-        return [p for p in pins if isinstance(p, dict) and p.get("status") == "open"]
-
-    def _pending_messages(self, design: Path, option: str, version: str) -> list[dict[str, Any]]:
-        return [m for m in self._read_chat(design, option, version) if m.get("role") == "user" and not m.get("applied_in")]
+    def _approved(self, design: Path, option: str) -> list[dict[str, Any]]:
+        """What Apply sends: the approved changes of the option's list (nothing else: not a proposed finding, not a chat
+        message that was never approved)."""
+        return [c for c in dc.items(design, option) if c.get("status") == "approved"]
 
     def _brief_diff(self, design: Path, option: str, version: str, approved_only: bool) -> str:
         """The unified diff of the brief the version was made from against the approved brief now ("" when same)."""
@@ -648,7 +649,7 @@ class DesignBuilder:
         return "\n".join(lines[:_DIFF_LINES])
 
     def apply(self, number: int, option: str, req: ApplyRequest) -> StudioJob:
-        """Turn the open pins, the unapplied chat messages and a brief edit into one change request: a new version."""
+        """Turn the approved changes (and a note, or a brief edit) into one change request: a new version."""
         record = self._sweep(self._record(number))
         _parked_step(record)
         design = self._design(record)
@@ -662,10 +663,9 @@ class DesignBuilder:
             raise NotLatest(f"the latest version is {latest}: reload the page")
         if self._running(record, option) is not None:
             raise OptionBusy("a job is already running for this option")
-        pins = self._open_pins(design, option, latest)
-        messages = self._pending_messages(design, option, latest)
+        pins = self._approved(design, option)
         refs: dict[str, str] = {}  # option → the version of it that is copied to `_ref/<option>/`
-        for item in [*pins, *messages]:
+        for item in pins:
             src = item.get("bring_from")
             if isinstance(src, dict) and src.get("option") and src.get("version"):
                 refs.setdefault(str(src["option"]), str(src["version"]))
@@ -673,8 +673,8 @@ class DesignBuilder:
             self._version_dir(design, src_option, src_version)
         diff = self._brief_diff(design, option, latest, approved_only=True)
         note = req.note.strip()
-        if not (pins or messages or diff or note):
-            raise NothingToApply("there are no open pins, chat messages or brief changes to apply")
+        if not (pins or diff or note):
+            raise NothingToApply("no change is approved: approve one on the changes list (or add a note)")
         red = project_redactor(self.project)
         version = ds.next_version(design, option)
         lines = [
@@ -686,17 +686,23 @@ class DesignBuilder:
         if info is not None and (info[1].get("name") or info[1].get("direction")):
             lines += [f"This option's direction: {info[1].get('name', '')}. {info[1].get('direction', '')}".strip(), ""]
         if pins:
-            lines += ["## Open pins", "", "Each pin is a comment on one spot of the demo (selector and position inside that element).", ""]
+            lines += [
+                "## Approved changes", "",
+                "Each one was approved by the person. Where it has a selector, it is a comment on that spot of the demo.", "",
+            ]
             for p in pins:
+                where = " · ".join(x for x in (p.get("screen"), p.get("state"), p.get("viewport")) if x)
+                spot = (
+                    f" · selector: `{p['selector']}` · at {round(float(p.get('rx', 0.5)) * 100)}% / {round(float(p.get('ry', 0.5)) * 100)}%"
+                    if p.get("source") != "chat" else ""
+                )
                 lines.append(
-                    f"- id: {p['id']} · selector: `{p['selector']}` · at {round(float(p['rx']) * 100)}% / {round(float(p['ry']) * 100)}%"
-                    f" · comment: {json.dumps(red.text(str(p.get('text', ''))), ensure_ascii=False)}"
+                    f"- id: {p['id']} · from: {p.get('source', 'you')}" + (f" · on: {red.text(str(where))}" if where else "") + spot
+                    + f" · comment: {json.dumps(red.text(str(p.get('text', ''))), ensure_ascii=False)}"
                     + (f" · suggested fix: {json.dumps(red.text(str(p['fix'])), ensure_ascii=False)}" if p.get("fix") else "")
                     + _bring_note(p, refs)
                 )
             lines.append("")
-        if messages:
-            lines += ["## Chat messages", ""] + [f"- {json.dumps(red.text(str(m['text'])), ensure_ascii=False)}{_bring_note(m, refs)}" for m in messages] + [""]
         if note:
             lines += ["## Note", "", red.text(note), ""]
         if diff:
@@ -707,7 +713,7 @@ class DesignBuilder:
             f"Your folder has the current `{DEMO_CSS}` of the repo's design profile: keep using its tokens, and use the "
             "fake-data rules above for any data you add or change.", "",
             "## Answer", "",
-            "Reply with the structured result: a short `summary` of what you changed and, for every pin id above, "
+            "Reply with the structured result: a short `summary` of what you changed and, for every change id above, "
             "`outcome` applied (you did it) or skipped (you did not, with the `reason`).",
         ]
         prompt = "\n".join(lines)
@@ -736,7 +742,7 @@ class DesignBuilder:
             summary = str(structured.get("summary") or _first_line(result.text if result else ""))
             self._finalize(
                 number, option, version, stage, done, kind="apply", from_version=latest, brief_text=text, summary=summary,
-                outcomes=outcomes, pin_ids=pin_ids, message_ids=[m["id"] for m in messages], profile=fingerprint,
+                outcomes=outcomes, pin_ids=pin_ids, profile=fingerprint,
             )
 
         _spawn(self._job_task(
@@ -781,7 +787,7 @@ class DesignBuilder:
     def _finalize(
         self, number: int, option: str, version: str, stage: Path, job: StudioJob, *, kind: str, from_version: str | None,
         brief_text: str, summary: str, outcomes: dict[str, tuple[str, str]] | None = None,
-        pin_ids: list[str] | None = None, message_ids: list[str] | None = None, profile: str = "",
+        pin_ids: list[str] | None = None, profile: str = "",
     ) -> None:
         record = self._record(number)
         _parked_step(record)  # a closed design keeps no new version
@@ -812,8 +818,7 @@ class DesignBuilder:
                 plan["picked"] = option  # a round of one option needs no pick
                 self._write_plan(design, plan)
         if from_version is not None:
-            self._carry_pins(design, option, from_version, version, target, outcomes or {}, set(pin_ids or []))
-            self._mark_messages(design, option, from_version, version, set(message_ids or []))
+            self._settle_changes(design, option, version, target, outcomes or {}, set(pin_ids or []))
         self.studio.bus.run(record.ticket, record.seq)
 
     def _write_meta(self, design: Path, option: str, version: str, meta: dict[str, Any]) -> None:
@@ -827,41 +832,23 @@ class DesignBuilder:
             snap.parent.mkdir(parents=True, exist_ok=True)
             snap.write_text(text, encoding="utf-8")
 
-    def _carry_pins(
-        self, design: Path, option: str, old: str, new: str, target: Path, outcomes: dict[str, tuple[str, str]],
-        sent: set[str],
+    def _settle_changes(
+        self, design: Path, option: str, new: str, target: Path, outcomes: dict[str, tuple[str, str]], sent: set[str],
     ) -> None:
-        """Pins that were sent: applied by the agent → `applied`; skipped and the target is still there → copied to the
-        new version (still open); the target is gone → `lost` with the reason."""
-        data = ds.read_json(design / ds.PINS_JSON, {})
-        mine = data.setdefault(option, {})
-        old_pins = mine.get(old, [])
+        """The changes that were sent: done by the agent → `applied` (in the new version); skipped and the target is still
+        there → stay `approved` for the next apply; the target is gone → `rejected` with the reason. The list is the
+        option's, so nothing is copied to the new version."""
+        data = dc.read(design)
         htmls = [p.read_text(encoding="utf-8", errors="replace") for p in sorted(target.rglob("*.html"))]
-        next_n = _next_pin_number(data)
-        carried: list[dict[str, Any]] = []
-        for pin in old_pins:
-            if pin.get("status") != "open" or pin.get("id") not in sent:
+        for c in data.get(option, []):
+            if c.get("status") != "approved" or c.get("id") not in sent:
                 continue
-            outcome, reason = outcomes.get(pin["id"], ("skipped", ""))
+            outcome, reason = outcomes.get(c["id"], ("skipped", ""))
             if outcome == "applied":
-                pin["status"], pin["reason"] = "applied", reason or f"applied in {new}"
-            elif any(selector_matches(h, str(pin["selector"])) for h in htmls):
-                carried.append({**pin, "id": f"p{next_n}", "status": "open", "reason": "", "carried_from": f"{old}/{pin['id']}"})
-                next_n += 1
-            else:
-                pin["status"], pin["reason"] = "lost", f"the target no longer exists in {new}"
-        mine[new] = carried
-        ds.write_json(design / ds.PINS_JSON, data)
-
-    def _mark_messages(self, design: Path, option: str, old: str, new: str, ids: set[str]) -> None:
-        file = ds.chat_file(design, option, old)
-        if file is None:
-            return
-        messages = self._read_chat(design, option, old)
-        for m in messages:
-            if m.get("id") in ids:
-                m["applied_in"] = new
-        ds.write_json(file, messages)
+                c["status"], c["applied_in"], c["reason"] = "applied", new, reason or f"applied in {new}"
+            elif c.get("source") != "chat" and not any(selector_matches(h, str(c.get("selector", "body"))) for h in htmls):
+                c["status"], c["reason"] = "rejected", f"the target no longer exists in {new}"
+        dc.write(design, data)
 
     # -- restore -----------------------------------------------------------------------------------
 
@@ -893,20 +880,19 @@ class DesignBuilder:
             "warnings": src_meta.get("warnings", []), "brief_sha": _sha(brief_text), "created_at": now_iso(),
         })
         self._write_snapshot(design, option, new, brief_text)
-        data = ds.read_json(design / ds.PINS_JSON, {})
-        data.setdefault(option, {}).setdefault(new, [])
-        ds.write_json(design / ds.PINS_JSON, data)
         self.studio.bus.run(record.ticket, record.seq)
         return next(v for v in self.state(number, option).versions if v.id == new)
 
     # -- pins ---------------------------------------------------------------------------------------
 
     def list_pins(self, number: int, option: str, version: str) -> list[Pin]:
+        """The option's changes list (`version` only checks that the version exists: the list is the option's)."""
         design = self._design(self._record(number))
         self._version_dir(design, option, version)
-        return [Pin(**p) for p in ds.read_json(design / ds.PINS_JSON, {}).get(option, {}).get(version, [])]
+        return [Pin(**p) for p in dc.items(design, option)]
 
     def add_pin(self, number: int, option: str, version: str, req: AddPinRequest) -> Pin:
+        """Your own Request change: it starts `approved` (you asked for it)."""
         record = self._record(number)
         _parked_step(record)
         design = self._design(record)
@@ -915,13 +901,13 @@ class DesignBuilder:
         if parse_selector(req.selector) is None:
             raise BadPin("that selector is not one the pin script writes")
         bring = self._validate_bring(design, option, req.bring_from)
-        data = ds.read_json(design / ds.PINS_JSON, {})
+        data = dc.read(design)
         pin = Pin(
-            id=f"p{_next_pin_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry,
-            text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(), bring_from=bring,
+            id=f"p{dc.next_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry, status="approved", source="you",
+            text=project_redactor(self.project).text(req.text.strip()), created_at=now_iso(), bring_from=bring, version=version,
         )
-        data.setdefault(option, {}).setdefault(version, []).append(pin.model_dump())
-        ds.write_json(design / ds.PINS_JSON, data)
+        data.setdefault(option, []).append(pin.model_dump())
+        dc.write(design, data)
         return pin
 
     def patch_pin(self, number: int, option: str, version: str, pin_id: str, req: PatchPinRequest) -> Pin:
@@ -929,19 +915,19 @@ class DesignBuilder:
         _parked_step(record)
         design = self._design(record)
         self._version_dir(design, option, version)
-        data = ds.read_json(design / ds.PINS_JSON, {})
-        pin = next((p for p in data.get(option, {}).get(version, []) if p.get("id") == pin_id), None)
+        data = dc.read(design)
+        pin = next((p for p in data.get(option, []) if p.get("id") == pin_id), None)
         if pin is None:
             raise NotFound("no such pin")
-        if pin["status"] in ("applied", "lost", "dismissed"):
-            raise PinClosed(f"a pin that is {pin['status']} cannot be changed")
-        if req.status is not None and pin.get("source", "user") != "user":
-            raise BadPin("a review finding is decided with accept or dismiss")
+        if pin["status"] in ("applied", "rejected"):
+            raise PinClosed(f"a change that is {pin['status']} cannot be changed")
+        if req.status is not None and pin.get("source", "you") not in ("you", "chat"):
+            raise BadPin("a review finding is decided with approve, reject or carry")
         if req.status is not None:
             pin["status"] = req.status
         if req.text is not None:
             pin["text"] = project_redactor(self.project).text(req.text.strip())
-        ds.write_json(design / ds.PINS_JSON, data)
+        dc.write(design, data)
         return Pin(**pin)
 
     # -- chat -----------------------------------------------------------------------------------------
@@ -971,6 +957,12 @@ class DesignBuilder:
             message["bring_from"] = bring.model_dump()
         messages.append(message)
         ds.write_json(file, messages)
+        changes = dc.read(design)  # your message is a suggestion on the changes list: proposed until you approve it
+        changes.setdefault(option, []).append(Pin(
+            id=f"p{dc.next_number(changes)}", status="proposed", source="chat", text=message["text"], created_at=message["at"],
+            version=version, bring_from=bring,
+        ).model_dump())
+        dc.write(design, changes)
         convo = "\n".join(f"{'Person' if m['role'] == 'user' else 'You'}: {m['text']}" for m in messages[-12:])
         prompt = "\n".join([
             CHAT_HEADER, "",
@@ -1021,17 +1013,6 @@ def _bring_note(item: dict[str, Any], refs: dict[str, str]) -> str:
         return ""
     o = str(src["option"])
     return f" · bring over an idea from option {o} ({refs[o]}): a copy of its files is in `_ref/{o}/` (read only)"
-
-
-def _next_pin_number(data: dict[str, Any]) -> int:
-    top = 0
-    for versions in data.values():
-        for pins in versions.values():
-            for p in pins:
-                pid = str(p.get("id", ""))
-                if pid[1:].isdigit():
-                    top = max(top, int(pid[1:]))
-    return top + 1
 
 
 def _first_line(text: str) -> str:

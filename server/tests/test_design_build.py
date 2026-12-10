@@ -178,22 +178,22 @@ def test_a_job_that_the_process_does_not_run_is_interrupted_and_frees_its_hold(t
 
 # -- pins ----------------------------------------------------------------------------------------------------
 
-def test_pins_are_stored_per_version_and_can_be_resolved(tmp_path):
+def test_your_pins_start_approved_and_can_be_held_back(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         p1 = b.add_pin(n, "a", "v1", AddPinRequest(selector="#switcher > button:nth-of-type(1)", rx=0.2, ry=0.9, text="  Make it bigger "))
         p2 = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main"))
-        assert (p1.id, p2.id, p1.text, p1.status) == ("p1", "p2", "Make it bigger", "open")
+        assert (p1.id, p2.id, p1.text, p1.status) == ("p1", "p2", "Make it bigger", "approved")
         assert [p.id for p in b.list_pins(n, "a", "v1")] == ["p1", "p2"]
-        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="resolved")).status == "resolved"
-        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="open")).status == "open"
+        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="proposed")).status == "proposed"
+        assert b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="approved")).status == "approved"
         for bad in ("div[onclick]", "div > > p", "", "x" * 400, "#a b", "div:hover"):
             with pytest.raises(db.BadPin if bad and len(bad) < 301 else Exception):
                 b.add_pin(n, "a", "v1", AddPinRequest(selector=bad))
         with pytest.raises(db.NotFound):
             b.add_pin(n, "a", "v9", AddPinRequest(selector="#main"))
         with pytest.raises(db.NotFound):
-            b.patch_pin(n, "a", "v1", "p99", PatchPinRequest(status="resolved"))
+            b.patch_pin(n, "a", "v1", "p99", PatchPinRequest(status="proposed"))
         await h.rt.stop()
 
     run(main())
@@ -216,15 +216,19 @@ def test_the_selector_subset_and_its_matcher():
 
 # -- change requests --------------------------------------------------------------------------------------
 
-def test_apply_turns_pins_and_chat_into_the_next_version(tmp_path):
+def test_apply_sends_the_approved_changes_only(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#switcher", text="Wider"))
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="resolved one"))
-        b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="resolved"))
+        b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="proposed"))
         reply = await b.send_chat(n, "a", "v1", "Use a calmer colour")
         assert [m.role for m in reply.messages] == ["user", "assistant"] and not reply.paused
-        assert b.state(n, "a").pending_messages == 1
+        suggestion = next(p for p in b.list_pins(n, "a", "v1") if p.source == "chat")
+        assert (suggestion.status, suggestion.text) == ("proposed", "Use a calmer colour")  # a suggestion, not yet sent
+        assert (b.state(n, "a").pending_messages, b.state(n, "a").approved) == (1, 1)
+        b.patch_pin(n, "a", "v1", suggestion.id, PatchPinRequest(status="approved"))
+        assert (b.state(n, "a").pending_messages, b.state(n, "a").approved) == (0, 2)
         job = b.apply(n, "a", ApplyRequest(version="v1"))
         assert (job.kind, job.model, job.version) == ("apply", "claude-sonnet-5-5", "v2")
         with pytest.raises(db.OptionBusy):
@@ -233,40 +237,35 @@ def test_apply_turns_pins_and_chat_into_the_next_version(tmp_path):
         state = b.state(n, "a")
         assert [v.id for v in state.versions] == ["v1", "v2"] and state.versions[1].kind == "apply"
         assert state.versions[1].from_version == "v1" and state.versions[1].summary
-        assert state.pending_messages == 0
+        assert state.pending_messages == 0 and state.approved == 0
         v1, v2 = (design_of(h, n) / "options" / "a" / v for v in ("v1", "v2"))
         assert "changed by the change request" in (v2 / "index.html").read_text()
         assert "changed by the change request" not in (v1 / "index.html").read_text()  # v1 is untouched
         assert (v2 / "app.js").read_text() == (v1 / "app.js").read_text()  # what was not asked stays
         prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
         assert "# Design change request" in prompt and "Wider" in prompt and "calmer colour" in prompt
-        assert "resolved one" not in prompt  # a resolved pin is not sent
-        old = {p.id: p for p in b.list_pins(n, "a", "v1")}
-        assert (old["p1"].status, old["p2"].status) == ("applied", "resolved")
-        assert b.list_pins(n, "a", "v2") == []  # an applied pin does not carry over
-        assert b.get_chat(n, "a", "v1").messages[0].applied_in == "v2"
-        assert b.get_chat(n, "a", "v2").messages == []
+        assert "resolved one" not in prompt  # a change that was not approved is not sent
+        done = {p.id: p for p in b.list_pins(n, "a", "v2")}  # the list is the option's: the same one on every version
+        assert (done["p1"].status, done["p2"].status, done[suggestion.id].status) == ("applied", "proposed", "applied")
+        assert done["p1"].applied_in == "v2" and done["p1"].version == "v1"
         await h.rt.stop()
 
     run(main())
 
 
-def test_skipped_pins_carry_over_when_their_target_exists_and_are_lost_when_it_does_not(tmp_path):
+def test_skipped_changes_stay_approved_when_their_target_exists_and_are_rejected_when_it_does_not(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", rx=0.3, ry=0.4, text="[fake:skip-pins] keep"))
         b.add_pin(n, "a", "v1", AddPinRequest(selector="#gone > p", text="gone"))
         b.apply(n, "a", ApplyRequest(version="v1"))
         await db.drain()
-        old = {p.id: p for p in b.list_pins(n, "a", "v1")}
-        assert old["p1"].status == "open"  # it stays on its own version
-        assert old["p2"].status == "lost" and "no longer exists in v2" in old["p2"].reason
-        new = b.list_pins(n, "a", "v2")
-        assert len(new) == 1 and new[0].status == "open" and new[0].carried_from == "v1/p1"
-        assert (new[0].selector, new[0].rx, new[0].ry, new[0].text) == ("#main", 0.3, 0.4, "[fake:skip-pins] keep")
-        assert new[0].id not in ("p1", "p2")
+        items = {p.id: p for p in b.list_pins(n, "a", "v2")}
+        assert items["p1"].status == "approved"  # still to do: the next apply sends it again
+        assert (items["p1"].selector, items["p1"].rx, items["p1"].ry) == ("#main", 0.3, 0.4)
+        assert items["p2"].status == "rejected" and "no longer exists in v2" in items["p2"].reason
         with pytest.raises(db.PinClosed):
-            b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="open"))
+            b.patch_pin(n, "a", "v1", "p2", PatchPinRequest(status="approved"))
         await h.rt.stop()
 
     run(main())
@@ -297,7 +296,7 @@ def test_a_bad_change_keeps_the_old_version_and_leaves_no_new_one(tmp_path):
         assert [v.id for v in state.versions] == ["v1"] and state.failed is not None and state.failed.id == job.id
         assert "inline <script>" in (state.failed.error or "") and state.failed.cost_usd > 0
         assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))
-        assert b.list_pins(n, "a", "v1")[0].status == "open"  # the pin is still there for another try
+        assert b.list_pins(n, "a", "v1")[0].status == "approved"  # the change is still there for another try
         await h.rt.stop()
 
     run(main())
@@ -356,7 +355,7 @@ def test_restore_copies_an_old_version_as_a_new_one_for_free(tmp_path):
         assert (root / "v3" / "index.html").read_text() == (root / "v1" / "index.html").read_text()
         assert [x.id for x in b.state(n, "a").versions] == ["v1", "v2", "v3"]
         assert studio.state(n).spent_usd == spent and len(h.record(n).studio_jobs) == 2
-        assert b.list_pins(n, "a", "v3") == []
+        assert [p.status for p in b.list_pins(n, "a", "v3")] == ["applied"]  # the list is the option's: a restore leaves it as it is
         with pytest.raises(db.NotFound):
             b.restore(n, "a", "v9")
         b.add_pin(n, "a", "v3", AddPinRequest(selector="#main", text="y"))
@@ -462,12 +461,16 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         pin = api.post(f"{o}/versions/v1/pins", json={"selector": "#main", "rx": 0.5, "ry": 0.1, "text": "Bigger"})
         assert pin.status_code == 201 and pin.json()["id"] == "p1"
         assert api.post(f"{o}/versions/v1/pins", json={"selector": "div span"}).status_code == 422
-        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "resolved"}).json()["status"] == "resolved"
-        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "open"}).json()["status"] == "open"
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "proposed"}).json()["status"] == "proposed"
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "approved"}).json()["status"] == "approved"
         assert [p["id"] for p in api.get(f"{o}/versions/v1/pins").json()] == ["p1"]
         chat = api.post(f"{o}/versions/v1/chat", json={"text": "hello"}).json()
         assert [m["role"] for m in chat["messages"]] == ["user", "assistant"]
         assert api.get(f"{o}/versions/v1/chat").json()["messages"][1]["text"].startswith("Fake chat reply")
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "proposed"}).status_code == 200
+        nothing = api.post(f"{o}/apply", json={"version": "v1"})  # the pin is held back and the chat message only proposed
+        assert nothing.status_code == 409 and nothing.json()["reason"] == "nothing_to_apply"
+        assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "approved"}).status_code == 200
 
         assert api.post(f"{o}/apply", json={"version": "v0"}).status_code == 422
         assert api.post(f"{o}/apply", json={"version": "v3"}).json()["reason"] == "not_latest"

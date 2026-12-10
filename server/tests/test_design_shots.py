@@ -187,13 +187,13 @@ def test_a_switcher_marked_as_scaffold_is_hidden_and_does_not_make_a_state_reach
 
 def test_the_bulk_decision_route_validates_its_body(api):
     url = f"{R}/issues/5/design/options/a/versions/v1/review/decisions"
-    assert api.post(url, json={"action": "dismiss", "pin_ids": [], "reason": "x"}).status_code == 422
+    assert api.post(url, json={"action": "reject", "pin_ids": [], "reason": "x"}).status_code == 422
     assert api.post(url, json={"action": "drop", "pin_ids": ["p1"]}).status_code == 422
-    assert api.post(url, json={"action": "defer", "pin_ids": [f"p{i}" for i in range(101)]}).status_code == 422
+    assert api.post(url, json={"action": "carry", "pin_ids": [f"p{i}" for i in range(101)]}).status_code == 422
     # one request decides what it can and names what it could not (here: no such pin), never a 4xx for the whole call
-    ok = api.post(url, json={"action": "defer", "pin_ids": ["p1"]})
-    assert ok.status_code == 200 and ok.json() == {"decided": [], "skipped": [{"id": "p1", "error": "no such pin"}]}
-    assert api.post(url, json={"action": "dismiss", "pin_ids": ["p1"], "reason": ""}).status_code == 422
+    ok = api.post(url, json={"action": "carry", "pin_ids": ["p1"]})
+    assert ok.status_code == 200 and ok.json() == {"decided": [], "skipped": [{"id": "p1", "error": "no such change"}]}
+    assert api.post(url, json={"action": "reject", "pin_ids": ["p1"], "reason": ""}).status_code == 422
 
 
 def test_why_text_names_the_url_what_was_found_and_the_console_error():

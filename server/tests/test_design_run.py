@@ -11,7 +11,7 @@ from mifal import graph as graph_mod
 from mifal import templates
 from mifal.board import build_board
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.runtime.design_state import PINS_JSON, demo_file
+from mifal.runtime.design_state import CHANGES_JSON, demo_file
 from mifal.schemas import BUILTIN_TYPES, CloseReviewRequest, StartStudioJobRequest, WorkflowMeta
 from mifal.studio import NotAStudioRun, Studio, StudioBudgetExceeded, StudioClosed, StudioError, spent_usd
 from mifal.workflows import WorkflowStore
@@ -65,7 +65,7 @@ def test_a_design_run_parks_frees_its_slot_and_shows_on_the_board(tmp_path):
         step = next(s for s in rec.steps if s.node_type == "studio")
         assert step.status == "waiting" and step.review.kind == "studio" and rec.waiting_step == step.id
         assert h.rt.index.active() == [] and h.rt.status().running == 0  # the slot is free
-        assert h.paths.design_dir(str(n), rec.seq).joinpath(PINS_JSON).is_file()
+        assert h.paths.design_dir(str(n), rec.seq).joinpath(CHANGES_JSON).is_file()
         for sub in ("options", "reviews", "jobs"):
             assert h.paths.design_dir(str(n), rec.seq).joinpath(sub).is_dir()
         assert not any("mifal:review" in c for c in h.gh.comment_bodies(n))  # nobody can "reply" to continue a design

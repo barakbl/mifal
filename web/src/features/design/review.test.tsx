@@ -31,11 +31,11 @@ const studio = (over: Partial<StudioState> = {}): StudioState => ({
 const version = (): DesignVersion => ({
   id: 'v1', kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', warnings: [], created_at: '',
 })
-const option = (): DesignOptionState => ({ id: 'a', versions: [version()], building: null, failed: null, brief_changed: false, pending_messages: 0 })
+const option = (): DesignOptionState => ({ id: 'a', versions: [version()], building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0 })
 const brief = (): BriefState => ({ markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: true })
 const finding = (id: string, over: Partial<Pin> = {}): Pin => ({
-  id, selector: '#main', rx: 0.5, ry: 0.5, text: `finding ${id}`, status: 'proposed', reason: '', carried_from: null, created_at: '',
-  source: 'ui', severity: 'should_fix', review: 'r1', fix: 'do this', ...over,
+  id, selector: '#main', rx: 0.5, ry: 0.5, text: `finding ${id}`, status: 'proposed', reason: '', created_at: '',
+  source: 'ui', severity: 'should_fix', review: 'r1', fix: 'do this', screen: 'Main screen', state: 'Empty', viewport: '360', version: 'v1', bumps: 0, ...over,
 })
 const shot = (over: Partial<Shot> = {}): Shot => ({
   screen: 'Main screen', state: 'Empty', viewport: '360', theme: 'light', file: 'main-screen--empty.png', reached: true, ...over,
@@ -43,10 +43,16 @@ const shot = (over: Partial<Shot> = {}): Shot => ({
 const shots = (over: Partial<ShotsState> = {}): ShotsState => ({ status: 'ok', error: '', shots: [], made_at: '', ...over })
 const gate = (over: Partial<FinishGate> = {}): FinishGate => ({ can_finish: false, review_version: null, blockers: ['No review yet: press Review.'], ...over })
 const review = (over: Partial<ReviewState> = {}): ReviewState => ({ review: null, findings: [], gate: gate(), shots: shots({ status: 'none' }), ...over })
-const done = (findings: Pin[], g = gate({ review_version: 'v1', blockers: ['2 findings not decided yet: accept or dismiss each.'] })): ReviewState => review({
+const done = (findings: Pin[], g = gate({ review_version: 'v1', blockers: ['2 findings not decided yet: approve, reject or carry each.'] })): ReviewState => review({
   review: { id: 'r1', version: 'v1', status: 'done', reviewers: [], started_at: '', error: '', summaries: { ui: 'Looks tidy.' } },
   findings, gate: g, shots: shots(),
 })
+
+/** The review of version 1 and the changes list it left (the findings are items on the list). */
+const setReview = (findings: Pin[], g?: FinishGate) => {
+  m.getDesignReview.mockResolvedValue(g ? done(findings, g) : done(findings))
+  m.listPins.mockResolvedValue(findings)
+}
 
 function renderPage() {
   render(
@@ -126,7 +132,6 @@ describe('the review', () => {
   it('starts on the Review button and shows progress', async () => {
     m.startDesignReview.mockResolvedValue({ id: 'r1', version: 'v1', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} })
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('review-none')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('start-review'))
     await waitFor(() => expect(m.startDesignReview).toHaveBeenCalledWith('test', 9, 'a', 'v1'))
@@ -135,7 +140,6 @@ describe('the review', () => {
   it('disables Review while one runs and at the budget cap', async () => {
     m.getDesignReview.mockResolvedValue(review({ review: { id: 'r1', version: 'v1', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} } }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('review-running')).toBeInTheDocument()
     expect(screen.getByTestId('start-review')).toBeDisabled()
   })
@@ -143,54 +147,82 @@ describe('the review', () => {
   it('shows a failed review with its reason', async () => {
     m.getDesignReview.mockResolvedValue(review({ review: { id: 'r1', version: 'v1', status: 'failed', reviewers: [], started_at: '', error: 'ux: the reviewer failed', summaries: {} } }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('review-failed')).toHaveTextContent('the reviewer failed')
     expect(screen.getByTestId('start-review')).toHaveTextContent('Review again')
   })
 
-  it('groups findings by severity; accept sends the decision', async () => {
-    m.getDesignReview.mockResolvedValue(done([finding('p1', { severity: 'nice_to_have' }), finding('p2', { severity: 'blocking', source: 'ux' })]))
-    m.decideFinding.mockResolvedValue(finding('p2', { status: 'open' }))
+  it('lists the findings on the changes list with their source, severity and place; approve sends the decision', async () => {
+    setReview([finding('p1', { severity: 'nice_to_have' }), finding('p2', { severity: 'blocking', source: 'ux' })])
+    m.decideFinding.mockResolvedValue(finding('p2', { status: 'approved' }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    expect(await screen.findByTestId('findings-blocking')).toHaveTextContent('finding p2')
-    expect(screen.getByTestId('findings-nice_to_have')).toHaveTextContent('finding p1')
+    expect(await screen.findByTestId('pin-source-p2')).toHaveTextContent('UX review')
+    expect(screen.getByTestId('pin-p2')).toHaveTextContent('Blocking')
+    expect(screen.getByTestId('pin-where-p2')).toHaveTextContent('Main screen · Empty · 360')
+    expect(screen.getByTestId('pin-text-p1')).toHaveTextContent('finding p1')
     expect(screen.getByTestId('review-gate-blocked')).toHaveTextContent('2 findings not decided yet')
-    expect(screen.getByTestId('view-review-count')).toHaveTextContent('1') // only the blocking one must be decided
-    await userEvent.click(screen.getByTestId('accept-p2'))
-    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'accept' }))
+    await userEvent.click(screen.getByTestId('approve-p2'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'approve' }))
   })
 
-  it('dismissing needs a one-line reason', async () => {
-    m.getDesignReview.mockResolvedValue(done([finding('p1')]))
-    m.decideFinding.mockResolvedValue(finding('p1', { status: 'dismissed' }))
+  it('rejecting needs a one-line reason', async () => {
+    setReview([finding('p1')])
+    m.decideFinding.mockResolvedValue(finding('p1', { status: 'rejected' }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    await userEvent.click(await screen.findByTestId('dismiss-p1'))
-    expect(screen.getByTestId('dismiss-confirm-p1')).toBeDisabled()
-    await userEvent.type(screen.getByTestId('dismiss-reason-p1'), 'The spacing is on purpose')
-    await userEvent.click(screen.getByTestId('dismiss-confirm-p1'))
-    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'dismiss', reason: 'The spacing is on purpose' }))
+    await userEvent.click(await screen.findByTestId('reject-p1'))
+    expect(screen.getByTestId('reject-confirm-p1')).toBeDisabled()
+    await userEvent.type(screen.getByTestId('reject-reason-p1'), 'The spacing is on purpose')
+    await userEvent.click(screen.getByTestId('reject-confirm-p1'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'reject', reason: 'The spacing is on purpose' }))
   })
 
   it('shows decided findings without buttons, with the reason', async () => {
-    m.getDesignReview.mockResolvedValue(done([finding('p1', { status: 'dismissed', reason: 'on purpose' }), finding('p2', { status: 'open' })]))
+    setReview([finding('p1', { status: 'rejected', reason: 'on purpose' }), finding('p2', { status: 'approved' })])
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    expect(await screen.findByTestId('finding-status-p1')).toHaveTextContent('Dismissed')
-    expect(screen.getByTestId('finding-reason-p1')).toHaveTextContent('on purpose')
-    expect(screen.getByTestId('finding-status-p2')).toHaveTextContent('Accepted')
-    expect(screen.queryByTestId('accept-p1')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('accept-p2')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('pin-status-p1')).toHaveTextContent('Rejected')
+    expect(screen.getByTestId('pin-reason-p1')).toHaveTextContent('on purpose')
+    expect(screen.getByTestId('pin-status-p2')).toHaveTextContent('Approved')
+    expect(screen.queryByTestId('approve-p1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('approve-p2')).not.toBeInTheDocument()
   })
 
-  it('lists findings in the pins panel with their source and severity', async () => {
-    m.listPins.mockResolvedValue([finding('p1', { source: 'ux', severity: 'blocking' })])
+  it('shows the full text of a long finding and what was said when it was raised again', async () => {
+    const long = 'x'.repeat(500)
+    m.listPins.mockResolvedValue([finding('p1', { text: long, bumps: 3, notes: ['said again in other words'] })])
     renderPage()
-    expect(await screen.findByTestId('pin-source-p1')).toHaveTextContent('UX review')
-    expect(screen.getByTestId('pin-source-p1')).toHaveTextContent('Blocking')
+    expect(await screen.findByTestId('pin-text-p1')).toHaveTextContent(long) // not cut at 200 characters
+    expect(screen.getByTestId('pin-more-p1')).toHaveTextContent('Show all')
+    expect(screen.getByTestId('pin-bumps-p1')).toHaveTextContent('Raised again ×3')
+    expect(screen.getByTestId('pin-notes-p1')).toHaveTextContent('said again in other words')
     expect(screen.getByTestId('pin-status-p1')).toHaveTextContent('To decide')
-    expect(screen.queryByTestId('pin-toggle-p1')).not.toBeInTheDocument() // a finding is decided, not resolved by hand
+  })
+
+  it('filters the list by source, severity, screen and status', async () => {
+    m.listPins.mockResolvedValue([
+      finding('p1', { source: 'ui', severity: 'blocking', screen: 'Main screen' }),
+      finding('p2', { source: 'ux', severity: 'nice_to_have', screen: 'Detail' }),
+      finding('p3', { source: 'you', status: 'approved', screen: '' }),
+    ])
+    renderPage()
+    await screen.findByTestId('pin-p1')
+    await userEvent.selectOptions(screen.getByTestId('filter-source'), 'ux')
+    expect(screen.queryByTestId('pin-p1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('pin-p2')).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByTestId('filter-source'), 'all')
+    await userEvent.selectOptions(screen.getByTestId('filter-status'), 'approved')
+    expect(screen.getAllByTestId(/^pin-p\d$/).map((li) => li.getAttribute('data-testid'))).toEqual(['pin-p3'])
+    await userEvent.selectOptions(screen.getByTestId('filter-status'), 'all')
+    await userEvent.selectOptions(screen.getByTestId('filter-severity'), 'blocking')
+    expect(screen.getAllByTestId(/^pin-p\d$/).map((li) => li.getAttribute('data-testid'))).toEqual(['pin-p1'])
+    await userEvent.selectOptions(screen.getByTestId('filter-severity'), 'all')
+    await userEvent.selectOptions(screen.getByTestId('filter-screen'), 'Detail')
+    expect(screen.getAllByTestId(/^pin-p\d$/).map((li) => li.getAttribute('data-testid'))).toEqual(['pin-p2'])
+  })
+
+  it('jumps the demo to the screen and state of an item', async () => {
+    m.listPins.mockResolvedValue([finding('p1', { screen: 'Main screen', state: 'Empty list' })])
+    renderPage()
+    await userEvent.click(await screen.findByTestId('jump-p1'))
+    expect(screen.getByTestId('demo-frame')).toHaveAttribute('src', expect.stringMatching(/#screen=main-screen&state=empty-list$/))
   })
 })
 
@@ -198,59 +230,53 @@ describe('deciding without twenty dialogs (#500)', () => {
   const five = ['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => finding(id))
 
   it('selects several findings and decides them in one request with one reason', async () => {
-    m.getDesignReview.mockResolvedValue(done(five))
+    setReview(five)
     m.decideFindings.mockResolvedValue({ decided: [], skipped: [] })
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     await userEvent.click(await screen.findByTestId('select-p1'))
     await userEvent.click(screen.getByTestId('select-p3'))
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected')
-    await userEvent.click(screen.getByTestId('bulk-dismiss'))
-    expect(screen.getByTestId('bulk-dismiss-confirm')).toBeDisabled()
-    await userEvent.type(screen.getByTestId('bulk-reason'), 'Polish for later')
-    await userEvent.click(screen.getByTestId('bulk-dismiss-confirm'))
+    await userEvent.click(screen.getByTestId('bulk-reject'))
+    expect(screen.getByTestId('reject-confirm-bulk')).toBeDisabled()
+    await userEvent.type(screen.getByTestId('reject-reason-bulk'), 'Polish for later')
+    await userEvent.click(screen.getByTestId('reject-confirm-bulk'))
     await waitFor(() => expect(m.decideFindings).toHaveBeenCalledTimes(1))
-    expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'dismiss', pin_ids: ['p1', 'p3'], reason: 'Polish for later' })
+    expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'reject', pin_ids: ['p1', 'p3'], reason: 'Polish for later' })
     expect(m.decideFinding).not.toHaveBeenCalled()
   })
 
   it('selects all undecided findings and carries them to dev', async () => {
-    m.getDesignReview.mockResolvedValue(done([...five, finding('p6', { status: 'dismissed', reason: 'x' })]))
+    setReview([...five, finding('p6', { status: 'rejected', reason: 'x' })])
     m.decideFindings.mockResolvedValue({ decided: [], skipped: [] })
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     await userEvent.click(await screen.findByTestId('select-all'))
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('5 selected')
     expect(screen.queryByTestId('select-p6')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByTestId('bulk-defer'))
-    await waitFor(() => expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'defer', pin_ids: ['p1', 'p2', 'p3', 'p4', 'p5'] }))
+    await userEvent.click(screen.getByTestId('bulk-carry'))
+    await waitFor(() => expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'carry', pin_ids: ['p1', 'p2', 'p3', 'p4', 'p5'] }))
     await waitFor(() => expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument())
   })
 
   it('carries one finding to dev without a reason', async () => {
-    m.getDesignReview.mockResolvedValue(done([finding('p1')]))
-    m.decideFinding.mockResolvedValue(finding('p1', { status: 'deferred' }))
+    setReview([finding('p1')])
+    m.decideFinding.mockResolvedValue(finding('p1', { status: 'carried' }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    await userEvent.click(await screen.findByTestId('defer-p1'))
-    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'defer' }))
+    await userEvent.click(await screen.findByTestId('carry-p1'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'carry' }))
   })
 
-  it('shows a carried finding as carried, and a repeat with the review it repeats', async () => {
-    m.getDesignReview.mockResolvedValue(done([finding('p1', { status: 'deferred' }), finding('p2', { repeat_of: 'r4/v3/p12' })]))
+  it('shows a carried finding as carried', async () => {
+    setReview([finding('p1', { status: 'carried' })])
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    expect(await screen.findByTestId('finding-status-p1')).toHaveTextContent('Carried to dev')
-    expect(screen.getByTestId('finding-repeat-p2')).toHaveTextContent('Repeat of r4')
+    expect(await screen.findByTestId('pin-status-p1')).toHaveTextContent('Carried to dev')
   })
 
-  it('says how much of the round repeats the last one', async () => {
+  it('says what the round did, with no running total', async () => {
+    setReview(five, gate({ review_version: 'v1', can_finish: true, blockers: [], carried: 5 }))
     const state = done(five, gate({ review_version: 'v1', can_finish: true, blockers: [], carried: 5 }))
-    state.review = { ...state.review!, id: 'r5', findings: 20, repeats: 12, previous: 'r4' }
-    m.getDesignReview.mockResolvedValue(state)
+    m.getDesignReview.mockResolvedValue({ ...state, review: { ...state.review!, id: 'r3', findings: 2, bumped: 1, dropped: 0, previous: 'r2' } })
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
-    expect(await screen.findByTestId('review-convergence')).toHaveTextContent("Review r5: 20 findings, 12 of them repeat r4's or older findings")
+    expect(await screen.findByTestId('review-round')).toHaveTextContent('Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided')
     expect(screen.getByTestId('review-gate-ok')).toBeInTheDocument()
     expect(screen.getByTestId('review-gate-carried')).toHaveTextContent('5 non-blocking findings will be carried into the dev tickets')
   })
@@ -258,11 +284,11 @@ describe('deciding without twenty dialogs (#500)', () => {
   it('lists the build warnings apart from the findings and offers a retake or a fix by the designer', async () => {
     const state = done([finding('p1')])
     state.review = { ...state.review!, warnings: ['The demo did not show Detail from its link'] }
+    m.listPins.mockResolvedValue([finding('p1')])
     m.getDesignReview.mockResolvedValue(state)
     m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
     m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('review-warnings')).toHaveTextContent('not the design')
     expect(screen.getByTestId('review-warnings')).toHaveTextContent('did not show Detail')
     await userEvent.click(screen.getByTestId('retake-shots'))
@@ -280,12 +306,11 @@ describe('a state without a screenshot', () => {
   })
 
   it('names the state and why, offers Retake and Rebuild the links, and overrides it with a reason', async () => {
-    m.getDesignReview.mockResolvedValue(done([], missingGate))
+    setReview([], missingGate)
     m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
     m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
     m.setShotOverride.mockResolvedValue(gate({ can_finish: true }))
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('missing-shot')).toHaveTextContent('Main screen · Error')
     expect(screen.getByTestId('missing-shot-why')).toHaveTextContent('state=error')
     await userEvent.click(screen.getByTestId('gate-retake'))
@@ -301,10 +326,9 @@ describe('a state without a screenshot', () => {
   })
 
   it('shows an override with its reason and an Undo', async () => {
-    m.getDesignReview.mockResolvedValue(done([], gate({ can_finish: true, overrides: { 'Main screen · Error': 'not needed' } })))
+    setReview([], gate({ can_finish: true, overrides: { 'Main screen · Error': 'not needed' } }))
     m.clearShotOverride.mockResolvedValue(missingGate)
     renderPage()
-    await userEvent.click(await screen.findByTestId('view-review'))
     expect(await screen.findByTestId('shot-override')).toHaveTextContent('Main screen · Error: no screenshot: not needed')
     await userEvent.click(screen.getByTestId('override-undo'))
     await waitFor(() => expect(m.clearShotOverride.mock.calls[0][3]).toEqual({ screen: 'Main screen', state: 'Error' }))

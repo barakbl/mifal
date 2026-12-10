@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .common import FindingSeverity
 from .spec import Requirement
@@ -97,10 +97,12 @@ class ApproveBriefRequest(BaseModel):
 
 # -- demos: versions, pins, chat (docs/design-studio.md) -----------------------------------------------------
 
-#: `proposed`: a review finding nobody decided on yet; `dismissed`: the person turned it down (with a reason)
-#: `deferred`: not now, carried into the dev tickets (not rejected: the dev reviewers may raise it)
-PinStatus = Literal["open", "resolved", "applied", "lost", "proposed", "dismissed", "deferred"]
-PinSource = Literal["user", "ui", "ux"]
+#: The changes list (#610): `proposed` nobody decided yet; `approved` goes into the next Apply (the only status that
+#: does); `applied` a version made it; `rejected` turned down with a reason (written into the brief as `Decided:`);
+#: `carried` not now: it goes into the dev tickets (not rejected: the dev reviewers may raise it)
+PinStatus = Literal["proposed", "approved", "applied", "rejected", "carried"]
+#: who raised it: `you` (Request change / pin), `chat` (a suggestion you added), `ui` / `ux` (review findings), `brief` (a brief edit)
+PinSource = Literal["you", "chat", "ui", "ux", "brief"]
 VersionKind = Literal["build", "apply", "restore"]
 
 
@@ -190,29 +192,40 @@ class DesignOptionState(BaseModel):
     brief_changed: bool = False
     #: chat messages of the latest version that no version applied yet
     pending_messages: int = 0
+    #: changes of the list that are `approved`: what "Apply changes" sends
+    approved: int = 0
 
 
 class Pin(BaseModel):
+    """One item of the changes list (`Change` in the docs): a request change, a chat suggestion, a review finding."""
+
     id: str
     #: a CSS selector of the tiny subset the pin script writes (`#id`, `tag.class`, `tag:nth-of-type(n)`, joined by ` > `)
-    selector: str
+    selector: str = "body"
     #: where inside the target's box (0..1)
     rx: float = Field(0.5, ge=0, le=1)
     ry: float = Field(0.5, ge=0, le=1)
+    #: the full text (never cut)
     text: str = ""
-    status: PinStatus = "open"
-    #: why it is applied / lost
+    status: PinStatus = "approved"
+    #: why it was rejected / carried, or "raised again after v2"
     reason: str = ""
-    carried_from: str | None = None  # "v1/p2"
     created_at: str = ""
-    #: who made it: the person, or a review (`ui` / `ux`) whose findings are pins on the reviewed version
-    source: PinSource = "user"
+    source: PinSource = "you"
     severity: FindingSeverity | None = None
+    #: where the change is about (a finding names them; "" for a pin on the page)
+    screen: str = ""
+    state: str = ""
+    viewport: str = ""
     #: the review (`r1`) a finding came from, and what the reviewer suggested
     review: str | None = None
     fix: str = ""
-    #: a finding that repeats an earlier review's one ("v3/p12")
-    repeat_of: str | None = None
+    #: the version it was raised on, and the one that applied it
+    version: str = ""
+    applied_in: str | None = None
+    #: how many times a later review raised the same thing again (the merge step), and their wording
+    bumps: int = 0
+    notes: list[str] = Field(default_factory=list)
     bring_from: BringFrom | None = None
 
 
@@ -225,7 +238,8 @@ class AddPinRequest(BaseModel):
 
 
 class PatchPinRequest(BaseModel):
-    status: Literal["open", "resolved"] | None = None
+    #: `proposed` holds a change back from Apply, `approved` puts it in (a rejection is a decision, with a reason)
+    status: Literal["approved", "proposed"] | None = None
     text: str | None = Field(None, max_length=1000)
 
 
@@ -306,10 +320,16 @@ class ReviewInfo(BaseModel):
     error: str = ""
     #: what each reviewer said about the demo as a whole ({"ui": "..."})
     summaries: dict[str, str] = Field(default_factory=dict)
-    #: how many findings this review made, how many repeat an earlier review's, and which review that was
+    #: the round's counts: new changes it added, repeats that bumped an existing one, duplicates of a rejected change that
+    #: were dropped, applied changes it reopened; and the review before it
     findings: int = 0
     repeats: int = 0
+    bumped: int = 0
+    dropped: int = 0
+    reopened: int = 0
     previous: str | None = None
+    #: how the findings were merged with the list: `ai` (the merge job), `fallback` (word overlap: the job failed), ""
+    merge: str = ""
     #: mifal's own notes about the demo build (an unreachable screen or state): never findings
     warnings: list[str] = Field(default_factory=list)
 
@@ -355,16 +375,30 @@ class ReviewState(BaseModel):
     shots: ShotsState = Field(default_factory=ShotsState)
 
 
+_ACTIONS = {"accept": "approve", "dismiss": "reject", "defer": "carry"}
+
+
 class DecisionRequest(BaseModel):
-    action: Literal["accept", "dismiss", "defer"]
-    #: dismiss: one line, written into the brief as "Decided: ..."; defer: optional note
+    #: the old names (accept / dismiss / defer) are still read
+    action: Literal["approve", "reject", "carry"]
+    #: reject: one line, written into the brief as "Decided: ..."; carry: optional note
     reason: str = Field("", max_length=200)
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _old_names(cls, v: Any) -> Any:
+        return _ACTIONS.get(v, v)
 
 
 class BulkDecisionRequest(BaseModel):
-    action: Literal["accept", "dismiss", "defer"]
+    action: Literal["approve", "reject", "carry"]
     pin_ids: list[str] = Field(min_length=1, max_length=100)
     reason: str = Field("", max_length=200)
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _old_names(cls, v: Any) -> Any:
+        return _ACTIONS.get(v, v)
 
 
 class BulkDecisionResult(BaseModel):

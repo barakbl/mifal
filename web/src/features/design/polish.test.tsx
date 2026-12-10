@@ -47,7 +47,7 @@ const plan = (ids: string[]): OptionsPlan => ({
   current: ids.length ? 1 : 0, picked: ids.length === 1 ? ids[0] : null, brief_changed: false, build_cap_usd: 5,
 })
 const pin = (id: string): Pin => ({
-  id, selector: '#main', rx: 0.5, ry: 0.5, text: `comment ${id}`, status: 'open', reason: '', carried_from: null, created_at: '',
+  id, selector: '#main', rx: 0.5, ry: 0.5, text: `comment ${id}`, status: 'approved', reason: '', created_at: '', source: 'you',
 })
 
 function renderPage() {
@@ -154,9 +154,11 @@ describe('the keyboard', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByTestId('view-shots')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('view-shots')).toHaveFocus()
+    await userEvent.keyboard('{ArrowRight}') // wraps round
+    expect(screen.getByTestId('view-demo')).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
-    expect(screen.getByTestId('view-review')).toHaveAttribute('aria-selected', 'true')
-    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('view-shots')).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{Home}')
     expect(screen.getByTestId('view-demo')).toHaveAttribute('aria-selected', 'true')
   })
 
@@ -221,7 +223,7 @@ describe('a pin dropped on a phone', () => {
     m.getDesign.mockResolvedValue(studio(['v1']))
     m.listPins.mockResolvedValue([pin('p1')])
     renderPage()
-    expect(await screen.findByLabelText('Show pin 1 in the demo')).toHaveClass('max-md:size-11')
+    expect(await screen.findByLabelText('Show change 1 in the demo')).toHaveClass('max-md:size-11')
   })
 })
 
@@ -239,21 +241,33 @@ describe('touch targets', () => {
   })
 })
 
-describe('the review on a phone', () => {
-  it('decides a finding with full-width 44 px buttons and shows the running cost', async () => {
-    const { ReviewPanel } = await import('./ReviewPanel')
+describe('the changes list on a phone', () => {
+  it('decides a finding with full-width 44 px buttons and shows the running review cost', async () => {
+    const { ChangesPanel } = await import('./ChangesPanel')
+    const { ReviewStatus } = await import('./ReviewStatus')
     const gate = { can_finish: false, review_version: null, blockers: [] }
     const shots = { status: 'ok' as const, error: '', shots: [], made_at: '' }
     const finding = { ...pin('f1'), status: 'proposed' as const, source: 'ui' as const, severity: 'blocking' as const, text: 'Tap target too small' }
     const noop = () => undefined
-    const props = { loading: false, error: null, editable: true, paused: false, starting: false, deciding: false, onReview: noop, onAccept: noop, onDismiss: noop, onDefer: noop, onBulk: noop, onRetake: noop, onAskDesigner: noop }
     const info = { id: 'r1', version: 'v1', reviewers: [], started_at: '', error: '', summaries: {} }
-    const view = render(<ReviewPanel {...props} state={{ review: { ...info, status: 'done' }, findings: [finding], gate, shots }} />)
-    for (const id of ['accept-f1', 'dismiss-f1']) {
+    const status = (cost: number, review: 'done' | 'running') => (
+      <ReviewStatus
+        loading={false} error={null} editable paused={false} starting={false} onReview={noop} onRetake={noop} onAskDesigner={noop} cost={cost}
+        state={{ review: { ...info, status: review }, findings: [], gate, shots }}
+      />
+    )
+    const list = (child: React.ReactNode) => (
+      <ChangesPanel
+        pins={[finding]} loading={false} error={null} editable draft={null} saving={false} focused={null} deciding={false}
+        onFocus={noop} onJump={noop} onSaveDraft={noop} onCancelDraft={noop} onHold={noop} onDecide={noop} onBulk={noop}
+      >{child}</ChangesPanel>
+    )
+    const view = render(list(status(0, 'done')))
+    for (const id of ['approve-f1', 'reject-f1', 'carry-f1']) {
       expect(screen.getByTestId(id).className).toContain('max-md:h-11')
       expect(screen.getByTestId(id).className).toContain('max-md:flex-1')
     }
-    view.rerender(<ReviewPanel {...props} cost={0.75} state={{ review: { ...info, status: 'running' }, findings: [], gate, shots }} />)
+    view.rerender(list(status(0.75, 'running')))
     expect(screen.getByTestId('review-cost')).toHaveTextContent('$0.75 so far')
   })
 })

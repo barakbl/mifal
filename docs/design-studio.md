@@ -36,7 +36,7 @@ raises it (only up).
 design/brief.md
 design/options.json           the options plan: rounds of options (id, name, direction) and the picked one
 design/options/<k>/v<n>/…     the files of one demo version
-design/pins.json
+design/changes.json           the changes list: {option: [change]} (before #610 `pins.json`: converted, see Pins)
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
@@ -106,37 +106,59 @@ A job whose process died (a restart) stays `running` on disk; the next read of t
 
 The demo is an opaque-origin sandbox, so the studio page cannot read its DOM or clicks. mifal adds
 `<script src="/api/design-kit/pin.js">` to every served `.html` **at serve time** (so restored and older versions have
-it too; the CSP is unchanged). With **Add pins** on, a click in the demo posts `{source: "mifal-pin", type: "pin",
+it too; the CSP is unchanged). With **Request change** on, a click in the demo posts `{source: "mifal-pin", type: "pin",
 selector, rx, ry, label}` to the page. The page accepts messages only from its own frame's window, checks the shape and
-the selector strictly (`pins.ts`), and shows a draft to comment on. The page sends the open pins back so the script draws
+the selector strictly (`pins.ts`), and shows a draft to comment on. The page sends the approved and proposed changes back so the script draws
 numbered markers at `rect(selector) + rx/ry` (hidden when the target no longer resolves).
 
 Selectors are a tiny subset, so a version can be checked on the server: `#id`, `tag.class`, `tag:nth-of-type(n)`, joined
 by ` > ` (`design_selector.py`; the server rejects anything else with 422). Positions are best effort: elements a demo adds
 at run time cannot be found in the static HTML.
 
-Pins live in `design/pins.json` as `{option: {version: [pin]}}` with `id`, `selector`, `rx`, `ry`, `text` (redacted),
-`status` (`open`, `resolved`, `applied`, `lost`), `reason`, `carried_from`. Only the latest version takes new pins;
-`open` and `resolved` can be toggled.
+## The changes list (pins)
+
+Every change is an item of **one list per option**, `design/changes.json` (`{option: [change]}`; `design_changes.py`), and
+the list is the only place a change is decided and the only input to Apply. An item (`Pin` in `schemas/studio.py`) has
+`id`, `source` (`you`: your Request change / pin; `chat`: a suggestion you added; `ui` / `ux`: review findings; `brief`),
+`screen`, `state`, `viewport`, `selector`, `rx`, `ry`, the **full** `text` and `fix` (never cut), `severity` (findings),
+`status`, `reason`, `version` (where it was raised), `applied_in`, `bumps` (see Review) and `notes` (the newer wordings).
+
+Status: `proposed` (nobody decided), `approved` (**Apply sends only these**), `applied`, `rejected` (a reason is required)
+and `carried` (to the dev tickets). Your own Request change starts `approved`; review findings and chat suggestions start
+`proposed`. `PATCH .../pins/<id>` can hold one of yours back (`proposed`) or put it in again (`approved`); a finding is
+decided only through a decision (Decisions and the brief). The studio shows the list in one panel: filters by source,
+severity, screen and status, per item **Approve**, **Carry to dev**, **Reject** (a one-line reason) and **Show in the demo**
+(it jumps the demo to the item's `#screen=…&state=…`), bulk selection with one reason, and the review controls on top.
+The page draws the approved and proposed items that have a spot on the demo.
+
+**Migration.** A design older than #610 has `pins.json` (`{option: {version: [pin]}}`; statuses `open`, `resolved`,
+`applied`, `lost`, `proposed`, `dismissed`, `deferred`; source `user`). It is converted when the design is first written to:
+`open` → `approved`, `proposed` → `proposed`, `dismissed`, `lost` and `resolved` → `rejected`, `deferred` → `carried`,
+`applied` → `applied`, `user` → `you`; a pin that an apply had copied to the next version is one item (the copy, with the
+version it was raised on); `repeat_of` is dropped. Until then it is only read, so a design that is finished is never
+touched, and `pins.json` is never rewritten (it stays as the way back: `design_changes.to_pins` gives the old shape from the
+new file; the work done after the migration is lost on a rollback unless it is converted back with it).
 
 ## Chat and change requests
 
-The side chat (`design/chat/<option>-<version>.json`) is about one version. A message is stored, then a short read-only
-Sonnet job (kind `chat`, $0.30 cap) answers. At the budget cap the message is kept and the answer skipped
-(`paused: true`).
+The side chat (`design/chat/<option>-<version>.json`) is about one version. A message is stored and becomes a `chat` item
+on the changes list (`proposed`: a suggestion that is **not** sent until you approve it), then a short read-only Sonnet job
+(kind `chat`, $0.30 cap) answers. At the budget cap the message is kept and the answer skipped (`paused: true`).
 
-**Apply changes** (`POST .../options/a/apply {version}`, 202) turns everything open into one change request: the
-open pins (selector, position, comment), the user chat messages no version has applied yet, an optional note, and the
-**brief diff** when the approved brief changed since the version was made (the version's brief is kept in
-`design/briefs/<option>-<version>.md`). This is how a brief edit reaches the demos: after re-approving the brief the page
-offers "Apply changes (brief edit)". It must be for the latest version (409 `not_latest`), and refuses with nothing to
-apply (409 `nothing_to_apply`).
+**Apply changes** (`POST .../options/a/apply {version}`, 202) turns the **approved** items of the list into one change
+request: for each its id, source, screen / state / viewport, selector, position, the full comment and the suggested fix; an
+optional note; and the **brief diff** when the approved brief changed since the version was made (the version's brief is kept
+in `design/briefs/<option>-<version>.md`). A proposed finding or an unapproved chat message is never sent. This is how a
+brief edit reaches the demos: after re-approving the brief the page offers "Apply changes (brief edit)". It must be for the
+latest version (409 `not_latest`), and refuses when no item is approved and there is neither a note nor a brief edit (409
+`nothing_to_apply`).
 
 A Sonnet job (`claude-sonnet-5-5`, kind `apply`, 30 turns, 15 min, $2) edits a **copy** of the version in the staging
 folder, told to keep what was not asked, and answers `{summary, pins: [{id, outcome: applied|skipped, reason}]}`. The
-result is checked like a build and renamed to `v<n+1>`. Then, for each pin that was sent: `applied` by the agent → the old
-pin is `applied`; skipped and its selector still matches the new HTML → a copy (`carried_from: "v1/p2"`) is open on the
-new version; skipped and gone → `lost` ("the target no longer exists in v2"). Applied messages get `applied_in`.
+result is checked like a build and renamed to `v<n+1>`. Then, for each item that was sent: `applied` by the agent →
+`applied` (`applied_in: "v2"`); skipped and its selector still matches the new HTML (or it is a chat item) → still
+`approved`, so the next Apply sends it again; skipped and the target is gone → `rejected` ("the target no longer exists in
+v2"). The list belongs to the option, so nothing is copied to the new version.
 
 ## Design profile and fake data
 
@@ -224,57 +246,67 @@ reviewers succeeded, otherwise `failed`, the cost counts and a retry is allowed;
 stopped reads as failed "interrupted"). `GET .../versions/<v>/review` gives the newest review, its findings and the finish gate.
 
 **Reviewer memory.** The prompt of every review carries `## Earlier reviews`: the findings of this option's earlier reviews
-(newest first, at most 60 and about 8 KB) with what happened to each (`applied`, `accepted, not applied yet`,
-`dismissed: <reason>`, `carried into implementation`, `lost`, `undecided`), and `## What changed since the last reviewed
+(newest first, at most 60 and about 8 KB) with what happened to each (`approved and applied`, `approved, not applied yet`,
+`rejected: <reason>`, `carried into implementation`, `undecided`), and `## What changed since the last reviewed
 version`: a unified diff of the demo's text files between the last version a review saw and this one (at most 200 lines).
 The reviewers are told not to re-raise a decided finding unless it got worse and to focus on what changed. They are also
 told that the switcher is not the design and that they never report a screen or state as unreachable.
 
 **Scaffolding is never a finding.** A reviewer finding that says a screen or state is unreachable (`is_scaffold_finding`)
-is not made a pin: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
-(`ShotsState.unreached`). Warnings never block the gate (a state with no screenshot at all is a gate blocker, see the finish gate). The review panel shows them apart from the findings with
+is not made an item: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
+(`ShotsState.unreached`). Warnings never block the gate (a state with no screenshot at all is a gate blocker, see the finish gate). The review controls (on top of the changes list) show them apart from the findings with
 **Retake screenshots** and **Ask the designer to fix the links** (a studio chat message asking for `#screen=…&state=…`).
 
-**Convergence.** Each new finding is compared with the earlier findings of the option (the share of words they have in
-common, at least 0.5); a match gets `repeat_of` (`r4/v3/p12`). The review records `findings`, `repeats` and `previous`
-(the review before it), and the panel says "Review r5: 20 findings, 12 of them repeat r4's or older findings". The flag
-never decides anything by itself.
+**The merge step (duplicates).** After the reviewers answer and before any finding becomes an item, one cheap job (Haiku,
+kind `merge`, 3 turns, $0.25 cap, no tools) is given the new findings and the option's whole list and groups the new UI and
+UX findings with each other and with the existing items, **by screen + state + element + meaning, not word overlap**. A
+duplicate of an open item (`proposed`, `approved`, `carried`) **bumps** it (`bumps += 1`, the newer wording is kept in
+`notes`, a worse severity wins) instead of adding an item. A duplicate of a `rejected` item is **dropped** and counted. A
+duplicate of an `applied` item **reopens** it as `proposed` with `reason: "raised again after v<n>"` (the fix did not
+take). Duplicates among the new findings become one item. If the job fails (error, timeout, no usable answer) the old
+word-overlap matcher (`similarity`, at least 0.5) does the same over the same items, `merge` reads `fallback` in the review
+record and the review is still `done`: it never blocks a review. `is_scaffold_finding` still runs first.
 
-**Findings are pins** on the reviewed version (`pins.json`): `source` `ui` or `ux`, `severity` (`blocking`, `should_fix`,
-`nice_to_have`), `review`, `fix`, and status `proposed`. A selector outside the pin subset falls back to `body`; where the
-reviewer saw it (screen, state, viewport) stays in the text. A new review closes the undecided findings of the old one
-(`lost`, "replaced by review r2"). A finding is decided, not resolved by hand (`PATCH` with a status is refused).
+**Counts per round, no running total.** A review records `findings` (new items), `bumped`, `dropped`, `reopened`, `merge`
+(`ai` or `fallback`) and `previous`: the newest earlier review of the option that finished, whether or not it raised a
+finding (it used to come from the newest finding, so a round after empty rounds said "previous r4"). The panel says
+"Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided".
+
+**Findings are items on the changes list**: `source` `ui` or `ux`, `severity` (`blocking`, `should_fix`, `nice_to_have`),
+`screen`, `state`, `viewport`, `selector`, `review`, `fix` (full text), status `proposed`. A selector outside the pin subset
+falls back to `body`. Undecided findings stay on the list from round to round (the merge step is what keeps them from
+piling up); there is no separate review panel.
 
 ## Decisions and the brief
 
-`POST .../versions/<v>/pins/<id>/decision {action, reason}`:
+`POST .../versions/<v>/pins/<id>/decision {action, reason}` (any item of the list that is `proposed` or `approved`; the old
+action names `accept`, `dismiss`, `defer` are still read):
 
-- `accept`: `proposed` → `open`; the next **Apply changes** carries it (with the reviewer's suggested fix) like any pin.
-- `dismiss`: **rejected**. The pin becomes `dismissed`. The `reason` is required, one line, at most 200 characters (422
-  otherwise). It is written into the brief as a bullet `Decided: <finding> — dismissed: <reason>` under a `## Decided`
-  section, so the dev workflow's reviewers, who read the brief, do not raise it again.
-- `defer` ("Carry to dev"): **not now, not rejected**. The pin becomes `deferred` (the `reason` is an optional note). It is
-  written as `<finding> — fix: <fix>` under a `## Carry into implementation` section, never under `## Decided`. The dev
+- `approve`: the item becomes `approved`; the next **Apply changes** sends it (with the reviewer's suggested fix).
+- `reject`: the item becomes `rejected`. The `reason` is required, one line, at most 200 characters (422 otherwise). It is
+  written into the brief as a bullet `Decided: <change> — rejected: <reason>` under a `## Decided` section, so nobody
+  raises it again: the dev workflow's reviewers read the brief, and the merge step drops a later duplicate.
+- `carry` ("Carry to dev"): **not now, not rejected**. The item becomes `carried` (the `reason` is an optional note). It is
+  written as `<change> — fix: <fix>` under a `## Carry into implementation` section, never under `## Decided`. The dev
   reviewers may raise it and the generated tickets list it (see Finish).
 
 Both lines go into every version's brief snapshot, so they are **not a brief change** (no "Apply brief edit", the approval
-stays) and, best effort, into the issue comment (a failed update is only logged). Only review findings are decided (422
-for a pin of the person's).
+stays) and, best effort, into the issue comment (a failed update is only logged).
 
-`POST .../versions/<v>/review/decisions {action, pin_ids (1..100), reason}` decides many findings in **one request**:
-one write of `pins.json`, one brief update, one comment update. One reason serves all (required for `dismiss`). A finding
-that cannot be decided (unknown, or already decided) is listed in `skipped: [{id, error}]` and the others are still
-decided: `{decided: [Pin], skipped}`. The review panel has a checkbox per undecided finding, "Select all undecided" and a
-bar with **Accept**, **Carry to dev** and **Dismiss with one reason**.
+`POST .../versions/<v>/review/decisions {action, pin_ids (1..100), reason}` decides many items in **one request**: one
+write of `changes.json`, one brief update, one comment update. One reason serves all (required for `reject`). An item that
+cannot be decided (unknown, or already decided) is listed in `skipped: [{id, error}]` and the others are still decided:
+`{decided: [Pin], skipped}`. The panel has a checkbox per undecided item, "Select all to decide" and a bar with **Approve**,
+**Carry to dev** and **Reject with one reason**.
 
 ## The finish gate
 
 `GET .../options/a/finish-gate` (also part of the review state) says `{can_finish, review_version, blockers, carried}`.
-**Finish design** is enabled only when the newest review of the **latest** version is `done`, none of its **blocking**
-findings is `proposed` (not decided) and none of its findings is `open` (accepted but not applied: applying makes a new
-version, which is reviewed again). Undecided `should_fix` and `nice_to_have` findings do **not** block: `carried` counts
-them (plus the deferred ones) and the blocker text says only blocking findings need a decision. Dismissed, deferred,
-resolved, applied and lost findings count as decided. Any later version (a change request or a restore) makes the review
+**Finish design** is enabled only when the newest review of the **latest** version is `done`, none of the **blocking**
+findings on the list is `proposed` (not decided) and none of its findings is `approved` (approved but not applied: applying
+makes a new version, which is reviewed again). Undecided `should_fix` and `nice_to_have` findings do **not** block: `carried` counts
+them (plus the carried ones) and the blocker text says only blocking findings need a decision. Rejected, carried and
+applied findings count as decided. Any later version (a change request or a restore) makes the review
 stale ("the demo changed after the last review: review it again"). A running review or change also blocks.
 
 **A required state without a screenshot blocks Finish.** Every screen x state of the version's brief (the 30-item cap
@@ -292,7 +324,7 @@ unanswered": every item of the brief's `## Open questions` needs an entry under 
 IDs"). A brief with no open questions is never blocked; the no-UI path ("Split into tickets") refuses the same way (409
 `gate_blocked`).
 
-When Finish runs (after the gate), the undecided non-blocking findings of the latest review become `deferred`
+When Finish runs (after the gate), the undecided non-blocking findings of the list become `carried`
 ("carried at finish") and are written under `## Carry into implementation` (so `brief.md` in the docs PR holds them). The
 split proposal reads them without changing anything.
 
@@ -461,7 +493,7 @@ The studio works at 360 px and on desktop, in light and dark. On a phone:
   are not lost.
 
 On desktop the demo views and the option tabs follow the tabs pattern: Left and Right move between tabs, Home and End jump to the
-ends, and only the selected tab is in the Tab order. Dialogs close with Escape; dismissing a finding takes Enter in the reason box.
+ends, and only the selected tab is in the Tab order. Dialogs close with Escape; rejecting a change takes Enter in the reason box.
 
 The e2e test `web/e2e/design-studio.spec.ts` walks the happy path with the fake agent (brief, two options, versions, pin, chat,
 apply, review, finish) and then repeats the layout checks at 360 px.

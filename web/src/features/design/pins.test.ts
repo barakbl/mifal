@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage, Pin } from '@/lib/api/types'
-import { applyLabel, applyPreview, framePins, groupFindings, groupPins, isFromFrame, parsePinMessage, validReason } from './pins'
+import type { Pin } from '@/lib/api/types'
+import {
+  applyLabel, applyPreview, demoHash, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, validReason,
+  type ChangeFilters,
+} from './pins'
 
 describe('findings', () => {
   const f = (id: string, severity: Pin['severity']): Pin => ({ ...pin(id, 'proposed'), source: 'ui', severity })
@@ -21,10 +24,9 @@ describe('findings', () => {
   })
 })
 
-const pin = (id: string, status: Pin['status'] = 'open'): Pin => ({
-  id, selector: '#main', rx: 0.5, ry: 0.5, text: id, status, reason: '', carried_from: null, created_at: '',
+const pin = (id: string, status: Pin['status'] = 'approved'): Pin => ({
+  id, selector: '#main', rx: 0.5, ry: 0.5, text: id, status, reason: '', created_at: '', source: 'you',
 })
-const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({ id, role: 'user', text: id, at: '', applied_in: null, ...over })
 const click = (over: Record<string, unknown> = {}) => ({ source: 'mifal-pin', type: 'pin', selector: '#main > div.card:nth-of-type(2)', rx: 0.25, ry: 1, label: 'Save', ...over })
 
 describe('parsePinMessage', () => {
@@ -63,35 +65,50 @@ describe('isFromFrame', () => {
 })
 
 describe('pin lists', () => {
-  const pins = [pin('p1'), pin('p2', 'resolved'), pin('p3'), pin('p4', 'applied'), pin('p5', 'lost')]
+  const pins = [pin('p1'), pin('p2', 'proposed'), pin('p3'), pin('p4', 'applied'), pin('p5', 'rejected'), { ...pin('p6', 'proposed'), source: 'chat' as const }]
 
-  it('numbers the open pins like the panel does, by position', () => {
-    expect(framePins(pins).map((p) => [p.id, p.n])).toEqual([['p1', 1], ['p3', 3]])
+  it('draws the changes still to do or decide at a spot, numbered like the panel (chat suggestions have no spot)', () => {
+    expect(framePins(pins).map((p) => [p.id, p.n])).toEqual([['p1', 1], ['p2', 2], ['p3', 3]])
   })
 
-  it('groups by status', () => {
-    const g = groupPins(pins)
-    expect(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((p) => p.id)]))).toEqual({
-      open: ['p1', 'p3'], resolved: ['p2'], applied: ['p4'], lost: ['p5'], proposed: [], dismissed: [], deferred: [],
-    })
+  it('counts what Apply changes would send: the approved changes only', () => {
+    expect(applyPreview(pins)).toBe(2)
+    expect(applyPreview([pin('p1', 'proposed'), pin('p2', 'carried')])).toBe(0)
   })
 
-  it('draws findings that wait for a decision in the frame, but not dismissed ones', () => {
-    const all = [pin('p1'), pin('p2', 'proposed'), pin('p3', 'dismissed'), pin('p4', 'proposed')]
-    expect(framePins(all).map((p) => [p.id, p.n])).toEqual([['p1', 1], ['p2', 2], ['p4', 4]])
-    expect(applyPreview(all, [])).toEqual({ pins: 1, messages: 0 }) // only an accepted finding (open) is sent
+  it('labels the button with the count', () => {
+    expect(applyLabel(2, false)).toBe('Apply changes (2 approved)')
+    expect(applyLabel(0, true)).toBe('Apply changes (brief edit)')
+    expect(applyLabel(1, true)).toBe('Apply changes (1 approved, brief edit)')
+    expect(applyLabel(0, false)).toBe('Apply changes')
   })
 
-  it('counts what Apply changes would send: open pins and unapplied user messages', () => {
-    const messages = [msg('m1'), msg('m2', { applied_in: 'v2' }), msg('m3', { role: 'assistant' }), msg('m4')]
-    expect(applyPreview(pins, messages)).toEqual({ pins: 2, messages: 2 })
-    expect(applyPreview([], [])).toEqual({ pins: 0, messages: 0 })
+  it('filters by source, severity, screen and status', () => {
+    const all: Pin[] = [
+      { ...pin('a', 'proposed'), source: 'ui', severity: 'blocking', screen: 'Main' },
+      { ...pin('b', 'proposed'), source: 'ux', severity: 'nice_to_have', screen: 'Detail' },
+      { ...pin('c', 'approved'), source: 'you' },
+    ]
+    const ids = (f: Partial<ChangeFilters>) => filterChanges(all, { ...NO_FILTERS, ...f }).map((p) => p.id)
+    expect(ids({})).toEqual(['a', 'b', 'c'])
+    expect(ids({ source: 'ux' })).toEqual(['b'])
+    expect(ids({ severity: 'blocking' })).toEqual(['a'])
+    expect(ids({ screen: 'Detail' })).toEqual(['b'])
+    expect(ids({ status: 'approved' })).toEqual(['c'])
+    expect(ids({ source: 'ui', status: 'approved' })).toEqual([])
+  })
+})
+
+describe('round counts and the demo link', () => {
+  it('says what each round did, with no running total', () => {
+    expect(roundLine({ id: 'r3', status: 'done', findings: 2, bumped: 1, dropped: 0 })).toBe('Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided')
+    expect(roundLine({ id: 'r4', status: 'done', findings: 0, bumped: 4, dropped: 2, reopened: 1 })).toBe('Round 4: 0 new, 4 repeats (bumped), 2 dropped as decided, 1 reopened')
+    expect(roundLine({ id: 'r5', status: 'running' })).toBeNull()
   })
 
-  it('labels the button with the counts', () => {
-    expect(applyLabel({ pins: 2, messages: 1 }, false)).toBe('Apply changes (2 pins, 1 message)')
-    expect(applyLabel({ pins: 1, messages: 0 }, false)).toBe('Apply changes (1 pin)')
-    expect(applyLabel({ pins: 0, messages: 0 }, true)).toBe('Apply changes (brief edit)')
-    expect(applyLabel({ pins: 0, messages: 0 }, false)).toBe('Apply changes')
+  it('links the demo to a screen and state by their slugs', () => {
+    expect(demoHash('Main screen', 'Empty list')).toBe('#screen=main-screen&state=empty-list')
+    expect(demoHash('Detail')).toBe('#screen=detail')
+    expect(demoHash(undefined, 'x')).toBe('')
   })
 })

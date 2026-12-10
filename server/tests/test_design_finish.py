@@ -288,10 +288,10 @@ def test_undecided_polish_does_not_block_finish_and_is_carried_into_the_tickets_
         assert f"- Address: {carried}" in body.split("## Acceptance criteria")[1].split("##")[0]
         assert "## Decided in the design review" not in body.split("## Carry into implementation")[1]
         assert all(p.status == "proposed" for p in rv.review_state(n, "a", "v1").findings)
-        # finishing settles them: deferred, in the brief under Carry (not Decided), in the docs PR
+        # finishing settles them: carried, in the brief under Carry (not Decided), in the docs PR
         res = await fin.finish(n, request("t1"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
         assert res.closed
-        assert {p.status for p in rv.review_state(n, "a", "v1").findings} == {"deferred"}
+        assert {p.status for p in rv.review_state(n, "a", "v1").findings} == {"carried"}
         brief = (design_of(h, n) / "brief.md").read_text()
         assert "## Carry into implementation" in brief and carried in brief and "Decided:" not in brief
         pr = next(p for p in h.gh._state.prs if p.number == res.pr.number)
@@ -309,7 +309,7 @@ def test_a_dismissed_finding_is_decided_in_the_ticket_and_a_deferred_one_is_carr
         h, studio, rv, fin, n = await ready(tmp_path, dismiss_all=False)
         found = rv.review_state(n, "a", "v1").findings
         dismiss(rv, n, found[0].id, "Never do this")
-        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="defer"))
+        rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="carry"))
         body = (await fin.propose(n)).tickets[0].body
         decided = body.split("## Decided in the design review")[1].split("## Carry into implementation")[0]
         carry = body.split("## Carry into implementation")[1]
