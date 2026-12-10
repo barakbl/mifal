@@ -24,6 +24,22 @@ from mifal.schemas import DecisionRequest
 from mifal.studio import StudioBudgetExceeded
 
 
+@pytest.fixture(autouse=True)
+def own_requirements(monkeypatch):
+    """Most tests are not about ownership: a request that assigns no requirement gives them all to its first ticket.
+    A request that assigns some is checked as it is (the ownership tests do)."""
+    real = df.DesignFinisher.finish
+
+    async def finish(self, number, req, **kw):
+        if not any(t.requirements for t in req.tickets):
+            c = self._ctx(number, req.option, req.version, gate=False)
+            await self._load_flows(c)
+            req.tickets[0].requirements = [r.id for r in c.requirements]
+        return await real(self, number, req, **kw)
+
+    monkeypatch.setattr(df.DesignFinisher, "finish", finish)
+
+
 class Calls:
     """Stands in for the batch route: records what the finisher asks for and makes the issues on the fake GitHub."""
 
@@ -650,7 +666,9 @@ def test_a_ticket_body_lists_its_transitions_and_the_receiving_screens_ticket_li
     async def main():
         h, studio, rv, fin, n = await with_flows(tmp_path)
         calls = Calls(h.gh)
-        res = await fin.finish(n, flow_request({"t1": ["f1"], "t2": ["f2"]}), create_tickets=calls, end_run=h.rt.finish_design)
+        req = flow_request({"t1": ["f1"], "t2": ["f2"]})
+        req.tickets[0].requirements, req.tickets[1].requirements = ["R1", "R2", "R4", "R5"], ["R3", "R6"]
+        res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
         assert res.closed
         by_key = {t.key: t.body for t in calls.calls[0][0]}
         assert "## Flows this ticket wires" in by_key["t1"] and "Main screen · Open the item → Detail (navigate)" in by_key["t1"]

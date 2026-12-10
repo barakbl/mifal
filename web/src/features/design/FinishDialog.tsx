@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import type { FinishRequest, FinishResult, Flow, SplitDraft, SplitProposal } from '@/lib/api/types'
+import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useFinishDesign, useProposeSplit } from './hooks'
 
 /** Would "`key` is blocked by `blocker`" close a loop (`blocker` already waits, directly or not, for `key`)? */
@@ -39,7 +39,7 @@ export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr
   return {
     option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
     tickets: tickets.map((t) => ({
-      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows,
+      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows, requirements: t.requirements,
     })),
   }
 }
@@ -55,6 +55,14 @@ export function flowProblems(flows: Flow[], tickets: SplitDraft[]): { unassigned
   const count = (id: string) => tickets.filter((t) => t.flows.includes(id)).length
   return { unassigned: flows.filter((f) => count(f.id) === 0), doubled: flows.filter((f) => count(f.id) > 1) }
 }
+
+/** Every requirement must belong to exactly one ticket: the ones that belong to none and to several. */
+export function requirementProblems(reqs: Requirement[], tickets: SplitDraft[]): { unassigned: Requirement[]; doubled: Requirement[] } {
+  const count = (id: string) => tickets.filter((t) => t.requirements.includes(id)).length
+  return { unassigned: reqs.filter((r) => count(r.id) === 0), doubled: reqs.filter((r) => count(r.id) > 1) }
+}
+
+const reqName = (r: Requirement) => `[${r.id}] ${r.text.length > 80 ? `${r.text.slice(0, 79)}…` : r.text}`
 
 /** The tickets in building order, as waves: the first wave waits for nothing, each next one for the waves before it. */
 export function buildingOrder(tickets: SplitDraft[]): string[][] {
@@ -248,6 +256,51 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
   )
 }
 
+function RequirementsPanel({ requirements, tickets, onMove }: {
+  requirements: Requirement[]; tickets: SplitDraft[]; onMove: (id: string, key: string) => void
+}) {
+  const { unassigned, doubled } = requirementProblems(requirements, tickets)
+  return (
+    <section aria-label="Requirements" data-testid="split-requirements" className="space-y-2.5 rounded-xl border p-3.5">
+      <div>
+        <h3 className="text-sm font-medium">Requirements</h3>
+        <p className="text-xs text-muted-foreground">
+          Every item of the brief has an id (<code>spec.json</code>) and belongs to exactly one ticket. One that spans screens starts with the ticket
+          that owns its screen: move it if another ticket should build it. The Requirements section of each body is written again on Create.
+        </p>
+      </div>
+      {(unassigned.length > 0 || doubled.length > 0) && (
+        <ul role="status" data-testid="requirements-problems" className="space-y-1 rounded-lg border border-status-fail-text/30 p-2.5 text-sm text-status-fail-text">
+          {unassigned.length > 0 && <li data-testid="requirements-unassigned">No ticket owns: {unassigned.map(reqName).join('; ')}</li>}
+          {doubled.length > 0 && <li data-testid="requirements-doubled">More than one ticket owns: {doubled.map(reqName).join('; ')}</li>}
+        </ul>
+      )}
+      <ul className="space-y-2">
+        {requirements.map((r) => {
+          const owners = tickets.filter((t) => t.requirements.includes(r.id))
+          return (
+            <li key={r.id} data-testid={`requirement-${r.id}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5">
+              <p className="break-words text-sm"><span className="font-mono text-xs">{r.id}</span> {r.text}</p>
+              <p className="text-xs text-muted-foreground">{r.kind} · verify: {r.verify} · {r.source}</p>
+              <div role="group" aria-label={`Ticket that owns ${r.id}`} className="flex flex-wrap gap-x-4 gap-y-1">
+                {tickets.map((t, i) => (
+                  <label key={t.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+                    <input
+                      type="radio" name={`req-owner-${r.id}`} checked={owners.length === 1 && owners[0].key === t.key}
+                      data-testid={`requirement-owner-${r.id}-${t.key}`} onChange={() => onMove(r.id, t.key)}
+                    />
+                    <span>#{i + 1} {t.title || 'Untitled'}</span>
+                  </label>
+                ))}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 function OrderPanel({ tickets, flows, onSwap }: { tickets: SplitDraft[]; flows: Flow[]; onSwap: (first: string, second: string) => void }) {
   const waves = buildingOrder(tickets)
   const title = (key: string) => tickets.find((t) => t.key === key)?.title || 'Untitled'
@@ -338,18 +391,27 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
 
   const flowList = proposal?.flows ?? []
   const problems = flowProblems(flowList, tickets)
+  const reqList = proposal?.requirements ?? []
+  const reqProblems = requirementProblems(reqList, tickets)
   const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
+    && reqProblems.unassigned.length === 0 && reqProblems.doubled.length === 0
   const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
   const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
   const remove = (key: string) => setTickets((all) => {
     const gone = all.find((t) => t.key === key)
     const rest = all.filter((t) => t.key !== key).map((t) => ({ ...t, blocked_by: t.blocked_by.filter((k) => k !== key) }))
     // the transitions of a removed ticket go to the first one left (never twice)
-    if (gone && rest.length) rest[0] = { ...rest[0], flows: [...new Set([...rest[0].flows, ...gone.flows])] }
+    if (gone && rest.length) {
+      rest[0] = { ...rest[0], flows: [...new Set([...rest[0].flows, ...gone.flows])], requirements: [...new Set([...rest[0].requirements, ...gone.requirements])] }
+    }
     return rest
   })
   const toggleFlow = (id: string, key: string, on: boolean) => setTickets((all) => all.map((t) => (
     t.key !== key ? t : { ...t, flows: on ? [...new Set([...t.flows, id])] : t.flows.filter((f) => f !== id) }
+  )))
+  // a requirement has one owner: picking a ticket takes it from the others
+  const moveRequirement = (id: string, key: string) => setTickets((all) => all.map((t) => (
+    t.key === key ? { ...t, requirements: [...new Set([...t.requirements, id])] } : { ...t, requirements: t.requirements.filter((r) => r !== id) }
   )))
   // Ticking a box for a pair that links both ways moves its transitions too, like the swap button, so the second ticket owns both directions.
   const blockBy = (key: string, blocker: string, on: boolean) => setTickets((all) => {
@@ -396,6 +458,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             ))}
             {tickets.some((t) => t.blocked_by.length > 0) && <OrderPanel tickets={tickets} flows={flowList} onSwap={swapOrder} />}
             {flowList.length > 0 && <FlowsPanel flows={flowList} note={proposal.flows_note} tickets={tickets} onToggle={toggleFlow} />}
+            {reqList.length > 0 && <RequirementsPanel requirements={reqList} tickets={tickets} onMove={moveRequirement} />}
             {tickets.length > 1 && (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
                 Umbrella title

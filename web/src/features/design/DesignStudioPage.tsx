@@ -17,6 +17,8 @@ import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BriefPanel } from './BriefPanel'
+import { OpenQuestions } from './OpenQuestions'
+import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { FinishDialog } from './FinishDialog'
@@ -123,15 +125,20 @@ function FinishDesign({ number, option, open, setOpen, onDone }: {
 }
 
 /** The no-UI path: the brief says no UI, so there is no demo and no review: the approved brief goes straight to tickets. */
-function SplitIntoTickets({ number, approved, open, setOpen, onDone }: {
-  number: number; approved: boolean; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+function SplitIntoTickets({ number, approved, unanswered, open, setOpen, onDone }: {
+  number: number; approved: boolean; unanswered: number; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
 }) {
   return (
     <div className="max-md:w-full">
-      <Button className="max-md:h-11 max-md:w-full" data-testid="split-into-tickets" disabled={!approved} onClick={() => setOpen(true)}>
+      <Button className="max-md:h-11 max-md:w-full" data-testid="split-into-tickets" disabled={!approved || unanswered > 0} onClick={() => setOpen(true)}>
         <FlagIcon /> Split into tickets
       </Button>
       {!approved && <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">Approve the brief first.</p>}
+      {approved && unanswered > 0 && (
+        <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">
+          {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered: answer each, or set it to &quot;Coder decides&quot;.
+        </p>
+      )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
     </div>
   )
@@ -207,7 +214,7 @@ export default function DesignStudioPage() {
             </div>
           )}
           {(parked || finishing) && noUi && (
-            <SplitIntoTickets number={number} approved={brief.data?.approved === true} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+            <SplitIntoTickets number={number} approved={brief.data?.approved === true} unanswered={unansweredCount(brief.data?.markdown ?? '')} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
           )}
         </div>
 
@@ -261,6 +268,7 @@ export default function DesignStudioPage() {
         )}
 
         {parked && <BriefPanel number={number} title={s?.title ?? ''} />}
+        {parked && <OpenQuestions number={number} />}
 
         {!s && design.isError ? (
           <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">

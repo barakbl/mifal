@@ -5,10 +5,10 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import type {
-  BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, ReviewState, SplitDraft, SplitProposal, StudioState,
+  BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
-import { buildFinishRequest, buildingOrder, moved, pairFlows, swapPair, wouldCycle } from './FinishDialog'
+import { buildFinishRequest, buildingOrder, moved, pairFlows, requirementProblems, swapPair, wouldCycle } from './FinishDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
     },
   }
 })
@@ -25,12 +25,12 @@ vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header /> }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const draft = (key: string, over: Partial<SplitDraft> = {}): SplitDraft => ({
-  key, title: `Ticket ${key}`, body: `Body ${key}`, blocked_by: [], screens: [], workflow: 'default', start: false, flows: [], ...over,
+  key, title: `Ticket ${key}`, body: `Body ${key}`, blocked_by: [], screens: [], workflow: 'default', start: false, flows: [], requirements: [], ...over,
 })
 const proposal = (over: Partial<SplitProposal> = {}): SplitProposal => ({
   tickets: [draft('t1'), draft('t2', { blocked_by: ['t1'] })], umbrella_title: 'Design: Settings', design_path: 'docs/design/9-settings/',
   has_ui: true, files: ['brief.md', 'demo/index.html'], fallback: false, paused: false, workflows: ['default', 'other'],
-  default_workflow: 'default', flows: [], flows_note: '', ...over,
+  default_workflow: 'default', flows: [], flows_note: '', requirements: [], ...over,
 })
 const flow = (id: string, from: string, label: string, to: string, over: Partial<Flow> = {}): Flow => ({
   id, from: { screen: from, state: '', element: { selector: `#${id}`, label } }, to: { screen: to, state: '' }, kind: 'navigate',
@@ -95,7 +95,7 @@ describe('split helpers', () => {
     const req = buildFinishRequest('a', [draft('t1'), draft('t2')], false, ' U ')
     expect(req.umbrella_title).toBe('U')
     expect(req.docs_pr).toBe(false)
-    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false, flows: [] })
+    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false, flows: [], requirements: [] })
   })
 })
 
@@ -364,5 +364,82 @@ describe('the building order', () => {
     await user.click(await screen.findByTestId('finish-design'))
     await screen.findByTestId('split-title-t1')
     expect(screen.queryByTestId('split-order')).not.toBeInTheDocument()
+  })
+})
+
+const req = (id: string, text: string, over: Partial<Requirement> = {}): Requirement => ({
+  id, text, kind: 'constraint', screen: null, state: null, source: 'brief: Constraints #1', ticket: null, verify: 'e2e', ...over,
+})
+
+describe('the requirements panel', () => {
+  const reqs = [req('R1', 'Nav entry shows the untriaged count'), req('R2', 'Reachable from the board view', { verify: 'screenshot' })]
+
+  it('finds the requirements no ticket owns and the ones two tickets own', () => {
+    const t = [draft('a', { requirements: ['R1'] }), draft('b', { requirements: ['R1'] })]
+    const p = requirementProblems(reqs, t)
+    expect(p.doubled.map((r) => r.id)).toEqual(['R1'])
+    expect(p.unassigned.map((r) => r.id)).toEqual(['R2'])
+  })
+
+  it('lists the unassigned ones in red, keeps Create off and sends the owners once each has one', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ requirements: reqs, tickets: [draft('t1', { requirements: ['R1'] }), draft('t2')] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('requirements-unassigned')).toHaveTextContent('[R2] Reachable from the board view')
+    expect(screen.getByTestId('requirement-R2')).toHaveTextContent('verify: screenshot')
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+    await user.click(screen.getByTestId('requirement-owner-R2-t2'))
+    expect(screen.queryByTestId('requirements-problems')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('requirement-owner-R1-t2')) // moving takes it from the first ticket: never two owners
+    expect(screen.getByTestId('requirement-owner-R1-t1')).not.toBeChecked()
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { requirements: string[] }) => t.requirements)).toEqual([[], ['R2', 'R1']])
+  })
+})
+
+describe('the open questions', () => {
+  const md = '# T\n\n## Open questions\n- Which label source?\n- Undo window?\n\n## Answers\n- Undo window? → Coder decides: 10 s\n'
+
+  it('shows each question with its answer and sends an answer or "Coder decides"', async () => {
+    m.getBrief.mockResolvedValue(brief({ markdown: md }))
+    m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 open question is unanswered: answer each, or set it to "Coder decides".'], open_questions: 1 }))
+    m.saveAnswers = vi.fn().mockResolvedValue(brief({ markdown: md }))
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('open-questions-left')).toHaveTextContent('1 unanswered')
+    expect(screen.getByTestId('finish-design')).toBeDisabled()
+    expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 open question is unanswered')
+    expect(screen.getByTestId('question-done-1')).toBeInTheDocument()
+    expect(screen.getByTestId('question-coder-1')).toBeChecked()
+    expect(screen.getByTestId('question-constraint-1')).toHaveValue('10 s')
+    expect(screen.getByTestId('question-save-0')).toBeDisabled() // nothing to save yet
+    await user.type(screen.getByTestId('question-answer-0'), 'From GitHub labels')
+    await user.click(screen.getByTestId('question-save-0'))
+    await waitFor(() => expect(m.saveAnswers).toHaveBeenCalled())
+    expect(m.saveAnswers.mock.calls[0][2]).toEqual({
+      answers: [{ question: 'Which label source?', answer: 'From GitHub labels', coder_decides: false, constraint: '' }],
+    })
+  })
+
+  it('sends "Coder decides" with a constraint', async () => {
+    m.getBrief.mockResolvedValue(brief({ markdown: '# T\n\n## Open questions\n- Which label source?\n' }))
+    m.saveAnswers = vi.fn().mockResolvedValue(brief())
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('question-coder-0'))
+    await user.type(screen.getByTestId('question-constraint-0'), 'keep it simple')
+    await user.click(screen.getByTestId('question-save-0'))
+    await waitFor(() => expect(m.saveAnswers).toHaveBeenCalled())
+    expect(m.saveAnswers.mock.calls[0][2].answers[0]).toEqual({
+      question: 'Which label source?', answer: '', coder_decides: true, constraint: 'keep it simple',
+    })
+  })
+
+  it('shows nothing for a brief with no open questions', async () => {
+    renderPage()
+    await screen.findByTestId('finish-design')
+    expect(screen.queryByTestId('open-questions')).not.toBeInTheDocument()
   })
 })
