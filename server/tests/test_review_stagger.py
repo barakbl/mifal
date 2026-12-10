@@ -161,7 +161,7 @@ def test_join_summary_shows_the_reviewers_cache_tokens(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         join = next(s for s in rec.steps if s.node_type == "join")
-        assert "Reviewers: 6.0k tokens read from cache, 1.2k written" in join.summary
+        assert "Reviewers: 7.0k tokens read from cache, 1.4k written" in join.summary
         await h.rt.stop()
 
     run(main())

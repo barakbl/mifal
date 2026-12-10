@@ -177,7 +177,7 @@ def test_rerun_reviews_runs_every_reviewer(tmp_path):
         await h.rt.run_until_idle()
         rec = h.record(n, 2)
         revs = [s for s in rec.steps if s.role == "reviewer"]
-        assert len(revs) == 6 and all(s.status == "succeeded" and s.approved_round is None for s in revs)
+        assert len(revs) == 7 and all(s.status == "succeeded" and s.approved_round is None for s in revs)
         await h.rt.stop()
 
     run(main())
