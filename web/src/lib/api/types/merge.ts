@@ -114,7 +114,7 @@ export interface MergeStageCi {
   triage: string
 }
 
-export type FlakyState = 'active' | 'quarantined' | 'fixed'
+export type FlakyState = 'active' | 'quarantined' | 'dormant' | 'fixed'
 export interface FlakyOccurrence {
   pr: number | null
   head: string

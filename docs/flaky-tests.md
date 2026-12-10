@@ -68,9 +68,25 @@ recognised by this comparison; it counts as a base failure only if it happened t
 
 The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the
 fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, the failure text, how it was seen: `retry`, `rerun` or
-`quarantine-job` in CI; `nightly` from the flake hunt; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step). States: `active`, `quarantined`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
+`quarantine-job` in CI; `nightly` from the flake hunt; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step; `base` from a base-commit run). States: `active`, `quarantined`, `dormant`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
 **Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
-The panel also shows **Seen in** for each test: CI, Local check or Repair. The panel is hidden while the registry is empty.
+The panel also shows **Seen in** for each test (CI, Local check or Repair) and the **Last source** of its newest occurrence.
+It opens on **Active** and has a button per state with its count (active, quarantined, dormant, fixed); a dormant row is
+dimmed and says "not seen since <date>". The panel is hidden while the registry is empty.
+
+**Dormant.** An `active` row with no occurrence for 7 days (the same window as the fix-ticket rule) and no open fix ticket
+becomes `dormant`: a flake fixed by some other change no longer stays on the list for ever. The runtime's merge loop runs
+the sweep once a day (`Runtime.flaky_tick`, a monotonic guard, no sleep loop). A dormant row does not count for
+known-flaky and takes no part in quarantine or fix tickets; a new occurrence makes it `active` again as a new episode
+(count 0, like `fixed`). The old `prune` (delete rows seen once) is gone: dormant replaces it.
+
+**The 7-8 Dec 2026 cleanup (#614).** Under launchd's limit of 256 open files, base runs failed in bulk and passed on retry
+(7 Dec 18:57 to 9 Dec 01:33 UTC): hundreds of `source: base` records with no failure text, and 22 false fix tickets. Once
+per repo DB, the first `flaky_tick` after the upgrade removes the `base` occurrences in that window with an empty
+excerpt, deletes the rows left empty, recomputes count and first/last seen of the others, and clears the fix-ticket link
+of a row whose ticket was closed as not planned (so a real flake can open a new one). It runs for every registered repo
+(each has a runtime), is logged with the counts, and is idempotent (the setting `flaky_registry_cleaned_614` marks it
+done once every ticket lookup on GitHub worked).
 
 The **Test time** panel sits right below it on the Logs page (`ci.md`, "Test time (server)"): how long the server tests
 take in CI on the base branch (the total over time, the slowest files, the files that grew most in 7 days, and the Run
@@ -222,7 +238,7 @@ for a week, make it required: `docs/ci.md`, "Making the stability job required".
 
 The board shows a banner above 2% or above 5 tests: the share of `main` pushes in the last 7 days whose CI run held a retried
 test (counted once per push from the `server-junit` report that `base_health.record_test_times` already reads,
-`flake_budget.py`), and the number of active flaky tests (a flake in the last 7 days, not quarantined or fixed). The banner links
+`flake_budget.py`), and the number of active flaky tests (a flake in the last 7 days, not quarantined, dormant or fixed). The banner links
 to the Flaky tests panel.
 
 ### Rules for new tests

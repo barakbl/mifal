@@ -486,3 +486,38 @@ def test_a_trigger_label_taken_off_by_the_run_start_does_not_cancel_the_run(tmp_
         assert h.record(n).status == "cancelled"
 
     run(main())
+
+
+# ---- the registry cleanup and the dormant sweep (#614) ----------------------------------------------------------
+
+
+def test_the_tick_cleans_the_registry_once_and_retires_dormant_tests_once_a_day(tmp_path):
+    from mifal.runtime.engine import FLAKY_CLEANED
+    from mifal.settings import get_setting
+
+    async def main():
+        h = Harness(tmp_path)
+        incident = flaky.INCIDENT_START + timedelta(hours=2)
+        flaky.record_flake(h.engine, "t.py::false", pr=None, head="b1", run_url="", source="base", now=incident)
+        flaky.record_flake(h.engine, "t.py::np", pr=None, head="r1", run_url="", source="retry", now=incident)
+        n = h.issue("dropped")
+        h.gh.close_issue(n, None, "not_planned")
+        flaky.set_fix_ticket(h.engine, "t.py::np", n)
+        flaky.record_flake(h.engine, "t.py::quiet", pr=None, head="r1", run_url="", source="retry",
+                           now=datetime.now(timezone.utc) - timedelta(days=9))
+
+        await h.rt.flaky_tick()
+        assert flaky.get(h.engine, "t.py::false") is None
+        assert flaky.get(h.engine, "t.py::np").fix_ticket is None
+        assert flaky.get(h.engine, "t.py::quiet").state == "dormant"
+        assert get_setting(h.engine, FLAKY_CLEANED)
+
+        # a later flake of the dormant test wakes it; the same-day tick leaves it alone, the cleanup does not run again
+        flaky.record_flake(h.engine, "t.py::quiet", pr=None, head="r2", run_url="", source="retry",
+                           now=datetime.now(timezone.utc) - timedelta(days=8))
+        flaky.record_flake(h.engine, "t.py::false2", pr=None, head="b1", run_url="", source="base", now=incident)
+        await h.rt.flaky_tick()
+        assert flaky.get(h.engine, "t.py::quiet").state == "active"  # the sweep ran less than a day ago
+        assert flaky.get(h.engine, "t.py::false2") is not None  # the cleanup ran once only
+
+    run(main())

@@ -11,10 +11,18 @@ import { cn } from '@/lib/utils'
 const STATE_CLS: Record<FlakyState, string> = {
   active: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
   quarantined: 'bg-destructive/10 text-destructive',
+  dormant: 'bg-muted text-muted-foreground',
   fixed: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
 }
 
-const STATE_LABEL: Record<FlakyState, string> = { active: 'flaky', quarantined: 'quarantined', fixed: 'fixed' }
+const STATE_LABEL: Record<FlakyState, string> = { active: 'flaky', quarantined: 'quarantined', dormant: 'dormant', fixed: 'fixed' }
+
+const TABS: { state: FlakyState; label: string }[] = [
+  { state: 'active', label: 'Active' },
+  { state: 'quarantined', label: 'Quarantined' },
+  { state: 'dormant', label: 'Dormant' },
+  { state: 'fixed', label: 'Fixed' },
+]
 
 function day(ts: string): string {
   const d = new Date(ts)
@@ -26,13 +34,24 @@ function quarantine(t: FlakyTest): string {
   return t.days_quarantined === 1 ? '1 day' : `${t.days_quarantined} days`
 }
 
-const SOURCE_LABEL: Record<string, string> = { check: 'Local check', repair: 'Repair', nightly: 'Nightly' }
+const SOURCE_LABEL: Record<string, string> = { check: 'Local check', repair: 'Repair', nightly: 'Nightly', base: 'Base run' }
 
 /** Where the occurrences came from, newest first, each place once: CI (a retry, a rerun or the quarantine job), a local
  * check, or a Repair step. */
 function seenIn(t: FlakyTest): string {
   const labels = t.occurrences.map((o) => SOURCE_LABEL[o.source] ?? 'CI')
   return [...new Set(labels)].join(', ') || '—'
+}
+
+/** The source of the newest occurrence (the API lists them newest first). */
+function lastSource(t: FlakyTest): string {
+  const o = t.occurrences[0]
+  return o ? (SOURCE_LABEL[o.source] ?? 'CI') : '—'
+}
+
+/** "Last seen" of a row; a dormant one says since when it has been quiet. */
+function lastSeen(t: FlakyTest): string {
+  return t.state === 'dormant' ? `not seen since ${day(t.last_seen)}` : day(t.last_seen)
 }
 
 /** The failure text of the newest occurrence that kept one (a retried test that passed on its retry still has it). */
@@ -71,6 +90,7 @@ export function FlakyTestsPanel() {
   const repo = useRepoId()
   const query = useQuery({ queryKey: qk.flakyTests(repo), queryFn: () => api.listFlakyTests(repo), staleTime: 15_000 })
   const [all, setAll] = useState(false)
+  const [state, setState] = useState<FlakyState>('active')
   if (query.isError) {
     return (
       <div className="mb-8">
@@ -81,16 +101,32 @@ export function FlakyTestsPanel() {
   }
   const every = query.data ?? []
   if (every.length === 0) return null
-  const rows = all ? every : every.slice(0, VISIBLE)
+  const counts = Object.fromEntries(TABS.map((t) => [t.state, every.filter((r) => r.state === t.state).length])) as Record<FlakyState, number>
+  const shown = every.filter((r) => r.state === state)
+  const rows = all ? shown : shown.slice(0, VISIBLE)
+  const dim = (t: FlakyTest) => (t.state === 'dormant' ? 'opacity-60' : undefined)
   return (
     <section data-testid="flaky-panel" aria-labelledby="flaky-title" className="mb-8">
       <h2 id="flaky-title" className="mb-1 flex items-center gap-2 text-base font-semibold">
         <FlaskConicalIcon className="size-4 text-muted-foreground" aria-hidden /> Flaky tests
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
-        Tests that failed and then passed on the same commit. A test that keeps failing is quarantined with a 7-day deadline; its fix ticket waits at the bottom of Ready until then.
+        Tests that failed and then passed on the same commit. A test that keeps failing is quarantined with a 7-day deadline; its fix ticket waits at the bottom of Ready until then. A test not seen for 7 days with no open fix ticket goes dormant; a new flake makes it active again.
       </p>
-      <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
+      <div role="group" aria-label="Show tests that are" className="mb-3 flex flex-wrap gap-2">
+        {TABS.map((tab) => (
+          <button key={tab.state} type="button" data-testid={`flaky-tab-${tab.state}`} aria-pressed={state === tab.state}
+            onClick={() => { setState(tab.state); setAll(false) }}
+            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium max-md:min-h-11',
+              state === tab.state ? 'border-foreground bg-foreground text-background' : 'bg-card text-muted-foreground hover:text-foreground')}>
+            {tab.label} ({counts[tab.state]})
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 && (
+        <p data-testid="flaky-empty" className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">No {state} flaky tests</p>
+      )}
+      {shown.length > 0 && <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
         <table className="w-full text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground">
             <tr>
@@ -98,6 +134,7 @@ export function FlakyTestsPanel() {
               <th scope="col" className="px-3 py-2 font-medium">State</th>
               <th scope="col" className="px-3 py-2 text-right font-medium">Count</th>
               <th scope="col" className="px-3 py-2 font-medium">Seen in</th>
+              <th scope="col" className="px-3 py-2 font-medium">Last source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
               <th scope="col" className="px-3 py-2 font-medium">In quarantine</th>
               <th scope="col" className="px-4 py-2 font-medium">Fix ticket</th>
@@ -105,35 +142,36 @@ export function FlakyTestsPanel() {
           </thead>
           <tbody className="divide-y">
             {rows.map((t) => (
-              <tr key={t.test_id} data-testid="flaky-row">
+              <tr key={t.test_id} data-testid="flaky-row" className={dim(t)}>
                 <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
                 <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{day(t.last_seen)}</td>
+                <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-last-source">{lastSource(t)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{lastSeen(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{quarantine(t)}</td>
                 <td className="px-4 py-2"><Ticket t={t} repo={repo} /></td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card md:hidden">
+      </div>}
+      {shown.length > 0 && <ul className="divide-y overflow-hidden rounded-xl border bg-card md:hidden">
         {rows.map((t) => (
-          <li key={t.test_id} data-testid="flaky-card" className="flex flex-col gap-1.5 px-3 py-3">
+          <li key={t.test_id} data-testid="flaky-card" className={cn('flex flex-col gap-1.5 px-3 py-3', dim(t))}>
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
             <FailureText t={t} />
             <span className="text-xs text-muted-foreground">
-              {t.count}× · seen in {seenIn(t)} · last seen {day(t.last_seen)} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
+              {t.count}× · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}
-      </ul>
-      {every.length > VISIBLE && (
+      </ul>}
+      {shown.length > VISIBLE && (
         <button type="button" data-testid="flaky-toggle" onClick={() => setAll((v) => !v)}
           className="mt-2 text-sm font-medium underline underline-offset-4 max-md:min-h-11">
-          {all ? 'Show fewer' : `Show all ${every.length}`}
+          {all ? 'Show fewer' : `Show all ${shown.length}`}
         </button>
       )}
     </section>

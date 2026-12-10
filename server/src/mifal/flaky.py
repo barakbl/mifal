@@ -1,14 +1,15 @@
 """The flaky-test registry (docs/flaky-tests.md): every test seen to fail and then pass on the same commit.
 
 DB-only logic with no GitHub or git calls, so it is easy to test; `merge_ci.py` feeds it from the CI reports and acts on
-what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> `fixed` (the fix ticket's PR merged)."""
+what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> `fixed` (the fix ticket's PR merged);
+`dormant`: an `active` row not seen for 7 days with no open fix ticket (a new flake makes it `active` again)."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -23,6 +24,11 @@ OVERLOAD_RETRIES = 10  # a check that retries more tests than this ran on an ove
 RELEASE_PASSES = 20  # quarantine runs in a row that pass: ready to leave quarantine
 MAX_OCCURRENCES = 10
 EXCERPT_CAP = 4000  # the failure text kept on one occurrence
+# The 7-8 Dec 2026 incident: base runs under launchd's 256-file limit failed in bulk and passed on retry (#614).
+INCIDENT_START = datetime(2026, 12, 7, 18, 57, tzinfo=timezone.utc)
+INCIDENT_END = datetime(2026, 12, 9, 1, 33, tzinfo=timezone.utc)
+
+
 def clean_id(test_id: str) -> str:
     """A test id comes from a CI report: no backticks or line breaks (they would break out of the markdown), capped."""
     return " ".join(test_id.replace("`", "'").split())[:300]
@@ -82,10 +88,10 @@ def record_flake(
     now = now or _now()
     with Session(engine, expire_on_commit=False) as s:
         row = s.get(FlakyTest, test_id)
-        new = row is None or row.state == "fixed"
+        new = row is None or row.state in ("fixed", "dormant")
         if row is None:
             row = FlakyTest(test_id=test_id, first_seen=now, last_seen=now)
-        elif row.state == "fixed":  # it flakes again after its fix: a new episode
+        elif row.state in ("fixed", "dormant"):  # it flakes again after its fix, or after going quiet: a new episode
             row.state, row.count, row.fix_ticket, row.quarantined_at = "active", 0, None, None
             row.quarantine_passes, row.ready_noted, row.escalated = 0, False, False
         occ = occurrences(row)
@@ -105,7 +111,7 @@ def record_flake(
 
 def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None) -> dict[str, FlakyTest]:
     """The `test_ids` that are known flaky: an `active` row with an occurrence in the last 7 days. A quarantined test is
-    deselected from the run and a fixed one is not flaky any more, so neither counts."""
+    deselected from the run, a fixed one is not flaky any more and a dormant one went quiet, so none of them counts."""
     now = now or _now()
     out: dict[str, FlakyTest] = {}
     with Session(engine, expire_on_commit=False) as s:
@@ -133,7 +139,7 @@ def list_all(engine: Engine) -> list[FlakyTest]:
 
 def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
     """Three flakes within 7 days, from any source, and no open fix ticket."""
-    return (row.state != "fixed" and row.fix_ticket is None
+    return (row.state not in ("fixed", "dormant") and row.fix_ticket is None
             and _recent(row, now or _now()) >= FLAKES_FOR_TICKET)
 
 
@@ -152,21 +158,66 @@ def overloaded(retried: int, error: str | None = None) -> bool:
     return retried > OVERLOAD_RETRIES or any(m in text for m in OVERLOAD_ERRORS)
 
 
-def prune(engine: Engine, now: datetime | None = None) -> int:
-    """Clean the registry once: an `active` row with no fix ticket stays only with 2 or more occurrences on 2 or more
-    days. A row seen in the last hour is left alone (a run may be using it). Returns the rows deleted."""
-    now = now or _now()
-    gone = 0
+def _when(o: dict[str, Any]) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat(str(o.get("date"))))
+    except ValueError:
+        return None
+
+
+def cleanup_base_incident(engine: Engine, not_planned: Callable[[int], bool], now: datetime | None = None) -> dict[str, int]:
+    """One-time cleanup (#614): drop the `base` occurrences with an empty excerpt dated inside the 7-8 Dec incident
+    window, delete the rows left empty, recompute `count`/`first_seen`/`last_seen` of the others and clear the fix-ticket
+    link of a row whose ticket was closed as not planned (`not_planned(number)`), so a real flake can open a new one.
+    Idempotent. Returns the counts."""
+    out = {"occurrences_removed": 0, "rows_deleted": 0, "rows_recomputed": 0, "links_cleared": 0}
+    verdicts: dict[int, bool] = {}
     with Session(engine) as s:
         for row in s.exec(select(FlakyTest)).all():
-            if row.state != "active" or row.fix_ticket or now - _aware(row.last_seen) < timedelta(hours=1):
-                continue
             occ = occurrences(row)
-            days = {str(o.get("date"))[:10] for o in occ}
-            if len(occ) >= 2 and len(days) >= 2:
+            kept = []
+            for o in occ:
+                when = _when(o)
+                incident = (o.get("source") == "base" and not o.get("excerpt") and when is not None
+                            and INCIDENT_START <= when <= INCIDENT_END)
+                if not incident:
+                    kept.append(o)
+            removed = len(occ) - len(kept)
+            if removed:
+                out["occurrences_removed"] += removed
+                if not kept:
+                    s.delete(row)
+                    out["rows_deleted"] += 1
+                    continue
+                dates = [w for o in kept if (w := _when(o)) is not None]
+                row.occurrences_json = json.dumps(kept)
+                row.count = max(row.count - removed, len(kept))
+                if dates:
+                    row.first_seen, row.last_seen = min(dates), max(dates)
+                out["rows_recomputed"] += 1
+            if row.fix_ticket and row.state != "fixed":
+                if row.fix_ticket not in verdicts:
+                    verdicts[row.fix_ticket] = bool(not_planned(row.fix_ticket))
+                if verdicts[row.fix_ticket]:
+                    row.fix_ticket = None
+                    out["links_cleared"] += 1
+            s.add(row)
+        s.commit()
+    return out
+
+
+def retire_dormant(engine: Engine, ticket_open: Callable[[int], bool], now: datetime | None = None) -> list[str]:
+    """An `active` row with no occurrence for 7 days and no open fix ticket becomes `dormant`. A claim (`fix_ticket` 0)
+    counts as open. Returns the ids retired."""
+    now = now or _now()
+    gone: list[str] = []
+    with Session(engine) as s:
+        for row in s.exec(select(FlakyTest).where(FlakyTest.state == "active")).all():
+            if _recent(row, now) > 0 or row.fix_ticket == 0 or (row.fix_ticket and ticket_open(row.fix_ticket)):
                 continue
-            s.delete(row)
-            gone += 1
+            row.state = "dormant"
+            s.add(row)
+            gone.append(row.test_id)
         s.commit()
     return gone
 
