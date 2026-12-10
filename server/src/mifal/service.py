@@ -320,7 +320,7 @@ class Service:
         self.echo("Stop that server first (for dev.sh: Ctrl+C).")
         return True
 
-    def install(self, host: str, port: int) -> int:
+    def install(self, host: str, port: int, restart: bool = False) -> int:
         if not self._supported():
             return 0
         found, missing = find_tools(self.which)
@@ -333,7 +333,10 @@ class Service:
         self.plist.parent.mkdir(parents=True, exist_ok=True)
         loaded = self.launchctl.loaded(self.label)
         unchanged = self.plist.exists() and self.plist.read_bytes() == data
-        if loaded and unchanged:
+        if loaded and unchanged and restart:
+            self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
+            self.launchctl.kickstart(self.label)
+        elif loaded and unchanged:
             self.echo(f"already installed and running ({self.label}); nothing to change")
         else:
             if loaded:
@@ -349,8 +352,21 @@ class Service:
                 return 1
             self.echo(f"installed {self.plist}")
         self.echo(f"serving {self.home} at http://{_display_host(host)}:{port}  (logs: {log_path(self.home)})")
+        self._report_tailscale()
         self._report_missing(missing)
         return 0
+
+    def _report_tailscale(self) -> None:
+        """`tailscale: <url>` when the setting is on (a down Tailscale is the doctor's business)."""
+        from . import tailscale
+        from .home import load_global_settings, open_home
+
+        try:
+            if not load_global_settings(open_home(self.home)).tailscale_serve:
+                return
+            self.echo(f"tailscale: {tailscale.url_for(tailscale.Tailscale().status())}")
+        except tailscale.TailscaleError as exc:
+            self.echo(f"tailscale: on, but not ready ({exc})")
 
     def _wait_unloaded(self, tries: int = 20) -> None:
         for _ in range(tries):
@@ -464,6 +480,7 @@ class Service:
             self.echo(f"self-update: blocked ({update.get('reason') or 'no reason given'})")
         else:
             self.echo(f"self-update: available ({update.get('status')})")
+        self._report_tailscale()
         self._report_missing(missing)
         return 0
 

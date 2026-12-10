@@ -53,6 +53,9 @@ RUNTIME_ENV = "MIFAL_RUNTIME"  # "0" disables the engine
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 BIND_HOST_ENV = "MIFAL_BIND_HOST"  # set by `mifal ui`; enables the Host check below
 ALLOWED_HOSTS_ENV = "MIFAL_ALLOWED_HOSTS"  # extra comma-separated host names (e.g. behind a reverse proxy)
+TAILSCALE_NAME_ENV = "MIFAL_TAILSCALE_NAME"  # set by `mifal ui --tailscale`: the ts.net name behind `tailscale serve`
+TAILSCALE_LOGINS_ENV = "MIFAL_TAILSCALE_LOGINS"  # comma-separated logins allowed on that name
+TAILSCALE_LOGIN_HEADER = "tailscale-user-login"  # set by `tailscale serve`, which strips a client's copy
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -63,7 +66,8 @@ def allowed_hosts() -> set[str] | None:
     if not bind or bind in ("0.0.0.0", "::"):
         return None
     extra = {h.strip().lower() for h in os.environ.get(ALLOWED_HOSTS_ENV, "").split(",") if h.strip()}
-    return LOCAL_HOSTS | {bind.lower()} | extra
+    ts_name = os.environ.get(TAILSCALE_NAME_ENV, "").strip().lower()
+    return LOCAL_HOSTS | {bind.lower()} | extra | ({ts_name} if ts_name else set())
 
 
 def _hostname(netloc: str) -> str:
@@ -147,14 +151,32 @@ def create_app(
     )
 
     hosts = allowed_hosts()
+    ts_name = os.environ.get(TAILSCALE_NAME_ENV, "").strip().lower()
+    ts_logins = {x.strip().lower() for x in os.environ.get(TAILSCALE_LOGINS_ENV, "").split(",") if x.strip()}
 
     @app.middleware("http")
     async def _local_only(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         """Defend the local server against other web pages: DNS rebinding (unknown Host) and cross-site requests
-        that change state (a foreign Origin on POST/PUT/DELETE; browsers send no CORS preflight for bodiless POSTs)."""
+        that change state (a foreign Origin on POST/PUT/DELETE; browsers send no CORS preflight for bodiless POSTs).
+        Requests under the tailnet name are served only for an allowed Tailscale login."""
         host = request.headers.get("host", "")
+        peer = request.client.host if request.client else ""
+        forwarded = request.headers.get("x-forwarded-host")
+        if ts_name and forwarded and peer in LOCAL_HOSTS:  # a proxy on this machine; a remote peer's copy is ignored
+            host = forwarded.split(",")[0].strip()
         if hosts is not None and _hostname(host) not in hosts:
             return JSONResponse(status_code=400, content={"detail": f"unknown host {host!r}"})
+        if ts_name and _hostname(host) == ts_name:
+            login = request.headers.get(TAILSCALE_LOGIN_HEADER, "").strip().lower()
+            if login not in ts_logins:
+                seen = f"the login {login!r}" if login else "no Tailscale login"
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": f"mifal is not open to {seen} here. Add the login to `tailscale_allowed_logins` "
+                        "in the global settings to allow it."
+                    },
+                )
         origin = request.headers.get("origin")
         if request.method not in _SAFE_METHODS and origin and origin not in CORS_ORIGINS:
             if urlsplit(origin).netloc.lower() != host.lower():

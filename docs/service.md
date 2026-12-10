@@ -63,6 +63,25 @@ If a live process already owns the home, a second `mifal ui` exits, and `mifal s
 (pid and how it was started: `service`, `manual` or `dev --reload`) and does nothing. A file left by a crashed
 process is ignored.
 
+## Phone and other devices (Tailscale)
+
+`mifal ui --tailscale` (or `mifal service install --tailscale`) publishes mifal on your tailnet with `tailscale serve`:
+`https://<name>.ts.net:8443` is proxied to the server, which keeps binding `127.0.0.1`. The flag turns on the global
+setting `tailscale_serve`, so the launchd service keeps it after restarts and self-updates.
+
+- **What is exposed:** the whole UI and API, which can start agents and push code. Only through your tailnet.
+- **Who can reach it:** a request under the `ts.net` name is served only when the `Tailscale-User-Login` header (set by
+  `tailscale serve`, which strips a copy sent by the client) names an allowed login: the node's owner, plus any in the
+  global setting `tailscale_allowed_logins`. Anyone else gets 403. Your tailnet ACLs apply on top. Requests on
+  `localhost` / `127.0.0.1` behave as before.
+- **Why serve and not funnel:** funnel puts the name on the public internet. mifal never runs it.
+- **Port 8443** keeps 443 free for your other serve entries. mifal only touches its own entry (never `serve reset`).
+- **Needs:** the `tailscale` CLI, a logged-in node, and HTTPS certificates enabled for the tailnet (admin console, DNS
+  page). Otherwise the command fails with what to do, and nothing is served. `--tailscale` with `--host 0.0.0.0` is refused.
+- `mifal tailscale status` shows the URL, the serve config and the allowed logins; the URL is also in
+  `mifal service status` and `mifal doctor`.
+- **Turn off:** `mifal tailscale off` removes the serve entry and the setting; restart the service afterwards.
+
 ## Logs
 
 stdout and stderr go to `<home>/logs/service.log`: `mifal service logs -f`. The file is not rotated and grows

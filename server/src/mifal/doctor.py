@@ -81,6 +81,23 @@ def _check_git_installed() -> DoctorCheck:
     return _check("git", "Git", "ok", f"git {version}")
 
 
+def _check_tailscale() -> list[DoctorCheck]:
+    """Only when the `tailscale_serve` setting is on: can `tailscale serve` work, and where is mifal reachable."""
+    from . import tailscale
+    from .home import load_global_settings, open_home
+
+    try:
+        if not load_global_settings(open_home()).tailscale_serve:
+            return []
+    except Exception:  # an unreadable home is reported by the other checks
+        return []
+    try:
+        node = tailscale.Tailscale().status()
+    except tailscale.TailscaleError as exc:
+        return [_check("tailscale", "Tailscale", "warn", f"Serving on the tailnet is on, but {exc}.", "mifal tailscale status")]
+    return [_check("tailscale", "Tailscale", "ok", f"mifal is on the tailnet at {tailscale.url_for(node)}")]
+
+
 def _check_repo(project: Project) -> DoctorCheck:
     configured = load_settings(project).repo
     if configured:
@@ -294,7 +311,7 @@ def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
 def run_machine() -> DoctorReport:
     """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
     sdk, cli = _check_sdk()
-    checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli)]
+    checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli), *_check_tailscale()]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 
 
