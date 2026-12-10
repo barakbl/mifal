@@ -16,7 +16,7 @@ import { StepProgress } from '@/features/runs/StepProgress'
 import { MergeStep } from './MergeStep'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_TONE, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
+import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
 import { ManagerNote } from './ManagerNote'
 import { StackBadge, StackSection } from './stack'
@@ -296,6 +296,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
           <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
             Paused: main is red
+          </span>
+        )}
+        {isDecisionHold(card) && (
+          <span data-testid={`decision-hold-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
+            {card.merge_detail}
           </span>
         )}
         {card.merge_step != null && card.merge_state !== 'base_red' && (

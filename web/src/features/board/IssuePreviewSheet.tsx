@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
+import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
 import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -62,6 +63,7 @@ export function IssuePreviewSheet({
               {data.assignees.length > 0 && <span>Assigned to {data.assignees.map((a) => `@${a}`).join(', ')}</span>}
             </div>
           )}
+          {data && <div className="flex pt-1"><AutonomyChip number={number} /></div>}
           {data && <Labels showStatus labels={data.labels} className="pt-1" />}
           {data && (data.blocked_by?.length ?? 0) > 0 && (
             <p data-testid="issue-sheet-blocked-by" className="flex flex-wrap items-center gap-x-1.5 pt-1 text-xs text-muted-foreground">

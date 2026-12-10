@@ -112,7 +112,7 @@ run or a board claim exists.
 | `GET /api/repos/{repo}/triage` | the same for one repo, same filters |
 | `POST /api/repos/{repo}/issues/suggest-board` | `{title, body}`: Haiku's suggestion for a ticket not created yet -> `{suggestion}` (null when unsure) |
 | `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels}` -> triaged (404, 409 already triaged, 422 bad board/label) |
-| `POST /api/repos/{repo}/triage/apply` | `{numbers}`: apply each stored suggestion as one batch -> `{batch, applied, skipped}` |
+| `POST /api/repos/{repo}/triage/apply` | `{numbers, autonomy?}`: apply each stored suggestion as one batch (with `autonomy` 1, 2 or 3 every ticket gets that level, else its suggestion's) -> `{batch, applied, skipped}` |
 | `POST /api/repos/{repo}/triage/{number}/close` | `{reason, comment, duplicate_of}`: close on GitHub -> triaged `via: "closed"` (404, 409 triaged / moved on, 422, 502 GitHub refused) |
 | `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on); reopens a closed ticket |
 | `POST /api/repos/{repo}/triage/undo-batch` | `{batch}`: undo every ticket of the batch that still can be -> `{undone, skipped}` |

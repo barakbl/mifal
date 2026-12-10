@@ -63,4 +63,23 @@ options and render as free text). The answer goes back as before (the `questions
 `mifal:needs-input`): `answers` is one string per question, an option label, an option id or free text.
 `StepReview.questions` keeps the question text; `StepReview.question_items` has the structured form.
 
+## UI (issue #623)
+
+All of it works at 360 px: the controls are 44 px tall and stack, nothing scrolls sideways. Code: `web/src/features/autonomy/`.
+
+- **Triage and New ticket:** a 3-way control ("Decide for me (3)", "Ask when it matters (2)", "Ask me everything (1)"),
+  preselected with Haiku's level and its reason, else the board's default (then nothing is sent, the ticket stays on
+  the default). The bulk bar of the Triage list has "Autonomy for all" (Suggested, 3, 2, 1): it goes to
+  `POST /triage/apply` as `autonomy` and, for "Triage selected", into the wizard as the draft level.
+- **Board:** "Default autonomy" next to the Prod verify setting (`PUT /workflows/{id}/autonomy`).
+- **Ticket and run page:** the level as a chip (`PUT /issues/{n}/autonomy`, "Use the board default" clears it). A change
+  applies from the next planning step.
+- **Questions view:** each option is a full-width button with its description, the recommended one marked, "Other"
+  opens a text field. "Accept all recommended" answers every question at once (when one has no recommendation it fills
+  the others and waits). Telegram: one button per option for a single question, plus "Accept all recommended" when
+  every question has a recommendation.
+- **Decisions hold (run page):** while the merge is held, a "Waiting for your approval" card lists the high-risk
+  decisions with **Approve** and **Change** (the alternatives or "Other", then a feedback run). The board card shows
+  "Waiting for your approval" (`merge_state` `needs_review` with the `autonomy.hold_detail` text).
+
 See also `docs/triage.md`, `docs/merge-stage.md`, `docs/workflows.md`.

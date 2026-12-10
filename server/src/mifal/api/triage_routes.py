@@ -40,7 +40,7 @@ async def list_repo(
 # the fixed paths come before `/{number}`
 @router.post("/apply")
 async def apply(body: BulkApplyRequest, request: Request) -> BulkApplyResult:
-    return await triage.apply_suggestions(_runtime(request), body.numbers)
+    return await triage.apply_suggestions(_runtime(request), body.numbers, body.autonomy)
 
 
 @router.post("/undo-batch")

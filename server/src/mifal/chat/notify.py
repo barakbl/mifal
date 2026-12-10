@@ -96,7 +96,29 @@ def _head(item: AttentionItem) -> str:
     return f"{_EMOJI[item.kind]} {_LABEL[item.kind]} · {ref}{_cut(item.title, 80)}".strip()
 
 
-def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...], ...]:
+def _recommended(q: Any) -> Any:
+    """The recommended option of a Planner question (named by id or label), or None."""
+    return next((o for o in q.options if q.recommended in (o.id, o.label)), None) if q.recommended else None
+
+
+def _question_rows(item: AttentionItem, review: Any) -> tuple[tuple[Button, ...], ...]:
+    """Issue #623: the Planner's options as buttons (the recommended one starred). One question: a button per option.
+    Several: only "Accept all recommended", and only when every question has a recommendation."""
+    items = list(getattr(review, "question_items", None) or [])
+    if not items or any(not q.options for q in items):
+        return ()
+    rows: list[tuple[Button, ...]] = []
+    if len(items) == 1:
+        rows += [
+            (Button(f"{'⭐ ' if _recommended(items[0]) is o else ''}{_cut(o.label, 40)}", f"i:{item.id}:q{k}"),)
+            for k, o in enumerate(items[0].options)
+        ]
+    if all(_recommended(q) is not None for q in items):
+        rows.append((Button("⭐ Accept all recommended", f"i:{item.id}:qa"),))
+    return tuple(rows)
+
+
+def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None) -> tuple[tuple[Button, ...], ...]:
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
@@ -108,7 +130,7 @@ def _buttons(item: AttentionItem, pr_url: str | None) -> tuple[tuple[Button, ...
         )
         return (*rows, (b("🚫 Dismiss", "d"),))
     if item.kind == "question":
-        return ((b("✍️ Answer", "a"),),)
+        return (*_question_rows(item, review), (b("✍️ Answer", "a"),))
     if item.kind == "environment":
         return ((b("🔁 Retry", "r"), b("✍️ Answer", "a")),)
     if item.kind == "run_failed":
@@ -163,7 +185,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         title = record.issue.title if record is not None and record.issue is not None else item.title
         body = f"PR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
     lines += ["", _cut(body, 3000)]
-    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url))
+    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url, review))
 
 
 def summary_reply(items: list[AttentionItem]) -> Reply:
@@ -435,6 +457,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     if number is None:
         return Reply(HANDLED)
     try:
+        if act.startswith("q") and item.kind == "question":
+            return _titled(item, await _answer_by_button(hub, ctx, item, number, act[1:]))
         if act == "r" and item.kind == "run_failed":
             return _titled(item, await ctl._retry_in(ctx, number, "resume"))  # noqa: SLF001
         if act == "r" and item.kind == "environment":
@@ -446,6 +470,30 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     except (HTTPException, WorkflowInactive) as exc:
         return _titled(item, f"Not done: {getattr(exc, 'detail', None) or exc}")
     return Reply(HANDLED)
+
+
+async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str:
+    """A question button (issue #623): `<k>` is option k of the only question, `a` accepts every recommended option.
+    The options are read from the waiting step again, so a stale button never sends a different answer."""
+    if ctx.runtime is None or item.run_seq is None:
+        return "Not done: the run is not available."
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - say so rather than guess an answer
+        return "Not done: could not read the question."
+    step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    items = list(step.review.question_items or []) if step is not None and step.review is not None else []
+    if not items:
+        return "Not done: this question is no longer waiting."
+    if which == "a":
+        picks = [_recommended(q) for q in items]
+    elif which.isdigit() and len(items) == 1 and int(which) < len(items[0].options):
+        picks = [items[0].options[int(which)]]
+    else:
+        return "Not done: that option is no longer offered."
+    if any(o is None for o in picks):
+        return "Not done: a question has no recommended option. Answer it in the app."
+    return await _answer(ctx, number, AnswerReviewRequest(answers=[o.label for o in picks]))
 
 
 async def _manager_act(ctx: Any, item: AttentionItem, act: str) -> str:

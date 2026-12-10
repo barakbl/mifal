@@ -152,3 +152,21 @@ describe('merge badge on the card', () => {
     expect(badge(9).querySelector('.animate-spin') !== null).toBe(spins)
   })
 })
+
+describe('the merge held for the owner (autonomy 3, #623)', () => {
+  const held = (over: Partial<BoardCard> = {}) => card(7, 'done', {
+    run: finished(), merge_state: 'needs_review', merge_detail: 'Waiting for your approval of 2 high-risk decisions', ...over,
+  })
+
+  it('says "Waiting for your approval" on the badge and in a line', () => {
+    renderCard(held())
+    expect(screen.getByTestId('merge-state-7')).toHaveTextContent('Waiting for your approval')
+    expect(screen.getByTestId('decision-hold-7')).toHaveTextContent('Waiting for your approval of 2 high-risk decisions')
+  })
+
+  it('a plain needs-review card keeps its own badge and has no hold line', () => {
+    renderCard(held({ merge_detail: 'Risk is high' }))
+    expect(screen.getByTestId('merge-state-7')).not.toHaveTextContent('Waiting for your approval')
+    expect(screen.queryByTestId('decision-hold-7')).not.toBeInTheDocument()
+  })
+})

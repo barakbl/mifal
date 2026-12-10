@@ -4,7 +4,7 @@ import type {
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
-  BulkApplyResult, TriageFilters, UndoBatchResult,
+  BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   SuggestBoardRequest, SuggestBoardResponse, CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
@@ -67,7 +67,8 @@ export const api = {
     return req<TriageList>('GET', `/api/triage${s ? `?${s}` : ''}`)
   },
   /** Apply the stored suggestion of each ticket as one batch. */
-  applyTriage: (repo: string, numbers: number[]) => req<BulkApplyResult>('POST', r(repo, '/triage/apply'), { numbers }),
+  applyTriage: (repo: string, numbers: number[], autonomy?: Autonomy) =>
+    req<BulkApplyResult>('POST', r(repo, '/triage/apply'), autonomy ? { numbers, autonomy } : { numbers }),
   closeTriage: (repo: string, number: number, body: CloseRequest) => req<TriageResult>('POST', r(repo, `/triage/${number}/close`), body),
   undoTriage: (repo: string, number: number) => req<TriageResult>('POST', r(repo, `/triage/${number}/undo`)),
   undoTriageBatch: (repo: string, batch: string) => req<UndoBatchResult>('POST', r(repo, '/triage/undo-batch'), { batch }),
@@ -211,6 +212,20 @@ export const api = {
   getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
   putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
     req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
+  /** #622: the board's default autonomy level */
+  getAutonomy: (repo: string, workflow: string) => req<AutonomySettings>('GET', r(repo, `/workflows/${workflow}/autonomy`)),
+  setAutonomy: (repo: string, workflow: string, level: Autonomy) =>
+    req<AutonomySettings>('PUT', r(repo, `/workflows/${workflow}/autonomy`), { level }),
+  /** a ticket's own level (null = the board default) and the level that applies */
+  getIssueAutonomy: (repo: string, n: number) => req<IssueAutonomy>('GET', r(repo, `/issues/${n}/autonomy`)),
+  setIssueAutonomy: (repo: string, n: number, level: Autonomy | null) =>
+    req<IssueAutonomy>('PUT', r(repo, `/issues/${n}/autonomy`), { level }),
+  getDecisionsHold: (repo: string, ticket: string, seq: number) =>
+    req<DecisionHold>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/decisions-hold`)),
+  approveDecisions: (repo: string, ticket: string, seq: number) =>
+    req<DecisionHold>('POST', r(repo, `/runs/${enc(ticket)}/${seq}/approve-decisions`)),
+  changeDecision: (repo: string, ticket: string, seq: number, id: string, body: { choice: string; note?: string }) =>
+    req<RunSummary>('POST', r(repo, `/runs/${enc(ticket)}/${seq}/decisions/${enc(id)}/change`), body),
   getProdVerify: (repo: string, workflow: string) => req<ProdVerifySettings>('GET', r(repo, `/workflows/${workflow}/prod-verify`)),
   setProdVerify: (repo: string, workflow: string, mode: ProdVerifyMode) =>
     req<ProdVerifySettings>('PUT', r(repo, `/workflows/${workflow}/prod-verify`), { mode }),
@@ -555,6 +570,9 @@ export const qk = {
   /** prefix of everything about one workflow (detail, versions, board) */
   workflow: (repo: string, id: string) => ['repo', repo, 'workflow', id] as const,
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
+  autonomy: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'autonomy'] as const,
+  issueAutonomy: (repo: string, n: number) => ['repo', repo, 'issue', n, 'autonomy'] as const,
+  decisionsHold: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'decisions-hold'] as const,
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   managerCatalog: ['manager', 'catalog'] as const,

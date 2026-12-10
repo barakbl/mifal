@@ -3,6 +3,7 @@ import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIc
 import { Link } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { AutonomyDefaultControl } from '@/features/autonomy/AutonomyDefaultControl'
 import { useTriageCount } from '@/features/triage/hooks'
 import { useSyncNow } from '@/hooks/use-runtime'
 import { useLiveStatus } from '@/lib/api/events'
@@ -82,6 +83,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           </span>
         )}
       </Link>
+      {workflow && <AutonomyDefaultControl workflow={workflow} />}
       {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
       <ManagerControl />
       {workflow && board.merge_enabled && (

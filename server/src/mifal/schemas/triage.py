@@ -93,6 +93,7 @@ class BulkApplyRequest(BaseModel):
     """Apply the stored suggestion of each ticket (priority normal, no labels)."""
 
     numbers: list[int] = Field(min_length=1, max_length=200)
+    autonomy: Literal[1, 2, 3] | None = None  # issue #623: one level for every ticket (None = each one's suggestion)
 
 
 class TriageSkipped(BaseModel):

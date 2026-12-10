@@ -9,6 +9,7 @@ import { HttpError } from '@/lib/api/client'
 import type { RunRecord } from '@/lib/api/types'
 import { ActivityFeed } from './ActivityFeed'
 import { scrollToMerge, scrollToStep } from './common'
+import { DecisionsHold } from './DecisionsHold'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunBoard, useRunList } from './hooks'
 import { MergeSection } from './MergeSection'
@@ -155,6 +156,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
+      {r.kind !== 'explore' && <DecisionsHold ticket={ticket} seq={seq} steps={r.steps} onSelectSeq={onSelectSeq} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>
         <TabsList variant="line" className="h-8 border-b w-full justify-start rounded-none pb-0.5" aria-label="Run sections">

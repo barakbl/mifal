@@ -619,9 +619,10 @@ async def close_one(
     return result
 
 
-async def apply_suggestions(rt: Any, numbers: list[int]) -> BulkApplyResult:
+async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = None) -> BulkApplyResult:
     """Triage each ticket onto its stored suggestion (priority normal, no labels), as one batch. A ticket without a
-    suggestion, or one that is refused, is skipped with its reason."""
+    suggestion, or one that is refused, is skipped with its reason. `autonomy` (issue #623) sets one level on every
+    ticket; without it each ticket gets the level its suggestion carries."""
     out = BulkApplyResult(batch=uuid.uuid4().hex[:12])
     for number in dict.fromkeys(numbers):
         with Session(rt.engine) as s:
@@ -635,7 +636,7 @@ async def apply_suggestions(rt: Any, numbers: list[int]) -> BulkApplyResult:
             out.skipped.append(TriageSkipped(number=number, reason="no suggestion"))
         else:
             try:
-                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=suggestion.autonomy)
+                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=autonomy if autonomy is not None else suggestion.autonomy)
                 out.applied.append(number)
             except TriageError as exc:
                 out.skipped.append(TriageSkipped(number=number, reason=exc.detail))

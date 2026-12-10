@@ -10,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), closeTriage: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), closeTriage: vi.fn(), listRepos: vi.fn(), getAutonomy: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -261,5 +261,45 @@ describe('not found', () => {
     open(99)
     const msg = await screen.findByTestId('triage-not-found')
     expect(within(msg).getByRole('link', { name: 'Back to the list' })).toHaveAttribute('href', '/triage?repo=widgets')
+  })
+})
+
+describe('autonomy level (#623)', () => {
+  const withLevel = (level: 1 | 2 | 3 | null, reason = '') => ticket(7, {
+    suggestion: { board: 'checkout', reason: 'Mentions the payment form.', confidence: 0.92, runner_ups: [], autonomy: level, autonomy_reason: reason },
+  })
+
+  it("preselects Haiku's level with its reason and sends it on Accept", async () => {
+    m.getRepoTriage.mockResolvedValue(list([withLevel(2, 'The ticket is vague.'), ticket(8)]))
+    m.getAutonomy.mockResolvedValue({ level: 3 })
+    open()
+    await loaded()
+    expect(screen.getByTestId('autonomy-2')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('autonomy-suggested')).toBeInTheDocument()
+    expect(screen.getByTestId('autonomy-reason')).toHaveTextContent('The ticket is vague.')
+    await userEvent.click(primary())
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [], autonomy: 2 }))
+  })
+
+  it("falls back to the board's default when Haiku had no level, and sends nothing until one is picked", async () => {
+    m.getRepoTriage.mockResolvedValue(list([withLevel(null), ticket(8)]))
+    m.getAutonomy.mockResolvedValue({ level: 2 })
+    open()
+    await loaded()
+    await waitFor(() => expect(screen.getByTestId('autonomy-2')).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByTestId('autonomy-default-note')).toBeInTheDocument()
+    expect(screen.queryByTestId('autonomy-suggested')).not.toBeInTheDocument()
+    await userEvent.click(primary())
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [] }))
+  })
+
+  it('a changed level is what is saved', async () => {
+    m.getRepoTriage.mockResolvedValue(list([withLevel(3), ticket(8)]))
+    m.getAutonomy.mockResolvedValue({ level: 3 })
+    open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('autonomy-1'))
+    await userEvent.click(primary())
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [], autonomy: 1 }))
   })
 })

@@ -1,3 +1,4 @@
+import { HOLD_PREFIX } from '@/features/autonomy/lib'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
@@ -131,6 +132,11 @@ export interface MergeBadge { label: string; tone: MergeTone; busy: boolean; ari
 
 type BadgeCard = Pick<BoardCard, 'merge_state' | 'merge_step' | 'merge_line_pos' | 'merge_line_after' | 'merge_detail' | 'merge_reviewed'>
 
+/** The merge is held for the owner's approval of the high-risk decisions (autonomy 3, #622). */
+export function isDecisionHold(card: { merge_state?: string | null; merge_detail?: string | null }): boolean {
+  return card.merge_state === 'needs_review' && (card.merge_detail ?? '').startsWith(HOLD_PREFIX)
+}
+
 /** The badge of a card in the Merge column: In progress for the card holding the turn, Queued · #k / Queued · after #N for
  * the ones waiting, the outcome label for every other state. Only a running thing spins. */
 export function mergeBadge(card: BadgeCard & { merge_state: MergeOutcomeKind }): MergeBadge {
@@ -154,6 +160,7 @@ export function mergeBadge(card: BadgeCard & { merge_state: MergeOutcomeKind }):
       : { label: 'Queued', tone: 'muted', busy: false, aria: 'Queued' }
   }
   const m = MERGE_OUTCOME[st]
+  if (isDecisionHold(card)) return { label: HOLD_PREFIX, tone: m.tone, busy: false, aria: HOLD_PREFIX }
   const label = st === 'needs_review' && card.merge_reviewed ? 'Reviewed' : m.label
   return { label, tone: m.tone, busy: st === 'pending' || st === 'resolving', aria: label }
 }

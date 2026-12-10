@@ -12,7 +12,7 @@ import { buildBody, draftFromIssue, draftFromProposal, isDirty } from './ticket-
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { createIssue: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
+  return { ...mod, api: { createIssue: vi.fn(), getAutonomy: vi.fn(), listWorkflows: vi.fn(), suggestBoard: vi.fn(), updateIssue: vi.fn(), draftChat: vi.fn(), activeSkills: vi.fn(), grillQuestions: vi.fn(), grillFinish: vi.fn(), grillResearch: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -277,6 +277,52 @@ describe('NewTicketDialog', () => {
     await user.click(screen.getByTestId('ticket-chat-toggle'))
     await user.type(screen.getByTestId('ticket-chat-input'), 'hello{Enter}')
     expect(await screen.findByText(/The planner could not answer: boom/)).toBeInTheDocument()
+  })
+})
+
+describe('NewTicketDialog autonomy level (#623)', () => {
+  const fill = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await chooseBoard(user)
+  }
+
+  it("preselects Haiku's level with its reason and sends it", async () => {
+    m.suggestBoard.mockResolvedValue({ suggestion: { ...SUGGESTION.suggestion, autonomy: 1, autonomy_reason: 'The ticket is vague.' } })
+    m.getAutonomy.mockResolvedValue({ level: 3 })
+    m.createIssue.mockResolvedValue({ number: 9, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await fill(user)
+    expect(screen.getByTestId('ticket-autonomy-1')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('ticket-autonomy-reason')).toHaveTextContent('The ticket is vague.')
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ autonomy: 1 })
+  })
+
+  it("shows the board's default without a suggestion and sends nothing until a level is picked", async () => {
+    m.getAutonomy.mockResolvedValue({ level: 2 })
+    m.createIssue.mockResolvedValue({ number: 9, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await fill(user)
+    await waitFor(() => expect(screen.getByTestId('ticket-autonomy-2')).toHaveAttribute('aria-checked', 'true'))
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).not.toHaveProperty('autonomy')
+  })
+
+  it('a picked level is sent', async () => {
+    m.getAutonomy.mockResolvedValue({ level: 3 })
+    m.createIssue.mockResolvedValue({ number: 9, url: '', started: false, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await fill(user)
+    await user.click(screen.getByTestId('ticket-autonomy-2'))
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ autonomy: 2 })
   })
 })
 
