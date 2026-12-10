@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
+from ..schemas.decisions import DecisionChange
 from ..schemas.runs import Handoff, RoundNotes, StepRecord, Stub, TestChange, WhereToLook
 from .brief import _LOCKFILES
 
@@ -59,6 +60,24 @@ def _stubs(value: object) -> list[Stub]:
     return out[:MAX_ITEMS]
 
 
+def _decision_changes(value: object) -> list[DecisionChange]:
+    """The well-formed decision changes of the handover (issue #621); a bad entry is dropped."""
+    if not isinstance(value, list):
+        return []
+    out: list[DecisionChange] = []
+    for raw in value:
+        if not isinstance(raw, dict):
+            continue
+        did, new, why = raw.get("id"), raw.get("new_choice"), raw.get("why", "")
+        if not isinstance(did, str) or not did.strip() or not isinstance(new, str) or not new.strip():
+            continue
+        out.append(DecisionChange(
+            id=did.strip()[:MAX_ITEM_CHARS], new_choice=" ".join(new.split())[:MAX_ITEM_CHARS],
+            why=" ".join(why.split())[:MAX_ITEM_CHARS] if isinstance(why, str) else "",
+        ))
+    return out[:MAX_ITEMS]
+
+
 def parse_handoff(text: str) -> Handoff | None:
     """The Coder's handover from its final answer, or None. Never raises: no block, bad JSON, a wrong shape or an
     empty block all give None, and the text stays as it is (the block is then shown as plain text)."""
@@ -73,9 +92,10 @@ def parse_handoff(text: str) -> Handoff | None:
         return None
     deviations, unsure = _items(data.get("deviations")), _items(data.get("unsure"))
     stubs = _stubs(data.get("stubs"))
-    if deviations is None or unsure is None or not (deviations or unsure or stubs):
+    changes = _decision_changes(data.get("decision_changes"))
+    if deviations is None or unsure is None or not (deviations or unsure or stubs or changes):
         return None
-    return Handoff(deviations=deviations, unsure=unsure, stubs=stubs)
+    return Handoff(deviations=deviations, unsure=unsure, stubs=stubs, decision_changes=changes)
 
 
 # ---- globs ---------------------------------------------------------------------------------

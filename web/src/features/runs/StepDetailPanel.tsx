@@ -4,7 +4,7 @@ import { RotateCcwIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
-import type { StepRecord } from '@/lib/api/types'
+import type { DecisionChange, StepRecord } from '@/lib/api/types'
 import { formatCacheTokens, formatTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
@@ -58,7 +58,7 @@ function LogView({ ticket, seq, step, files }: { ticket: string; seq: number; st
   )
 }
 
-export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null }: { ticket: string; seq: number; step: StepRecord; base?: string | null }) {
+export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, decisionChanges }: { ticket: string; seq: number; step: StepRecord; base?: string | null; decisionChanges?: DecisionChange[] }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
@@ -120,7 +120,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
       {d?.findings_check && <FindingsCheckView report={d.findings_check} />}
       {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}
       {step.node_type === 'research' && <ResearchView ticket={ticket} seq={seq} step={step} items={d?.research} loading={q.isPending} />}
-      {d?.planner && <PlannerView planner={d.planner} />}
+      {d?.planner && <PlannerView planner={d.planner} decisionChanges={decisionChanges} />}
       {tabs.length === 0 || !tab ? (
         step.error || structured ? null : <p className="py-3 text-sm text-muted-foreground">{running ? 'Waiting for output…' : 'Nothing was recorded for this step.'}</p>
       ) : (

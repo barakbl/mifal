@@ -1068,6 +1068,19 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     level = m.group(1) if m else "low"
     note = {"low": "Small, local change.", "medium": "Touches shared code.", "high": "Large blast radius."}[level]
     out: dict[str, Any] = {"risk": {"level": level, "note": note}, "next": "code"}
+    out["decisions"] = [  # issue #621: one or two decisions, so the engine and e2e tests see them
+        {
+            "id": "d1", "title": "Keep the change inside the existing module", "choice": "Extend the module in place",
+            "alternatives": ["Add a new module"], "reason": "Smallest diff that satisfies the issue.",
+            "risk": "low", "reversible": True, "kind": "technical",
+        },
+        {
+            "id": "d2", "title": "Behaviour when the input is empty", "choice": "Show an empty state, no error",
+            "alternatives": ["Return an error", "Hide the section"], "reason": "The ticket does not say; this is the least surprising.",
+            "risk": "high" if "[fake:decisions-high]" in req.prompt else "medium", "reversible": "[fake:decisions-high]" not in req.prompt,
+            "kind": "product",
+        },
+    ]
     retried = "previous structured output was invalid" in req.prompt
     if "[fake:stub]" in req.prompt or ("[fake:stub-once]" in req.prompt and not retried):
         out["plan_md"] = "placeholder"  # stub modes (tests): a placeholder instead of a plan

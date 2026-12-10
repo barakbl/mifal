@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .checks import DetectedCommand
 from .spec_review import SpecRow
+from .decisions import Decision
 from .common import ENV_NAME_PATTERN, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
 
 
@@ -256,6 +257,8 @@ class PlannerOutput(BaseModel):
     overlaps: list[Overlap] = Field(default_factory=list)  # tickets in flight that overlap this one (issue #206)
     #: issue #249: the paths or globs the plan expects to change; None = the plan named no files
     files: list[str] | None = None
+    #: issue #621: the decisions of the plan, fixed for the Coder (`decisions.json`); may be empty
+    decisions: list[Decision] = Field(default_factory=list)
 
 
 class ResearchSource(BaseModel):

@@ -4,7 +4,7 @@ import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import { useStepProgress } from '@/lib/api/stepProgress'
-import type { PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord } from '@/lib/api/types'
+import type { DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatCacheTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
@@ -105,6 +105,8 @@ interface RowProps {
   seq: number
   pr: PrRef | null
   base: string | null
+  /** #621: the Coder's departures from the plan's decisions */
+  decisionChanges?: DecisionChange[]
   estimateMs: number | null
   /** #303: the live state of this step from the run detail (the event stream keeps it fresh) */
   progressSeed?: StepProgressData | null
@@ -116,7 +118,7 @@ export function LiveStepProgress({ ticket, seq, step, now, estimateMs, seed }: {
   return <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} progress={progress} />
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, estimateMs, progressSeed }: RowProps) {
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, decisionChanges, estimateMs, progressSeed }: RowProps) {
   const { step } = row
   const meta = STEP_META[step.node_type]
   const Icon = meta.icon
@@ -214,7 +216,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         )}
         {expanded && expandable && (
           <div id={panelId} className="border-t bg-background/40 px-3 py-3">
-            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} />
+            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} decisionChanges={decisionChanges} />
           </div>
         )}
       </div>
@@ -234,6 +236,11 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
   const now = useNow(live)
   const tl = useMemo(() => buildTimeline(detail, now), [detail, now])
 
+  // the latest Coder handoff that departs from the plan's decisions (#621)
+  const decisionChanges = useMemo<DecisionChange[]>(() => {
+    const coders = r.steps.filter((s) => s.role === 'coder' && s.handoff != null).sort((a, b) => a.index - b.index)
+    return coders.at(-1)?.handoff?.decision_changes ?? []
+  }, [r.steps])
   // segments: a parallel group is rendered inside one bracket
   const segments = useMemo(() => {
     const out: { key: string; rows: TimelineRow[]; group: boolean }[] = []
@@ -259,6 +266,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       seq={r.seq}
       pr={r.pr}
       base={r.base_branch}
+      decisionChanges={decisionChanges}
       estimateMs={detail.step_estimates?.[row.step.node_id] ?? null}
       progressSeed={detail.step_progress?.[row.step.id] ?? null}
     />

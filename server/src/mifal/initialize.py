@@ -53,6 +53,10 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "4f4730555ea1bc8e9ec7bca0933ddb08ec9daee7c5f39709adba3c5d1bbb9d80", "7803e15f47916eef339a505f0536768f5cca04352954f2632c2ede00ecd77a39",
         "87fc9e74fba18c004d71578b1c39059b911be2d358631a3afb80b29794f7fce1", "eb88b21f915a0987dc8fd78900f6eacacb3f805aa4a5f24ffaa1ef09d062cba0",
     }),
+    "agent-planner.md": frozenset({  # #621: the Planner lists its decisions
+        "11bf01b6f326bc46f75aa30a2bec5209150f0ebfa43c4aaab02bff46fc65eb5b", "59033e63fda5b152d624776c448042991fbbec5b1da7c0a5a0c8bef4c64a292a",
+        "6c590977a492597a3080d8207ea31540658f4a78a9e05b8fe98781cbe872c994", "cf371706de7cea1085eb910c164039ca4a97247539e474dc74552c512a9f95c1",
+    }),
     "agent-ux.md": frozenset({
         "9c67d6a90f8fb378afa19b8787b1820959d40220b485279c8c16a71f13759efa", "5b4988c3aca51510319bea3c8a4bca30dcd26260e0eb61ff5ba6f93fa657e170",
         "d0bf058cb2d698ed01bfd06640a3b6dcf6cef6f90dc8c8a56abd4c9a1d467bd4", "0e5db9464ee25e010f0e0e5a1e9cdccbb807dbc7c1aaeee4b184c098807d74fd",
@@ -62,9 +66,12 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
 }
 
 
+_SEED_UPDATE_NOTES = {"agent-planner.md": "the Planner lists its decisions"}
+
+
 def refresh_seed_agents(project: Project) -> list[str]:
-    """Replace `agents/agent-ui.md` and `agent-ux.md` with the current seed when the file is an unedited earlier seed
-    (the design comparison moved to the Spec review, #606). A file a person edited is never touched."""
+    """Replace `agents/agent-ui.md`, `agent-ux.md` and `agent-planner.md` with the current seed when the file is an
+    unedited earlier seed (the design comparison moved to the Spec review, #606; the Planner's decisions, #621). A file a person edited is never touched."""
     notes: list[str] = []
     current = dict(_seed_files("agents"))
     for name, old in OLD_AGENT_SEED_HASHES.items():
@@ -77,7 +84,8 @@ def refresh_seed_agents(project: Project) -> list[str]:
             continue
         if h in old and h != hashlib.sha256(new.encode()).hexdigest():
             atomic_write(path, new)
-            notes.append(f"Updated agents/{name} (the Spec review compares with the design)")
+            why = _SEED_UPDATE_NOTES.get(name, "the Spec review compares with the design")
+            notes.append(f"Updated agents/{name} ({why})")
     return notes
 
 
