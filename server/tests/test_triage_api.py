@@ -109,6 +109,7 @@ def test_apply_and_undo_batch(api):
     res = api.post(f"{R}/triage/apply", json={"numbers": [1, 2]}).json()
     assert res["applied"] == [1] and res["skipped"] == [{"number": 2, "reason": "no suggestion"}]
     assert api.post(f"{R}/triage/apply", json={"numbers": []}).status_code == 422
+    assert api.post(f"{R}/triage/apply", json={"numbers": [1], "autonomy": 4}).status_code == 422
     undone = api.post(f"{R}/triage/undo-batch", json={"batch": res["batch"]}).json()
     assert undone["undone"] == [1] and undone["skipped"] == []
     assert api.post(f"{R}/triage/undo-batch", json={"batch": res["batch"]}).status_code == 404

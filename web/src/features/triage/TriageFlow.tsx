@@ -3,9 +3,10 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHotkey } from '@/hooks/use-hotkey'
-import type { CloseRequest, TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { Autonomy, CloseRequest, TriagePriority, TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import { triageExitPath, triageTicketPath } from '@/lib/repo'
 import { ActionBar } from './ActionBar'
+import { AutonomyField } from '@/features/autonomy/AutonomyField'
 import { BoardStep } from './BoardStep'
 import { LabelsStep } from './LabelsStep'
 import { actionLabels, activeBoards, boardName, draftFromTicket, PRIORITIES, suggestedOptions, type Draft, type Step, willSave } from './lib'
@@ -42,16 +43,18 @@ export interface FlowProps {
   upNext: TriageTicket[]
   /** the numbers of the queue, handed on to the next ticket */
   queue: number[] | null
+  /** #623: the level picked for all in the bulk bar ("Triage selected"); null = each ticket's own suggestion */
+  level?: Autonomy | null
 }
 
 /** One ticket. Keyed by its number by the page, so every ticket starts from its own draft. */
-export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: FlowProps) {
+export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, level = null }: FlowProps) {
   const navigate = useNavigate()
   const age = useTriageAge()
   const exit = triageExitPath(repo, age)
   const save = useTriageSave(repo)
   const [step, setStep] = useState<Step>('board')
-  const [draft, setDraft] = useState<Draft>(() => draftFromTicket(ticket))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...draftFromTicket(ticket), ...(level ? { autonomy: level } : {}) }))
   const alertRef = useRef<HTMLDivElement>(null)
   const [closeOpen, setCloseOpen] = useState(false)
   const [closeError, setCloseError] = useState<string | null>(null)
@@ -66,7 +69,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
     if (save.isError) alertRef.current?.focus()
   }, [save.isError])
 
-  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : exit, next ? { state: { queue, age } } : undefined)
+  const goNext = () => navigate(next ? triageTicketPath(repo, next.number) : exit, next ? { state: { queue, age, ...(level ? { level } : {}) } } : undefined)
 
   const doClose = (body: CloseRequest) => {
     setCloseError(null)
@@ -84,11 +87,11 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
     if (!draft.board || saving) return
     const board = draft.board
     save.mutate(
-      { number: ticket.number, body: { board, priority: draft.priority, labels: draft.labels } },
+      { number: ticket.number, body: { board, priority: draft.priority, labels: draft.labels, ...(draft.autonomy ? { autonomy: draft.autonomy } : {}) } },
       {
         onSuccess: () => {
           toast.success(`Triaged #${ticket.number} to ${boardName(boards, board)}`, { description: 'You can undo it from Recently triaged.' })
-          if (next) navigate(triageTicketPath(repo, next.number), { state: { queue, age } })
+          if (next) navigate(triageTicketPath(repo, next.number), { state: { queue, age, ...(level ? { level } : {}) } })
           else navigate(exit)
         },
       },
@@ -152,6 +155,12 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue }: Fl
         )}
         <div className="flex flex-col gap-4 pb-2">
           {step === 'board' && <BoardStep suggestion={ticket.suggestion} boards={boards} board={draft.board} onPick={(board) => setDraft((d) => ({ ...d, board }))} />}
+          {step === 'board' && (
+            <AutonomyField
+              board={draft.board} value={draft.autonomy ?? null} onChange={(autonomy) => setDraft((d) => ({ ...d, autonomy }))}
+              suggested={ticket.suggestion?.autonomy ?? null} reason={ticket.suggestion?.autonomy_reason ?? ''}
+            />
+          )}
           {step === 'priority' && <PriorityStep priority={draft.priority} onPick={(priority: TriagePriority) => setDraft((d) => ({ ...d, priority }))} />}
           {step === 'labels' && <LabelsStep labels={draft.labels} suggested={ticket.labels} onChange={(l) => setDraft((d) => ({ ...d, labels: l }))} />}
           <ShortcutHint step={step} />

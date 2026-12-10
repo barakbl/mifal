@@ -5,12 +5,13 @@ import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
-import type { CloseRequest, TriageTicket } from '@/lib/api/types'
+import type { Autonomy, CloseRequest, TriageTicket } from '@/lib/api/types'
 import { useNow } from '@/lib/format-run'
 import { NewTicketDialog } from '@/features/board/NewTicketDialog'
 import { RepoScope, triageTicketPath, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { CloseDialog } from './CloseDialog'
+import { AUTONOMY_LEVELS, autonomyLabel } from '@/features/autonomy/lib'
 import { useApplyTriage, useCloseTickets, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
 import { RecentList } from './RecentList'
 import { TriageRow } from './TriageRow'
@@ -113,6 +114,7 @@ export default function TriagePage() {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const navigate = useNavigate()
   const apply = useApplyTriage()
+  const [bulkLevel, setBulkLevel] = useState<Autonomy | null>(null) // #623: null = each ticket's own suggestion
   const undoBatches = useUndoBatches()
   const [applied, setApplied] = useState<{ outcome: ApplyOutcome; batches: AppliedBatch[] } | null>(null)
   const [undoError, setUndoError] = useState<string | null>(null)
@@ -145,7 +147,7 @@ export default function TriagePage() {
     const first = tickets[0]
     if (!first) return
     const queue = tickets.filter((t) => t.repo === first.repo).map((t) => t.number)
-    navigate(triageTicketPath(first.repo, first.number), { state: { queue, age: filters.age } })
+    navigate(triageTicketPath(first.repo, first.number), { state: { queue, age: filters.age, ...(bulkLevel ? { level: bulkLevel } : {}) } })
   }
   /** When the tickets span repos the queue stops at the first repo's: say how many of them it holds. */
   const partial = (tickets: TriageTicket[]) => {
@@ -159,7 +161,7 @@ export default function TriagePage() {
   const onApply = () => {
     const groups = groupByRepo(items, new Set(applicableSelected.map(ticketKey)))
     setUndoError(null)
-    apply.mutate(groups, {
+    apply.mutate({ groups, autonomy: bulkLevel ?? undefined }, {
       onSuccess: (outcome) => {
         setPicked(new Set())
         setApplied({ outcome, batches: outcome.batches })
@@ -315,6 +317,7 @@ export default function TriagePage() {
           className="flex flex-wrap items-center gap-2 rounded-xl border bg-popover p-2.5 pl-4 shadow-lg ring-1 ring-foreground/5"
         >
           <strong data-testid="bulk-count" className="min-w-0 flex-1 truncate text-sm max-md:basis-full">{selected.size} selected</strong>
+          <BulkLevel value={bulkLevel} onChange={setBulkLevel} />
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
           <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>{(() => { const p = partial(items.filter((t) => selected.has(ticketKey(t)))); return p ? `Triage ${p}` : 'Triage selected' })()}</Button>
           <Button variant="outline" size="sm" data-testid="bulk-close" className="max-md:h-11" onClick={() => { setClosedCount(null); setClosing(items.filter((t) => selected.has(ticketKey(t)))) }}>Close selected</Button>
@@ -326,6 +329,28 @@ export default function TriagePage() {
         </div>
       )}
     </TriageShell>
+  )
+}
+
+/** "Level for all": Suggested (each ticket's own) or one autonomy level for every selected ticket. */
+function BulkLevel({ value, onChange }: { value: Autonomy | null; onChange: (v: Autonomy | null) => void }) {
+  const options: { v: Autonomy | null; label: string }[] = [{ v: null, label: 'Suggested' }, ...AUTONOMY_LEVELS.map((l) => ({ v: l.level as Autonomy | null, label: String(l.level) }))]
+  return (
+    <div className="flex basis-full flex-wrap items-center gap-2" data-testid="bulk-level">
+      <span id="bulk-level-label" className="text-xs text-muted-foreground">Autonomy for all</span>
+      <div role="radiogroup" aria-labelledby="bulk-level-label" className="flex gap-1">
+        {options.map((o) => (
+          <button
+            key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
+            title={o.v ? autonomyLabel(o.v) : 'Each ticket keeps the level Haiku suggested'}
+            onClick={() => onChange(o.v)}
+            className={cn('min-h-11 rounded-lg px-3 text-sm ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8', value === o.v ? 'bg-accent font-medium ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted')}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useCurrentRepo, useRepoId, triageExitPath } from '@/lib/repo'
 import { useTriageAge } from './hooks'
+import type { Autonomy } from '@/lib/api/types'
 import { queueAfter } from './lib'
 import { TriageFlow } from './TriageFlow'
 import { useRepoBoards, useRepoTriage } from './useTriage'
@@ -36,7 +37,7 @@ export default function TicketTriagePage() {
   const params = useParams()
   const number = Number(params.number)
   const location = useLocation()
-  const state = location.state as { queue?: number[]; age?: string } | null
+  const state = location.state as { queue?: number[]; age?: string; level?: Autonomy } | null
   const queue = state?.queue ?? null
   const age = useTriageAge()
   const list = useRepoTriage(repo)
@@ -68,7 +69,7 @@ export default function TicketTriagePage() {
     body = (
       <TriageFlow
         key={ticket.number} repo={repo} repoName={repoName} ticket={ticket} boards={boards.data}
-        upNext={queueAfter(list.data.items, ticket.number, queue)} queue={queue}
+        upNext={queueAfter(list.data.items, ticket.number, queue)} queue={queue} level={state?.level ?? null}
       />
     )
   }

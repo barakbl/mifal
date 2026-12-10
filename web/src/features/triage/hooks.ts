@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { useRepos } from '@/lib/repo'
 import { parseFilters } from './lib'
-import type { BulkApplyResult, CloseRequest, TriageFilters, UndoBatchResult } from '@/lib/api/types'
+import type { Autonomy, BulkApplyResult, CloseRequest, TriageFilters, UndoBatchResult } from '@/lib/api/types'
 
 /** THE triage list: the page, the Recently triaged screen, the nav counts and the board entry read it. `['triage']` is the
  * prefix every filter variant is invalidated by (the `triage` server event). */
@@ -49,9 +49,9 @@ export interface ApplyOutcome {
 export function useApplyTriage() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (groups: Map<string, number[]>): Promise<ApplyOutcome> => {
+    mutationFn: async ({ groups, autonomy }: { groups: Map<string, number[]>; autonomy?: Autonomy }): Promise<ApplyOutcome> => {
       const entries = [...groups]
-      const results = await Promise.allSettled(entries.map(([repo, numbers]) => api.applyTriage(repo, numbers)))
+      const results = await Promise.allSettled(entries.map(([repo, numbers]) => (autonomy ? api.applyTriage(repo, numbers, autonomy) : api.applyTriage(repo, numbers))))
       const out: ApplyOutcome = { batches: [], skipped: [], failed: [] }
       results.forEach((res, i) => {
         const repo = entries[i][0]

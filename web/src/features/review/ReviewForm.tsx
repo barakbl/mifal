@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { ArrowRightIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
+import { ArrowRightIcon, CheckCheckIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
@@ -8,6 +8,7 @@ import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { useStepDetail } from '@/features/runs/hooks'
 import type { StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { QuestionOptions, recommendedOption } from './QuestionOptions'
 import { useReviewActions, type ReviewResult } from './hooks'
 import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -262,6 +263,16 @@ function ReviewFormBody({
       note: draft.note.trim(),
     }))
   }
+  // "Accept all recommended": every question with a recommendation gets it; with none left open the answer goes at once
+  const recommendedCount = review.question_items?.filter((q) => recommendedOption(q)).length ?? 0
+  const acceptAll = async () => {
+    if (busy || stale) return
+    const answers = review.questions.map((_, i) => recommendedOption(review.question_items?.[i])?.label ?? draft.answers[i] ?? '')
+    update({ ...draft, answers })
+    if (answers.every((a) => a.trim() !== '')) {
+      settle(await answer.mutateAsync({ answers: answers.map((a) => a.trim()), note: draft.note.trim() }))
+    }
+  }
   const closeIssue = async () => settle(await close.mutateAsync({ note: closeNote.trim() }))
   const returnToBacklog = async () => {
     if (onReturnToBacklog) {
@@ -291,6 +302,18 @@ function ReviewFormBody({
           </div>
         )}
         {review.kind === 'environment' && <EnvironmentDiagnosis review={review} linkSettings />}
+        {review.kind === 'questions' && recommendedCount > 0 && (
+          <div className="space-y-1.5" data-testid="accept-all">
+            <Button type="button" variant="outline" className="w-full max-md:h-11 sm:w-auto" disabled={stale || busy} onClick={() => void acceptAll()} data-testid="accept-all-recommended">
+              <CheckCheckIcon /> Accept all recommended
+            </Button>
+            {recommendedCount < review.questions.length && (
+              <p className="text-xs text-muted-foreground" data-testid="accept-all-hint">
+                {review.questions.length - recommendedCount} of {review.questions.length} questions have no recommendation: answer them, then send.
+              </p>
+            )}
+          </div>
+        )}
         {review.kind === 'questions' ? (
           <ol className="space-y-5" aria-label="Questions">
             {review.questions.map((qn, i) => (
@@ -299,35 +322,13 @@ function ReviewFormBody({
                   <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-medium text-muted-foreground tabular-nums" aria-hidden>{i + 1}</span>
                   <div className="min-w-0 flex-1 text-sm" id={`${formId}-q${i}`}><MarkdownPreview source={qn} /></div>
                 </div>
-                {(review.question_items?.[i]?.options ?? []).length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pl-7" role="group" aria-label={`Options for question ${i + 1}`}>
-                    {review.question_items![i].options.map((o) => {
-                      const recommended = review.question_items![i].recommended === o.id || review.question_items![i].recommended === o.label
-                      return (
-                        <Button
-                          key={o.id}
-                          type="button"
-                          size="sm"
-                          variant={(draft.answers[i] ?? '') === o.label ? 'default' : 'outline'}
-                          disabled={stale}
-                          title={o.description || undefined}
-                          data-testid={`option-${i}-${o.id}`}
-                          onClick={() => update({ ...draft, answers: draft.answers.map((a, j) => (j === i ? o.label : a)) })}
-                        >
-                          {o.label}{recommended ? ' (recommended)' : ''}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                )}
-                <Textarea
-                  value={draft.answers[i] ?? ''}
-                  onChange={(e) => update({ ...draft, answers: draft.answers.map((a, j) => (j === i ? e.target.value : a)) })}
-                  aria-labelledby={`${formId}-q${i}`}
-                  placeholder="Your answer"
+                <QuestionOptions
+                  index={i}
+                  item={review.question_items?.[i]}
+                  answer={draft.answers[i] ?? ''}
+                  onAnswer={(a) => update({ ...draft, answers: draft.answers.map((x, j) => (j === i ? a : x)) })}
                   disabled={stale}
-                  data-testid={`answer-${i}`}
-                  className="max-h-64 min-h-16 bg-background md:text-sm"
+                  labelledBy={`${formId}-q${i}`}
                 />
               </li>
             ))}

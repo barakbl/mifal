@@ -179,6 +179,33 @@ describe('Triage list', () => {
     expect(screen.getByTestId('filter-repo')).toHaveValue('widgets')
   })
 
+  it('"Autonomy for all" sends one level with every batch', async () => {
+    const items = [makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 })]
+    m.getTriage.mockResolvedValue(makeTriage(items))
+    m.applyTriage.mockImplementation((repo: string, numbers: number[]) => Promise.resolve({ batch: `b-${repo}`, applied: numbers, skipped: [] }))
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    expect(screen.getByTestId('bulk-level-suggested')).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByTestId('bulk-level-1'))
+    expect(screen.getByTestId('bulk-level-1')).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByTestId('bulk-apply'))
+    await waitFor(() => expect(m.applyTriage).toHaveBeenCalledTimes(2))
+    expect(m.applyTriage).toHaveBeenCalledWith('widgets', [1], 1)
+    expect(m.applyTriage).toHaveBeenCalledWith('api', [2], 1)
+  })
+
+  it('"Triage selected" hands the chosen level to the wizard', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'widgets', number: 4 })]))
+    const r = open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-level-2'))
+    await userEvent.click(screen.getByTestId('bulk-triage'))
+    await waitFor(() => expect(r.router.state.location.pathname).toBe('/r/widgets/triage/1'))
+    expect(r.router.state.location.state).toEqual({ queue: [1, 4], age: 'any', level: 2 })
+  })
+
   it('selects, applies the suggestions per repo and offers one click to undo the whole batch', async () => {
     const items = [makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 }), makeTicket({ repo: 'widgets', number: 3, suggestion: null })]
     m.getTriage.mockResolvedValue(makeTriage(items))

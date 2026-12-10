@@ -21,10 +21,11 @@ import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/compon
 import { useCreateIssue, useCreateIssues, useDraftChat, useSuggestBoard, useUpdateIssue } from '@/hooks/use-runtime'
 import { useRepoBoards, useTriageSave } from '@/features/triage/useTriage'
 import { NewTicketBoardStep } from './NewTicketBoardStep'
+import { AutonomyField } from '@/features/autonomy/AutonomyField'
 import { CreatedNotPlacedAlert, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import type { ActiveSkill, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
+import type { ActiveSkill, Autonomy, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import {
   buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, MAX_TASKS, newTask, sameDraft, taskLabel, tasksFromSplit,
@@ -93,6 +94,7 @@ export function NewTicketDialog({
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [step, setStep] = useState<'form' | 'board'>('form') // a new ticket ends with the board step
   const [board, setBoard] = useState<string | null>(null)
+  const [autonomy, setAutonomy] = useState<Autonomy | null>(null) // #622: null = the board's default
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
   // the issue exists on GitHub but placing it failed: this draft is never created again (Save is gone)
@@ -211,7 +213,10 @@ export function NewTicketDialog({
     setSaveReport(null)
     setStep('board')
     setBoard(null)
-    suggest.mutate(suggestionText(tasks), { onSuccess: (res) => setBoard(res.suggestion?.board ?? null) })
+    setAutonomy(null)
+    suggest.mutate(suggestionText(tasks), {
+      onSuccess: (res) => { setBoard(res.suggestion?.board ?? null); setAutonomy(res.suggestion?.autonomy ?? null) },
+    })
   }
 
   // `workflow` null = untriaged: the server makes a triage entry with a suggestion instead of putting it on a board
@@ -220,7 +225,7 @@ export function NewTicketDialog({
     savingRef.current = true
     if (tasks.length === 1) {
       create.mutate(
-        { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle },
+        { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle, ...(autonomy ? { autonomy } : {}) },
         {
           onSuccess: close,
           onError: (e) => setPlaced(createdNotPlacedOf(e)),
@@ -232,7 +237,7 @@ export function NewTicketDialog({
     createMany.mutate(
       {
         tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy })),
-        start, workflow, toggle,
+        start, workflow, toggle, ...(autonomy ? { autonomy } : {}),
       },
       {
         onSettled: () => { savingRef.current = false },
@@ -472,6 +477,13 @@ export function NewTicketDialog({
                 onPick={setBoard}
                 count={tasks.length}
               />
+              {!suggest.isPending && !boards.isPending && (
+                <AutonomyField
+                  board={board} value={autonomy} onChange={setAutonomy}
+                  suggested={suggest.data?.suggestion?.autonomy ?? null} reason={suggest.data?.suggestion?.autonomy_reason ?? ''}
+                  testIdPrefix="ticket-autonomy"
+                />
+              )}
             </div>
           )}
 

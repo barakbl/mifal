@@ -1,4 +1,4 @@
-import type { RecentTriage, TriageFilters, TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { Autonomy, RecentTriage, TriageFilters, TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import { HttpError } from '@/lib/api/client'
 
 export type Step = 'board' | 'priority' | 'labels'
@@ -14,6 +14,8 @@ export interface Draft {
   board: string | null
   priority: TriagePriority
   labels: string[]
+  /** #622: the level to set; null = leave the ticket on its board's default */
+  autonomy?: Autonomy | null
 }
 
 export const percent = (c: number): string => `${Math.round(c * 100)}%`
@@ -56,7 +58,7 @@ export function otherBoards(boards: WorkflowSummary[], shown: BoardOption[]): Wo
 }
 
 export function draftFromTicket(t: TriageTicket): Draft {
-  return { board: t.suggestion?.board ?? null, priority: 'normal', labels: [] }
+  return { board: t.suggestion?.board ?? null, priority: 'normal', labels: [], autonomy: t.suggestion?.autonomy ?? null }
 }
 
 /** The API refuses empty labels and the `mifal:` ones (they are the factory's own). */

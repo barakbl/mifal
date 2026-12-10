@@ -13,7 +13,7 @@ from mifal.chat.manager import ChatManager
 from mifal.chat.notify import BURST_MAX, HANDLED, MAX_ANSWER, STORE_KEY
 from mifal.chat.telegram import TelegramError, TelegramService
 from mifal.home import home_engine
-from mifal.schemas import StepReview
+from mifal.schemas import PlannerQuestion, QuestionOption, StepReview
 from mifal.settings import get_setting
 
 ALLOWED = "111"
@@ -421,6 +421,48 @@ def test_answer_one_question_asks_first_then_resumes_the_run(env, ctx):
     assert rec.status == "queued" and review.answers == ["Use Postgres"] and review.note == ""
     assert review.answer_source == "ui"
     assert env.tap(confirm.buttons[0][0].data).text == HANDLED  # pressed twice
+
+
+def _options_question(ctx, items):  # noqa: F811
+    """A waiting question step whose Planner questions carry options (issue #623)."""
+    issue(ctx, 5, title="Add search")
+    st = step(1, "n1", "Review plan", "review", status="waiting",
+              review=StepReview(kind="questions", questions=[q.question for q in items], question_items=items))
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))
+
+
+def _q(qid, text, labels, recommended=None):
+    opts = [QuestionOption(id=f"{qid}{i}", label=label) for i, label in enumerate(labels)]
+    return PlannerQuestion(id=qid, question=text, options=opts, recommended=recommended)
+
+
+def test_one_question_gets_a_button_per_option_and_a_tap_answers_it(env, ctx):
+    _options_question(ctx, [_q("a", "Which db?", ["SQLite", "Postgres"], recommended="a1")])
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert [b["text"] for b in env.buttons(msg)] == ["SQLite", "⭐ Postgres", "⭐ Accept all recommended", "✍️ Answer"]
+    assert all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
+    assert "Sent" in env.tap(env.data_of(msg, "SQLite")).text
+    rec = ctx.runtime.index.load("5", 1)
+    assert rec.status == "queued" and rec.steps[0].review.answers == ["SQLite"]
+
+
+def test_accept_all_recommended_answers_every_question(env, ctx):
+    _options_question(ctx, [
+        _q("a", "Which db?", ["SQLite", "Postgres"], recommended="Postgres"),
+        _q("b", "Which port?", ["80", "8080"], recommended="b0"),
+    ])
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert [b["text"] for b in env.buttons(msg)] == ["⭐ Accept all recommended", "✍️ Answer"]  # several questions: no option rows
+    assert "Sent" in env.tap(env.data_of(msg, "Accept all")).text
+    assert ctx.runtime.index.load("5", 1).steps[0].review.answers == ["Postgres", "80"]
+
+
+def test_no_accept_all_when_a_question_has_no_recommendation(env, ctx):
+    _options_question(ctx, [_q("a", "Which db?", ["SQLite", "Postgres"], recommended="a1"), _q("b", "Port?", ["80", "8080"])])
+    env.push()
+    assert [b["text"] for b in env.buttons(env.fake.sent(ALLOWED)[0])] == ["✍️ Answer"]
 
 
 def test_answer_to_several_questions_is_the_note(env, ctx):

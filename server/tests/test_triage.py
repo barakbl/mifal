@@ -284,6 +284,23 @@ def test_bulk_apply_uses_the_suggestions_in_one_batch_and_skips_the_rest(tmp_pat
     run(main())
 
 
+def test_bulk_apply_with_a_level_sets_it_on_every_ticket_and_undo_restores_it(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        a, b = _new(h, "A", body="[fake:board=docs]"), _new(h, "B", body="[fake:board=docs]")
+        await h.run_to_idle()
+        res = await triage.apply_suggestions(h.rt, [a, b], autonomy=1)
+        assert res.applied == [a, b]
+        with Session(h.engine) as s:
+            assert [s.get(IssueRow, n).autonomy for n in (a, b)] == [1, 1]  # type: ignore[union-attr]
+        await triage.undo_batch(h.rt, res.batch)
+        with Session(h.engine) as s:
+            assert [s.get(IssueRow, n).autonomy for n in (a, b)] == [None, None]  # type: ignore[union-attr]
+
+    run(main())
+
+
 # ---- undo ---------------------------------------------------------------------------------------------------
 
 
