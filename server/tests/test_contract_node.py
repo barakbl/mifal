@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import contextlib
 import json
 import socket
@@ -205,14 +206,20 @@ def free_port() -> int:
 
 def test_open_client_starts_a_real_process_waits_for_it_and_stops_it(tmp_path):
     (tmp_path / "index.html").write_text("ok")
-    cfg = {"command": f"{sys.executable} -m http.server $APP_PORT --bind 127.0.0.1", "port_env": "APP_PORT", "ready_path": "/index.html"}
+    pidfile = tmp_path / "app.pid"
+    cfg = {
+        "command": f"echo $$ > {pidfile}; exec {sys.executable} -m http.server $APP_PORT --bind 127.0.0.1",
+        "port_env": "APP_PORT",
+        "ready_path": "/index.html",
+    }
 
     async def main():
         async with contract_node.open_client(cfg, tmp_path) as client:
-            port = client.base_url.port
             assert (await client.get("/index.html")).text == "ok"
-        with pytest.raises(OSError):  # the process group is gone: nothing listens any more
-            await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
+        # the process group is gone (checked by pid, not by port: another test may reuse the port)
+        pid = int(pidfile.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.killpg(pid, 0)
 
     run(main())
 
