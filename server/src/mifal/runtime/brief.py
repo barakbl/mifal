@@ -122,6 +122,10 @@ class BriefContext:
     in_flight: list[InFlight] = field(default_factory=list)
     #: issue #621: the plan's decisions (`Decision`s): fixed for the Coder, checked by reviewers, kept by a re-plan
     decisions: list[Any] = field(default_factory=list)
+    #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
+    #: (`ContractFragment`s) for the Coder and the reviewers
+    api_inventory: str = ""
+    contracts: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -337,7 +341,7 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning(), "", _decisions_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
     return "\n".join(lines)
 
@@ -395,6 +399,48 @@ def _decisions_section(ctx: BriefContext) -> str:
         "so in the `decision_changes` of your hand-over block (`id`, `new_choice`, `why`)."
     )
     return "\n".join(["## Decisions (fixed)", "", rule, "", *lines])
+
+
+def _contract_planning() -> str:
+    """Planner rule for the `contracts` field of the structured result (issue #624)."""
+    return (
+        "When the plan adds or changes an endpoint, a stream or a message, set `contracts` to one fragment per format: "
+        "`openapi` (OpenAPI 3.1, for REST) and/or `asyncapi` (AsyncAPI 3, for SSE, WebSocket and queues). `content` is the "
+        "YAML document, with JSON Schema for every request, response and message and at least one example for each "
+        "(OpenAPI: `example` or `examples`; AsyncAPI: `examples` with a `payload`). `slug` is a short kebab-case name; "
+        "`breaking` lists what it removes or changes. Follow the conventions in `## Current API and conventions` (errors, "
+        "naming, pagination, authentication), or add a decision that overrides one. Removing or changing an existing route, "
+        "field or message is a breaking change: add a decision with `risk` `high` and `reversible` false whose `reason` "
+        "lists the callers in the repo, and name what is removed in `x-mifal-removes` (for example `DELETE /api/x`) of the "
+        "fragment. Leave `contracts` empty when the ticket changes no API."
+    )
+
+
+def _contract_section(ctx: BriefContext) -> str:
+    """The current API for the Planner; the plan's contract fragments for the Coder and the reviewers. "" when none."""
+    if ctx.role == "planner":
+        if not ctx.api_inventory:
+            return ""
+        return "\n".join(["## Current API and conventions", "", ctx.api_inventory.strip()])
+    if not ctx.contracts or ctx.role not in ("coder", "reviewer"):
+        return ""
+    issue = ctx.issue.number if ctx.issue is not None else "<issue>"
+    blocks: list[str] = []
+    for c in ctx.contracts:
+        blocks += ["", f"`docs/api/{issue}-{c.slug}/{c.format}.yaml`:", "", "```yaml", c.content.strip(), "```"]
+    if ctx.role == "coder":
+        rule = (
+            "The Planner wrote this API contract. Implement the API as it says, and commit each fragment as the file named "
+            "above (create the folder). The Contract tests step starts the app and checks real requests, responses and "
+            "stream messages against it, so a difference fails the step."
+        )
+        return "\n".join(["## API contract", "", rule, *blocks])
+    rule = (
+        "The Planner wrote this API contract; the code must match it. Flag every difference between the code and the "
+        "fragment (a route, field, status code, error shape or message the code adds, drops or changes), and any departure "
+        "from the decisions, as `should_fix`; a breaking change the fragment does not declare is `blocking`."
+    )
+    return "\n".join(["## API contract", "", rule, *blocks])
 
 
 def _files_planning() -> str:
@@ -1234,14 +1280,14 @@ def build_brief(ctx: BriefContext) -> Brief:
             CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
             _design_section(ctx), _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

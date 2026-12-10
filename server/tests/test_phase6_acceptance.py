@@ -38,6 +38,8 @@ from mifal.schemas import (
 )
 from mifal.settings import save_repo_settings
 from mifal.templates import load_template
+
+from contract_helpers import without_contract
 from mifal.workflows import WorkflowStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phase5_seeds"
@@ -508,7 +510,7 @@ def _tvil_layout(h: Harness) -> tuple[WorkflowStore, dict[str, int]]:
     store = WorkflowStore(h.project)
 
     def pinned(paths: dict[str, str], typecheck: bool) -> object:
-        g = load_template("dev", {})
+        g = without_contract(load_template("dev", {}))
         if not typecheck:  # dev-new came from the phase-5 template: Lint → Tests → reviews
             g.nodes = [n for n in g.nodes if n.id != "n_typecheck"]
             g.edges = [e for e in g.edges if e.target != "n_typecheck" and not (e.source == "n_typecheck" and e.outcome == "fail")]

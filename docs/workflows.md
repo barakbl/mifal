@@ -279,6 +279,57 @@ Existing repos get the node as a **new version** of their default workflow the f
 (`profile.migrate_ci_node`; once, so a node a person removes stays removed; drafts and old versions are not touched).
 
 
+## The Contract tests node (`check_kind: contract`, issue #624)
+
+When a ticket adds or changes an endpoint, a stream or a message, the Planner also writes an **API contract**:
+`PlannerOutput.contracts`, at most one fragment per format. OpenAPI 3.1 is for REST. AsyncAPI 3 is for SSE, WebSocket and
+queues. Each has JSON Schema for the requests, responses and messages and at least one example for each. The fragment is saved in
+the planner's step folder (`contract/openapi.yaml`, `contract/asyncapi.yaml`); a fragment that is not YAML of the right version,
+or a stub, is dropped. The Coder commits it as `docs/api/<issue>-<slug>/openapi.yaml` or `asyncapi.yaml` with the code. The Coder,
+the code reviewer and the Spec review get the fragment (`## API contract`) with the decisions, and flag differences.
+
+**Current API and conventions.** Before it plans, the Planner is shown the repo's routes, streams, message types and conventions
+(error format, naming, pagination, authentication; `## Current API and conventions`). This is a static scan, not an agent run, so
+it costs no tokens: `api_inventory.py` reads the Python code with `ast` (FastAPI routers, `StreamingResponse` streams, pydantic
+models) and prefers a generated `docs/api/openapi.json` or `openapi.json` when the repo ships one. The app is never imported. The
+result is cached per base commit in `runtime/api-inventory/<sha>.json` under the repo's `.mifal` folder. A repo without Python
+routes has an empty inventory (the section is left out). The fragment follows the conventions, or a decision on the list
+overrides one.
+
+**Breaking changes.** A fragment that removes or changes an existing route, field or message (it redefines a known route without a
+response field, adds a required request field, drops a payload property, or lists the route, stream or message in
+`x-mifal-removes`) is a `high` risk, irreversible decision, "Breaking API change: ...", whose reason lists the callers found in
+`web/src`, `server/src`, `scripts` and `plugins` (tests excluded). The plan's risk becomes `high`, so at level 3 it holds the
+merge. The Planner's own `high` decision that names the route is kept instead of a second one.
+
+**The step.** After Run tests and before the reviewers (`Run tests --pass--> Contract tests --pass--> reviewers`,
+`--fail--> Coder`), the step starts the app with the repo's run instructions, a `contract:` block in the repo's
+`.mifal/config.yaml`, and checks it against the committed fragments:
+
+```yaml
+contract:
+  command: uv run mifal serve --port $PORT   # run in the worktree, in its own process group; {port} also works
+  ready_path: /api/health                    # polled until it answers below 500 (default /)
+  port_env: PORT                             # the free port is passed in this variable (default PORT)
+  ready_timeout_s: 60
+```
+
+- **OpenAPI:** each operation is called with the fragment's request example. The status must be one the fragment declares, and
+  the body must match the JSON Schema (and have the keys of the response example). The fragment's own examples must fit its
+  schemas.
+- **AsyncAPI:** a channel whose address is an HTTP path is an SSE stream: it is read, and each `data:` message must match a
+  message payload schema. WebSocket and queue channels are listed as "not checked" in the step's summary.
+- A mismatch is one line, `METHOD /path: reason`, in the step's result, so the Coder gets it like a failed test. A plan with a
+  contract whose fragment is not committed fails too ("commit the fragment").
+- It is **skipped with a note** (the step shows `skipped`, the run goes on) when the ticket has no contract, or the app cannot be
+  started: no `contract:` block, the command exits, or the app does not answer in time. The app is always stopped afterwards.
+
+The `dev` template has the step; existing repos get it as a **new version** of their dev workflows the first time mifal starts on
+them (`profile.migrate_contract_node`, once, like the CI node: a step a person removes stays removed). With a GitHub CI node, CI
+still runs next to Contract tests from Run tests. In fake mode, `[fake:contract]` in the issue makes the fake Planner write a
+`GET /fake/items` fragment, `[fake:contract-sse]` adds an SSE channel, and `[fake:contract-breaking]` a breaking one.
+
+
 ## Join setting: keep approvals, one fix round (`lean_review_rounds`, issue #213)
 
 A join node has one setting, `lean_review_rounds` (default `true`, also for workflow files saved without it; the
@@ -318,7 +369,7 @@ Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/
 ## Spec review (issue #606)
 
 The `dev` template has a seventh reviewer, **Spec review** (`agent-spec.md`, node `n_rev_spec`, Sonnet, about $1.50 a
-round). It fans out from Run tests `pass` like the others and joins at `n_join`. The other reviewers judge quality; the
+round). It fans out from Contract tests `pass` (#624; Run tests before it) like the others and joins at `n_join`. The other reviewers judge quality; the
 Spec review ticks off the spec. Its input is the ticket body (the acceptance criteria and, for a ticket made in Design
 Studio, `## Requirements`), the plan, the diff and the test results. A ticket with no `## Requirements` is judged on the
 bullets under `## Acceptance criteria`.

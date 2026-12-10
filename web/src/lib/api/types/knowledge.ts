@@ -5,7 +5,7 @@ import type { NodeType } from './workflow'
 // =============================================================================================
 
 /** 'ci' is the GitHub CI step (#393): it waits for GitHub's checks and has no command in the repo profile */
-export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build' | 'ci'
+export type CheckKind = 'test' | 'lint' | 'typecheck' | 'build' | 'ci' | 'contract'
 /** the kinds that run a command of the repo's profile */
 export const CHECK_KINDS: CheckKind[] = ['test', 'lint', 'typecheck', 'build']
 export type StepNodeType = NodeType | 'repair' | 'findings_check'

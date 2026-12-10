@@ -136,17 +136,62 @@ def add_ci_node(graph: WorkflowGraph) -> WorkflowGraph | None:
         return None
     if not any(e.source == "n_tests" and e.outcome == "pass" and e.target != "n_join" for e in graph.edges):
         return None  # no reviewers fan out from Run tests: nothing to run next to
-    below = max((n.position.y for n in graph.nodes if n.type == "agent" and n.position.x == tests.position.x + 448), default=None)
+    col = tests.position.x + 448  # the reviewers' column: one further right when the Contract tests step sits before it
+    if any(isinstance(n, CheckNode) and n.check_kind == "contract" and n.position.x == col for n in graph.nodes):
+        col += 448
+    below = max((n.position.y for n in graph.nodes if n.type == "agent" and n.position.x == col), default=None)
     y = (below + 192) if below is not None else tests.position.y + 880
     out = graph.model_copy(deep=True)
     out.nodes.append(CheckNode(
-        id=CI_NODE_ID, type="check", name="GitHub CI", position=Position(x=tests.position.x + 448, y=y), check_kind="ci",
+        id=CI_NODE_ID, type="check", name="GitHub CI", position=Position(x=col, y=y), check_kind="ci",
     ))
     taken = {e.id for e in out.edges}
     for edge_id, src, dst, outcome, label, retries in (
         ("e_tests_ci", "n_tests", CI_NODE_ID, "pass", None, None),
         ("e_ci_join", CI_NODE_ID, "n_join", "pass", None, None),
         ("e_ci_code", CI_NODE_ID, "n_code", "fail", "mifal:fixing", 3),
+    ):
+        if edge_id not in taken:
+            out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))
+    return out
+
+
+CONTRACT_NODE_ID = "n_contract"
+
+
+def add_contract_node(graph: WorkflowGraph) -> WorkflowGraph | None:
+    """The graph with the "Contract tests" step of the dev template (#624): Run tests --pass--> Contract tests --pass-->
+    the reviewers, --fail--> the Coder. Everything right of Run tests moves one layer right. None when nothing changes:
+    the graph has the step already, or it does not have the dev template's `n_tests`, `n_join` and `n_code` with reviewers
+    after Run tests (a hand-made graph is left alone)."""
+    ids = {n.id: n for n in graph.nodes}
+    if any(isinstance(n, CheckNode) and n.check_kind == "contract" for n in graph.nodes) or CONTRACT_NODE_ID in ids:
+        return None
+    tests, join, code = ids.get("n_tests"), ids.get("n_join"), ids.get("n_code")
+    if not (isinstance(tests, CheckNode) and join is not None and join.type == "join" and code is not None):
+        return None
+
+    def reviewer_edge(e: WorkflowEdge) -> bool:
+        target = ids.get(e.target)
+        return e.source == "n_tests" and e.outcome == "pass" and target is not None and target.type == "agent"
+
+    if not any(reviewer_edge(e) for e in graph.edges):
+        return None
+    out = graph.model_copy(deep=True)
+    for n in out.nodes:
+        if n.position.x > tests.position.x:
+            n.position = Position(x=n.position.x + 448, y=n.position.y)
+    out.nodes.append(CheckNode(
+        id=CONTRACT_NODE_ID, type="check", name="Contract tests",
+        position=Position(x=tests.position.x + 448, y=tests.position.y), check_kind="contract",
+    ))
+    for e in out.edges:
+        if reviewer_edge(e):
+            e.source = CONTRACT_NODE_ID
+    taken = {e.id for e in out.edges}
+    for edge_id, src, dst, outcome, label, retries in (
+        ("e_tests_contract", "n_tests", CONTRACT_NODE_ID, "pass", None, None),
+        ("e_contract_code", CONTRACT_NODE_ID, "n_code", "fail", "mifal:fixing", 3),
     ):
         if edge_id not in taken:
             out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))

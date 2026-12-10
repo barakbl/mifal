@@ -8,11 +8,13 @@ import shlex
 import sys
 from typing import Any
 
+import yaml
 from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
 from ..agents import AgentMeta
 from ..schemas import (
+    ContractFragment,
     Decision,
     MAX_OPTIONS,
     MAX_PLANNER_QUESTIONS,
@@ -282,6 +284,7 @@ def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
         "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person, each with 2 to 4 options.",
     }
     props["decisions"] = {**props["decisions"], "maxItems": MAX_DECISIONS}
+    props["contracts"] = {**props["contracts"], "maxItems": MAX_CONTRACTS}
     return schema
 
 
@@ -338,6 +341,34 @@ def _clean_questions(items: list[Any]) -> list[PlannerQuestion]:
         rec = q.recommended if any(q.recommended in (o.id, o.label) for o in opts) else None
         out.append(PlannerQuestion(id=qid, question=text, options=opts, recommended=rec))
         if len(out) >= MAX_PLANNER_QUESTIONS:
+            break
+    return out
+
+
+MAX_CONTRACTS = 2  # one per format
+CONTRACT_PREFIX = {"openapi": "3.1", "asyncapi": "3."}
+
+
+def normalize_contracts(items: Any) -> list[ContractFragment]:
+    """The usable contract fragments of a plan (issue #624): the content must be a YAML mapping with `openapi: 3.1.x`
+    or `asyncapi: 3.x.x` that matches its `format`; a stub or a broken document is dropped, the slug is made a
+    kebab-case folder name, one fragment per format is kept (the first)."""
+    if not isinstance(items, list):
+        return []
+    out: list[ContractFragment] = []
+    for c in items:
+        if not isinstance(c, ContractFragment) or c.format in {o.format for o in out} or is_stub(c.content, 20):
+            continue
+        try:
+            doc = yaml.safe_load(c.content)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict) or not str(doc.get(c.format, "")).startswith(CONTRACT_PREFIX[c.format]):
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", c.slug.lower()).strip("-")[:40] or "api"
+        breaking = [b for b in (" ".join(x.split()) for x in c.breaking) if not is_stub(b)]
+        out.append(c.model_copy(update={"slug": slug, "content": c.content.strip() + "\n", "breaking": breaking}))
+        if len(out) >= MAX_CONTRACTS:
             break
     return out
 
@@ -407,6 +438,7 @@ def normalize_planner(
         "research_questions": research if nxt == "research" else [],
         "questions": questions if nxt == "ask" else [],
         "decisions": decisions,
+        "contracts": normalize_contracts(out.contracts),
     })
     return fixed, note
 

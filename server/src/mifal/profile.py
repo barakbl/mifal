@@ -52,6 +52,8 @@ MANAGER_MARKER = "manager"  # .mifal/.migrations/manager (#413): the board manag
 MANAGER_REPO = "barakbl/mifal"
 CI_NODE_MARKER = "ci-node"  # .mifal/.migrations/ci-node (#393): the GitHub CI step was added once; a removed one stays removed
 CI_NODE_NOTE = "Added the GitHub CI step"
+CONTRACT_NODE_MARKER = "contract-node"  # .mifal/.migrations/contract-node (#624): the Contract tests step was added once
+CONTRACT_NODE_NOTE = "Added the Contract tests step"
 
 log = logging.getLogger("mifal.profile")
 
@@ -470,6 +472,43 @@ def migrate_ci_node(project: Project, store: WorkflowStore) -> list[str]:
             notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}waits for GitHub CI before Done")
         except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
             log.warning("ci node migration: could not change %s: %s", wf_id, exc)
+    if notes:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(marker.parent / ".gitignore", "*\n")
+        atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+def migrate_contract_node(project: Project, store: WorkflowStore) -> list[str]:
+    """Dev workflows get the "Contract tests" step after Run tests as a new version (#624), as `migrate_ci_node` does for
+    CI: only a graph with the dev template's shape changes (`templates.add_contract_node`); drafts and old versions stay.
+    Runs until a workflow was changed, then never again (a person who removes the step keeps it removed)."""
+    marker = project.mifal_dir / ".migrations" / CONTRACT_NODE_MARKER
+    if marker.exists():
+        return []
+    from .templates import add_contract_node
+
+    notes: list[str] = []
+    for wf_id in store.ids():
+        try:
+            meta = store.meta(wf_id)
+            base = store.active(wf_id) if meta.active_version else None
+            base = base or store.latest(wf_id)
+            if base is None:
+                continue
+            graph = add_contract_node(base.graph)
+            if graph is None:
+                continue
+            draft = store.draft(wf_id)
+            new = store.publish(wf_id, graph, note=CONTRACT_NODE_NOTE)  # publishing clears the editor draft: keep it
+            if draft is not None:
+                store.put_draft(wf_id, draft[0])
+            was_active = meta.active_version == base.version
+            if was_active:
+                store.set_active(wf_id, new.version)
+            notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks the API contract before the reviewers")
+        except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
+            log.warning("contract node migration: could not change %s: %s", wf_id, exc)
     if notes:
         marker.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(marker.parent / ".gitignore", "*\n")

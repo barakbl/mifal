@@ -130,6 +130,7 @@ STEP_JSON = "step.json"
 BLOBS_DIR = "blobs"
 # phase 5 (docs/research-review.md §3-§5)
 DECISIONS_JSON = "decisions.json"  # the plan's decisions, fixed for the Coder (issue #621)
+CONTRACT_DIR = "contract"  # the plan's contract fragments, one file per format (issue #624)
 PLANNER_JSON = "planner.json"  # PlannerOutput of a planner step
 RESEARCH_JSON = "research.json"  # ResearchItem[] of a research step
 REVIEW_JSON = "review.json"  # StepReview of a User review step
