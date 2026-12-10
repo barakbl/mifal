@@ -892,6 +892,31 @@ def _followups_chat_default(req: AgentRequest) -> dict[str, Any]:
             "already_fixed": fixed, "questions": []}
 
 
+def _sandbox_setup_default(req: AgentRequest) -> dict[str, Any]:
+    """The sandbox setup wizard: drafts a local process sandbox that serves the repo with python's http.server. A
+    `[fake:broken]` in the conversation drafts a start command that exits at once (the proof fails with its log)."""
+    m = re.search(r"```json\n(.*?)\n```", req.prompt, re.DOTALL)
+    try:
+        draft = json.loads(m.group(1)) if m else {}
+    except ValueError:
+        draft = {}
+    draft = dict(draft) if isinstance(draft, dict) else {}
+    broken = "[fake:broken]" in req.prompt
+    port = re.search(r"listens on (\d+)", req.prompt)
+    command = "echo 'fake app cannot start: missing config' >&2; exit 3" if broken else "exec python3 -m http.server $PORT --bind 127.0.0.1"
+    draft.update({
+        "name": draft.get("name") or "local", "kind": draft.get("kind") or "local", "template": "process",
+        "url": "http://127.0.0.1:{port}", "ready_timeout_s": 15, "sandbox_sh": "",
+        "files": {"start.cmd": command + "\n"}, "env": draft.get("env") or ["DATABASE_URL"],
+        "reasons": [
+            {"key": "template", "text": "One web process and no compose file: the process template."},
+            {"key": "start", "text": "README.md says the app is started with a single command."},
+            {"key": "port", "text": f"The app listens on {port.group(1)}." if port else "mifal gives the app a free port in PORT."},
+        ],
+    })
+    return {"reply": "I read the repo and drafted a local sandbox. Put DATABASE_URL in .env.", "draft": draft, "ready": True}
+
+
 def _prod_setup_default(req: AgentRequest) -> dict[str, Any]:
     """The production setup wizard: a fixed list of needs. The first answer is the URL, the second ends the chat."""
     m = _YAML_FENCE_RE.search(req.prompt)
@@ -1101,6 +1126,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         if "[fake:fail]" in req.prompt:
             return _Base(text="", error="Fake prod setup failure")
         return _Base(text="", structured=_prod_setup_default(req))
+    if req.ticket == "sandbox-setup":  # the sandbox setup wizard
+        if "[fake:fail]" in req.prompt:
+            return _Base(text="", error="Fake sandbox setup failure")
+        return _Base(text="", structured=_sandbox_setup_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat
         return _Base(text="", structured=_workflow_chat_default(req))
     if req.ticket == "followups-chat":  # the Follow-ups page's chat

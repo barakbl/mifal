@@ -42,6 +42,7 @@ from .schemas import (
     SANDBOX_NAME_PATTERN, SandboxConfig, SandboxJobRef, SandboxResult, SandboxTestResult, SandboxView,
 )
 from .settings import get_setting, set_setting
+from .util import atomic_write
 from .vcs.git import GitCli, GitError
 
 if TYPE_CHECKING:
@@ -234,25 +235,33 @@ class Target:
     url: str
     local_port: int | None = None  # ssh: the local end of the tunnel
     tunnel: sandbox_ssh.Tunnel | None = None
+    #: where the files are when not in `.mifal/sandbox/<name>/` (the setup wizard's proof runs a draft from a temp folder)
+    folder: Path | None = None
 
 
-def new_target(project: Project, name: str) -> Target:
-    cfg = load_config(project, name)
+def folder_of(project: Project, target: Target) -> Path:
+    return target.folder or sandbox_dir(project, target.name)
+
+
+def new_target(project: Project, name: str, cfg: SandboxConfig | None = None, folder: Path | None = None) -> Target:
+    cfg = cfg or load_config(project, name)
     if cfg.kind == "ssh":
         assert cfg.remote_port is not None  # the config validator requires it
         if cfg.tunnel:
             local = _free_port()
-            return Target(name=name, cfg=cfg, port=cfg.remote_port, url=f"http://127.0.0.1:{local}", local_port=local)
-        return Target(name=name, cfg=cfg, port=cfg.remote_port, url=cfg.url)
+            return Target(
+                name=name, cfg=cfg, port=cfg.remote_port, url=f"http://127.0.0.1:{local}", local_port=local, folder=folder,
+            )
+        return Target(name=name, cfg=cfg, port=cfg.remote_port, url=cfg.url, folder=folder)
     port = _free_port()
-    return Target(name=name, cfg=cfg, port=port, url=cfg.url.replace("{port}", str(port)))
+    return Target(name=name, cfg=cfg, port=port, url=cfg.url.replace("{port}", str(port)), folder=folder)
 
 
 def _env(project: Project, target: Target) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in _BASE_ENV}
     env.update(envvars.allowed_env(project, target.cfg.env))
     env.update(
-        MIFAL_SANDBOX_DIR=str(sandbox_dir(project, target.name)), MIFAL_SANDBOX_NAME=target.name,
+        MIFAL_SANDBOX_DIR=str(folder_of(project, target)), MIFAL_SANDBOX_NAME=target.name,
         MIFAL_SANDBOX_PORT=str(target.port), MIFAL_SANDBOX_URL=target.url,
     )
     cfg = target.cfg
@@ -280,7 +289,7 @@ def run(project: Project, target: Target, sub: str, args: Sequence[str] = (), cw
     """Run `bash sandbox.sh <sub> <args>`. Always returns a result: failed on a timeout (the process group is killed),
     on output that is not one JSON object, and on a non-zero exit. Blocking."""
     red = redactor(project, target.cfg)
-    script = sandbox_dir(project, target.name) / SCRIPT
+    script = folder_of(project, target) / SCRIPT
     if not script.is_file():
         return _failed(red, f"{SCRIPT} is missing in .mifal/sandbox/{target.name}/")
     timeout = timeout_s if timeout_s is not None else TIMEOUTS_S.get(sub, 60.0)
@@ -288,7 +297,7 @@ def run(project: Project, target: Target, sub: str, args: Sequence[str] = (), cw
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         try:
             proc = subprocess.Popen(
-                ["bash", str(script), sub, *args], cwd=cwd or sandbox_dir(project, target.name),
+                ["bash", str(script), sub, *args], cwd=cwd or folder_of(project, target),
                 env=_env(project, target), stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, start_new_session=True,
             )
         except OSError as exc:
@@ -393,7 +402,33 @@ def bring_down(project: Project, target: Target, log_to: Callable[[str], None] |
 # -- test, delete, view -----------------------------------------------------------------------------
 
 
+def _last_test_file(project: Project, name: str) -> Path:
+    return project.mifal_dir / "runtime" / "sandbox-last" / f"{name}.json"
+
+
+def record_last_test(project: Project, name: str, res: SandboxTestResult) -> None:
+    """Keep the last test of a sandbox for the settings list and Repair. Housekeeping: never raises."""
+    try:
+        atomic_write(_last_test_file(project, name), res.model_copy(update={"at": now()}).model_dump_json())
+    except OSError:
+        log.info("cannot record the last test of sandbox %s", name, exc_info=True)
+
+
+def last_test_of(project: Project, name: str) -> SandboxTestResult | None:
+    try:
+        return SandboxTestResult.model_validate_json(_last_test_file(project, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def test(ctx: RepoContext, name: str) -> SandboxTestResult:
+    """`_test`, and the result is kept as the sandbox's last test."""
+    res = _test(ctx, name)
+    record_last_test(ctx.project, name, res)
+    return res
+
+
+def _test(ctx: RepoContext, name: str) -> SandboxTestResult:
     """Up on the default branch head, wait for ready, down. Blocking. SandboxBusy while another job holds it."""
     from .repo_base import base_branch_of
     from .smoke_card import _ref_of
@@ -457,6 +492,7 @@ def delete(project: Project, name: str, in_use_by: Callable[[], str] = lambda: "
             if (sandbox_dir(project, name) / SCRIPT).is_file():
                 run(project, new_target(project, name), "down", timeout_s=60)
         shutil.rmtree(sandbox_dir(project, name))
+        _last_test_file(project, name).unlink(missing_ok=True)
     finally:
         release(project, name)
 
@@ -472,7 +508,7 @@ def view_of(project: Project, name: str, default: str, last_job: SandboxJobRef |
     status = "broken" if found else ("busy" if held is not None else "idle")
     return SandboxView(
         name=name, kind=kind, url=url, host=host, default=name == default, status=status,  # type: ignore[arg-type]
-        problems=found, last_job=last_job,
+        problems=found, last_job=last_job, last_test=last_test_of(project, name),
     )
 
 

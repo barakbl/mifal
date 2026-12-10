@@ -18,7 +18,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getManagerCatalog: vi.fn(), listRepos: vi.fn(), getRepoSettings: vi.fn(), saveRepoSettings: vi.fn(), getGlobalSettings: vi.fn(), getDoctor: vi.fn(),
       getRuntime: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn(),
-      explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(), getProd: vi.fn(), getDesignProfile: vi.fn(),
+      explore: vi.fn(), removeRepo: vi.fn(), listEnvCandidates: vi.fn(), getProd: vi.fn(), getSandboxes: vi.fn(), getDesignProfile: vi.fn(),
     },
   }
 })
@@ -56,6 +56,7 @@ beforeEach(() => {
   m.listWorkflowTypes.mockResolvedValue(TYPES)
   m.listEnvCandidates.mockResolvedValue([])
   m.getProd.mockResolvedValue({ prod: 'none', problems: [], url: null, setup_steps: [], current: null, history: [] })
+  m.getSandboxes.mockResolvedValue([])
   m.getDesignProfile.mockResolvedValue({ exists: false, status: 'missing', made_at: null, stale: false, changed_files: [], note: '', summary: '', css_bytes: 0, screenshots: [], running: false, error: null, recognisable: true, cost_usd: 0 })
 })
 
@@ -64,6 +65,16 @@ describe('RepoSettingsPage', () => {
     renderPage()
     expect(await screen.findByTestId('design-profile-missing')).toBeInTheDocument()
     expect(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Design' })).toBeInTheDocument()
+  })
+
+  it('has a Sandboxes section before Production, in the nav and on the page', async () => {
+    renderPage()
+    expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
+    const labels = within(screen.getByRole('navigation', { name: 'Settings sections' })).getAllByRole('button').map((b) => b.textContent)
+    expect(labels.indexOf('Sandboxes')).toBeGreaterThan(-1)
+    expect(labels.indexOf('Sandboxes')).toBe(labels.indexOf('Production') - 1)
+    const sandboxes = document.getElementById('sandboxes')!
+    expect(sandboxes.compareDocumentPosition(document.getElementById('production')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('has a Skills row that links to the skills page for this repo', async () => {
