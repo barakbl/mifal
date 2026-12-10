@@ -66,7 +66,8 @@ def test_import_latest_creates_inactive_v1_and_remaps_checks(hub):
         dst_ids = {c.path: c.id for c in scan_checks(dst.project, s)}
     [v] = dst.workflows.versions("imp")
     assert v.version == 1 and v.note == "Imported from src/default"
-    imported = [n for n in dst.workflows.version("imp", 1).graph.nodes if isinstance(n, CheckNode)]
+    # the Contract tests node runs no script, so it has no check_id to remap
+    imported = [n for n in dst.workflows.version("imp", 1).graph.nodes if isinstance(n, CheckNode) and n.check_kind != "contract"]
     assert imported[0].check_id == dst_ids["extra.sh"] and imported[1].check_id == dst_ids["lint.sh"]
     assert dst.workflows.meta("default").active_version == 1  # untouched
     assert len(src.workflows.versions("default")) == 2  # source untouched

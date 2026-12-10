@@ -106,6 +106,9 @@ from .runs import (
 from .runtime import RuntimeStatus
 from .decisions import Decision, DecisionChange, MAX_OPTIONS, MIN_OPTIONS, PlannerQuestion, QuestionOption
 from .autonomy import Autonomy, AutonomySettings, ChangeDecisionRequest, DecisionHold, IssueAutonomy, IssueAutonomyBody, DEFAULT_AUTONOMY
+from .contract import (
+    ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
+)
 from .stubs import Stub
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
@@ -212,6 +215,7 @@ __all__ = [
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "ReviewDepth", "ReviewKind", "ReviewNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
+    "ApiConventions", "ApiField", "ApiInventory", "ApiModel", "ApiRoute", "ApiStream", "ContractFormat", "ContractFragment",
     "Stub", "Decision", "DecisionChange", "PlannerQuestion", "QuestionOption", "MAX_OPTIONS", "MIN_OPTIONS", "Autonomy", "AutonomySettings", "ChangeDecisionRequest", "DecisionHold", "IssueAutonomy", "IssueAutonomyBody", "DEFAULT_AUTONOMY", "Handoff", "RoundNotes", "TestChange", "WhereToLook",
     "RunDetail", "RunError", "RunEvent", "RunKind", "RunRecord", "RunRef", "RunStack", "RunStatus",
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",

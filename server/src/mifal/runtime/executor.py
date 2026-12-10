@@ -27,6 +27,7 @@ from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
 from .. import autonomy as autonomy_mod
+from .. import api_inventory, contract_diff
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from .. import triage as triage_mod
@@ -38,6 +39,7 @@ from ..schemas import (
     Activation,
     AgentNode,
     AgentRole,
+    Decision,
     BaselineRef,
     WaitingOn,
     CheckNode,
@@ -147,6 +149,7 @@ from .paths import (
     OUTPUT_MD,
     PLANNER_JSON,
     DECISIONS_JSON,
+    CONTRACT_DIR,
     PROMPT_MD,
     RESEARCH_JSON,
     RESEARCH_MD,
@@ -2615,6 +2618,7 @@ class RunExecutor:
             flying = await in_flight.collect(self.env, r)
             self._in_flight = {i.ticket for i in flying}
             plan_ctx["in_flight"] = flying
+            plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
@@ -2727,12 +2731,16 @@ class RunExecutor:
         self.record.overlaps = overlaps
         plan = self._flag_plan_gaps(step, plan)
         plan = self._keep_earlier_decisions(plan)
+        plan = self._keep_earlier_contracts(plan)
+        plan = await self._apply_contract_risk(step, plan)
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
         self.redactor.write_text(  # issue #621: the decisions, fixed for the Coder
             step_dir / DECISIONS_JSON, json.dumps([d.model_dump() for d in plan.decisions], indent=1),
         )
+        for c in plan.contracts:  # issue #624: the contract fragments, for the Coder to commit
+            self.redactor.write_text(step_dir / CONTRACT_DIR / f"{c.format}.yaml", c.content)
         step.summary = first_line_summary(plan.plan_md)
         step.risk = plan.risk
         self.record.risk = plan.risk
@@ -2773,6 +2781,55 @@ class RunExecutor:
         if earlier is None or not earlier.decisions:
             return plan
         return plan.model_copy(update={"decisions": earlier.decisions})
+
+    def _keep_earlier_contracts(self, plan: PlannerOutput) -> PlannerOutput:
+        """A re-plan that returns no contract fragments keeps the earlier plan's (issue #624)."""
+        if plan.contracts:
+            return plan
+        earlier = self._latest_plan()
+        return plan.model_copy(update={"contracts": earlier.contracts}) if earlier is not None and earlier.contracts else plan
+
+    def _api_inventory_text(self) -> str:
+        """The repo's current API and conventions at the base commit, as Markdown ("" when it has none). Cached per sha."""
+        try:
+            inv = api_inventory.build_inventory(self.worktree, self.record.base_sha or "", self.env.project.root)
+        except OSError as exc:
+            self._event("warning", f"API inventory unavailable: {exc}")
+            return ""
+        return api_inventory.render(inv)
+
+    async def _apply_contract_risk(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
+        """A fragment that removes or changes an existing route, field or message is a `high` risk decision listing the
+        callers in the repo (issue #624), unless the Planner already made one that names it. The risk becomes `high`."""
+        if not plan.contracts:
+            return plan
+        inv = await asyncio.to_thread(api_inventory.build_inventory, self.worktree, self.record.base_sha or "", self.env.project.root)
+        items = await asyncio.to_thread(contract_diff.analyse, self.worktree, inv, plan.contracts)
+        if not items:
+            return plan
+        named = " ".join(f"{d.title} {d.choice} {d.reason}" for d in plan.decisions if d.risk == "high")
+        fresh = [b for b in items if b.target not in named]
+        decisions = list(plan.decisions)
+        if fresh:
+            title, choice, reason = contract_diff.decision_for(fresh)
+            decisions.append(Decision(
+                id=f"d{len(decisions) + 1}", title=title, choice=choice, reason=reason, risk="high", reversible=False,
+                kind="technical",
+            ))
+        risk = plan.risk if plan.risk.level == "high" else plan.risk.model_copy(update={
+            "level": "high", "note": ("Breaking API change: " + "; ".join(b.what for b in items))[:300],
+        })
+        self._event("info", f"{step.node_name}: the contract breaks the existing API ({len(items)}); risk is high", step=step.id)
+        return plan.model_copy(update={"decisions": decisions, "risk": risk})
+
+    def planned_contracts(self) -> list[Any]:
+        """The contract fragments of the latest successful plan (empty: the ticket has no API change)."""
+        plan = self._latest_plan()
+        return list(plan.contracts) if plan is not None else []
+
+    def _latest_plan(self) -> PlannerOutput | None:
+        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        return self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
 
     def _flag_plan_gaps(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
         """A design ticket's plan must list an e2e test per owned transition (#531) and a screenshot test per owned
@@ -2832,7 +2889,7 @@ class RunExecutor:
         if plan is None:
             return {}
         return {
-            "decisions": plan.decisions,
+            "decisions": plan.decisions, "contracts": plan.contracts,
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
         }
@@ -3079,6 +3136,10 @@ class RunExecutor:
             from . import ci_node  # late: it imports the merge manager, which imports the runtime
 
             return await ci_node.run(self, step)
+        if kind == "contract":  # #624: starts the app and checks it against the plan's contract fragments
+            from . import contract_node
+
+            return await contract_node.run(self, step)
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id

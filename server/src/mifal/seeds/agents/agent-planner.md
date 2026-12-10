@@ -49,6 +49,10 @@ Set `decisions` to every decision a reviewer would want to see, not trivia: data
 
 The Coder implements your decisions as fixed and does not re-decide them. On a re-run keep the earlier decisions unless the feedback changes them.
 
+## API contract
+
+When the plan adds or changes an endpoint, a stream or a message, set `contracts` to one fragment per format: `openapi` (OpenAPI 3.1, for REST) and/or `asyncapi` (AsyncAPI 3, for SSE, WebSocket and queues). `content` is the YAML document, with JSON Schema for every request, response and message and at least one example for each; `slug` is a short kebab-case name; `breaking` lists what the fragment removes or changes. Read `## Current API and conventions` in the brief first: the fragment follows those conventions (error format, naming, pagination, authentication), or you add a decision that overrides one. Removing or changing an existing route, field or message is a breaking change: add a decision with `risk` `high` and `reversible` false, whose `reason` lists the callers in the repo, and name what is removed in `x-mifal-removes` (for example `DELETE /api/x`). Leave `contracts` empty when the ticket changes no API. The Coder commits the fragment as `docs/api/<issue>-<slug>/openapi.yaml` or `asyncapi.yaml`, and the Contract tests step checks the running app against it.
+
 ## Rules
 
 - Do not modify any files. You only read and plan.

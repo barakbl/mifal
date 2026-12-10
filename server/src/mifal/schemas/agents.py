@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .checks import DetectedCommand
 from .spec_review import SpecRow
+from .contract import ContractFragment
 from .decisions import Decision, PlannerQuestion
 from .common import ENV_NAME_PATTERN, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
 
@@ -260,6 +261,8 @@ class PlannerOutput(BaseModel):
     files: list[str] | None = None
     #: issue #621: the decisions of the plan, fixed for the Coder (`decisions.json`); may be empty
     decisions: list[Decision] = Field(default_factory=list)
+    #: issue #624: the API contract fragments of the plan (OpenAPI 3.1 / AsyncAPI 3); empty = the ticket has no API change
+    contracts: list[ContractFragment] = Field(default_factory=list)
 
 
 class ResearchSource(BaseModel):

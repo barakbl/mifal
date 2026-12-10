@@ -39,6 +39,8 @@ from mifal.schemas import (
     VerifiedCommand,
 )
 from mifal.templates import load_template
+
+from contract_helpers import without_contract
 from mifal.vcs.git import GitCli
 from mifal.workflows import WorkflowStore
 
@@ -319,8 +321,11 @@ def test_dev_template_uses_check_kinds_and_typecheck():
     for src in ("n_lint", "n_typecheck", "n_tests"):
         fail = out[(src, "fail")]
         assert (fail.target, fail.label, fail.max_retries) == ("n_code", "mifal:fixing", 3)
-    assert {e.target for e in g.edges if e.source == "n_tests" and e.outcome == "pass"} == {
+    assert {e.target for e in g.edges if e.source == "n_tests" and e.outcome == "pass"} == {"n_contract"}  # #624
+    assert {e.target for e in g.edges if e.source == "n_contract" and e.outcome == "pass"} == {
         "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig", "n_rev_spec"}
+    assert (out[("n_contract", "fail")].target, out[("n_contract", "fail")].label) == ("n_code", "mifal:fixing")
+    assert by["n_contract"].check_kind == "contract"
     assert not any(e.source in ("n_lint", "n_typecheck") and e.target.startswith("n_rev") for e in g.edges)
     cols = sorted({n.position.x for n in g.nodes if n.id not in ("n_research", "n_ask", "n_verify")})
     assert all(b - a == 448 for a, b in zip(cols, cols[1:]))
@@ -354,7 +359,7 @@ def test_old_seed_hashes_are_real_and_differ_from_current():
 
 
 def pinned_graph(engine, project):
-    g = load_template("dev", {})
+    g = without_contract(load_template("dev", {}))
     with Session(engine) as s:
         ids = {c.path: c.id for c in scan_checks(project, s)}
     for n in g.nodes:

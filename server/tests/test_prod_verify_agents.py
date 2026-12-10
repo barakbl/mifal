@@ -88,7 +88,7 @@ def test_dev_template_has_migration_reviewer():
     node = next(n for n in t.nodes if n.id == "n_rev_mig")
     assert node.agent == "agent-migration.md" and node.paths and any("migrations" in p for p in node.paths)
     assert {(e.source, e.target, e.outcome) for e in t.edges} >= {
-        ("n_tests", "n_rev_mig", "pass"), ("n_rev_mig", "n_join", "done")}
+        ("n_contract", "n_rev_mig", "pass"), ("n_rev_mig", "n_join", "done")}
 
 
 def test_migration_paths_match_root_level_folders():

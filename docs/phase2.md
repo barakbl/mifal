@@ -395,6 +395,14 @@ list; see the "Decisions" item in [workflows.md](workflows.md). Step files: `dec
 folder (the normalised list; `planner.json` carries it too). The Coder's `Handoff.decision_changes` (in `run.json`)
 records departures.
 
+### API contracts (issue #624)
+
+`PlannerOutput.contracts` (`schemas/contract.py`: `ContractFragment`) holds the plan's OpenAPI 3.1 / AsyncAPI 3 fragments. Step
+files: `contract/openapi.yaml` and `contract/asyncapi.yaml` in the planner's step folder. The repo's current API
+(`api_inventory.py`) is cached in `runtime/api-inventory/<base sha>.json` under the repo's `.mifal` folder. The Contract tests
+step (`runtime/contract_node.py`, `runtime/contract_check.py`) writes `result.json`; see "The Contract tests node" in
+[workflows.md](workflows.md).
+
 ## 6. Agents
 
 `SdkAgentRunner` (`runtime/agent_sdk.py`) uses `claude_agent_sdk.ClaudeSDKClient` with `ClaudeAgentOptions`:

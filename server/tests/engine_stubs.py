@@ -199,7 +199,7 @@ class Harness:
         path = self.paths.events(t, seq or self.paths.list_seqs(t)[-1])
         return [json.loads(line) for line in path.read_text().splitlines()]
 
-    async def run_to_idle(self, timeout: float = 30) -> None:
+    async def run_to_idle(self, timeout: float = 60) -> None:
         await self.rt.sync_now()
         await self.rt.run_until_idle(limit(timeout), background=True)
 

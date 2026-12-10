@@ -60,7 +60,7 @@ const FILL: Record<WorkflowNode['type'], string> = {
 }
 
 /** One or two letters that fit inside a thumbnail node. */
-export const KIND_MARK: Record<CheckKind, string> = { test: 'T', lint: 'L', typecheck: 'TC', build: 'B', ci: 'CI' }
+export const KIND_MARK: Record<CheckKind, string> = { test: 'T', lint: 'L', typecheck: 'TC', build: 'B', ci: 'CI', contract: 'CT' }
 
 export function TemplateThumbnail({ graph, className }: { graph: Pick<WorkflowGraph, 'nodes' | 'edges'>; className?: string }) {
   const { nodes, edges } = layoutThumbnail(graph)

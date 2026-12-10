@@ -53,6 +53,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from mifal import yamlio
 from mifal.brain import split_generated
 
@@ -549,7 +551,7 @@ def _role_default(req: AgentRequest) -> _Base:
             )
         return _Base(
             text=f"Implemented the change for {title}.\n\nTouched `MIFAL_FAKE.md`; nothing else needed.",
-            edits=[{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}],
+            edits=[{"path": "MIFAL_FAKE.md", "append": "- {ticket} {node} attempt {attempt}\n"}, *_contract_edits(req.prompt)],
             tool_calls=[
                 {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
                 {"tool": "Bash", "input": {"command": "git status --short"}, "output": ""},
@@ -1033,6 +1035,49 @@ def _slug(text: str) -> str:
     return "-".join(re.findall(r"[a-z0-9]+", text.lower())[:6]) or "change"
 
 
+_CONTRACT_BLOCK_RE = re.compile(r"`(docs/api/[^`\n]+\.yaml)`:\n\n```yaml\n(.*?)\n```", re.DOTALL)
+
+
+def _contract_edits(prompt: str) -> list[dict[str, Any]]:
+    """Issue #624: the fake Coder commits the contract fragments its brief shows (`## API contract`)."""
+    return [{"path": path, "content": body + "\n"} for path, body in _CONTRACT_BLOCK_RE.findall(prompt)]
+
+
+def fake_contracts(prompt: str) -> list[dict[str, Any]]:
+    """Issue #624: the fragments the fake Planner writes. `[fake:contract]`: OpenAPI for `GET /fake/items` with an
+    example; `[fake:contract-sse]` adds an AsyncAPI SSE channel `/fake/stream`; `[fake:contract-breaking]` redefines
+    `GET /api/repos` without a field of its response and removes `DELETE /api/repos/{repo}`."""
+    out: list[dict[str, Any]] = []
+    if "[fake:contract-breaking]" in prompt:
+        doc = {
+            "openapi": "3.1.0", "info": {"title": "Fake breaking change", "version": "1"},
+            "x-mifal-removes": ["DELETE /api/repos/{repo}"],
+            "paths": {"/api/repos": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
+                "schema": {"type": "array", "items": {"type": "object"}}, "example": []}}}}}}},
+        }
+        out.append({"format": "openapi", "slug": "breaking", "content": yaml.safe_dump(doc), "breaking": ["removes DELETE /api/repos/{repo}"]})
+    if "[fake:contract]" in prompt:
+        doc = {
+            "openapi": "3.1.0", "info": {"title": "Fake items", "version": "1"},
+            "paths": {"/fake/items": {"get": {"responses": {"200": {"description": "the items", "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/Items"}, "example": {"items": [{"id": 1, "name": "one"}]}}}}}}}},
+            "components": {"schemas": {"Items": {"type": "object", "required": ["items"], "properties": {"items": {
+                "type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {
+                    "id": {"type": "integer"}, "name": {"type": "string"}}}}}}}},
+        }
+        out.append({"format": "openapi", "slug": "fake-items", "content": yaml.safe_dump(doc), "breaking": []})
+    if "[fake:contract-sse]" in prompt:
+        doc = {
+            "asyncapi": "3.0.0", "info": {"title": "Fake stream", "version": "1"},
+            "channels": {"fakeStream": {"address": "/fake/stream", "messages": {"tick": {"$ref": "#/components/messages/tick"}}}},
+            "components": {"messages": {"tick": {"payload": {
+                "type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}},
+                "examples": [{"payload": {"n": 1}}]}}},
+        }
+        out.append({"format": "asyncapi", "slug": "fake-stream", "content": yaml.safe_dump(doc), "breaking": []})
+    return out
+
+
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
@@ -1081,6 +1126,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
             "kind": "product",
         },
     ]
+    if "[fake:contract" in req.prompt:
+        out["contracts"] = fake_contracts(req.prompt)
     retried = "previous structured output was invalid" in req.prompt
     if "[fake:stub]" in req.prompt or ("[fake:stub-once]" in req.prompt and not retried):
         out["plan_md"] = "placeholder"  # stub modes (tests): a placeholder instead of a plan
