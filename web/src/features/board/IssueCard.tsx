@@ -1,7 +1,7 @@
-import { memo, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
+import { memo, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Link } from 'react-router'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
-import { BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Loader2Icon, BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -181,6 +181,7 @@ function CardProgress({ run }: { run: NonNullable<BoardCard['run']> }) {
 export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
   const ctx = useBoardCtx()
   const repo = useOptionalRepoId()
+  const [markingReady, setMarkingReady] = useState(false)
   const run = card.run
   const running = run?.status === 'running'
   const isFailed = column?.kind === 'failed'
@@ -490,6 +491,14 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           {isDone && run?.pr && ctx.merge && canMarkReviewed(card) && (
             <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-reviewed-${card.number}`} onClick={() => ctx.actions.setReviewed(card.number, true)}>
               <CircleCheckBigIcon /> Mark reviewed
+            </Button>
+          )}
+          {ctx.merge && run?.pr && card.merge_state === 'draft' && (
+            <Button
+              variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-ready-${card.number}`}
+              disabled={markingReady} onClick={() => { setMarkingReady(true); void ctx.actions.markReady(card.number).finally(() => setMarkingReady(false)) }}
+            >
+              {markingReady ? <Loader2Icon className="animate-spin" /> : <GitPullRequestIcon />} Mark ready
             </Button>
           )}
           {isReview && review && !review.answered && review.kind === 'studio' && repo && (

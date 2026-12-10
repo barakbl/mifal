@@ -157,7 +157,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'close_failed' | 'retry_merge' | 'send_back'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back'
   | 'move_up' | 'move_down' | 'move_top'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
@@ -225,6 +225,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
     if (card.merge_reviewed) out.push('unmark_reviewed')
     else if (card.merge_state !== 'merging') out.push('mark_reviewed') // already merging: nothing left to review
   }
+  // a PR the Done step could not take out of draft: the merge manager retries, this is the way out
+  if (opts.merge && card.run?.pr && card.merge_state === 'draft') out.push('mark_ready')
   // a failed merge stage: start it again for this task (the card's Retry merge)
   if (opts.merge && card.run?.pr && (card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch')) out.push('retry_merge')
   // reorder the merge line (the mobile way: drag is desktop only); the card in turn can't move

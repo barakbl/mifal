@@ -264,6 +264,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
           break
         }
         case 'send_back': if (!sendBackBlock(card)) setSendingBack(n); break
+        case 'mark_ready': void actions.markReady(n); break
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
         case 'retry_scratch': void actions.retry(n, 'scratch'); break

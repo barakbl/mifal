@@ -18,7 +18,7 @@ const finished = () => run({ ticket: '7', seq: 2, status: 'succeeded', current: 
 function renderCard(c: BoardCard, extra: Partial<BoardCtxValue> = {}) {
   const openCard = vi.fn()
   const ctx = {
-    workflow: 'default', columns: new Map(), actions: { setReviewed: vi.fn() }, openCard, openRun: vi.fn(),
+    workflow: 'default', columns: new Map(), actions: { setReviewed: vi.fn(), markReady: vi.fn(() => Promise.resolve()) }, openCard, openRun: vi.fn(),
     openReview: vi.fn(), confirm: vi.fn(), dnd: false, merge: true, runAction: vi.fn(), ...extra,
   } as unknown as BoardCtxValue
   render(
@@ -67,6 +67,22 @@ describe('merge states on the card', () => {
     expect(screen.getByTestId('merge-wait-7')).toHaveTextContent('Waiting for CI: test · 6m')
     expect(screen.queryByText(/mark reviewed/i)).not.toBeInTheDocument()
     expect(availableActions(c, column('done', 'Done', 'done'), { merge: true })).not.toContain('mark_reviewed')
+  })
+
+  it('a card with the Draft gate offers Mark ready, which calls markReady', async () => {
+    const markReady = vi.fn(() => Promise.resolve())
+    const c = card(7, 'done', { run: finished(), merge_state: 'draft', merge_detail: 'The PR is a draft; mark it ready for review.' })
+    renderCard(c, { actions: { setReviewed: vi.fn(), markReady } as unknown as BoardCtxValue['actions'] })
+    await userEvent.click(screen.getByTestId('mark-ready-7'))
+    expect(markReady).toHaveBeenCalledWith(7)
+    expect(availableActions(c, column('done', 'Done', 'done'), { merge: true })).toContain('mark_ready')
+  })
+
+  it('offers no Mark ready on other gates', () => {
+    const c = card(7, 'done', { run: finished(), merge_state: 'needs_review' })
+    renderCard(c)
+    expect(screen.queryByTestId('mark-ready-7')).not.toBeInTheDocument()
+    expect(availableActions(c, column('done', 'Done', 'done'), { merge: true })).not.toContain('mark_ready')
   })
 
   it('shows the explanations of needs-a-workflow and umbrellas as text', () => {

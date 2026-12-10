@@ -1136,3 +1136,109 @@ def test_a_replaced_pr_head_merges_once_a_person_reviewed_it(live):
 def test_a_run_that_did_not_replace_its_pr_still_auto_merges_at_low_risk(live):
     pr = seed(live, 72, "low")
     assert merge(live, 72) == {72: "merged"} and state_of(live, pr) == "merged"
+
+
+# ---- a draft PR of a succeeded run is undrafted by the merge manager (#634) ----------------------
+
+
+def make_draft(live, pr: int) -> None:
+    with fake(live)._mutate() as s:
+        for p in s.prs:
+            if p.number == pr:
+                p.draft = True
+
+
+def is_draft(live, pr: int) -> bool:
+    return fake(live).get_pr(pr).draft
+
+
+def run_events(live, number: int) -> list[str]:
+    import json
+
+    from mifal.runtime.paths import RuntimePaths
+
+    path = RuntimePaths(ctx_of(live).project).events(str(number), 1)
+    return [json.loads(line)["message"] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.fixture
+def no_undraft_waits(monkeypatch):
+    from mifal.github import undraft as undraft_mod
+
+    monkeypatch.setattr(undraft_mod, "_sleep", lambda s: None)
+
+
+def test_a_draft_pr_of_a_succeeded_run_is_undrafted_and_joins_the_line(live, no_undraft_waits):
+    pr = seed(live, 80, "low")
+    make_draft(live, pr)
+    assert merge(live, 80) == {80: "merged"}
+    assert not is_draft(live, pr)
+    assert "Marked PR #%d ready (the Done step could not)" % pr in run_events(live, 80)
+
+
+def test_the_undraft_is_retried_after_a_graphql_error(live, no_undraft_waits):
+    from mifal.runtime.ports import GitHubGraphQLError
+
+    pr = seed(live, 81, "low")
+    make_draft(live, pr)
+    fake(live).fail_next("mark_pr_ready", GitHubGraphQLError("GitHub refused to mark pull request ready: [{'message': 'x'}]"))
+    assert merge(live, 81) == {81: "merged"}
+
+
+def test_when_the_undraft_always_fails_the_gate_is_draft_with_the_reason(live, no_undraft_waits):
+    from mifal.runtime.ports import GitHubGraphQLError
+
+    pr = seed(live, 82, "low")
+    make_draft(live, pr)
+    fake(live).fail_next("mark_pr_ready", GitHubGraphQLError("GitHub refused to mark pull request ready: [{'message': 'x'}]"), times=50)
+    o = outcome_of(live, 82)
+    assert o["outcome"] == "draft"
+    assert "mark it ready for review" in o["detail"] and "Marking it ready failed" in o["detail"]
+    assert is_draft(live, pr)
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed", "running"])
+def test_a_draft_of_a_run_that_did_not_succeed_is_not_touched(live, status):
+    pr = seed(live, 83, "low", status=status)
+    make_draft(live, pr)
+    merge_started(live, 83)
+    assert is_draft(live, pr)
+    assert not any("Marked PR" in m for m in run_events(live, 83))
+
+
+def test_a_draft_that_is_not_on_a_mifal_branch_is_not_touched(live):
+    pr = seed(live, 84, "low")
+    with fake(live)._mutate() as s:
+        for p in s.prs:
+            if p.number == pr:
+                p.draft, p.head = True, "someone/their-branch"
+    outcome_of(live, 84)
+    assert is_draft(live, pr)
+
+
+def test_mark_ready_route_undrafts_and_answers_the_board(live, no_undraft_waits):
+    pr = seed(live, 85, "low")
+    make_draft(live, pr)
+    r = live.post(f"{R}/issues/85/mark-ready")
+    assert r.status_code == 200, r.text
+    assert not is_draft(live, pr)
+
+
+def test_mark_ready_route_without_a_pr_is_409(live):
+    ctx = ctx_of(live)
+    with Session(ctx.engine) as s:
+        s.add(IssueRow(number=86, title="T", labels_json="[]", workflow_id="default"))
+        s.commit()
+    r = live.post(f"{R}/issues/86/mark-ready")
+    assert r.status_code == 409 and "has no PR yet" in r.text
+
+
+def test_mark_ready_route_answers_502_when_github_keeps_refusing(live, no_undraft_waits):
+    from mifal.runtime.ports import GitHubGraphQLError
+
+    pr = seed(live, 87, "low")
+    make_draft(live, pr)
+    fake(live).fail_next("mark_pr_ready", GitHubGraphQLError("GitHub refused to mark pull request ready: [{'message': 'x'}]"), times=50)
+    r = live.post(f"{R}/issues/87/mark-ready")
+    assert r.status_code == 502 and "could not mark the PR ready" in r.json()["detail"]
+    assert is_draft(live, pr)

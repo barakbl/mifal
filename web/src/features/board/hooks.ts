@@ -36,6 +36,8 @@ export interface BoardActions {
   rerunReviews: (n: number) => Promise<void>
   /** mark (or unmark) the task as reviewed by a person: the merge manager merges review-rule PRs only then */
   setReviewed: (n: number, reviewed: boolean) => Promise<void>
+  /** take the task's draft PR out of draft (the server retries a GitHub error for about 20 s) */
+  markReady: (n: number) => Promise<void>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
@@ -156,6 +158,8 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
         optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>
         optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
+      markReady: (n) =>
+        optimistic(n, null, () => api.markReady(repo, n), `Could not mark the PR of #${n} ready`, `The PR of #${n} is ready for review`),
       setReviewed: (n, reviewed) =>
         optimistic(
           n,

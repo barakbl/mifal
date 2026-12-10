@@ -1,0 +1,32 @@
+openapi: 3.1.0
+info: {title: mark-ready, version: 1.0.0}
+paths:
+  /api/repos/{repo}/issues/{number}/mark-ready:
+    post:
+      summary: Take the issue's draft PR out of draft (retries a GitHub error), then return the board.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The board after the PR was marked ready.
+          content:
+            application/json:
+              schema: {type: object, description: Board}
+              example: {workflow: default, columns: [], cards: []}
+        '409':
+          description: No PR, not connected to GitHub, or the merge manager is off.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {detail: {type: string}}
+              example: {detail: '#7 has no PR yet, so there is nothing to review'}
+        '502':
+          description: GitHub refused after the retries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {detail: {type: string}}
+              example: {detail: 'GitHub could not mark the PR ready: ...'}

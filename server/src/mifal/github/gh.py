@@ -27,6 +27,7 @@ from ..runtime.ports import (
     GhReviewComment,
     GhTreeEntry,
     GitHubError,
+    GitHubGraphQLError,
     GitHubRateLimited,
     LabelSpec,
     RepoInfo,
@@ -310,7 +311,7 @@ class GhCliGitHub:
         query = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { id } } }"
         out = self._run("POST", "graphql", {"query": query, "variables": {"id": node_id}})
         if isinstance(out, dict) and out.get("errors"):  # GraphQL answers 200 with an `errors` list
-            raise GitHubError(f"GitHub refused to mark pull request #{number} ready: {out['errors']}")
+            raise GitHubGraphQLError(f"GitHub refused to mark pull request #{number} ready: {out['errors']}")
 
     def get_pr(self, number: int) -> GhPr:
         return self._pr(self._get(self._repo_path(f"pulls/{number}")))

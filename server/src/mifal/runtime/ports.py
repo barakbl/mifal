@@ -31,6 +31,10 @@ class GitHubError(RuntimeError):
     """Any failure talking to GitHub (gh missing, not authenticated, API error)."""
 
 
+class GitHubGraphQLError(GitHubError):
+    """GraphQL answered 200 with an `errors` list (often a transient server-side failure)."""
+
+
 class GitHubRateLimited(GitHubError):
     """GitHub refused the request because the API rate limit is used up.
 

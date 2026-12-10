@@ -28,6 +28,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   move_up: { label: 'Move up', icon: ArrowUpIcon },
   move_down: { label: 'Move down', icon: ArrowDownIcon },
   move_top: { label: 'Move to top of line', icon: ArrowUpToLineIcon },
+  mark_ready: { label: 'Mark PR ready', icon: GitPullRequestIcon },
   mark_reviewed: { label: 'Mark as reviewed', icon: CircleCheckBigIcon },
   unmark_reviewed: { label: 'Remove reviewed mark', icon: XIcon },
   close_failed: { label: 'Close task…', icon: Trash2Icon, destructive: true },
