@@ -80,7 +80,7 @@ describe('DecisionsHold', () => {
   })
 
   it('an unreadable plan says so and can still be approved', async () => {
-    m.getDecisionsHold.mockResolvedValue(hold({ pending: 1, unreadable: true, ids: [] }))
+    m.getDecisionsHold.mockResolvedValue(hold({ pending: 0, unreadable: true, ids: [] }))
     m.getStep.mockRejectedValue(new Error('no plan'))
     renderWithProviders(<DecisionsHold ticket="7" seq={2} steps={STEPS} onSelectSeq={vi.fn()} />)
     expect(await screen.findByTestId('decisions-hold-unreadable')).toHaveTextContent('Could not read the plan')

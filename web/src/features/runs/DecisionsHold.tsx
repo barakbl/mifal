@@ -116,7 +116,7 @@ export function DecisionsHold({ ticket, seq, steps, onSelectSeq }: { ticket: str
   })
 
   const h = hold.data
-  if (!h || h.approved || h.pending <= 0) return null
+  if (!h || h.approved || (h.pending <= 0 && !h.unreadable)) return null
   const high = (detail.data?.planner?.decisions ?? []).filter((d) => h.ids.includes(d.id) && d.risk === 'high')
   const busy = approve.isPending || change.isPending
   return (
@@ -126,7 +126,9 @@ export function DecisionsHold({ ticket, seq, steps, onSelectSeq }: { ticket: str
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">Waiting for your approval</h3>
           <p className="text-xs text-muted-foreground" data-testid="decisions-hold-count">
-            The merge is held for {h.pending} high-risk {h.pending === 1 ? 'decision' : 'decisions'}. Approve them, or change one and the Planner re-plans.
+            {h.pending > 0
+              ? `The merge is held for ${h.pending} high-risk ${h.pending === 1 ? 'decision' : 'decisions'}. Approve them, or change one and the Planner re-plans.`
+              : 'The merge is held until you approve the decisions.'}
           </p>
         </div>
       </div>
