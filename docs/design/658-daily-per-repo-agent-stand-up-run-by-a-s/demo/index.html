@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Daily · barakbl/mifal</title>
+  <link rel="stylesheet" href="design-profile.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <nav id="demo-switcher" class="scaffold" data-mifal-scaffold aria-label="Demo screens and states">
+    <button type="button" id="scaffold-toggle" class="scaffold__toggle" aria-expanded="false" aria-controls="scaffold-panel" title="Demo states">States</button>
+    <div id="scaffold-panel" class="scaffold__panel" hidden></div>
+  </nav>
+
+  <script src="/api/design-kit/kit.js"></script>
+  <script src="/api/design-kit/icons.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
