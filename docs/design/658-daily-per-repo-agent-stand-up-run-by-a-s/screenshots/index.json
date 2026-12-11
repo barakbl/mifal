@@ -1,0 +1,473 @@
+{
+ "status": "ok",
+ "shots": [
+  {
+   "screen": "Live daily",
+   "state": "starting",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--starting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent speaking",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--agent-speaking.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "waiting for replies",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--waiting-for-replies.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent failed or timed out",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--agent-failed-or-timed-out.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "disconnected, reconnecting",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--disconnected-reconnecting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "many agents and long transcript",
+   "viewport": "360",
+   "theme": "light",
+   "file": "live-daily--many-agents-and-long-transcript.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "starting",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--starting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent speaking",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--agent-speaking.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "waiting for replies",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--waiting-for-replies.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent failed or timed out",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--agent-failed-or-timed-out.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "disconnected, reconnecting",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--disconnected-reconnecting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "many agents and long transcript",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "live-daily--many-agents-and-long-transcript.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "starting",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--starting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent speaking",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--agent-speaking.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "waiting for replies",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--waiting-for-replies.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent failed or timed out",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--agent-failed-or-timed-out.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "disconnected, reconnecting",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--disconnected-reconnecting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "many agents and long transcript",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "live-daily--many-agents-and-long-transcript.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "starting",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--starting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent speaking",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--agent-speaking.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "waiting for replies",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--waiting-for-replies.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "agent failed or timed out",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--agent-failed-or-timed-out.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "disconnected, reconnecting",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--disconnected-reconnecting.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Live daily",
+   "state": "many agents and long transcript",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "live-daily--many-agents-and-long-transcript.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "generating summary",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-result--generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "done",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-result--done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "error generating summary",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-result--error-generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "generating summary",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-result--generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "done",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-result--done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "error generating summary",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-result--error-generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "generating summary",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-result--generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "done",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-result--done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "error generating summary",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-result--error-generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "generating summary",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-result--generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "done",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-result--done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily result",
+   "state": "error generating summary",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-result--error-generating-summary.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-history--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-history--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "many items",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-history--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-history--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-history--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-history--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "many items",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-history--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-history--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-history--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-history--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "many items",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-history--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-history--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-history--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-history--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "many items",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-history--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily history",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-history--error.png",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}

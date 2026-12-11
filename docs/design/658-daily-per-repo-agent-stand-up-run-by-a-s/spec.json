@@ -1,0 +1,304 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Daily start (repo page): no active agents (Start disabled, with explanation)",
+      "kind": "state",
+      "screen": "Daily start (repo page)",
+      "state": "no active agents (Start disabled, with explanation)",
+      "source": "brief: Screens (Daily start (repo page))",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Daily start (repo page): daily already running (show Join instead of Start)",
+      "kind": "state",
+      "screen": "Daily start (repo page)",
+      "state": "daily already running (show Join instead of Start)",
+      "source": "brief: Screens (Daily start (repo page))",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Daily start (repo page): loading participants",
+      "kind": "state",
+      "screen": "Daily start (repo page)",
+      "state": "loading participants",
+      "source": "brief: Screens (Daily start (repo page))",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Daily start (repo page): error starting",
+      "kind": "state",
+      "screen": "Daily start (repo page)",
+      "state": "error starting",
+      "source": "brief: Screens (Daily start (repo page))",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Live daily: starting",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "starting",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Live daily: agent speaking",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "agent speaking",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Live daily: waiting for replies",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "waiting for replies",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Live daily: agent failed or timed out",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "agent failed or timed out",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Live daily: disconnected, reconnecting",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "disconnected, reconnecting",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Live daily: many agents and long transcript",
+      "kind": "state",
+      "screen": "Live daily",
+      "state": "many agents and long transcript",
+      "source": "brief: Screens (Live daily)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Daily result: generating summary",
+      "kind": "state",
+      "screen": "Daily result",
+      "state": "generating summary",
+      "source": "brief: Screens (Daily result)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Daily result: done",
+      "kind": "state",
+      "screen": "Daily result",
+      "state": "done",
+      "source": "brief: Screens (Daily result)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Daily result: error generating summary",
+      "kind": "state",
+      "screen": "Daily result",
+      "state": "error generating summary",
+      "source": "brief: Screens (Daily result)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Daily history: empty",
+      "kind": "state",
+      "screen": "Daily history",
+      "state": "empty",
+      "source": "brief: Screens (Daily history)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Daily history: loading",
+      "kind": "state",
+      "screen": "Daily history",
+      "state": "loading",
+      "source": "brief: Screens (Daily history)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Daily history: many items",
+      "kind": "state",
+      "screen": "Daily history",
+      "state": "many items",
+      "source": "brief: Screens (Daily history)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "Daily history: error",
+      "kind": "state",
+      "screen": "Daily history",
+      "state": "error",
+      "source": "brief: Screens (Daily history)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "Participating agents, each with its ticket or run",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "Per-agent report",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "Scrum master prompts and replies",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "The user's messages",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Summary",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "Action items",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "Date, duration and status of each past daily",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "Scoped to a single repo",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R26",
+      "text": "Participants are every agent with an active ticket or run in the repo",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R27",
+      "text": "Must work on mobile and desktop",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R28",
+      "text": "Runs share the 5-hour Claude usage limit",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R29",
+      "text": "Live view must stay stable if the user leaves and comes back",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R30",
+      "text": "Any screen · barakbl/mifal → Daily start (repo page)",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f1",
+      "ticket": "T1",
+      "verify": "e2e"
+    }
+  ]
+}

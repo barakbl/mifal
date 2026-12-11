@@ -1,0 +1,20 @@
+[
+ {
+  "id": "f1",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#crumb-repo",
+    "label": "barakbl/mifal"
+   }
+  },
+  "to": {
+   "screen": "Daily start (repo page)",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found in the demo's code, but the walk did not reach it; available on every screen"
+ }
+]
