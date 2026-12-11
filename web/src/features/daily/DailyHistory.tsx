@@ -6,7 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { formatDuration, formatWhen, groupByMonth, plural } from './format'
+import { formatDuration, formatWhen, groupByMonth, plural, windowLabel } from './format'
 import { useDailies } from './hooks'
 import { StatusBadge } from './StatusBadge'
 
@@ -64,6 +64,7 @@ export function DailyHistory({ repo, activeId }: { repo: string; activeId?: numb
                       <StatusBadge daily={d} />
                     </span>
                     {d.status === 'summary_failed' && <span className="mt-1 block text-sm text-muted-foreground">{FAILED_TEXT}</span>}
+                    {d.since && <span className="mt-1 block text-xs text-muted-foreground" data-testid={`daily-window-${d.id}`}>{windowLabel(d.since, d.window_capped)}</span>}
                     <span className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                       <ClockIcon className="size-3" aria-hidden /> {formatDuration(d.duration_s)} · {plural(d.participants, 'agent')} · {plural(d.items, 'action item')}
                     </span>

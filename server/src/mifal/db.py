@@ -234,6 +234,11 @@ class DailyRow(SQLModel, table=True):
     #: users who joined: [{user_id, name}]
     users_json: str = "[]"
     cost_usd: float = 0.0
+    #: the window of the "Since last daily" recap, and the recap itself (JSON). Added with `ensure_columns`
+    since: str | None = None
+    until: str | None = None
+    window_capped: bool = False
+    recap_json: str | None = None
 
 
 class DailyEntryRow(SQLModel, table=True):

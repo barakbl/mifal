@@ -510,6 +510,9 @@ def _daily_default(req: AgentRequest) -> _Base:
     prompt = req.prompt
     if req.node_name == "Daily: Scrum master":
         if prompt.startswith("# The daily starts"):
+            if "## Since last daily" in prompt:  # the recap is answered from its counts line, no extra call
+                counts = next((ln for ln in prompt.splitlines() if ln.startswith("Counts: ")), "Counts: ")[len("Counts: "):]
+                return _Base(text="", structured={"say": f"Good morning. Since last daily: {counts.rstrip('.')}.", "ask": [], "end": False})
             return _Base(text="", structured={"say": "Good morning. Let us go through the work in progress.", "ask": [], "end": False})
         if prompt.startswith("# The daily is over"):
             return _Base(text="", structured={

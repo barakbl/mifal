@@ -22,6 +22,16 @@ describe('DailyHistory', () => {
     vi.resetAllMocks()
   })
 
+  it('shows the window each daily covered', async () => {
+    m.listDailies.mockResolvedValue({
+      items: [summaryRow(2, { since: '2026-12-09T09:12:00Z', until: '2026-12-10T09:30:00Z' }), summaryRow(1, { since: '2026-12-02T00:00:00Z', window_capped: true })],
+      total: 2, limit: 20, offset: 0,
+    })
+    renderHistory()
+    expect(await screen.findByTestId('daily-window-2')).toHaveTextContent(/^Since \w{3} \d\d:\d\d$/)
+    expect(screen.getByTestId('daily-window-1')).toHaveTextContent('Last 7 days')
+  })
+
   it('shows a loading state, then the rows with date, duration and status', async () => {
     m.listDailies.mockResolvedValue({
       items: [summaryRow(2), summaryRow(1, { status: 'summary_failed', items: 0 })], total: 2, limit: 20, offset: 0,

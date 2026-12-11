@@ -6,6 +6,7 @@ import { api, HttpError } from '@/lib/api/client'
 import type { DailyView } from '@/lib/api/types'
 import DailyPage from './DailyPage'
 import { item, summaryRow, view } from './fixtures'
+import { recap } from './testData'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -42,6 +43,28 @@ describe('DailyPage', () => {
     expect(screen.getByTestId('daily-ended-line')).toHaveTextContent('Daily ended by the scrum master · 14 min')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.getByTestId('daily-item-a')).toHaveAttribute('data-status', 'proposed')
+  })
+
+  it('shows the "Since last daily" section above the summary, with the window and linked tickets', async () => {
+    m.getDaily.mockResolvedValue(view(7, { recap: recap(), since: '2026-12-09T09:12:00Z', until: '2026-12-11T09:00:00Z' }))
+    renderDaily()
+    const section = await screen.findByTestId('daily-recap-section')
+    expect(section).toHaveTextContent('Since last daily')
+    expect(screen.getByTestId('daily-recap-window')).toHaveTextContent(/Since \w{3} \d\d:\d\d/)
+    expect(within(section).getByTestId('recap-merged-21')).toHaveTextContent('Dark mode')
+    expect(within(section).getByRole('link', { name: '#21' })).toHaveAttribute('href', '/r/widgets/runs/21/2')
+    expect(within(section).getByRole('link', { name: '#22' })).toHaveAttribute('href', '/r/widgets/runs/22/1')
+    expect(within(section).getByTestId('recap-closed-23')).toHaveTextContent('closed without a merge')
+    expect(within(section).getByTestId('recap-new-24')).toHaveTextContent('from daily action item')
+    expect(within(section).getByTestId('recap-item-i1')).toHaveTextContent('still proposed')
+    expect(section.compareDocumentPosition(screen.getByTestId('daily-summary-text')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows no recap section for a daily from before the recap', async () => {
+    m.getDaily.mockResolvedValue(view(7))
+    renderDaily()
+    await screen.findByTestId('daily-summary-text')
+    expect(screen.queryByTestId('daily-recap-section')).toBeNull()
   })
 
   it('polls while the summary is written, then shows it', async () => {

@@ -3,23 +3,54 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Engine
 from sqlmodel import Session, col, func, select
 
 from ..db import DailyEntryRow, DailyRow
-from ..schemas import DailyEntry, DailyItem, DailyParticipant, DailySummary
+from ..schemas import DailyEntry, DailyItem, DailyParticipant, DailyRecap, DailySummary
+from ..util import iso
 
 #: statuses of a daily that is still going on
 OPEN = ("starting", "running", "summarizing")
 FINAL = ("summary_failed", "done", "interrupted")
 
 
-def create(engine: Engine, *, started_at: str, started_by: str, participants: list[DailyParticipant], users: list[dict[str, str]]) -> int:
+#: the recap never reaches back further than this
+MAX_WINDOW = timedelta(days=7)
+
+
+def window_start(engine: Engine, now: datetime) -> tuple[str, bool]:
+    """Where the recap begins: the start of the last daily that reached `done` (an interrupted or summary_failed daily
+    does not close the window), but never more than 7 days before `now`. The flag is True when that cap applies (no done
+    daily within the week)."""
+    floor = now - MAX_WINDOW
+    with Session(engine) as s:
+        last = s.exec(select(DailyRow.started_at).where(DailyRow.status == "done").order_by(col(DailyRow.id).desc())).first()
+    try:
+        started = datetime.fromisoformat(last) if last else None
+    except ValueError:
+        started = None
+    if started is None or started < floor:
+        return iso(floor), True
+    return iso(started), False
+
+
+def last_done(engine: Engine) -> DailyRow | None:
+    with Session(engine) as s:
+        return s.exec(select(DailyRow).where(DailyRow.status == "done").order_by(col(DailyRow.id).desc())).first()
+
+
+def create(
+    engine: Engine, *, started_at: str, started_by: str, participants: list[DailyParticipant], users: list[dict[str, str]],
+    recap: DailyRecap | None = None,
+) -> int:
     row = DailyRow(
         started_at=started_at, started_by=started_by, status="starting",
+        since=recap.since if recap else None, until=recap.until if recap else None,
+        window_capped=recap.capped if recap else False, recap_json=recap.model_dump_json() if recap else None,
         participants_json=json.dumps([p.model_dump(mode="json") for p in participants]),
         users_json=json.dumps(users),
     )
@@ -107,6 +138,15 @@ def items_of(row: DailyRow) -> list[DailyItem]:
     return [DailyItem.model_validate(i) for i in json.loads(row.items_json or "[]")]
 
 
+def recap_of(row: DailyRow) -> DailyRecap | None:
+    if not row.recap_json:
+        return None
+    try:
+        return DailyRecap.model_validate_json(row.recap_json)
+    except ValueError:
+        return None
+
+
 def users_of(row: DailyRow) -> list[dict[str, Any]]:
     return list(json.loads(row.users_json or "[]"))
 
@@ -125,6 +165,7 @@ def summary_of(row: DailyRow) -> DailySummary:
         id=row.id or 0, started_at=row.started_at, ended_at=row.ended_at, duration_s=duration_s(row),
         status=row.status,  # type: ignore[arg-type]
         ended_by=row.ended_by, started_by=row.started_by, participants=len(participants_of(row)), items=len(items_of(row)),
+        since=row.since, until=row.until, window_capped=row.window_capped,
     )
 
 

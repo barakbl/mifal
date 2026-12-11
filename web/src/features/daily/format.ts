@@ -74,3 +74,18 @@ export function endedLine(d: Pick<DailySummary, 'ended_by' | 'duration_s'>): str
   const by = d.ended_by ? ENDED_BY[d.ended_by] ?? d.ended_by : null
   return `Daily ended${by ? ` by ${by}` : ''}${d.duration_s != null ? ` · ${formatDuration(d.duration_s)}` : ''}`
 }
+
+/** "Since Tue 09:12" in the viewer's zone, or "Last 7 days" when the window is capped at a week. */
+export function windowLabel(since: string, capped: boolean): string {
+  if (capped) return 'Last 7 days'
+  const d = new Date(since)
+  if (Number.isNaN(d.getTime())) return 'Since the last daily'
+  return `Since ${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+/** "2 h 05 m" / "12 m" for a time in milliseconds. */
+export function formatMs(ms: number): string {
+  const min = Math.round(ms / 60_000)
+  if (min < 1) return 'under a min'
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`
+}

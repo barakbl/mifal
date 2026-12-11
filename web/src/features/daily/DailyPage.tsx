@@ -15,6 +15,7 @@ import { DailyTranscript } from './DailyTranscript'
 import { endedLine } from './format'
 import { useDaily, useRetrySummary } from './hooks'
 import { StatusBadge } from './StatusBadge'
+import { RecapSection } from './RecapSection'
 import { SummaryPanel } from './SummaryPanel'
 
 type Tab = 'transcript' | 'summary' | 'items' | 'past'
@@ -159,6 +160,7 @@ function OneDaily({ repo, id }: { repo: string; id: number }) {
                 </>
               ) : (
                 <>
+                  <RecapSection repo={repo} recap={daily.recap} />
                   <SummaryPanel
                     repo={repo} daily={daily} onRetry={() => retry.mutate()} retrying={retry.isPending}
                     retryError={retry.isError ? retry.error.message : null}

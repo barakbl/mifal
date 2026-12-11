@@ -5,7 +5,7 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import type { DailyPreview } from '@/lib/api/types'
 import DailyStartPage from './DailyStartPage'
-import { participant, view } from './testData'
+import { participant, recap, view } from './testData'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -17,7 +17,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const READY: DailyPreview = {
   participants: [participant('a', 'Coder', 12), participant('b', 'Reviewer', 13, { run_status: 'waiting', in_progress: false })],
-  running: null, blocked: null,
+  running: null, blocked: null, recap: null,
 }
 
 function renderPage() {
@@ -54,12 +54,12 @@ describe('DailyStartPage', () => {
   })
 
   it('without active agents Start is disabled and says why', async () => {
-    m.dailyPreview.mockResolvedValue({ participants: [], running: null, blocked: 'no_participants' })
+    m.dailyPreview.mockResolvedValue({ participants: [], running: null, blocked: 'no_participants', recap: null })
     renderPage()
     const start = await screen.findByTestId('daily-start')
     expect(start).toBeDisabled()
-    expect(screen.getByTestId('daily-why')).toHaveTextContent('at least one agent with an active ticket or run')
-    expect(start).toHaveAccessibleDescription(/at least one agent/)
+    expect(screen.getByTestId('daily-why')).toHaveTextContent('nothing happened since the last daily')
+    expect(start).toHaveAccessibleDescription(/nothing happened/)
   })
 
   it('while the usage limit is in effect Start is disabled and says why', async () => {
@@ -115,5 +115,41 @@ describe('DailyStartPage', () => {
     expect(await screen.findByTestId('daily-preview-error')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /retry/i }))
     expect(await screen.findByTestId('daily-participants')).toBeInTheDocument()
+  })
+
+  it('shows the "Since last daily" line with counts that open their tickets', async () => {
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap() })
+    renderPage()
+    const line = await screen.findByTestId('daily-recap-line')
+    expect(line).toHaveTextContent(/Since \w{3} \d\d:\d\d:/)
+    expect(line).toHaveTextContent('1 merged')
+    expect(line).toHaveTextContent('1 failed')
+    expect(line).toHaveTextContent('1 closed')
+    expect(line).toHaveTextContent('1 new')
+    expect(line).toHaveTextContent('1 open items')
+    expect(screen.queryByTestId('recap-list-merged')).toBeNull()
+    await userEvent.click(screen.getByTestId('recap-count-merged'))
+    const list = screen.getByTestId('recap-list-merged')
+    expect(list).toHaveTextContent('Dark mode')
+    expect(list).toHaveTextContent('1 h 30 min')
+    expect(list).toHaveTextContent('$1.50')
+    expect(screen.getByRole('link', { name: '#21' })).toHaveAttribute('href', '/r/widgets/runs/21/2')
+    await userEvent.click(screen.getByTestId('recap-count-failed'))
+    expect(screen.queryByTestId('recap-list-merged')).toBeNull()
+    expect(screen.getByTestId('recap-list-failed')).toHaveTextContent('step_failed: tests')
+  })
+
+  it('says "Last 7 days" when the window is capped', async () => {
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap({ capped: true }) })
+    renderPage()
+    expect(await screen.findByTestId('daily-recap-line')).toHaveTextContent('Last 7 days:')
+  })
+
+  it('on a recap-only day Start is enabled with no participants', async () => {
+    m.dailyPreview.mockResolvedValue({ participants: [], running: null, blocked: null, recap: recap() })
+    renderPage()
+    expect(await screen.findByTestId('daily-start')).toBeEnabled()
+    expect(screen.queryByTestId('daily-participants')).toBeNull()
+    expect(screen.getByTestId('daily-recap-line')).toHaveTextContent('1 merged')
   })
 })

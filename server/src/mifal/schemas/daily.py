@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .daily_recap import DailyRecap
+
 DailyStatus = Literal["starting", "running", "summarizing", "summary_failed", "done", "interrupted"]
 EntryKind = Literal["scrum_master", "agent_report", "agent_failed", "user", "system"]
 ItemStatus = Literal["proposed", "ticket", "watch", "dropped"]
@@ -73,6 +75,11 @@ class DailySummary(BaseModel):
     started_by: str = ""
     participants: int = 0
     items: int = 0
+    #: the window the recap covers (None for a daily from before the recap)
+    since: str | None = None
+    until: str | None = None
+    #: the window is the last 7 days (no daily was done within them)
+    window_capped: bool = False
 
 
 class DailyView(DailySummary):
@@ -83,6 +90,7 @@ class DailyView(DailySummary):
     entries: list[DailyEntry] = Field(default_factory=list)
     item_list: list[DailyItem] = Field(default_factory=list)
     users: list[dict[str, Any]] = Field(default_factory=list)
+    recap: DailyRecap | None = None
     state: DailyState
 
 
@@ -99,6 +107,8 @@ class DailyPreview(BaseModel):
     running: DailySummary | None = None
     #: why Start is refused now: `no_participants`, `daily_running` or `usage_limit`; None when it can start
     blocked: str | None = None
+    #: the "Since last daily" window and facts (counts and tickets)
+    recap: DailyRecap | None = None
 
 
 class StartDailyRequest(BaseModel):

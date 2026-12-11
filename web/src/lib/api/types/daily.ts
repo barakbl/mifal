@@ -57,6 +57,11 @@ export interface DailySummary {
   started_by: string
   participants: number
   items: number
+  /** the window the "Since last daily" recap covers; null for a daily from before the recap */
+  since: string | null
+  until: string | null
+  /** the window is the last 7 days (no daily was done within them) */
+  window_capped: boolean
 }
 
 export interface DailyView extends DailySummary {
@@ -67,7 +72,56 @@ export interface DailyView extends DailySummary {
   entries: DailyEntry[]
   item_list: DailyItem[]
   users: Record<string, unknown>[]
+  recap: DailyRecap | null
   state: DailyState
+}
+
+export interface RecapTicket {
+  number: number
+  title: string
+  url: string | null
+  detail: string
+  origin: string | null
+  at: string | null
+  run_seq: number | null
+}
+export interface RecapMerged extends RecapTicket {
+  pr: number | null
+  total_ms: number
+  cost_usd: number
+  longest_phase: string | null
+  longest_phase_ms: number
+}
+export interface RecapFailed {
+  ticket: number | null
+  title: string
+  url: string | null
+  run_seq: number
+  status: string
+  step: string | null
+  reason: string
+  at: string | null
+}
+export interface RecapItem {
+  id: string
+  title: string
+  status: DailyItemStatus
+  ticket: number | null
+  ticket_state: string | null
+  url: string | null
+}
+export interface RecapCounts { merged: number; failed: number; closed: number; new: number; open_items: number }
+/** "Since last daily": what happened in the window (docs/daily.md). */
+export interface DailyRecap {
+  since: string
+  until: string
+  capped: boolean
+  merged: RecapMerged[]
+  failed: RecapFailed[]
+  closed: RecapTicket[]
+  new: RecapTicket[]
+  items: RecapItem[]
+  counts: RecapCounts
 }
 
 export interface DailyList {
@@ -89,6 +143,7 @@ export interface DailyPreview {
   running: DailySummary | null
   /** why Start is refused now; null when it can start */
   blocked: 'no_participants' | 'daily_running' | 'usage_limit' | null
+  recap: DailyRecap | null
 }
 
 /** One frame of `GET /dailies/{id}/events` (docs/api/666-daily-stream/asyncapi.yaml). */
