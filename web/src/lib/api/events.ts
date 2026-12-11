@@ -157,6 +157,9 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       queue(qc, qk.knowledge(repo))
       queue(qc, qk.repos) // the nav badge
       break
+    case 'daily':
+      queue(qc, qk.dailyPreview(repo)) // Start flips to Join and back
+      break
     case 'brain':
       queue(qc, qk.brain(repo))
       queue(qc, qk.repos) // the nav badge counts pending notes

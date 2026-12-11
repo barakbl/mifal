@@ -15,6 +15,7 @@ import type {
   StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
+  DailyPreview, DailyView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
@@ -495,6 +496,15 @@ export const api = {
     const s = qs.toString()
     return req<LogsView>('GET', r(repo, `/logs${s ? `?${s}` : ''}`))
   },
+  // ---- per repo: the daily stand-up (docs/daily.md)
+  dailyPreview: (repo: string) => req<DailyPreview>('GET', r(repo, '/dailies/preview')),
+  startDaily: (repo: string, user: { user_id: string; name: string }) => req<DailyView>('POST', r(repo, '/dailies'), user),
+  getDaily: (repo: string, id: number) => req<DailyView>('GET', r(repo, `/dailies/${id}`)),
+  joinDaily: (repo: string, id: number, user: { user_id: string; name: string }) => req<unknown>('POST', r(repo, `/dailies/${id}/join`), user),
+  leaveDaily: (repo: string, id: number, user: { user_id: string; name: string }) => req<unknown>('POST', r(repo, `/dailies/${id}/leave`), user),
+  endDaily: (repo: string, id: number, user: { user_id: string; name: string }) => req<unknown>('POST', r(repo, `/dailies/${id}/end`), user),
+  postDailyMessage: (repo: string, id: number, user: { user_id: string; name: string }, text: string) =>
+    req<unknown>('POST', r(repo, `/dailies/${id}/messages`), { ...user, text }),
   // ---- feature toggles across services (docs/toggles.md); tokens stay on the server
   getToggles: () => req<TogglesView>('GET', '/api/toggles'),
   setToggle: (repo: string, name: string, body: { state?: ToggleState; description?: string }) =>
@@ -539,6 +549,10 @@ export const api = {
   },
 }
 
+/** The daily's event stream, resuming after entry `after` (0 = from the start). */
+export const dailyEventsUrl = (repo: string, id: number, after: number, userId: string) =>
+  r(repo, `/dailies/${id}/events?after=${after}&user_id=${encodeURIComponent(userId)}`)
+
 /** SSE endpoint for every repo (see lib/api/events.ts) */
 export const EVENTS_URL = '/api/events'
 
@@ -554,6 +568,8 @@ export const shotUrl = (repo: string, n: number, option: string, version: string
   r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots/${enc(viewport)}/${enc(theme)}/${enc(file)}`)
 
 export const qk = {
+  dailyPreview: (repo: string) => ['repo', repo, 'daily', 'preview'] as const,
+  daily: (repo: string, id: number) => ['repo', repo, 'daily', id] as const,
   shots: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'shots'] as const,
   review: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'review'] as const,
   screens: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option, 'screens'] as const,

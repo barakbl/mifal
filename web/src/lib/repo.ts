@@ -6,7 +6,7 @@ import { api, qk } from '@/lib/api/client'
 import type { RepoSummary } from '@/lib/api/types'
 
 /** Repo-relative page kinds, used to keep the page kind when switching repos. */
-export type RepoPage = 'board' | 'workflows' | 'settings' | 'knowledge' | 'logs'
+export type RepoPage = 'board' | 'workflows' | 'settings' | 'knowledge' | 'logs' | 'daily'
 
 /** `/r/<repo>` + `sub` ("/workflows", "/runs/42/1", …; "" or omitted = the board). */
 export function repoPath(repo: string, sub = ''): string {
@@ -64,6 +64,7 @@ export function repoPageOf(pathname: string): RepoPage {
   if (rest.startsWith('/settings')) return 'settings'
   if (rest.startsWith('/knowledge')) return 'knowledge'
   if (rest.startsWith('/logs')) return 'logs'
+  if (rest.startsWith('/daily')) return 'daily'
   return 'board'
 }
 

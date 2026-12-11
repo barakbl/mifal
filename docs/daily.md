@@ -69,6 +69,19 @@ Contract: `docs/api/666-daily-stream/asyncapi.yaml`. Frames: `entry` (with `id:`
 that left and comes back with the last id it saw gets the rest, with no duplicates; with no cursor it gets everything.
 The repo's event bus also carries `{type: "daily", number, status}` when a daily starts or changes status.
 
+## Web UI (#667)
+
+`web/src/features/daily/`. The **Daily** item of the repo nav (`/r/:repo/daily`, also in More and the command palette)
+opens the start panel: who would take part (`GET /dailies/preview`), **Start**, or **Join** while one runs. Start is
+disabled with the reason for `no_participants` and `usage_limit`; a failed start shows the error with Retry.
+`/r/:repo/daily/:id` is the live screen: the agent strip, the chat stream, the composer (`@` suggests participants) and
+Leave / End daily. The screen loads `GET /dailies/{id}`, then follows the event stream from the last entry id.
+`stream.ts` merges entries by id (no loss, no duplicates); a broken stream shows "Disconnected. Reconnecting…" and is
+reopened with the cursor after 1 s, doubling to 10 s. Nothing is reopened after a final state. The last 150 entries are
+in the DOM; "Show earlier messages" adds 150 and keeps the reading position, and new entries only pull the view down
+when it is within ~80 px of the bottom (otherwise a "New messages" pill). The person's name is a local label in
+`localStorage` (`mifal:daily-user`) with a generated `user_id`. The result screen and history are #668.
+
 ## Tests
 
 `server/tests/test_daily.py` drives the real app with scripted agents (`daily_helpers.DailyAgents`) and a manual clock

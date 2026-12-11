@@ -19,6 +19,8 @@ describe('navKeyOf', () => {
     expect(navKeyOf('/r/web/w/default')).toBe('board')
     expect(navKeyOf('/r/web/workflows')).toBe('workflows')
     expect(navKeyOf('/r/web/workflows/default')).toBe('workflows')
+    expect(navKeyOf('/r/web/daily')).toBe('daily')
+    expect(navKeyOf('/r/web/daily/7')).toBe('daily')
     expect(navKeyOf('/r/web/knowledge')).toBe('knowledge')
     expect(navKeyOf('/r/web/logs')).toBe('logs')
     expect(navKeyOf('/r/web/deploy')).toBe('deploy')
@@ -30,9 +32,9 @@ describe('navKeyOf', () => {
 })
 
 describe('headerNav', () => {
-  it('in a repo: Inbox and Triage first, then four more primary links, the rest in More with Toggles, Skills and Global settings under "All repos"', () => {
+  it('in a repo: Inbox and Triage first, then five more primary links, the rest in More with Toggles, Skills and Global settings under "All repos"', () => {
     const { primary, more } = headerNav('web')
-    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/triage?repo=web', '/r/web', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
+    expect(primary.map((i) => i.to)).toEqual(['/inbox', '/triage?repo=web', '/r/web', '/r/web/daily', '/dashboard?repo=web', '/r/web/knowledge', '/r/web/follow-ups'])
     expect(more.map((i) => [i.label, i.to])).toEqual([
       ['Workflows', '/r/web/workflows'], ['Logs', '/r/web/logs'], ['Manager', '/r/web/manager'], ['Deploy', '/r/web/deploy'], ['Repo settings', '/r/web/settings'],
       ['Toggles', '/toggles'], ['Skills', '/skills'], ['Global settings', '/settings'],
@@ -79,11 +81,11 @@ describe('tabBarNav', () => {
     expect(tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/r/web', '/dashboard?repo=web'])
     expect(tabs[0].badge).toBe(7)
     expect(tabs.length + 1).toBe(5)
-    expect(ids(sheet!)).toEqual(['triage', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings'])
+    expect(ids(sheet!)).toEqual(['triage', 'daily', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings'])
     expect(sheet!.find((i) => i.id === 'knowledge')?.badge).toBe(2)
     expect(sheet!.find((i) => i.id === 'triage')).toMatchObject({ to: '/triage?repo=web', badge: 5 })
-    // same order as the desktop More menu, plus Knowledge and Follow-ups
-    expect(ids(sheet!).slice(3)).toEqual(ids(headerNav('web').more))
+    // same order as the desktop More menu, plus Triage, Daily, Knowledge and Follow-ups
+    expect(ids(sheet!).slice(4)).toEqual(ids(headerNav('web').more))
   })
 
   it('outside a repo: Inbox, Repos, Dashboard, Toggles and a More sheet (the way back, Skills, Global settings)', () => {
@@ -102,7 +104,7 @@ describe('paletteNav', () => {
   it('lists every destination in a repo', () => {
     const inRepo = paletteNav('web')
     expect(inRepo.map((c) => c.id).sort()).toEqual(
-      ['nav.board', 'nav.dashboard', 'nav.deploy', 'nav.followups', 'nav.global-settings', 'nav.inbox', 'nav.knowledge', 'nav.logs', 'nav.manager', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.triage', 'nav.workflows'],
+      ['nav.board', 'nav.daily', 'nav.dashboard', 'nav.deploy', 'nav.followups', 'nav.global-settings', 'nav.inbox', 'nav.knowledge', 'nav.logs', 'nav.manager', 'nav.settings', 'nav.skills', 'nav.toggles', 'nav.triage', 'nav.workflows'],
     )
     // every destination of the header menu and the sheet is a palette command
     const dests = [...headerNav('web').primary, ...headerNav('web').more, ...tabBarNav('web').sheet!]

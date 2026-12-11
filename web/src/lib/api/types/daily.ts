@@ -1,0 +1,85 @@
+// The per-repo daily stand-up (docs/daily.md, schemas/daily.py).
+export type DailyStatus = 'starting' | 'running' | 'summarizing' | 'summary_failed' | 'done' | 'interrupted'
+export type DailyEntryKind = 'scrum_master' | 'agent_report' | 'agent_failed' | 'user' | 'system'
+
+export interface DailyParticipant {
+  key: string
+  agent_file: string
+  agent_name: string
+  node_name: string
+  role: string
+  ticket: number | null
+  title: string
+  run_seq: number
+  run_status: string
+  in_progress: boolean
+}
+
+export interface DailyEntry {
+  id: number
+  at: string
+  kind: DailyEntryKind
+  speaker: string
+  agent: string | null
+  ticket: number | null
+  in_progress: boolean
+  text: string
+  data: Record<string, unknown>
+}
+
+export interface DailyItem {
+  id: string
+  title: string
+  body: string
+  why: string
+  status: 'proposed' | 'ticket' | 'watch' | 'dropped'
+  ticket: number | null
+  board: string | null
+  url: string | null
+}
+
+export interface DailyState {
+  status: DailyStatus
+  speaking: string | null
+  waiting_for: string[]
+  present: number
+}
+
+export interface DailySummary {
+  id: number
+  started_at: string
+  ended_at: string | null
+  duration_s: number | null
+  status: DailyStatus
+  ended_by: string | null
+  started_by: string
+  participants: number
+  items: number
+}
+
+export interface DailyView extends DailySummary {
+  summary: string
+  error: string | null
+  cost_usd: number
+  participant_list: DailyParticipant[]
+  entries: DailyEntry[]
+  item_list: DailyItem[]
+  users: Record<string, unknown>[]
+  state: DailyState
+}
+
+export interface DailyPreview {
+  participants: DailyParticipant[]
+  running: DailySummary | null
+  /** why Start is refused now; null when it can start */
+  blocked: 'no_participants' | 'daily_running' | 'usage_limit' | null
+}
+
+/** One frame of `GET /dailies/{id}/events` (docs/api/666-daily-stream/asyncapi.yaml). */
+export type DailyStreamFrame =
+  | { type: 'entry'; entry: DailyEntry }
+  | ({ type: 'state' } & Partial<Omit<DailyState, 'status'>> & { status: DailyStatus })
+
+/** The statuses after which the stream closes and nothing more arrives. */
+export const DAILY_FINAL: readonly DailyStatus[] = ['done', 'summary_failed', 'interrupted']
+export const isDailyFinal = (s: DailyStatus) => DAILY_FINAL.includes(s)
