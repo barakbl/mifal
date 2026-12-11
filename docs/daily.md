@@ -80,7 +80,14 @@ Leave / End daily. The screen loads `GET /dailies/{id}`, then follows the event 
 reopened with the cursor after 1 s, doubling to 10 s. Nothing is reopened after a final state. The last 150 entries are
 in the DOM; "Show earlier messages" adds 150 and keeps the reading position, and new entries only pull the view down
 when it is within ~80 px of the bottom (otherwise a "New messages" pill). The person's name is a local label in
-`localStorage` (`mifal:daily-user`) with a generated `user_id`. The result screen and history are #668.
+`localStorage` (`mifal:daily-user`) with a generated `user_id`. The result screen and history are #668 (below).
+
+## Web UI: result and history (#668)
+
+`/r/:repo/dailies` is the history (20 per page, "Load more"); `/r/:repo/dailies/:id` is one daily with the transcript,
+summary and action items. A daily that is still running shows an "in progress" stub (the live screen is #667). While the
+summary is written the page re-reads the daily every 2 s, up to a cap. A failed summary shows Try again
+(`POST /summary`). Create ticket opens a board picker; Keep as watch and Drop apply on one tap.
 
 ## Tests
 

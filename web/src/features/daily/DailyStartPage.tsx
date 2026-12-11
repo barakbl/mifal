@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { AlertCircleIcon, FlagIcon, GaugeIcon, Loader2Icon, LogInIcon, PlayIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
@@ -158,6 +158,9 @@ export default function DailyStartPage() {
             )}
           </>
         )}
+        <p className="mt-8 text-center text-sm">
+          <Link to={repoPath(repo, '/dailies')} className="text-primary hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="daily-history-link">Past dailies</Link>
+        </p>
       </main>
     </div>
   )
