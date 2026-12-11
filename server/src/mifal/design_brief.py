@@ -98,6 +98,22 @@ def add_to_section(markdown: str, heading: str, line: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def remove_from_section(markdown: str, heading: str, line: str) -> str:
+    """Take the `- <line>` item out of the section `heading` (every other line, and the heading, stay). A line that is not
+    there leaves the brief as it is."""
+    item = "- " + " ".join(line.split())
+    lines = markdown.split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == heading.lower()), None)
+    if start is None:
+        return markdown
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    for i in range(start + 1, end):
+        if " ".join(lines[i].split()) == item:
+            del lines[i]
+            return "\n".join(lines)
+    return markdown
+
+
 def add_decision(markdown: str, line: str) -> str:
     """Append `- <line>` to the `## Decided` section."""
     return add_to_section(markdown, DECIDED_HEADING, line)

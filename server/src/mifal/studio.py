@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Project
-from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, keep_answers, parse_brief_markdown, set_answer, with_has_ui
+from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, keep_answers, parse_brief_markdown, remove_from_section, set_answer, with_has_ui
 from .runtime import design_state
 from .design_jobtrace import with_progress
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
@@ -206,6 +206,41 @@ class Studio:
             try:
                 self.github.update_comment(comment_id, f"{BRIEF_MARKER}\n{new}")
             except Exception as exc:  # noqa: BLE001 - the decision is saved; the comment catches up on the next approval
+                log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
+
+    def remove_decisions(self, number: int, lines: list[str], heading: str = DECIDED_HEADING) -> None:
+        """Take bullets out of the brief section `heading` (and out of every version's brief snapshot): the undo of
+        `add_decisions`. It is no brief change either; the issue comment is updated once, best effort."""
+        record = self.latest(number)
+        _parked_step(record)
+        design = self.paths.design_dir(record.ticket, record.seq)
+        red = project_redactor(self.project)
+        lines = [red.text(ln) for ln in lines]
+
+        def strip(text: str) -> str:
+            for line in lines:
+                text = remove_from_section(text, heading, line)
+            return text
+
+        brief = design / design_state.BRIEF_MD
+        try:
+            old = brief.read_text(encoding="utf-8")
+        except OSError:
+            old = ""
+        new = strip(old)
+        if new != old:
+            brief.write_text(new, encoding="utf-8")
+        for snap in sorted((design / "briefs").glob("*.md")):
+            text = snap.read_text(encoding="utf-8")
+            updated = strip(text)
+            if updated != text:
+                snap.write_text(updated, encoding="utf-8")
+        meta = self._meta(design)
+        comment_id = meta.get("comment_id")
+        if new != old and meta.get("approved") and isinstance(comment_id, int) and self.github is not None:
+            try:
+                self.github.update_comment(comment_id, f"{BRIEF_MARKER}\n{new}")
+            except Exception as exc:  # noqa: BLE001 - the undo is saved; the comment catches up on the next approval
                 log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
 
     def save_answers(self, number: int, items: list[AnswerItem]) -> BriefState:

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { FinishGate, ReviewState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
-import { roundLine } from './pins'
+import { NOTHING_CHANGED, roundLine } from './pins'
 
 function MissingShots({
   gate, editable, busy, retaking, asking, asked, paused, onRetake, onAskDesigner, onOverride,
@@ -109,7 +109,7 @@ function Gate({ gate }: { gate: FinishGate }) {
 
 export function ReviewStatus({
   state, loading, error, editable, paused, starting, cost = 0, onReview, onRetake, onAskDesigner, onOverride, overriding = false,
-  retaking = false, asking = false, asked = false,
+  retaking = false, asking = false, asked = false, waiting = 0, nextVersion = '',
 }: {
   state: ReviewState | undefined; loading: boolean; error: string | null
   /** this is the latest version of an open design: it can be reviewed */
@@ -120,6 +120,8 @@ export function ReviewStatus({
   retaking?: boolean; asking?: boolean; asked?: boolean
   /** what the review's reviewer jobs have cost so far (shown while they run) */
   cost?: number
+  /** approved changes that wait for Apply, and the version Apply would make: a review of the same version finds nothing new */
+  waiting?: number; nextVersion?: string
 }) {
   const review = state?.review ?? null
   const running = review?.status === 'running' || state?.shots.status === 'running'
@@ -127,12 +129,15 @@ export function ReviewStatus({
   const unreached = state?.shots.unreached ?? []
   const unreachedNames = unreached.map((u) => (u.state ? `${u.screen} · ${u.state}` : u.screen))
   const line = review ? roundLine(review) : null
+  // a review needs a new version: until Apply makes one, another review would find nothing
+  const nothingNew = review?.status === 'done' && review.nothing_changed === true
+  const applyFirst = waiting > 0 && review !== null
   return (
     <div data-testid="review-status" className="space-y-3 border-b pb-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><ScanEyeIcon className="size-3.5" aria-hidden /> UI and UX review</p>
         <Button
-          size="sm" className="ml-auto max-md:h-11" data-testid="start-review" disabled={!editable || running || starting || paused} onClick={onReview}
+          size="sm" className="ml-auto max-md:h-11" data-testid="start-review" disabled={!editable || running || starting || paused || nothingNew || applyFirst} onClick={onReview}
         >
           <ScanEyeIcon /> {review ? 'Review again' : 'Review'}
         </Button>
@@ -140,6 +145,12 @@ export function ReviewStatus({
       {error && <p role="alert" className="text-sm text-status-fail-text">{error}</p>}
       {!editable && <p className="text-xs text-muted-foreground" data-testid="review-not-latest">Only the latest version of an open design can be reviewed.</p>}
       {paused && editable && <p className="text-xs text-status-fail-text">The run budget is used up. Raise it to review.</p>}
+      {editable && waiting > 0 && (
+        <p data-testid="review-waiting" className="text-xs font-medium">
+          {waiting} approved {waiting === 1 ? 'change is' : 'changes are'} waiting: apply {waiting === 1 ? 'it' : 'them'} to make {nextVersion || 'the next version'}
+        </p>
+      )}
+      {editable && nothingNew && !running && waiting === 0 && <p data-testid="review-nothing-changed" className="text-xs text-muted-foreground">{NOTHING_CHANGED}</p>}
       {loading && !state ? (
         <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
       ) : running ? (

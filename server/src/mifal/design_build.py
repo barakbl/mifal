@@ -265,6 +265,22 @@ class DesignBuilder:
         )
         return with_progress([job], self.studio.paths.design_dir(record.ticket, record.seq))[0] if job is not None else None
 
+    def _finishing(self, record: RunRecord, option: str) -> bool:
+        """True while a job of the option is running or still ends (its self-check, its version being written): the job
+        can say `succeeded` before the version exists, so the in-process set counts too."""
+        if self._running(record, option) is not None:
+            return True
+        return any(
+            j.option == option and j.kind in JOB_KINDS and (record.ticket, record.seq, j.id) in _ACTIVE
+            for j in record.studio_jobs
+        )
+
+    def _check_free(self, record: RunRecord, option: str) -> None:
+        if self._running(record, option) is not None:
+            raise OptionBusy("a job is already running for this option")
+        if self._finishing(record, option):
+            raise OptionBusy(f"a build of option {option} is still finishing")
+
     def _last_failed(self, record: RunRecord, option: str) -> StudioJob | None:
         last = next((j for j in reversed(record.studio_jobs) if j.option == option and j.kind in JOB_KINDS), None)
         return last if last is not None and last.status == "failed" else None
@@ -314,7 +330,7 @@ class DesignBuilder:
         return DesignOptionState(
             id=option, name=info[1].get("name", "") if info else "", direction=info[1].get("direction", "") if info else "",
             round=int(info[0]["n"]) if info else 0, archived=info is None or info[0] is not current,
-            picked=plan.get("picked") == option and info is not None and info[0] is current, versions=out, building=self._running(record, option), failed=self._last_failed(record, option),
+            picked=plan.get("picked") == option and info is not None and info[0] is current, versions=out, building=self._running(record, option), finishing=self._finishing(record, option), failed=self._last_failed(record, option),
             brief_changed=changed, pending_messages=pending, approved=approved,
         )
 
@@ -555,6 +571,7 @@ class DesignBuilder:
             "- Every screen and every state in the brief is reachable, through a small state switcher (mark it "
             "`data-mifal-scaffold`: it is hidden in the screenshots); mark the screens and states with "
             "`data-screen=\"<name>\"` and `data-state=\"<name>\"`.",
+            *self._names_rule(parse_brief_markdown(brief.markdown)),
             "- The demo reads `location.hash` (`#screen=<name>&state=<name>`, names lower-cased with every run of other "
             "characters turned into `-`) to show that screen and state at once, and follows `prefers-color-scheme`: "
             "mifal takes its screenshots through those links. Also honour `html[data-theme=\"dark\"]` and "
@@ -589,6 +606,17 @@ class DesignBuilder:
 
         return job, start
 
+    @staticmethod
+    def _names_rule(brief: Any) -> list[str]:
+        """The exact `data-screen` / `data-state` values: the name without a trailing `( ... )` explanation, as a slug."""
+        out: list[str] = []
+        for scr in brief.screens:
+            states = ", ".join(f"`{dc_shots.slug(st)}`" for st in scr.states)
+            out.append(f"  - screen “{scr.name}”: `data-screen=\"{dc_shots.slug(scr.name)}\"`" + (f"; `data-state` values: {states}" if states else ""))
+        if not out:
+            return []
+        return ["- Use exactly these names (never the long label of the brief):", *out]
+
     def _check_buildable(self, number: int) -> tuple[RunRecord, Path]:
         record = self._sweep(self._record(number))
         _parked_step(record)
@@ -618,8 +646,7 @@ class DesignBuilder:
                 if _planned(plan, option) is not None:
                     raise OptionArchived("this option is from an earlier round")
                 raise NotFound("this option cannot be built")
-        if self._running(record, option) is not None:
-            raise OptionBusy("a job is already running for this option")
+        self._check_free(record, option)
         if self._versions(design, option):
             raise AlreadyBuilt("this option is already built: ask for changes instead")
         job, start = self._begin_build(number, record, option, cur["options"], BUILD_LIMITS[2])
@@ -640,7 +667,7 @@ class DesignBuilder:
                 raise NotBuilt("there is nothing to rebuild yet")
         elif plan["rounds"] or any(o["versions"] for o in ds.list_options(design)):
             raise AlreadyBuilt("the options are already planned: rebuild them from the brief instead")
-        if any(j.option is not None and j.kind in JOB_KINDS and j.status == "running" for j in record.studio_jobs):
+        if any(j.option is not None and j.kind in JOB_KINDS and (j.status == "running" or (record.ticket, record.seq, j.id) in _ACTIVE) for j in record.studio_jobs):
             raise OptionBusy("a job is still running: wait for it to end")
         self._check_drafts(drafts)
         planned_ids = [str(o["id"]) for r in plan["rounds"] for o in r["options"]]
@@ -707,8 +734,7 @@ class DesignBuilder:
         latest = versions[-1]
         if req.version != latest:
             raise NotLatest(f"the latest version is {latest}: reload the page")
-        if self._running(record, option) is not None:
-            raise OptionBusy("a job is already running for this option")
+        self._check_free(record, option)
         pins = self._approved(design, option)
         refs: dict[str, str] = {}  # option → the version of it that is copied to `_ref/<option>/`
         for item in pins:
@@ -937,8 +963,7 @@ class DesignBuilder:
         self._check_option(option)
         self._require_editable(design, option)
         source = self._version_dir(design, option, version)
-        if self._running(record, option) is not None:
-            raise OptionBusy("a job is already running for this option")
+        self._check_free(record, option)
         new = ds.next_version(design, option)
         target = ds.version_dir(design, option, new)
         assert target is not None

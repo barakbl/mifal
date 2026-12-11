@@ -18,6 +18,11 @@ export function latestVersion(ids: string[]): string | null {
   return s.length ? s[s.length - 1] : null
 }
 
+/** The version the next Apply makes: `v2` → `v3`. */
+export function nextVersion(id: string): string {
+  return `v${num(id) + 1}`
+}
+
 /** The two versions compare starts with: the one before the latest, and the latest. Null with fewer than two. */
 export function compareDefault(ids: string[]): [string, string] | null {
   const s = sortVersions(ids)

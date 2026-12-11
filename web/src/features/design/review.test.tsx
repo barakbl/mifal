@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { api } from '@/lib/api/client'
 import type {
   BriefState, DesignOptionState, DesignVersion, FinishGate, Pin, ReviewState, Shot, ShotsState, StudioState,
@@ -255,6 +256,39 @@ describe('deciding without twenty dialogs (#500)', () => {
     await userEvent.click(screen.getByTestId('bulk-carry'))
     await waitFor(() => expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'carry', pin_ids: ['p1', 'p2', 'p3', 'p4', 'p5'] }))
     await waitFor(() => expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument())
+  })
+
+  it('undoes a carried or rejected finding, one at a time, with a toast', async () => {
+    setReview([finding('p1', { status: 'carried' }), finding('p2', { status: 'rejected', reason: 'x' }), finding('p3', { status: 'applied' })])
+    m.decideFinding.mockResolvedValue(finding('p1'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('undo-p1'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p1', { action: 'reopen' }))
+    expect(toast.success).toHaveBeenCalledWith('Moved 1 change back to To decide')
+    expect(screen.getByTestId('undo-p2')).toBeInTheDocument()
+    expect(screen.queryByTestId('undo-p3')).not.toBeInTheDocument() // applied: final
+  })
+
+  it('selects all carried findings by the status filter and undoes them in one step', async () => {
+    setReview([finding('p1', { status: 'carried' }), finding('p2', { status: 'carried' }), finding('p3', { status: 'rejected', reason: 'x' }), finding('p4')])
+    m.decideFindings.mockResolvedValue({ decided: [finding('p1'), finding('p2')], skipped: [] })
+    renderPage()
+    await userEvent.selectOptions(await screen.findByTestId('filter-status'), 'carried')
+    await userEvent.click(await screen.findByTestId('select-all-undo'))
+    expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected')
+    expect(screen.queryByTestId('bulk-approve')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('bulk-undo'))
+    await waitFor(() => expect(m.decideFindings).toHaveBeenCalledWith('test', 9, 'a', 'v1', { action: 'reopen', pin_ids: ['p1', 'p2'] }))
+    expect(toast.success).toHaveBeenCalledWith('Moved 2 changes back to To decide')
+  })
+
+  it('says why a review did nothing and hides the way to start another', async () => {
+    const state = done([])
+    state.review = { ...state.review!, nothing_changed: true, previous: 'r1' }
+    m.getDesignReview.mockResolvedValue(state)
+    renderPage()
+    expect(await screen.findByTestId('review-nothing-changed')).toHaveTextContent('Nothing changed since the last review. Apply the approved changes to make a new version.')
+    expect(screen.getByTestId('start-review')).toBeDisabled()
   })
 
   it('carries one finding to dev without a reason', async () => {

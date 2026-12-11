@@ -14,7 +14,7 @@ from mifal import design_shots as shots
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
 from mifal.schemas import AddPinRequest, ApplyRequest, BulkDecisionRequest, DecisionRequest, PatchPinRequest
-from mifal.studio import StudioBudgetExceeded
+from mifal.studio import StudioBudgetExceeded, StudioClosed
 from test_design_shots import _fake_shooter
 
 
@@ -774,6 +774,80 @@ def test_an_override_with_a_reason_lets_the_gate_pass_and_can_be_taken_back(tmp_
         gate = rv.set_shot_override(n, "a", "Main screen", "Error", "not needed")
         assert not gate.missing_shots and gate.overrides == {"Main screen · Error": "not needed"}
         assert rv.clear_shot_override(n, "a", "Main screen", "Error").overrides == {}
+        await h.rt.stop()
+
+    run(main())
+
+
+
+# -- undo a decision (#662) ---------------------------------------------------------------------------------------
+
+
+def test_reopen_puts_a_carried_or_rejected_finding_back_and_takes_its_line_out_of_every_brief(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        hub = RecordingGithub()
+        studio.github = hub
+        found = rv.review_state(n, "a", "v1").findings
+        rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="carry", reason="later"))
+        dismiss(rv, n, found[1].id, "On purpose")
+        design = design_of(h, n)
+        assert found[0].text[:60] in (design / "brief.md").read_text()
+        before = len(hub.updates)
+        pin = rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="reopen"))
+        assert pin.status == "proposed" and pin.reason == ""
+        pin = rv.decide(n, "a", "v1", found[1].id, DecisionRequest(action="reopen"))
+        assert pin.status == "proposed" and pin.reason == ""
+        for path in [design / "brief.md", *sorted((design / "briefs").glob("*.md"))]:
+            text = path.read_text()
+            assert found[0].text[:60] not in text and found[1].text[:60] not in text, path
+        assert len(hub.updates) == before + 2 and found[0].text[:60] not in hub.updates[-1]
+        assert b.state(n, "a").brief_changed is False
+        assert rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="approve")).status == "approved"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_reopen_in_bulk_skips_what_cannot_be_reopened_and_survives_a_comment_failure(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+
+        class Failing(RecordingGithub):
+            def update_comment(self, comment_id, body):
+                raise RuntimeError("github is down")
+
+        studio.github = Failing()
+        found = rv.review_state(n, "a", "v1").findings
+        ids = [p.id for p in found[:3]]
+        rv.decide_many(n, "a", "v1", BulkDecisionRequest(action="carry", pin_ids=ids[:2]))
+        res = rv.decide_many(n, "a", "v1", BulkDecisionRequest(action="reopen", pin_ids=ids))
+        assert [p.id for p in res.decided] == ids[:2] and [s["id"] for s in res.skipped] == [ids[2]]
+        assert all(p.status == "proposed" for p in res.decided)
+        assert found[0].text[:60] not in (design_of(h, n) / "brief.md").read_text()
+        data = dc.read(design_of(h, n))
+        for p in data["a"]:
+            if p["id"] == ids[2]:
+                p["status"] = "applied"
+        dc.write(design_of(h, n), data)
+        with pytest.raises(db.PinClosed):
+            rv.decide(n, "a", "v1", ids[2], DecisionRequest(action="reopen"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_reopen_is_refused_when_the_design_is_closed(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="carry"))
+        rec = h.rt.index.load(str(n), 1)
+        rec.status = "cancelled"
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        with pytest.raises(StudioClosed):
+            rv.decide(n, "a", "v1", found[0].id, DecisionRequest(action="reopen"))
         await h.rt.stop()
 
     run(main())

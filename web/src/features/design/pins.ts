@@ -90,13 +90,16 @@ export function groupFindings(findings: Pin[]): { severity: FindingSeverity; ite
 /** The dismissal reason must be one non-empty line (the server writes it into the brief as one bullet). */
 export const validReason = (reason: string): boolean => reason.trim().length > 0 && !reason.trim().includes('\n') && reason.length <= 200
 
+/** Why a review did nothing: it only looks at a version that is new. */
+export const NOTHING_CHANGED = 'Nothing changed since the last review. Apply the approved changes to make a new version.'
+
 /** The round's counts: "Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided". No running total. */
 export function roundLine(review: {
   id: string; status: string; findings?: number; bumped?: number; dropped?: number; reopened?: number
   nothing_changed?: boolean; previous?: string | null; skipped_nice?: number; no_shot?: number
 }): string | null {
   if (review.status !== 'done') return null
-  if (review.nothing_changed) return `Nothing changed since ${review.previous ?? 'the last review'}: no review was needed`
+  if (review.nothing_changed) return NOTHING_CHANGED
   const fresh = review.findings ?? 0
   const bumped = review.bumped ?? 0
   const dropped = review.dropped ?? 0
@@ -110,7 +113,8 @@ export function roundLine(review: {
 
 /** The demo's own link to a screen and state (`#screen=<slug>&state=<slug>`: the lower-case, dash-separated names). */
 export function demoHash(screen?: string, state?: string): string {
-  const slug = (t: string) => t.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  // the same rule as the server (design_shots.slug): a trailing `( ... )` explanation is not part of the name, 40 characters at most
+  const slug = (t: string) => (t.replace(/\s*\([^()]*\)\s*$/, '').trim() || t).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
   if (!screen) return ''
   return `#screen=${slug(screen)}${state ? `&state=${slug(state)}` : ''}`
 }

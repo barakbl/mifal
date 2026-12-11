@@ -4,7 +4,7 @@
 // to its screen and state.
 import { Hint } from '@/components/hint'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, XIcon } from 'lucide-react'
+import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -81,8 +81,10 @@ function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
   )
 }
 
-function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus, onJump, onDecide, onHold }: {
+function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, onSelect, onFocus, onJump, onDecide, onHold }: {
   pin: Pin; index: number; focused: boolean; editable: boolean; busy: boolean; selected: boolean
+  /** the status filter shows only carried or only rejected changes: they can be ticked, to undo them together */
+  canSelectUndo: boolean
   onSelect: (on: boolean) => void; onFocus: () => void; onJump: () => void
   onDecide: (action: DecisionAction, reason?: string) => void; onHold: (status: 'approved' | 'proposed') => void
 }) {
@@ -90,6 +92,7 @@ function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus
   const [more, setMore] = useState(false)
   const undecided = pin.status === 'proposed'
   const decidable = editable && (pin.status === 'proposed' || pin.status === 'approved')
+  const undoable = editable && (pin.status === 'carried' || pin.status === 'rejected')
   const long = pin.text.length > LONG
   const where = [pin.screen, pin.state, pin.viewport].filter(Boolean).join(' · ')
   const bumps = pin.bumps ?? 0
@@ -99,7 +102,7 @@ function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus
       className={cn('space-y-2 rounded-lg border p-2.5 text-sm', focused && 'border-brand ring-1 ring-brand/40', (pin.status === 'rejected' || pin.status === 'applied') && 'opacity-75')}
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        {decidable && undecided && (
+        {editable && (undecided || (undoable && canSelectUndo)) && (
           <label className="-my-2 flex size-8 cursor-pointer items-center justify-center max-md:-my-3 max-md:size-11">
             <input
               type="checkbox" data-testid={`select-${pin.id}`} aria-label={`Select change ${pin.id}`} checked={selected} disabled={busy}
@@ -152,6 +155,13 @@ function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus
           <CrosshairIcon /> Show in the demo
         </Button>
       )}
+      {undoable && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`undo-${pin.id}`} disabled={busy} onClick={() => onDecide('reopen')}>
+            <Undo2Icon /> Undo
+          </Button>
+        </div>
+      )}
       {decidable && (rejecting ? (
         <ReasonForm
           id={pin.id} confirm="Reject" busy={busy} onCancel={() => setRejecting(false)}
@@ -173,8 +183,8 @@ function Item({ pin, index, focused, editable, busy, selected, onSelect, onFocus
 }
 
 /** The bar for the selected changes: one request, one reason. */
-function BulkBar({ count, busy, onClear, onBulk }: {
-  count: number; busy: boolean; onClear: () => void; onBulk: (action: BulkDecisionRequest['action'], reason?: string) => void
+function BulkBar({ count, undo, busy, onClear, onBulk }: {
+  count: number; undo: boolean; busy: boolean; onClear: () => void; onBulk: (action: BulkDecisionRequest['action'], reason?: string) => void
 }) {
   const [asking, setAsking] = useState(false)
   return (
@@ -183,7 +193,11 @@ function BulkBar({ count, busy, onClear, onBulk }: {
         <span data-testid="bulk-count" className="font-medium">{count} selected</span>
         <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onClear}>Clear</Button>
       </div>
-      {asking ? (
+      {undo ? (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="bulk-undo" disabled={busy} onClick={() => onBulk('reopen')}><Undo2Icon /> Undo</Button>
+        </div>
+      ) : asking ? (
         <ReasonForm
           id="bulk" confirm={`Reject ${count}`} busy={busy} onCancel={() => setAsking(false)}
           label={`One reason for all ${count}: it goes into the brief, and nobody raises them again.`}
@@ -236,9 +250,21 @@ export function ChangesPanel({
   const [picked, setPicked] = useState<string[]>([])
   const shown = filterChanges(pins, filters)
   const undecided = shown.filter((p) => p.status === 'proposed')
-  // only changes that are still undecided can stay selected (a refetch may have decided some)
-  const selected = picked.filter((id) => undecided.some((p) => p.id === id))
-  const toggle = (id: string, on: boolean) => setPicked(on ? [...selected, id] : selected.filter((x) => x !== id))
+  const undoFilter = filters.status === 'carried' || filters.status === 'rejected'
+  const decided = shown.filter((p) => p.status === 'carried' || p.status === 'rejected')
+  // only changes that are still undecided (or carried / rejected, to undo) can stay selected (a refetch may have changed some).
+  // A selection holds one kind: the bar offers the decisions for undecided items, or Undo for carried and rejected ones.
+  const kind = (p: Pin) => (p.status === 'proposed' ? 'undecided' : 'decided')
+  const first = shown.find((p) => picked.includes(p.id) && (p.status === 'proposed' || p.status === 'carried' || p.status === 'rejected'))
+  const group = first ? (kind(first) === 'undecided' ? undecided : undoFilter ? decided : []) : []
+  const selected = picked.filter((id) => group.some((p) => p.id === id))
+  const undoing = first !== undefined && kind(first) === 'decided'
+  const toggle = (id: string, on: boolean) => {
+    const pin = shown.find((p) => p.id === id)
+    // ticking the other kind starts a new selection (undecided and carried / rejected items are never decided together)
+    const same = pin ? selected.filter((x) => { const o = shown.find((p) => p.id === x); return o && kind(o) === kind(pin) }) : selected
+    setPicked(on ? [...same, id] : selected.filter((x) => x !== id))
+  }
   const bulk = (action: DecisionAction, reason?: string) => {
     onBulk({ action, pin_ids: selected, ...(reason ? { reason } : {}) })
     setPicked([])
@@ -278,11 +304,20 @@ export function ChangesPanel({
                 options={[['all', 'All statuses'], ...(Object.entries(STATUS_LABEL) as [string, string][])]} />
             </div>
           )}
+          {editable && undoFilter && decided.length > 1 && (
+            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-medium max-md:min-h-11">
+              <input
+                type="checkbox" data-testid="select-all-undo" className="size-4 accent-[var(--brand)]" disabled={deciding}
+                checked={undoing && selected.length === decided.length} onChange={(e) => setPicked(e.target.checked ? decided.map((p) => p.id) : [])}
+              />
+              Select all to undo ({decided.length})
+            </label>
+          )}
           {editable && undecided.length > 1 && (
             <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-medium max-md:min-h-11">
               <input
                 type="checkbox" data-testid="select-all" className="size-4 accent-[var(--brand)]" disabled={deciding}
-                checked={selected.length === undecided.length} onChange={(e) => setPicked(e.target.checked ? undecided.map((p) => p.id) : [])}
+                checked={!undoing && selected.length === undecided.length} onChange={(e) => setPicked(e.target.checked ? undecided.map((p) => p.id) : [])}
               />
               Select all to decide ({undecided.length})
             </label>
@@ -291,13 +326,13 @@ export function ChangesPanel({
           <ol className="space-y-2">
             {shown.map((p) => (
               <Item
-                key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding}
+                key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding} canSelectUndo={undoFilter}
                 selected={selected.includes(p.id)} onSelect={(on) => toggle(p.id, on)} onFocus={() => onFocus(p.id)} onJump={() => onJump(p)}
                 onDecide={(action, reason) => onDecide(p, action, reason)} onHold={(status) => onHold(p, status)}
               />
             ))}
           </ol>
-          {editable && selected.length > 0 && <BulkBar count={selected.length} busy={deciding} onClear={() => setPicked([])} onBulk={bulk} />}
+          {editable && selected.length > 0 && <BulkBar count={selected.length} undo={undoing} busy={deciding} onClear={() => setPicked([])} onBulk={bulk} />}
         </>
       )}
     </section>

@@ -1058,8 +1058,22 @@ class DesignReview:
 
     def _decide_pin(
         self, pin: dict[str, Any], req: DecisionRequest | BulkDecisionRequest, frozen: set[str] | None = None,
-    ) -> tuple[str, str] | None:
-        """Apply a decision to one change dict. Returns (brief heading, line) to write into the brief, or None (approve)."""
+    ) -> tuple[str, list[str], bool] | None:
+        """Apply a decision to one change dict. Returns (brief heading, lines, remove) for the brief, or None (approve).
+        `remove` is true for reopen: the lines (as they may have been written) are taken out of the brief."""
+        if req.action == "reopen":
+            if pin["status"] not in ("carried", "rejected"):
+                raise PinClosed(f"a change that is {pin['status']} cannot be reopened")
+            old = str(pin.get("reason", ""))
+            if pin["status"] == "rejected":
+                out = (DECIDED_HEADING, [f"Decided: {clip(str(pin.get('text', '')))} — rejected: {old}"], True)
+            else:
+                base = _carry_line(pin)
+                out = (CARRY_HEADING, [base + f" — note: {old}"] if old else [base], True)
+                if old:
+                    out[1].append(base)  # Finish carried it without the note
+            pin["status"], pin["reason"] = "proposed", ""
+            return out
         if pin["status"] not in ("proposed", "approved"):
             raise PinClosed(f"a change that is {pin['status']} cannot be decided")
         red = project_redactor(self.project)
@@ -1072,9 +1086,9 @@ class DesignReview:
             return None
         if req.action == "reject":
             pin["status"], pin["reason"] = "rejected", reason
-            return DECIDED_HEADING, f"Decided: {clip(str(pin.get('text', '')))} — rejected: {reason}"
+            return DECIDED_HEADING, [f"Decided: {clip(str(pin.get('text', '')))} — rejected: {reason}"], False
         pin["status"], pin["reason"] = "carried", reason
-        return CARRY_HEADING, _carry_line(pin) + (f" — note: {reason}" if reason else "")
+        return CARRY_HEADING, [_carry_line(pin) + (f" — note: {reason}" if reason else "")], False
 
     @staticmethod
     def _check_reason(req: DecisionRequest | BulkDecisionRequest) -> None:
@@ -1096,7 +1110,10 @@ class DesignReview:
         entry = self._decide_pin(pin, req, da.frozen_screens(design, option))
         dc.write(design, data)
         if entry is not None:
-            self.studio.add_decision(number, entry[1], entry[0])
+            if entry[2]:
+                self.studio.remove_decisions(number, entry[1], entry[0])
+            else:
+                self.studio.add_decision(number, entry[1][0], entry[0])
         return Pin(**pin)
 
     def decide_many(self, number: int, option: str, version: str, req: BulkDecisionRequest) -> BulkDecisionResult:
@@ -1111,6 +1128,7 @@ class DesignReview:
         by_id = {p.get("id"): p for p in data.get(option, []) if isinstance(p, dict)}
         result = BulkDecisionResult()
         lines: dict[str, list[str]] = {}
+        removals: dict[str, list[str]] = {}
         for pin_id in dict.fromkeys(req.pin_ids):
             pin = by_id.get(pin_id)
             if pin is None:
@@ -1122,11 +1140,13 @@ class DesignReview:
                 result.skipped.append({"id": pin_id, "error": str(exc)})
                 continue
             if entry is not None:
-                lines.setdefault(entry[0], []).append(entry[1])
+                (removals if entry[2] else lines).setdefault(entry[0], []).extend(entry[1])
             result.decided.append(Pin(**pin))
         dc.write(design, data)
         for heading, texts in lines.items():
             self.studio.add_decisions(number, texts, heading)
+        for heading, texts in removals.items():
+            self.studio.remove_decisions(number, texts, heading)
         return result
 
     # -- what Finish carries into the tickets ----------------------------------------------------------

@@ -196,12 +196,13 @@ describe('a built demo', () => {
     await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
   })
 
-  it('shows an empty changes list that points to the focus view, and has no chat or apply here', async () => {
+  it('shows an empty changes list that points to the focus view, and has no chat here, and Apply is disabled with its hint', async () => {
     two()
     renderPage()
     expect(await screen.findByTestId('pins-empty')).toHaveTextContent('full screen')
     expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('apply-changes')).not.toBeInTheDocument()
+    expect(screen.getByTestId('apply-changes')).toBeDisabled()
+    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Approve changes on the list')
     expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
   })
 
@@ -233,6 +234,43 @@ describe('a built demo', () => {
     m.listPins.mockResolvedValue([pin('p1')])
     renderPage()
     expect(await screen.findByTestId('design-working')).toHaveTextContent('Applying changes into v2')
+  })
+
+  it('Apply changes is on the overview too: enabled with approved changes, and the new version shows when it is ready', async () => {
+    m.getDesign.mockResolvedValue(studio(['v1']))
+    m.getDesignOption.mockResolvedValue(option([version('v1')]))
+    m.listPins.mockResolvedValue([pin('p1'), pin('p2')])
+    m.applyDesignChanges.mockResolvedValue(job({ id: 'j5', kind: 'apply', version: 'v2', cap_usd: 2 }))
+    renderPage()
+    const button = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(button).toHaveTextContent('Apply changes (2 approved)')
+    expect(screen.getByTestId('apply-hint')).toHaveTextContent('Writes the approved changes into a new version')
+    expect(screen.getByTestId('review-waiting')).toHaveTextContent('2 approved changes are waiting: apply them to make v2')
+    expect(screen.getByTestId('demo-frame')).toHaveAttribute('src', expect.stringContaining('/a/v1/index.html'))
+    m.getDesign.mockResolvedValue(studio(['v1', 'v2']))
+    m.getDesignOption.mockResolvedValue(option([version('v1'), version('v2', { kind: 'apply', from_version: 'v1' })]))
+    await userEvent.click(button)
+    await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByTestId('demo-frame')).toHaveAttribute('src', expect.stringContaining('/a/v2/index.html')))
+  })
+
+  it('Apply is disabled with its hint while a job runs, and the progress shows on the overview', async () => {
+    m.getDesign.mockResolvedValue(studio(['v1']))
+    m.getDesignOption.mockResolvedValue(option([version('v1')], { building: job({ id: 'j4', kind: 'apply', version: 'v2', cap_usd: 2 }) }))
+    m.listPins.mockResolvedValue([pin('p1')])
+    renderPage()
+    expect(await screen.findByTestId('design-working')).toHaveTextContent('Applying changes into v2')
+    expect(screen.getByTestId('apply-changes')).toBeDisabled()
+    expect(screen.getByTestId('apply-hint')).toHaveTextContent('A job is running.')
+  })
+
+  it('an option whose build succeeded but has no version yet offers no second build', async () => {
+    m.getDesign.mockResolvedValue(studio([], { jobs: [job({ status: 'succeeded' })] }))
+    m.getOptionsPlan.mockResolvedValue(plan(['a']))
+    renderPage()
+    expect(await screen.findByTestId('build-finishing')).toBeInTheDocument()
+    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
   })
 
   it('an older version is read-only and can be restored as a new version', async () => {
