@@ -16,7 +16,7 @@ const BACKLOG_ITEMS = [
   { value: 'all', label: 'Also open unclaimed issues' },
 ]
 
-/** Name, description and type: workflow meta, not versioned, so it saves immediately. */
+/** Name, description, type and backlog: workflow meta, not versioned, so it saves immediately. */
 export function DetailsDialog() {
   const p = usePersistence()
   const types = useWorkflowTypes().data ?? []
@@ -128,7 +128,8 @@ export function DetailsDialog() {
           </Select>
           <p className="text-[11px] text-muted-foreground" data-testid="details-backlog-help">
             Only claimed tickets: the board's Backlog lists just the tickets claimed for this workflow. Also open unclaimed
-            issues: it also lists open issues nobody has claimed, narrowed by the filter labels when the workflow has any.
+            issues: it also lists open issues nobody has claimed. The filter labels narrow that list and apply only with
+            this option; they can't be edited here yet.
           </p>
         </div>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
