@@ -696,7 +696,7 @@ def test_without_a_profile_the_build_works_with_the_neutral_look_and_no_types(tm
         assert "No matching types were found" in prompt
         v1 = design_of(h, n) / "options" / "a" / "v1"
         assert "prefers-color-scheme" in (v1 / "design-profile.css").read_text()
-        assert b.state(n, "a").versions[0].warnings == []
+        assert b.state(n, "a").versions[0].unreached == []
         await h.rt.stop()
 
     run(main())
