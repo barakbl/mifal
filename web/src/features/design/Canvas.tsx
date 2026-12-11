@@ -71,13 +71,15 @@ function OptionPending({ number, state, option, parked }: { number: number; stat
   const failed = failedJob(state.jobs, option.id)
   // the job says succeeded while its self-check still runs and the version is not written yet: the server refuses a second build then
   const lastBuild = [...state.jobs].reverse().find((j) => j.option === option.id && j.kind === 'build')
-  const finishing = lastBuild?.status === 'succeeded'
+  // the server's flag decides; the job-status guess only stands in while the option state has not loaded
+  const detail = useDesignOption(number, option.id, parked)
+  const finishing = detail.data?.finishing ?? lastBuild?.status === 'succeeded'
   if (running) return <Working number={number} job={running} what={`Building ${optionLabel(option)} from the brief…`} />
   return (
     <div className="space-y-3">
       {finishing && !failed && (
         <p role="status" data-testid="build-finishing" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden /> The build of {optionLabel(option)} is finishing: its check is running.
+          <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden /> The build of {optionLabel(option)} is finishing: its check is running. If this lasts more than a few minutes, reload the page; the Build button comes back when the check has ended.
         </p>
       )}
       {failed && <Failed job={failed} onRetry={() => build.mutate()} retrying={build.isPending} retryLabel="Retry build" />}

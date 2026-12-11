@@ -107,7 +107,7 @@ export function useDesignOption(number: number, option: string, enabled = true) 
     queryKey: qk.designOption(repo, number, option),
     queryFn: () => api.getDesignOption(repo, number, option),
     enabled: enabled && Number.isInteger(number) && number > 0,
-    refetchInterval: (q) => (q.state.data?.building ? 3_000 : false),
+    refetchInterval: (q) => (q.state.data?.building || q.state.data?.finishing ? 3_000 : false),
     retry: false,
   })
 }
