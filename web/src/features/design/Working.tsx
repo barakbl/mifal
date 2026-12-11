@@ -56,7 +56,8 @@ export function Working({ job, what, number }: { job: StudioJob; what: string; n
     ? `Applying ${job.applying} ${job.applying === 1 ? 'change' : 'changes'}${job.version ? ` into ${job.version}` : ''}…`
     : what
   return (
-    <div role="status" data-testid="design-working" className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3 text-sm">
+    <div data-testid="design-working" className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3 text-sm">
+      <p role="status" className="sr-only">{PHASE[phase]}{stale ? '. No recent activity.' : ''}</p>
       <div className="flex items-start gap-2.5">
         <Loader2Icon className="mt-0.5 size-4 shrink-0 animate-spin text-brand" aria-hidden />
         <div className="min-w-0 flex-1">

@@ -246,7 +246,9 @@ class DesignBuilder:
         """A running demo job this process does not run was interrupted (a restart): free its budget hold."""
         stale = [
             j for j in record.studio_jobs
-            if j.status == "running" and j.option is not None and (record.ticket, record.seq, j.id) not in _ACTIVE
+            if j.option is not None and (record.ticket, record.seq, j.id) not in _ACTIVE
+            # a job in its self-check or screenshots has status "succeeded" but is not over (#663)
+            and (j.status == "running" or (j.kind in JOB_KINDS and j.phase in ("working", "selfcheck", "screenshots") and j.status != "failed"))
         ]
         for job in stale:
             self.studio.fail_job(int(record.ticket), record.seq, job.id, "interrupted: mifal stopped while the job ran")

@@ -112,6 +112,23 @@ def test_the_self_check_pass_is_its_own_phase_and_keeps_the_job_open(tmp_path):
     run(main())
 
 
+def test_a_restart_in_the_self_check_fails_the_job(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path)
+        b = db.DesignBuilder(studio)
+        job, jdir = studio.begin_job(n, kind="build", prompt="p", system_prompt="", model=None, max_budget_usd=1.0, option="a", version="v1")
+        await studio.execute_job(
+            n, 1, job, jdir, role="coder", agent_file=None, cwd=tmp_path, tools=[], system_prompt="", prompt="p",
+            max_turns=2, timeout_s=30, effort=None,
+        )
+        studio.set_phase(n, 1, job.id, "selfcheck")  # the process died here: the job is in no _ACTIVE
+        state = b.state(n, "a")
+        assert state.building is None and state.failed is not None and state.failed.phase == "failed"
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_plain_job_ends_done(tmp_path):
     async def main():
         h, studio, n = await parked(tmp_path)
