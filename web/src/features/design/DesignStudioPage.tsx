@@ -112,7 +112,7 @@ function FinishDesign({ number, option, open, setOpen, onDone }: {
     <div className="max-md:w-full">
       <Button
         className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-describedby="finish-blockers"
-        title={can ? 'Every screen is approved' : blockers.join(' ')} onClick={() => setOpen(true)}
+        onClick={() => setOpen(true)}
       >
         <FlagIcon /> Finish design
       </Button>

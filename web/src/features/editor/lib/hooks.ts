@@ -1,26 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef } from 'react'
+import { useMediaQuery } from '@/lib/media'
 
-function subscribeMedia(query: string) {
-  return (cb: () => void) => {
-    if (typeof window === 'undefined' || !window.matchMedia) return () => {}
-    const mq = window.matchMedia(query)
-    mq.addEventListener('change', cb)
-    return () => mq.removeEventListener('change', cb)
-  }
-}
-
-export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    subscribeMedia(query),
-    () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false),
-    () => false,
-  )
-}
+export { useMediaQuery, useCoarsePointer } from '@/lib/media'
 
 /** < 768px */
 export const useIsMobile = () => useMediaQuery('(max-width: 767px)')
 export const useReducedMotion = () => useMediaQuery('(prefers-reduced-motion: reduce)')
-export const useCoarsePointer = () => useMediaQuery('(pointer: coarse)')
 
 export const IS_MAC =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)

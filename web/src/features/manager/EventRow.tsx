@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { AlertTriangleIcon, BotIcon, CheckCircle2Icon, EyeIcon, HandIcon, MailIcon, PencilIcon, SearchIcon, Undo2Icon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -45,9 +46,9 @@ export function EventRow({ e, highlighted, undoing, onUndo }: { e: ManagerEvent;
           <Icon className="size-3.5" />
         </span>
         <span className="text-xs font-medium">{KIND_LABEL[e.kind] ?? e.kind}</span>
-        <time dateTime={e.at} title={new Date(e.at).toLocaleString()} className="ml-auto text-xs text-muted-foreground tabular-nums sm:hidden">
+        <Hint text={new Date(e.at).toLocaleString()}><time dateTime={e.at} className="ml-auto text-xs text-muted-foreground tabular-nums sm:hidden">
           {formatRelative(e.at)}
-        </time>
+        </time></Hint>
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <p className="text-sm break-words">{e.text}</p>
@@ -80,9 +81,9 @@ export function EventRow({ e, highlighted, undoing, onUndo }: { e: ManagerEvent;
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
-        <time dateTime={e.at} title={new Date(e.at).toLocaleString()} className="hidden text-xs text-muted-foreground tabular-nums sm:block">
+        <Hint text={new Date(e.at).toLocaleString()}><time dateTime={e.at} className="hidden text-xs text-muted-foreground tabular-nums sm:block">
           {formatRelative(e.at)}
-        </time>
+        </time></Hint>
         {canUndo(e) && (
           <Button
             type="button" variant="outline" size="sm" disabled={undoing} data-testid="manager-event-undo"

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { memo, useState } from 'react'
 import { ExternalLinkIcon, TicketPlusIcon, XIcon } from 'lucide-react'
 import { Link } from 'react-router'
@@ -69,11 +70,11 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <ImpactBadge impact={item.impact} />
-          {item.effort && <Badge variant="outline" title="Effort" aria-label={`Effort ${item.effort}`}>Effort {item.effort}</Badge>}
+          {item.effort && <Hint text={"Effort"}><Badge variant="outline" aria-label={`Effort ${item.effort}`}>Effort {item.effort}</Badge></Hint>}
           {item.category && <Badge variant="secondary">{item.category}</Badge>}
-          {(item.seen ?? 1) > 1 && <Badge variant="outline" data-testid="seen-badge" title="Reported by several runs">seen ×{item.seen}</Badge>}
+          {(item.seen ?? 1) > 1 && <Hint text={"Reported by several runs"}><Badge variant="outline" data-testid="seen-badge">seen ×{item.seen}</Badge></Hint>}
           {item.ranked_by === 'backfill' && (
-            <span className="text-xs text-muted-foreground italic" data-testid="ranked-later" title="Ranked after the review, from the saved text">ranked later</span>
+            <Hint text={"Ranked after the review, from the saved text"}><span className="text-xs text-muted-foreground italic" data-testid="ranked-later">ranked later</span></Hint>
           )}
         </div>
         <p className="font-medium break-words">{item.summary}</p>

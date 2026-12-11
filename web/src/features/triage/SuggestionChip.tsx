@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { CircleHelpIcon, SparklesIcon } from 'lucide-react'
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import type { TriageSuggestion } from '@/lib/api/types'
@@ -10,11 +11,11 @@ const CHIP = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full
 export function SuggestionChip({ suggestion, className }: { suggestion: TriageSuggestion | null; className?: string }) {
   if (suggestion) {
     return (
-      <span data-testid="suggestion-chip" title={`${suggestion.board}: ${pct(suggestion.confidence)} sure`} className={cn(CHIP, 'bg-brand/10 text-foreground ring-brand/30', className)}>
+      <Hint text={`${suggestion.board}: ${pct(suggestion.confidence)} sure`}><span data-testid="suggestion-chip" className={cn(CHIP, 'bg-brand/10 text-foreground ring-brand/30', className)}>
         <SparklesIcon className="size-3 shrink-0 text-brand" aria-hidden />
         <span className="truncate">{suggestion.board}</span>
         <span className="shrink-0 text-muted-foreground tabular-nums">{pct(suggestion.confidence)}</span>
-      </span>
+      </span></Hint>
     )
   }
   return (

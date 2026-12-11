@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { Link, useLocation } from 'react-router'
 import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, useTriageCount, usePendingKnowledge } from '@/components/app-nav'
 import { MoreSheet } from '@/components/more-sheet'
@@ -48,7 +49,7 @@ export function MobileTabBar() {
                   {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
                   {item.id === 'toggles' && <TogglesDot className="absolute -top-0.5 -right-1" />}
                 </span>
-                <span title={item.title ?? item.label} className="max-w-full truncate">{item.label}</span>
+                <Hint focusable={false} text={item.title ?? item.label}><span className="max-w-full truncate">{item.label}</span></Hint>
               </Link>
             </li>
           )

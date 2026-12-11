@@ -1,6 +1,7 @@
 // The overview canvas of the design studio: build option A from the approved brief, the demo in its sandboxed frame with
 // markers for the open changes, the changes list (decide, review), the screens list, versions and compare. Requesting
 // changes, the chat and "Apply changes" are in the focus view ("Open full screen", FocusViewPage.tsx).
+import { lockedReason } from './lockedReason'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -192,7 +193,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
           <OverflowMenu
             testId="option-more-actions"
             items={parked && version !== latest && !building
-              ? [{ id: 'restore-version', label: `Restore ${version} as a new version`, icon: <RotateCcwIcon />, disabled: restore.isPending, onSelect: () => restore.mutate(version) }]
+              ? [{ id: 'restore-version', label: `Restore ${version} as a new version`, icon: <RotateCcwIcon />, disabled: restore.isPending, reason: 'Restoring…', onSelect: () => restore.mutate(version) }]
               : []}
           />
           {versions.length > 1 && (
@@ -279,7 +280,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
           >
             <ScreensList
               number={number} option={option} version={latest} state={screensQ.data} loading={screensQ.isPending}
-              editable={editable && !reviewRunning} busy={approval.isPending || shotOverride.isPending}
+              editable={editable && !reviewRunning} lockedReason={lockedReason({ parked, isLatest: version === latest, building, archived: info?.archived, needsPick, reviewRunning })} busy={approval.isPending || shotOverride.isPending}
               onApprove={(screen) => approval.mutate({ screen })} onReopen={(screen) => approval.mutate({ screen, reopen: true })}
               onOverride={(screen, state, reason) => shotOverride.mutate(
                 reason === null ? { body: { screen, state }, clear: true } : { body: { screen, state, reason } },

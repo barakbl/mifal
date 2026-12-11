@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -38,7 +39,7 @@ export function HistoryDrawer({ target, onClose }: { target: { repo: string; ser
                     {h.from_state === null ? `Created as ${label(h.to_state)}` : h.from_state === h.to_state ? 'Description edited' : `${label(h.from_state)} → ${label(h.to_state)}`}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {h.by || 'unknown'} · <time dateTime={h.at} title={h.at}>{relativeTime(h.at) || h.at}</time>
+                    {h.by || 'unknown'} · <Hint text={h.at}><time dateTime={h.at}>{relativeTime(h.at) || h.at}</time></Hint>
                   </p>
                 </li>
               ))}

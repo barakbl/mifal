@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { HandIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
@@ -115,14 +116,13 @@ export function WorkflowTabs({ workflows, current, types }: {
                   </span>
                 )}
                 {waiting > 0 && (
-                  <span
+                  <Hint focusable={false} text={`${waiting} waiting for you`}><span
                     aria-hidden
                     data-testid={`workflow-tab-review-${w.meta.id}`}
-                    title={`${waiting} waiting for you`}
                     className="inline-flex h-4.5 min-w-4.5 items-center justify-center gap-0.5 rounded-full bg-brand/12 px-1.5 text-[11px] leading-none font-semibold text-brand tabular-nums"
                   >
                     <HandIcon className="size-2.5" />{waiting}
-                  </span>
+                  </span></Hint>
                 )}
                 {selected && <span aria-hidden className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-brand" />}
               </Link>

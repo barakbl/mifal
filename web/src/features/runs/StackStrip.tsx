@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ArrowDownIcon, ArrowUpIcon, LayersIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { StackChip } from '@/features/board/stack'
@@ -11,7 +12,7 @@ function Entry({ r, repo, dir }: { r: StackRef; repo: string; dir: 'below' | 'ab
     <>
       {dir === 'below' ? <ArrowDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <ArrowUpIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
       <span className="font-mono text-xs text-muted-foreground">#{r.number}</span>
-      {r.title && <span className="min-w-0 flex-1 truncate text-sm" title={r.title}>{r.title}</span>}
+      {r.title && <Hint text={r.title}><span className="min-w-0 flex-1 truncate text-sm">{r.title}</span></Hint>}
       <StackChip state={r.stack_state} />
     </>
   )

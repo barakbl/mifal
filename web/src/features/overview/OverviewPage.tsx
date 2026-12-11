@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { FolderGit2Icon, PlusIcon, RotateCwIcon, TriangleAlertIcon, WorkflowIcon } from 'lucide-react'
 import { Link } from 'react-router'
@@ -34,10 +35,10 @@ function EnginePill({ repo }: { repo: RepoSummary }) {
   const m = pillModel(repo.runtime)
   const label = m.kind === 'external' ? 'Observer' : m.short
   return (
-    <span data-testid="engine-pill" data-kind={m.kind} title={m.label} className={cn('inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset', m.tone)}>
+    <Hint text={m.label}><span data-testid="engine-pill" data-kind={m.kind} className={cn('inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset', m.tone)}>
       <span aria-hidden className={cn('size-1.5 rounded-full', m.dot, m.kind === 'running' && 'motion-safe:animate-pulse')} />
       {label}
-    </span>
+    </span></Hint>
   )
 }
 
@@ -120,7 +121,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
         )}
       </div>
 
-      <p className={cn('truncate font-mono text-xs text-muted-foreground', missing && 'opacity-60')} title={repo.path} data-testid="repo-path">{tildify(repo.path)}</p>
+      <p className={cn('truncate font-mono text-xs text-muted-foreground', missing && 'opacity-60')} data-testid="repo-path"><Hint text={repo.path}>{tildify(repo.path)}</Hint></p>
 
       {missing ? (
         <div className="mt-auto flex flex-col gap-2 pt-1">

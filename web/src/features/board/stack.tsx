@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -90,7 +91,7 @@ function SubRow({ t, depth, onOpen }: { t: SubTicket; depth: number; onOpen: (n:
       className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11"
     >
       <span className="font-mono text-muted-foreground">#{t.number}</span>
-      <span className="min-w-0 flex-1 truncate" title={t.title}>{t.title}</span>
+      <Hint focusable={false} text={t.title}><span className="min-w-0 flex-1 truncate">{t.title}</span></Hint>
       <StackChip state={t.stack_state} />
     </button>
   )
@@ -268,7 +269,7 @@ export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: 
           {content}
         </a>
       ) : (
-        <span title={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`} className={cls}>{content}</span>
+        <Hint text={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`}><span className={cls}>{content}</span></Hint>
       )}
     </div>
   )

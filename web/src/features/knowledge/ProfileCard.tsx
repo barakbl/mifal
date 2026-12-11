@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
 import {
   CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleXIcon, CompassIcon, LoaderCircleIcon, RefreshCwIcon,
@@ -69,13 +70,13 @@ function CommandLine({ row }: { row: CommandRow }) {
         <div className="grid min-w-0 flex-1 gap-x-3 gap-y-1 sm:grid-cols-[5rem_minmax(0,1fr)_auto] sm:items-center">
           <span className="text-sm font-medium">{row.label}</span>
           <div className="flex min-w-0 items-center gap-1">
-            <code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[12px]" title={c.command}>{c.command}</code>
+            <Hint text={c.command}><code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[12px]">{c.command}</code></Hint>
             <CopyButton text={c.command} label={`Copy ${row.label.toLowerCase()} command`} />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground tabular-nums">
             {c.duration_ms != null && <span>{formatDuration(c.duration_ms)}</span>}
             {c.confidence === 'low' && <span className="text-status-warn-text">Low confidence</span>}
-            {c.check_path && <span className="truncate font-mono" title={c.check_path}>{c.check_path}</span>}
+            {c.check_path && <Hint text={c.check_path}><span className="truncate font-mono">{c.check_path}</span></Hint>}
           </div>
         </div>
       </div>
@@ -108,7 +109,7 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
         {profile.env.map((e) => {
           const allowed = cands.data ? cands.data.some((c) => c.name === e.name && c.allowed) : null
           return (
-            <li key={e.name} title={e.purpose || undefined}>
+            <li key={e.name}><Hint text={e.purpose || undefined}>
               <Link
                 to={`${repoPath(repo, '/settings')}#env`}
                 data-testid={`env-${e.name}`}
@@ -123,7 +124,7 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
                   {allowed == null ? '' : allowed ? 'Allowed' : 'Not allowed'}
                 </span>
               </Link>
-            </li>
+            </Hint></li>
           )
         })}
       </ul>
@@ -146,12 +147,14 @@ function Actions({ view, className }: { view: RepoProfileView; className?: strin
         variant="outline"
         className="max-md:h-10"
         data-testid="profile-explore"
-        title="A full explorer run (about $0.30): rewrites repo.md and the checks, and drafts a workflow"
+        aria-describedby="profile-explore-note"
         disabled={busy}
         onClick={() => run.mutate('full')}
       >
         {mode === 'full' ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Explore again
+        <span className="text-xs font-normal text-muted-foreground">about $0.30</span>
       </Button>
+      <span id="profile-explore-note" className="sr-only">A full explorer run: rewrites repo.md and the checks, and drafts a workflow</span>
     </div>
   )
 }
@@ -168,7 +171,7 @@ function Header({ view, title = 'How this repo runs' }: { view: RepoProfileView;
           <ProfileStatusBadge view={view} href={explorePath(repo, view)} />
         </div>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          {p?.base_sha && <span>On <code className="font-mono">{p.base_branch ?? 'base'}</code> <code className="font-mono" title={p.base_sha}>{sha7(p.base_sha)}</code></span>}
+          {p?.base_sha && <span>On <code className="font-mono">{p.base_branch ?? 'base'}</code> <Hint text={p.base_sha}><code className="font-mono">{sha7(p.base_sha)}</code></Hint></span>}
           {when && <span>{p?.base_sha ? '· ' : ''}checked {formatRelative(when)}</span>}
           {!p?.base_sha && !when && <span>mifal runs your install and checks in a clean copy of the base branch, so agents know how this repo works.</span>}
         </p>

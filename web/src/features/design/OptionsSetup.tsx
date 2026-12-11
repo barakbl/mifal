@@ -5,6 +5,7 @@ import { HammerIcon, Loader2Icon, WandSparklesIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { DirectionDraft, StudioState } from '@/lib/api/types'
@@ -77,13 +78,18 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
             </Button>
           ))}
         </div>
-        <Button
-          variant="outline" size="sm" className="max-md:h-11" data-testid="propose-directions"
-          disabled={propose.isPending || state.paused || remaining < DIRECTIONS_CAP_USD} onClick={askPropose}
+        <DisabledReason
+          reason={state.paused ? 'The run budget is used up. Raise it to propose directions.'
+            : remaining < DIRECTIONS_CAP_USD ? `${formatCost(remaining)} left is below the ${formatCost(DIRECTIONS_CAP_USD)} cap for proposing directions. Raise the budget.` : null}
         >
-          {propose.isPending ? <Loader2Icon className="animate-spin" /> : <WandSparklesIcon />} Propose directions
-          <span className="text-xs text-muted-foreground">up to {formatCost(DIRECTIONS_CAP_USD)}</span>
-        </Button>
+          <Button
+            variant="outline" size="sm" className="max-md:h-11" data-testid="propose-directions"
+            disabled={propose.isPending || state.paused || remaining < DIRECTIONS_CAP_USD} onClick={askPropose}
+          >
+            {propose.isPending ? <Loader2Icon className="animate-spin" /> : <WandSparklesIcon />} Propose directions
+            <span className="text-xs text-muted-foreground">up to {formatCost(DIRECTIONS_CAP_USD)}</span>
+          </Button>
+        </DisabledReason>
       </div>
 
       <ConfirmSheet

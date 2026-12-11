@@ -3,7 +3,7 @@ import { StatusIcon, STATUS_META } from '@/components/run-status'
 import type { DashLane, DashRun } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { stepFractions, waitedFractions } from './lib/layout'
-import { BAR_BG, KindIcon, kindInfo, laneLabel, roleColor, roleLabel } from './style'
+import { BAR_BG, KindIcon, kindInfo, laneLabel, roleColor } from './style'
 
 const HATCH = 'repeating-linear-gradient(135deg, color-mix(in oklab, var(--background) 60%, transparent) 0 3px, transparent 3px 7px)'
 
@@ -63,7 +63,6 @@ export const RunBar = memo(function RunBar({ lane, run, x, w, now, selected, act
         <span
           key={s.id}
           aria-hidden
-          title={`${roleLabel(s.role)} · ${s.status}`}
           className={cn('pointer-events-none absolute inset-y-0 border-r border-background/60', roleColor(s.role), s.status === 'failed' && 'opacity-90')}
           style={{ left: `${s.left * 100}%`, width: `${s.width * 100}%` }}
         />

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { LoaderCircleIcon, MessageSquareIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
@@ -117,6 +118,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
   const submit = () => {
     if (sendText(text)) setText('')
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
     if (pending || full) return
     const loaded = loadSkill(s, args)
@@ -213,12 +215,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
           placeholder={full ? 'This chat is full. Start a new chat.' : 'Ask about the follow-ups…'}
           disabled={full}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
+          onKeyDown={composerKeys}
           className="max-h-32 min-h-10 resize-none"
         />
         <Button type="submit" size="icon" aria-label="Send" data-testid="chat-send" disabled={!text.trim() || pending || full} className="size-11 md:size-8">

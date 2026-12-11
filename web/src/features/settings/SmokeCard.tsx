@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
 import { api, qk } from '@/lib/api/client'
 import type { SmokeCardView, SmokeRunView } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
@@ -202,16 +203,23 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
             </p>
           ) : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <Button
-              type="button" data-testid="smoke-create" variant={view.state === 'suite' ? 'outline' : 'default'}
-              className="max-md:h-11 max-md:w-full" disabled={setup.isPending || !!ticket} onClick={() => setup.mutate()}
+            <DisabledReason reason={ticket ? `Smoke tests ticket #${ticket.number} is already open. Finish it first.` : null} className="max-md:w-full">
+              <Button
+                type="button" data-testid="smoke-create" variant={view.state === 'suite' ? 'outline' : 'default'}
+                className="max-md:h-11 max-md:w-full" disabled={setup.isPending || !!ticket} onClick={() => setup.mutate()}
+              >
+                {setup.isPending ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : null}
+                {view.state === 'suite' ? 'Add more' : 'Create smoke tests'}
+              </Button>
+            </DisabledReason>
+            <DisabledReason
+              reason={!canRun && !running ? (!view.prod_configured ? 'Set up production first to run smoke now.' : !view.prod_url_set ? 'Add the production URL to run smoke now.' : 'Run smoke now is unavailable.') : running ? 'A smoke run is already going.' : null}
+              className="max-md:w-full"
             >
-              {setup.isPending ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : null}
-              {view.state === 'suite' ? 'Add more' : 'Create smoke tests'}
-            </Button>
-            <Button type="button" variant="outline" data-testid="smoke-run" className="max-md:h-11 max-md:w-full" disabled={!canRun} onClick={() => start.mutate()}>
-              {running ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : <PlayIcon aria-hidden />} Run smoke now
-            </Button>
+              <Button type="button" variant="outline" data-testid="smoke-run" className="max-md:h-11 max-md:w-full" disabled={!canRun} onClick={() => start.mutate()}>
+                {running ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : <PlayIcon aria-hidden />} Run smoke now
+              </Button>
+            </DisabledReason>
           </div>
           {!canRun && !running ? (
             <p data-testid="smoke-run-reason" className="text-xs text-muted-foreground">

@@ -48,7 +48,7 @@ describe('AddRepoDialog', () => {
     expect(options).toHaveLength(2)
     // the folder name, not the shared parent path (which truncates to the same text on every line)
     expect(options[0]).toHaveTextContent(/^bblog/)
-    expect(options[0].querySelector('[title]')).toHaveAttribute('title', '~/dev/bblog')
+    expect(options[0].querySelector('[data-hint]')).toHaveAccessibleDescription('~/dev/bblog')
     expect(options[0]).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{ArrowDown}')
     expect(screen.getAllByTestId('path-suggestion')[1]).toHaveAttribute('aria-selected', 'true')

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useEffect, useMemo, useState } from 'react'
 import { CheckIcon, ChevronsUpDownIcon, LayoutGridIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
@@ -71,7 +72,7 @@ function RepoRow({ repo, current }: { repo: RepoSummary; current: boolean }) {
           <span className="truncate font-medium">{repo.name}</span>
           {repo.github && <span className="truncate font-mono text-xs text-muted-foreground max-sm:hidden">{repo.github}</span>}
         </span>
-        <span className="truncate font-mono text-[11px] text-muted-foreground" title={repo.path}>{tildify(repo.path)}</span>
+        <Hint text={repo.path}><span className="truncate font-mono text-[11px] text-muted-foreground">{tildify(repo.path)}</span></Hint>
         {repo.github && <span className="truncate font-mono text-xs text-muted-foreground sm:hidden">{repo.github}</span>}
         {!missing && repo.workflows.length > 0 && <WorkflowCountChips repo={repo.id} workflows={repo.workflows} max={3} className="mt-1" />}
       </span>

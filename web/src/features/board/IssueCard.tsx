@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { memo, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Link } from 'react-router'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
@@ -65,14 +66,15 @@ function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | unde
 function Avatar({ login }: { login: string | null }) {
   const initial = (login ?? '?').charAt(0).toUpperCase()
   return (
-    <span
-      title={login ?? 'Unknown author'}
-      aria-label={login ? `Author ${login}` : 'Unknown author'}
-      role="img"
-      className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-1 ring-border"
-    >
-      {initial}
-    </span>
+    <Hint focusable={false} text={login ?? 'Unknown author'}>
+      <span
+        aria-label={login ? `Author ${login}` : 'Unknown author'}
+        role="img"
+        className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground ring-1 ring-border"
+      >
+        {initial}
+      </span>
+    </Hint>
   )
 }
 
@@ -96,19 +98,18 @@ export function Labels({ labels: all, className, showStatus = false }: { labels:
       {shown.map((l) => (
         <li
           key={l}
-          title={l}
           className={cn(
             'max-w-full truncate rounded-full px-1.5 py-px text-[11px] leading-4 font-medium',
             isMifalLabel(l) ? 'bg-brand/10 text-brand ring-1 ring-brand/20 ring-inset' : 'bg-muted text-muted-foreground',
           )}
-        >
+        ><Hint className="block min-w-0 truncate" text={l}>
           {l}
-        </li>
+        </Hint></li>
       ))}
       {hidden.length > 0 && (
-        <li title={hidden.join(', ')} className="rounded-full bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground">
+        <li className="rounded-full bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground"><Hint text={hidden.join(', ')}>
           +{hidden.length}
-        </li>
+        </Hint></li>
       )}
     </ul>
   )
@@ -233,31 +234,25 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             </span>
           )}
           {card.needs_workflow && (
-            <span
+            <Hint focusable={false} text={NEEDS_WORKFLOW_TITLE}><span
               data-testid={`needs-workflow-${card.number}`}
-              title={NEEDS_WORKFLOW_TITLE}
               className="inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
             >
               <CircleHelpIcon className="size-3" aria-hidden /> needs a workflow
-            </span>
+            </span></Hint>
           )}
           {card.workflow_id && column?.kind === 'backlog' && (
-            <span
+            <Hint focusable={false} text={"Claimed by this workflow"}><span
               data-testid={`claimed-${card.number}`}
-              title="Claimed by this workflow"
               className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
             >
               <LockIcon className="size-3" aria-hidden /> claimed
-            </span>
+            </span></Hint>
           )}
           {card.merge_state && card.merge_state !== 'unknown' && (() => {
             const badge = mergeBadge({ ...card, merge_state: card.merge_state })
             return (
-            <span
-              data-testid={`merge-state-${card.number}`}
-              aria-label={badge.aria}
-              data-state={card.merge_state}
-              title={card.merge_reviewed && card.merge_state === 'needs_review'
+            <Hint focusable={false} text={card.merge_reviewed && card.merge_state === 'needs_review'
                 ? 'Reviewed: the next merge run merges it'
                 : card.merge_state === 'resolving'
                   ? 'The Coder is merging the base branch in; queued tasks wait until this PR is merged'
@@ -265,7 +260,10 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
                     ? card.merge_detail
                     : card.merge_state === 'merging'
                       ? 'Merge in progress: rebase, targeted tests, then the GitHub checks'
-                      : 'From the last merge run'}
+                      : 'From the last merge run'}><span
+              data-testid={`merge-state-${card.number}`}
+              aria-label={badge.aria}
+              data-state={card.merge_state}
               className={cn(
                 'inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium whitespace-nowrap ring-1 ring-inset',
                 MERGE_TONE[badge.tone],
@@ -273,7 +271,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             >
               {badge.busy ? <PendingSpinner /> : <GitMergeIcon className="size-3 shrink-0" aria-hidden />}
               <span className="truncate">{badge.label}</span>
-            </span>
+            </span></Hint>
             )
           })()}
           {run?.risk && <RiskBadge risk={run.risk} effective={run.risk_effective} testId={`risk-${card.number}`} />}
@@ -318,10 +316,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {card.test_time_note && (
-          <span data-testid={`test-time-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text"
-            title="This PR adds more test time than the repo's budget. A warning only: the merge is not blocked.">
+          <Hint focusable={false} text={"This PR adds more test time than the repo's budget. A warning only: the merge is not blocked."}><span data-testid={`test-time-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
             {card.test_time_note}
-          </span>
+          </span></Hint>
         )}
         {mergeFailed && (card.merge_summary ?? card.merge_detail) && (
           <span
@@ -367,13 +364,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {run && review && (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid={`review-${card.number}`}>
-            <span
+            <Hint focusable={false} text={review.node_name}><span
               data-kind={review.kind}
               className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/25 ring-inset"
-              title={review.node_name}
             >
               <HandIcon className="size-3" aria-hidden /> {reviewBadgeText(review.kind, review.questions)}
-            </span>
+            </span></Hint>
             {review.answered ? (
               <span className="inline-flex items-center gap-1.5 text-foreground/80"><StatusDot status="queued" /> Resuming…</span>
             ) : (
@@ -393,14 +389,13 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )
         )}
         {card.umbrella && (
-          <span
+          <Hint focusable={false} text={card.tracking ? UMBRELLA_TRACKING_TITLE : UMBRELLA_TITLE}><span
             data-testid={`umbrella-${card.number}`}
-            title={card.tracking ? UMBRELLA_TRACKING_TITLE : UMBRELLA_TITLE}
             className="inline-flex w-fit items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
           >
             <LayersIcon className="size-3" aria-hidden />
             {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}
-          </span>
+          </span></Hint>
         )}
         {card.umbrella && (
           <span data-testid={`umbrella-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
@@ -408,30 +403,28 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {card.dependency_loop && (
-          <span
+          <Hint focusable={false} text={"These issues block each other, so neither will start. Remove one 'blocked by' on GitHub."}><span
             data-testid={`dependency-loop-${card.number}`}
-            title="These issues block each other, so neither will start. Remove one 'blocked by' on GitHub."
             className="inline-flex w-fit items-center gap-1 rounded-full bg-status-fail/8 px-1.5 py-px text-[11px] font-medium text-status-fail-text ring-1 ring-status-fail/25 ring-inset"
           >
             <RepeatIcon className="size-3" aria-hidden /> dependency loop
-          </span>
+          </span></Hint>
         )}
         {(card.overlaps?.length ?? 0) > 0 && (
-          <span
+          <Hint focusable={false} text={"Another open ticket changes the same code. See the plan for details."}><span
             data-testid={`overlap-${card.number}`}
-            title="Another open ticket changes the same code. See the plan for details."
             className="inline-flex w-fit items-center gap-1 rounded-full bg-status-warn/8 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
           >
             overlaps {card.overlaps?.map((n) => `#${n}`).join(', ')}
-          </span>
+          </span></Hint>
         )}
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
 
         {isFailed && run && !card.verify && (
-          <span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail-text" title={run.error?.message}>
+          <Hint focusable={false} text={run.error?.message}><span className="flex items-start gap-1.5 rounded-md bg-status-fail/8 px-2 py-1.5 text-xs text-status-fail-text">
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 break-words">{failReason(run.error?.reason ?? (run.status === 'cancelled' ? 'cancelled' : null))}</span>
-          </span>
+          </span></Hint>
         )}
         {(isDone || column?.kind === 'verified') && run && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -450,7 +443,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
           <Avatar login={card.author} />
           <span className="min-w-0 flex-1 truncate">{card.author ?? 'unknown'}</span>
-          <time dateTime={card.updated_at} title={new Date(card.updated_at).toLocaleString()}>{formatRelative(card.updated_at)}</time>
+          <Hint focusable={false} text={new Date(card.updated_at).toLocaleString()}><time dateTime={card.updated_at}>{formatRelative(card.updated_at)}</time></Hint>
         </span>
       </button>
 
@@ -523,7 +516,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <>
               <Button
                 variant="outline" size="sm" className="max-md:h-11" data-testid={`send-back-${card.number}`}
-                aria-label={`Send #${card.number} back to the Coder`} disabled={!!sendBackBlock(card)} title={sendBackBlock(card) ?? undefined}
+                aria-label={`Send #${card.number} back to the Coder`} disabled={!!sendBackBlock(card)}
                 onClick={() => ctx.runAction('send_back', card.number)}
               >
                 <SendIcon /> Send back to Coder

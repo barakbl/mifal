@@ -1,3 +1,4 @@
+import { DisabledReason, Hint } from '@/components/hint'
 import { GitBranchIcon, LayersIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { RecentTriage } from '@/lib/api/types'
@@ -11,7 +12,7 @@ const PRIORITY_LABEL: Record<string, string> = { low: 'Low', normal: 'Normal', h
 const VIA_LABEL: Record<string, string> = { board: 'board', run: 'run', github: 'GitHub', closed: 'closed from Triage' }
 
 function Pill({ children, title, className }: { children: React.ReactNode; title?: string; className?: string }) {
-  return <span title={title} className={cn('inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80', className)}>{children}</span>
+  return <Hint text={title}><span className={cn('inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80', className)}>{children}</span></Hint>
 }
 
 /**
@@ -41,17 +42,19 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
     )
   } else {
     control = (
-      <Button data-testid="undo-button" variant="outline" disabled title={item.undo_blocked ?? undefined} className="w-full justify-between max-md:h-11">
-        <span>{expired ? 'Undo expired' : 'Moved on'}</span>
-        <span className="text-xs font-normal text-muted-foreground">{expired ? `${UNDO_MINUTES} min window over` : 'cannot be undone'}</span>
-      </Button>
+      <DisabledReason reason={item.undo_blocked} className="w-full">
+        <Button data-testid="undo-button" variant="outline" disabled className="w-full justify-between max-md:h-11">
+          <span>{expired ? 'Undo expired' : 'Moved on'}</span>
+          <span className="text-xs font-normal text-muted-foreground">{expired ? `${UNDO_MINUTES} min window over` : 'cannot be undone'}</span>
+        </Button>
+      </DisabledReason>
     )
   }
 
   return (
     <li data-testid="recent-row" data-state={item.via && item.via !== 'closed' ? 'closed' : undo.isPending ? 'undoing' : failed ? 'failed' : live ? 'undoable' : 'closed'} className="flex flex-col gap-2.5 px-3 py-3 sm:px-4">
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium" title={item.title}>{item.title}</p>
+        <p className="truncate text-sm font-medium"><Hint className="block min-w-0 truncate" text={item.title}>{item.title}</Hint></p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1"><GitBranchIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{repoName}</span></span>
           <span>#{item.number}</span>
@@ -59,10 +62,10 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
           {item.via && <span data-testid="recent-via" className="font-medium text-foreground/80">{item.via === 'closed' ? VIA_LABEL.closed : `via ${VIA_LABEL[item.via]}`}</span>}
         </p>
         <div className="mt-1.5 flex min-w-0 flex-wrap gap-1.5">
-          {item.board && <Pill title={item.board}><LayersIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{item.board}</span></Pill>}
+          {item.board && <Hint text={item.board}><Pill><LayersIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{item.board}</span></Pill></Hint>}
           {item.priority && <Pill>{PRIORITY_LABEL[item.priority] ?? item.priority}</Pill>}
-          {item.labels.slice(0, 2).map((l) => <Pill key={l} title={l}><span className="truncate">{l}</span></Pill>)}
-          {item.labels.length > 2 && <Pill title={item.labels.slice(2).join(', ')}>+{item.labels.length - 2} more</Pill>}
+          {item.labels.slice(0, 2).map((l) => <Hint key={l} text={l}><Pill><span className="truncate">{l}</span></Pill></Hint>)}
+          {item.labels.length > 2 && <Hint text={item.labels.slice(2).join(', ')}><Pill>+{item.labels.length - 2} more</Pill></Hint>}
         </div>
       </div>
       {failed && (

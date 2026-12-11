@@ -66,7 +66,7 @@ function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: 
         <div key={o.index} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
           <Button
             type="button" variant={o.recommended ? 'default' : 'outline'} data-testid="manager-option" data-recommended={o.recommended ? 'true' : undefined}
-            className={cn(btn, 'sm:shrink-0')} disabled={pending} title={o.why || undefined} onClick={() => onRun(item, { option: o.index })}
+            className={cn(btn, 'sm:shrink-0')} disabled={pending} onClick={() => onRun(item, { option: o.index })}
           >
             {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
             {o.label}

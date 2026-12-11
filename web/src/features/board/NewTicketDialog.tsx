@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DisabledReason } from '@/components/hint'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { ArrowLeftIcon, ArrowRightIcon, BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -977,6 +979,7 @@ function ChatPanel({
     onSend(text)
     setText('')
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   return (
     <section className={cn('flex min-h-0 flex-col bg-muted/20', className)} data-testid="ticket-chat" aria-label="Planner chat">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
@@ -1057,12 +1060,7 @@ function ChatPanel({
           rows={1}
           placeholder="Ask or answer the planner…"
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
+          onKeyDown={composerKeys}
           className="max-h-32 min-h-10 resize-none"
         />
         <Button type="submit" size="icon" aria-label="Send" disabled={!text.trim() || pending} className="size-10 sm:size-8">
@@ -1142,19 +1140,20 @@ function TaskTabs({
           <XIcon />
         </Button>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label="Add a task"
-        title={tasks.length >= MAX_TASKS ? `At most ${MAX_TASKS} tasks` : 'Add a task'}
-        disabled={disabled || tasks.length >= MAX_TASKS}
-        onClick={onAdd}
-        data-testid="task-add"
-        className="shrink-0 max-sm:size-11"
-      >
-        <PlusIcon />
-      </Button>
+      <DisabledReason reason={!disabled && tasks.length >= MAX_TASKS ? `At most ${MAX_TASKS} tasks` : null}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Add a task"
+          disabled={disabled || tasks.length >= MAX_TASKS}
+          onClick={onAdd}
+          data-testid="task-add"
+          className="shrink-0 max-sm:size-11"
+        >
+          <PlusIcon />
+        </Button>
+      </DisabledReason>
     </div>
   )
 }

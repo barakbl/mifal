@@ -61,15 +61,15 @@ describe('Where active tab', () => {
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Skill', 'Global', 'Widgets', 'Run', 'Ticket', 'Workflow', 'Telegram', 'Follow-ups'])
     const global = cell('Grill me', 'Everywhere')
     expect(within(global).getByTestId('rule-result')).toHaveTextContent('On')
-    expect(global).toHaveAttribute('title', 'On: set globally')
+    expect(within(global).getByTestId('rule-result').closest('[data-hint]')).toHaveAccessibleDescription('On: set globally')
     const repo = cell('Grill me', 'Repo Widgets')
     expect(within(repo).getByTestId('rule-result')).toHaveTextContent('Off')
-    expect(repo).toHaveAttribute('title', 'Off: set for repo widgets')
+    expect(within(repo).getByTestId('rule-result').closest('[data-hint]')).toHaveAccessibleDescription('Off: set for repo widgets')
     expect(within(repo).getByTestId('rule-off')).toHaveAttribute('aria-checked', 'true')
     const chat = cell('Grill me', 'Run chats in Widgets')
-    expect(chat).toHaveAttribute('title', 'Off: set for repo widgets') // inherited from the repo rule
+    expect(within(chat).getByTestId('rule-result').closest('[data-hint]')).toHaveAccessibleDescription('Off: set for repo widgets') // inherited from the repo rule
     expect(within(chat).getByTestId('rule-inherit')).toHaveAttribute('aria-checked', 'true')
-    expect(cell('Tidy notes', 'Everywhere')).toHaveAttribute('title', 'Off: no rule anywhere')
+    expect(within(cell('Tidy notes', 'Everywhere')).getByTestId('rule-result').closest('[data-hint]')).toHaveAccessibleDescription('Off: no rule anywhere')
   })
 
   it('changing a cell PUTs the whole rule list of that skill', async () => {

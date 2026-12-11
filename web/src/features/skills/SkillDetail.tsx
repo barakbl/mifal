@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { FileIcon, FolderIcon, RefreshCwIcon, Trash2Icon, UndoIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -110,7 +111,7 @@ function VersionsSection({ skill, onApprove }: { skill: SkillDetailData; onAppro
         {[...skill.versions].reverse().map((v) => (
           <li key={v.version} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" data-testid="skill-version-row">
             <span className="font-medium">{label(v)}</span>
-            <span className="font-mono text-xs text-muted-foreground" title={v.pin}>{v.pin.slice(0, 10)}</span>
+            <Hint text={v.pin}><span className="font-mono text-xs text-muted-foreground">{v.pin.slice(0, 10)}</span></Hint>
             {v.current && <Badge variant="secondary">Current</Badge>}
             {v.approved && <Badge variant="outline" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Chats use this</Badge>}
             {!v.current && (
@@ -164,7 +165,7 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
           <p className="text-xs break-all text-muted-foreground" data-testid="skill-source">{sourceText(skill)}{skill.source.ref ? ` @ ${skill.source.ref}` : ''}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {skill.builtin ? 'Built in' : `Version ${skill.current_version}`}
-            {skill.pin && <> · <span className="font-mono" title={skill.pin}>{skill.pin.slice(0, 10)}</span></>}
+            {skill.pin && <> · <Hint text={skill.pin}><span className="font-mono">{skill.pin.slice(0, 10)}</span></Hint></>}
             {!skill.builtin && ` · ${skill.active ? 'Active' : 'Inactive'}`}
           </p>
         </div>

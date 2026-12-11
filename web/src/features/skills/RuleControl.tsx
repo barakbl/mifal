@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { Badge } from '@/components/ui/badge'
 import type { SkillRuleEntry } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -24,7 +25,7 @@ export function RuleControl({ skillId, place, rules, label, disabled, onChange }
   const { state, source } = resolveState(rules, skillId, place)
   const tip = describeRule(state, source)
   return (
-    <div className="flex items-center gap-2" data-testid="rule-cell" title={tip}>
+    <div className="flex items-center gap-2" data-testid="rule-cell"><Hint text={tip}>
       <div role="radiogroup" aria-label={label} className="inline-flex overflow-hidden rounded-lg border">
         {OPTIONS.map((o) => (
           <button
@@ -49,6 +50,6 @@ export function RuleControl({ skillId, place, rules, label, disabled, onChange }
         <span className="sr-only">Result: </span>{state === 'on' ? 'On' : 'Off'}
         <span className="sr-only">. {tip}</span>
       </Badge>
-    </div>
+    </Hint></div>
   )
 }

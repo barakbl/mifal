@@ -1,5 +1,6 @@
 // The small box next to the element picked in the focus view's inspector: a note and two actions. Ask puts the element into
 // a chat message; Request change makes an `approved` item on the changes list at that element.
+import { Hint } from '@/components/hint'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageCircleQuestionIcon, MapPinIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -43,9 +44,9 @@ export function InspectorBox({ click, frame, docked, busy, canRequest, onAsk, on
         : 'fixed z-40 w-72 space-y-2 rounded-xl border bg-card p-3 shadow-lg'}
     >
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={click.selector}>
+        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground"><Hint text={click.selector}>
           <code className="font-mono" data-testid="inspector-target">{click.label || click.text || click.selector}</code>
-        </p>
+        </Hint></p>
         <Button variant="ghost" size="icon" className="-mt-1 -mr-1 size-8 max-md:size-11" aria-label="Close" data-testid="inspector-close" onClick={onClose}><XIcon /></Button>
       </div>
       <Textarea

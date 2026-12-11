@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { memo, useCallback, useRef } from 'react'
 import { Handle, Position, useViewportStore, type NodeProps } from '@xyflow/react'
 import { AlertCircle, AlertTriangle } from 'lucide-react'
@@ -203,9 +204,8 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
           </span>
         )}
         {severity && (
-          <span
+          <Hint focusable={false} text={issues.join(' ')}><span
             role="img"
-            title={issues.join('\n')}
             aria-label={`${severity === 'error' ? 'Error' : 'Warning'}: ${issues.join(' ')}`}
             data-severity={severity}
             className={cn('shrink-0', severity === 'error' ? 'text-destructive' : 'text-node-check')}
@@ -213,7 +213,7 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
             {severity === 'error'
               ? <AlertCircle className="size-4" style={collapsed ? { width: px(12), height: px(12) } : undefined} />
               : <AlertTriangle className="size-4" style={collapsed ? { width: px(12), height: px(12) } : undefined} />}
-          </span>
+          </span></Hint>
         )}
       </div>
 
@@ -224,10 +224,9 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
               'truncate rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[11.5px] leading-4',
               sub.warn ? 'text-node-check' : sub.muted ? 'text-muted-foreground/70 italic' : 'text-muted-foreground',
             )}
-            title={sub.text}
-          >
+          ><Hint text={sub.text}>
             {sub.text}
-          </p>
+          </Hint></p>
         </div>
       )}
 

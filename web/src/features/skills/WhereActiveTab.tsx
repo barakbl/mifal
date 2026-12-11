@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, GripVerticalIcon } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -144,7 +145,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
             <li key={s.id} data-testid="skill-rule-card" className="rounded-xl border bg-card p-3">
               <div className="mb-2 flex items-center gap-2">
                 <SkillIcon name={s.icon} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate font-medium" title={s.label}>{s.label}</span>
+                <Hint text={s.label}><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
                 {moveButtons(s, i)}
               </div>
               <div className="space-y-2">
@@ -173,7 +174,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
               <tr className="border-b bg-muted/40 text-left">
                 <th scope="col" className="sticky left-0 z-10 min-w-48 bg-muted px-3 py-2 font-medium">Skill</th>
                 {columns.map((c) => (
-                  <th key={c.key} scope="col" title={c.label} className={cn('max-w-48 px-3 py-2 font-medium', c.child && 'bg-muted/60 text-muted-foreground')}>
+                  <th key={c.key} scope="col" className={cn('max-w-48 px-3 py-2 font-medium', c.child && 'bg-muted/60 text-muted-foreground')}><Hint text={c.label}>
                     <span className="flex items-center gap-1">
                       {!c.child && c.repo && (
                         <button type="button" aria-label={`${isOpen(c.repo) ? 'Hide' : 'Show'} chat types of ${c.label}`} aria-expanded={isOpen(c.repo)}
@@ -183,7 +184,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
                       )}
                       <span className="min-w-0 truncate">{c.label}</span>
                     </span>
-                  </th>
+                  </Hint></th>
                 ))}
               </tr>
             </thead>
@@ -203,7 +204,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
                       <span className="flex items-center gap-2">
                         <GripVerticalIcon aria-hidden className="size-4 shrink-0 cursor-grab text-muted-foreground" />
                         <SkillIcon name={s.icon} className="size-4 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-medium" title={s.label}>{s.label}</span>
+                        <Hint text={s.label}><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
                         {moveButtons(s, i)}
                       </span>
                     </th>

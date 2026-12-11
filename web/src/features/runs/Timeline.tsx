@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { memo, useMemo } from 'react'
 import { ChevronRightIcon, ExternalLinkIcon, GitForkIcon } from 'lucide-react'
 import { STEP_META } from '@/features/editor/lib/node-meta'
@@ -72,14 +73,13 @@ function Swarm({ agents }: { agents: ResearchAgentRecord[] }) {
           key={a.index}
           data-testid={`swarm-${a.index}`}
           data-status={a.status}
-          title={`${a.index}. ${a.question}\n${STATUS_META[a.status].label}${a.cost_usd > 0 ? ` · ${formatCost(a.cost_usd)}` : ''}`}
           aria-label={`Agent ${a.index}: ${STATUS_META[a.status].label}`}
           className="inline-flex h-[18px] items-center gap-1 rounded-full bg-muted/70 px-1.5 text-[10.5px] text-muted-foreground"
-        >
+        ><Hint text={`${a.index}. ${a.question}\n${STATUS_META[a.status].label}${a.cost_usd > 0 ? ` · ${formatCost(a.cost_usd)}` : ''}`}>
           <StatusDot status={a.status} className="size-1.5" />
           <span className="font-mono tabular-nums">{a.index}</span>
           {a.cost_usd > 0 && <span className="font-mono tabular-nums">{formatCost(a.cost_usd)}</span>}
-        </li>
+        </Hint></li>
       ))}
     </ul>
   )
@@ -197,11 +197,11 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
             </div>
             {step.node_type === 'research' && (step.agents?.length ?? 0) > 0 && <Swarm agents={step.agents!} />}
             <div className="flex items-baseline gap-3 pl-6">
-              <span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn-text' : 'text-muted-foreground')} title={summaryText(step)}>
+              <Hint focusable={false} text={summaryText(step)}><span className={cn('min-w-0 flex-1 truncate text-xs', step.status === 'interrupted' ? 'text-status-warn-text' : 'text-muted-foreground')}>
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
-              </span>
+              </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {step.cost_usd > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" title={formatCacheTokens(step.tokens) || undefined} aria-label={formatCacheTokens(step.tokens) ? `${formatCost(step.cost_usd)}, ${formatCacheTokens(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span>}
+              {step.cost_usd > 0 && <Hint focusable={false} text={formatCacheTokens(step.tokens) || undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={formatCacheTokens(step.tokens) ? `${formatCost(step.cost_usd)}, ${formatCacheTokens(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

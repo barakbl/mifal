@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ChevronRightIcon, GitBranchIcon, HardDriveIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import type { Skill, SkillUpdateStatus } from '@/lib/api/types'
@@ -14,10 +15,10 @@ export function SourceBadge({ skill }: { skill: Pick<Skill, 'source_kind' | 'sou
   const Icon = skill.source_kind === 'github' ? GitBranchIcon : skill.source_kind === 'builtin' ? LockIcon : HardDriveIcon
   const text = sourceText(skill)
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={text}>
+    <Hint text={text}><span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
       <Icon aria-hidden className="size-3 shrink-0" />
       <span className="truncate">{skill.source_kind === 'github' ? text : skill.source_kind === 'builtin' ? 'Built in' : 'This machine'}</span>
-    </span>
+    </span></Hint>
   )
 }
 
@@ -31,7 +32,7 @@ export function RiskBadges({ risks, max = 3 }: { risks: string[]; max?: number }
           <span className="truncate">{r}</span>
         </Badge>
       ))}
-      {risks.length > max && <Badge variant="outline" title={risks.slice(max).join(', ')}>+{risks.length - max}</Badge>}
+      {risks.length > max && <Hint text={risks.slice(max).join(', ')}><Badge variant="outline">+{risks.length - max}</Badge></Hint>}
     </>
   )
 }
@@ -59,7 +60,7 @@ export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: {
                   ? <Badge variant="outline" data-testid="skill-active" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Active</Badge>
                   : <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
                 {updates[s.id]?.status === 'available' && <Badge data-testid="skill-update-available">Update available</Badge>}
-                {updates[s.id]?.status === 'error' && <Badge variant="outline" data-testid="skill-update-error" title={updates[s.id]?.error ?? undefined} className="border-amber-500/40 text-amber-700 dark:text-amber-400">Check failed</Badge>}
+                {updates[s.id]?.status === 'error' && <Hint focusable={false} text={updates[s.id]?.error ?? undefined}><Badge variant="outline" data-testid="skill-update-error" className="border-amber-500/40 text-amber-700 dark:text-amber-400">Check failed</Badge></Hint>}
                 {updatesOn && s.approved_version != null && !s.builtin && s.approved_version !== s.current_version && <Badge variant="outline" data-testid="skill-needs-approval">Needs approval</Badge>}
               </span>
               {s.purpose && <span className="mt-1 line-clamp-2 block text-sm text-muted-foreground">{s.purpose}</span>}

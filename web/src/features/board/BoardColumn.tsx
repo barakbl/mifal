@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { createContext, memo, useContext, useMemo, useState } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import {
@@ -233,7 +234,7 @@ export const BoardColumnView = memo(function BoardColumnView({
       <span aria-hidden className={cn('h-0.5 w-full shrink-0', look.stripe)} />
       <header className="flex shrink-0 items-center gap-2 px-3 py-2">
         <Icon className={cn('size-4 shrink-0', look.text)} aria-hidden />
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight" title={column.title}>{column.title}</h2>
+        <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight"><Hint className="block min-w-0 truncate" text={column.title}>{column.title}</Hint></h2>
         <span className="rounded-full bg-background px-1.5 text-xs font-medium text-muted-foreground tabular-nums ring-1 ring-border" data-testid={`count-${column.id}`}>
           {filtered ? `${cards.length}/${total}` : total}
         </span>

@@ -9,6 +9,8 @@ import {
 } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
+import { lockedReason } from './lockedReason'
 import { Toggle } from '@/components/ui/toggle'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -297,12 +299,14 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
           </select>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <Toggle
-            pressed={inspect} onPressedChange={(on) => { setInspect(on); if (!on) setPicked(null) }} variant="outline" size="sm" disabled={!editable}
-            className="max-md:h-11" data-testid="inspect-toggle" aria-label="Inspector"
-          >
-            <CrosshairIcon /> Inspect
-          </Toggle>
+          <DisabledReason reason={editable ? null : lockedReason({ parked, isLatest: version === latest, building, archived, needsPick })}>
+            <Toggle
+              pressed={inspect} onPressedChange={(on) => { setInspect(on); if (!on) setPicked(null) }} variant="outline" size="sm" disabled={!editable}
+              className="max-md:h-11" data-testid="inspect-toggle" aria-label="Inspector"
+            >
+              <CrosshairIcon /> Inspect
+            </Toggle>
+          </DisabledReason>
           <OverflowMenu
             testId="focus-more-actions"
             items={[

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRightIcon, PackageIcon } from 'lucide-react'
@@ -51,9 +52,9 @@ export function SetupRow({ setup, ticket, seq }: { setup: SetupRecord; ticket: s
           {hasLog && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} aria-hidden />}
         </span>
         {setup.command && (
-          <code data-testid="setup-command" className="basis-full truncate pl-6 font-mono text-xs text-muted-foreground" title={setup.command}>{setup.command}</code>
+          <Hint focusable={false} text={setup.command}><code data-testid="setup-command" className="basis-full truncate pl-6 font-mono text-xs text-muted-foreground">{setup.command}</code></Hint>
         )}
-        {setup.summary && <span className="basis-full truncate pl-6 text-xs text-muted-foreground" title={setup.summary}>{setup.summary}</span>}
+        {setup.summary && <Hint focusable={false} text={setup.summary}><span className="basis-full truncate pl-6 text-xs text-muted-foreground">{setup.summary}</span></Hint>}
       </button>
       {hasLog && open && (
         <div id={`setup-log-${ticket}-${seq}`} className="border-t bg-background/40 px-3 py-3">

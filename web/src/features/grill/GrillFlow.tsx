@@ -267,7 +267,6 @@ export function GrillFlow({
                 disabled={researching !== null}
                 onClick={() => void research(q)}
                 data-testid="grill-research"
-                title={COSTLY_HINT}
                 aria-describedby="grill-costly-hint"
                 className="max-md:min-h-11"
               >

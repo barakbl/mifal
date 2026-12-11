@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useMemo, useState } from 'react'
 import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon, Undo2Icon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
@@ -294,9 +295,9 @@ function RecheckLine({ note }: { note: BrainNote }) {
   const label = recheckLabel(note)
   if (!label) return null
   return (
-    <p data-testid="note-recheck" className={cn('mt-0.5 text-xs', note.recheck_pending ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')} title={note.confirmed_commit ? `Checked against ${note.confirmed_commit}` : undefined}>
+    <p data-testid="note-recheck" className={cn('mt-0.5 text-xs', note.recheck_pending ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}><Hint text={note.confirmed_commit ? `Checked against ${note.confirmed_commit}` : undefined}>
       {label}
-    </p>
+    </Hint></p>
   )
 }
 
@@ -467,7 +468,7 @@ function LearningCounter({ stats }: { stats: LearningStats }) {
         {items.map(([key, n, label]) => (
           <div key={key} data-testid={`learning-stat-${key}`} className="flex items-baseline gap-1.5">
             <dd className="text-base font-semibold tabular-nums">{n}</dd>
-            <dt className="text-xs text-muted-foreground" title={key === 'notes' ? 'Learnings handed to the librarian; you still approve each note.' : undefined}>{label}</dt>
+            <dt className="text-xs text-muted-foreground"><Hint text={key === 'notes' ? 'Learnings handed to the librarian; you still approve each note.' : undefined}>{label}</Hint></dt>
           </div>
         ))}
       </dl>

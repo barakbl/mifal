@@ -1,4 +1,5 @@
 import { replaceFacts } from '@/features/board/replaces'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { ReplaceDialog } from '@/features/board/ReplaceDialog'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -83,6 +84,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
       },
     })
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => send(draft))
 
   const startSkill = (s: { id: string; label: string; icon: string }, args: string) => {
     const loaded = loadSkill(s, args)
@@ -180,7 +182,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }}
+          onKeyDown={composerKeys}
           placeholder={research ? 'Ask about the findings or request tickets…' : 'Ask about this run…'}
           aria-label="Message"
           rows={1}

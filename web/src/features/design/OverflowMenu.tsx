@@ -7,6 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 export type OverflowItem = {
   id: string; label: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; destructive?: boolean
+  /** why the item is disabled: printed under the label, since a menu item has no tap-to-explain */
+  reason?: string
 }
 
 export function OverflowMenu({ items, testId = 'more-actions', className }: { items: OverflowItem[]; testId?: string; className?: string }) {
@@ -25,7 +27,11 @@ export function OverflowMenu({ items, testId = 'more-actions', className }: { it
               key={it.id} data-testid={`${it.id}-menu`} disabled={it.disabled} variant={it.destructive ? 'destructive' : 'default'}
               className="min-h-11 px-3 text-base" onClick={it.onSelect}
             >
-              {it.icon} {it.label}
+              {it.icon}
+              <span className="flex flex-col">
+                {it.label}
+                {it.disabled && it.reason && <span className="text-xs font-normal text-muted-foreground" data-testid={`${it.id}-reason`}>{it.reason}</span>}
+              </span>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

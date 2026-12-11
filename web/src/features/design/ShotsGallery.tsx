@@ -1,5 +1,6 @@
 // The screenshots of one demo version: every screen x state, at 360 px and desktop, in light and dark. A grid with
 // viewport and theme toggles, a lightbox for the full image, "not reached" badges and a Retake button.
+import { Hint } from '@/components/hint'
 import { useMemo, useState } from 'react'
 import { CameraIcon, CircleAlertIcon, ImageOffIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -117,7 +118,7 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
               />
             </button>
             <div className="flex flex-wrap items-center gap-2 p-2.5 text-sm">
-              <span className="min-w-0 flex-1 truncate font-medium" title={shotTitle(s)}>{shotTitle(s)}</span>
+              <Hint text={shotTitle(s)}><span className="min-w-0 flex-1 truncate font-medium">{shotTitle(s)}</span></Hint>
               {!s.reached && (
                 <span data-testid="shot-unreached" className="rounded-full bg-status-warn/15 px-2 py-0.5 text-xs font-medium text-status-warn-text">Unreachable</span>
               )}

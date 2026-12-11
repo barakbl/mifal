@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, SparklesIcon, TriangleAlertIcon } from 'lucide-react'
@@ -63,7 +64,7 @@ function RepoHeader({ repo }: { repo: RepoSummary }) {
       description={
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]" data-testid="repo-id">{repo.id}</code>
-          <span className="min-w-0 truncate font-mono text-xs" title={repo.path} data-testid="repo-path">{tildify(repo.path)}</span>
+          <Hint text={repo.path}><span className="min-w-0 truncate font-mono text-xs" data-testid="repo-path">{tildify(repo.path)}</span></Hint>
           {repo.github ? (
             <span className="inline-flex items-center gap-1.5 text-xs" data-testid="repo-github"><GithubMark className="size-3.5" />{repo.github}</span>
           ) : (

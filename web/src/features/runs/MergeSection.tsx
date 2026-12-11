@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, LoaderCircleIcon, MinusCircleIcon, ScrollTextIcon, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -43,7 +44,7 @@ function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket
             : q.data.entries.length === 0 ? <span className="text-muted-foreground">The trace is empty.</span>
             : q.data.entries.map((e) => (
               <div key={e.seq} className={cn('whitespace-pre-wrap break-words', e.is_error && 'text-status-fail-text')}>
-                <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> <span title={e.text ?? ''}>{(e.text ?? '').slice(0, 400)}{(e.text ?? '').length > 400 ? '…' : ''}</span>
+                <span className="text-muted-foreground">{e.kind}{e.tool ? ` ${e.tool}` : ''}</span> <Hint text={e.text ?? ''}><span>{(e.text ?? '').slice(0, 400)}{(e.text ?? '').length > 400 ? '…' : ''}</span></Hint>
               </div>
             ))}
         </div>
@@ -73,7 +74,7 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
         <h3 className={cn('text-sm font-semibold', tone)}>Merge {stage.n} · {STAGE_TITLE[stage.status]}</h3>
         <span className="text-xs text-muted-foreground tabular-nums">PR #{stage.pr} · head {stage.head.slice(0, 7)}</span>
         <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
-        <span className="ml-auto text-xs tabular-nums" title={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}>{formatCost(stage.cost_usd)}</span>
+        <Hint text={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}><span className="ml-auto text-xs tabular-nums">{formatCost(stage.cost_usd)}</span></Hint>
       </div>
       {stage.test_time && (
         <p data-testid="merge-test-time" className="mt-1.5 text-xs text-status-warn-text break-words">
@@ -100,7 +101,7 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
               <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', STEP_TONE[s.status], s.status === 'running' && 'motion-safe:animate-spin')} />
               <span className="min-w-0 flex-1 font-medium sm:w-44 sm:flex-none sm:shrink-0">{s.name}</span>
               <span className="order-last w-full min-w-0 break-words pl-[22px] text-muted-foreground sm:order-none sm:w-auto sm:flex-1 sm:pl-0">{s.detail}</span>
-              <span className="shrink-0 tabular-nums text-muted-foreground" title={`${clock(s.started_at)} – ${clock(s.finished_at)}`}>{span(s.started_at, s.finished_at)}</span>
+              <Hint text={`${clock(s.started_at)} – ${clock(s.finished_at)}`}><span className="shrink-0 tabular-nums text-muted-foreground">{span(s.started_at, s.finished_at)}</span></Hint>
               {stage.status === 'running' && s.status === 'running' && /^Tests\b/.test(s.name) && <MergeTestsProgress ticket={ticket} seq={seq} step={s} seed={testsProgress} />}
             </li>
           )

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import type { WaitingOn } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { shortTime } from './StepProgress'
@@ -41,7 +42,7 @@ export function BaselineWait({ waiting, now }: { waiting: WaitingOn; now: number
       </div>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground">
         <span className="font-medium">Checking the failures on main</span>
-        {waiting.sha && <code className="min-w-0 max-w-full truncate font-mono" title={waiting.sha}>{waiting.sha.slice(0, 7)}</code>}
+        {waiting.sha && <Hint text={waiting.sha}><code className="min-w-0 max-w-full truncate font-mono">{waiting.sha.slice(0, 7)}</code></Hint>}
         <span data-testid={slot ? 'baseline-wait-slot' : 'baseline-wait-counts'} className="tabular-nums">{text}</span>
         {elapsed != null && <span className="tabular-nums" data-testid="baseline-wait-time">{shortTime(elapsed)}</span>}
       </div>

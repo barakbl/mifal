@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import {
   AlertTriangleIcon, GitBranchIcon, GitCommitHorizontalIcon, GitPullRequestIcon, InfoIcon, MessageSquareIcon, PlayIcon,
   TagIcon, TimerOffIcon, UploadIcon, FlagIcon, type LucideIcon,
@@ -106,7 +107,7 @@ export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
             <span className={cn('relative z-[1] mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', m.tone)}><Icon className="size-3.5" aria-hidden /></span>
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words">{e.message || e.type}</span><Chips e={e} /></p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground"><time dateTime={e.ts} title={new Date(e.ts).toLocaleString()} className="tabular-nums">{clock(e.ts)}</time> · {formatRelative(e.ts)} · <span className="font-mono">{e.type}</span></p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground"><Hint text={new Date(e.ts).toLocaleString()}><time dateTime={e.ts} className="tabular-nums">{clock(e.ts)}</time></Hint> · {formatRelative(e.ts)} · <span className="font-mono">{e.type}</span></p>
               {(e.refs ?? []).length > 0 && (
                 <p className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
                   {e.refs!.map((r) => <RefLink key={r} refId={r} testId="event-ref" />)}

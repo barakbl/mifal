@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { MinusIcon, PlusIcon, StepForwardIcon, TriangleAlertIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StatusIcon, STATUS_META } from '@/components/run-status'
@@ -198,7 +199,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
                 <div key={lane.key} data-testid="lane-label" className="absolute inset-x-0 flex flex-col justify-center gap-0.5 border-b px-3" style={{ top: (first + i) * ROW_H, height: ROW_H }}>
                   <div className="flex items-baseline gap-1.5">
                     <span className="shrink-0 text-xs font-semibold tabular-nums">{laneLabel(lane)}</span>
-                    <span className="truncate text-xs text-foreground/80" title={lane.title}>{lane.title}</span>
+                    <Hint text={lane.title}><span className="truncate text-xs text-foreground/80">{lane.title}</span></Hint>
                   </div>
                   <BoardChip lane={lane} className="self-start" />
                 </div>

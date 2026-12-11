@@ -1,4 +1,5 @@
 // Full-page run view at /r/:repo/runs/:ticket/:seq.
+import { Hint } from '@/components/hint'
 import { useCallback } from 'react'
 import { UsageLimitBanner } from '@/features/board/Banners'
 import { useRuntime } from '@/hooks/use-runtime'
@@ -48,7 +49,7 @@ export default function RunPage() {
           <BreadcrumbList>
             <BreadcrumbItem><BreadcrumbLink render={<Link to={repoPath(repo)} />}>Board</BreadcrumbLink></BreadcrumbItem>
             <BreadcrumbSeparator />
-            <BreadcrumbItem><span className="text-muted-foreground" title={run.data?.record.issue?.title}>{label}</span></BreadcrumbItem>
+            <BreadcrumbItem><Hint text={run.data?.record.issue?.title}><span className="text-muted-foreground">{label}</span></Hint></BreadcrumbItem>
             <BreadcrumbSeparator />
             <BreadcrumbItem><BreadcrumbPage>Run {seq}</BreadcrumbPage></BreadcrumbItem>
           </BreadcrumbList>

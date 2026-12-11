@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon, WandSparklesIcon } from 'lucide-react'
@@ -242,7 +243,7 @@ function History({ history }: { history: ProdRelease[] }) {
       ) : (
         <ul className="mt-2 max-h-80 divide-y overflow-auto rounded-lg border">
           {history.map((h, i) => (
-            <li key={`${h.at}-${i}`} data-testid="prod-history-row" title={`${h.release}${h.summary ? `: ${h.summary}` : ''}`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:gap-3">
+            <li key={`${h.at}-${i}`} data-testid="prod-history-row" className="flex min-w-0 flex-col gap-1 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:gap-3"><Hint text={`${h.release}${h.summary ? `: ${h.summary}` : ''}`}>
               <span className="flex shrink-0 items-center gap-2">
                 <span className="min-w-20 font-medium">{ACTION_LABEL[h.action]}</span><ResultBadge result={h.result} />
               </span>
@@ -253,7 +254,7 @@ function History({ history }: { history: ProdRelease[] }) {
                 {h.ticket && <span className="ml-2 text-muted-foreground">#{h.ticket}{h.run ? ` run ${h.run}` : ''}</span>}
               </span>
               <time dateTime={h.at} className="shrink-0 text-muted-foreground">{new Date(h.at).toLocaleString()}</time>
-            </li>
+            </Hint></li>
           ))}
         </ul>
       )}
