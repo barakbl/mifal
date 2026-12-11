@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { DraftChatMessage, SandboxDraft, SandboxProofJob } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { EMPTY_SSH, SandboxSshFields, sshReady } from './SandboxSshFields'
 
 export interface SandboxSetupTarget {
   /** the existing sandbox the wizard opens on: Edit (its files) or Repair (its files and the last failure) */
@@ -24,6 +25,14 @@ const EMPTY: SandboxDraft = {
   env: [], seed_command: '', files: {}, reasons: [],
 }
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+/** The draft as the server takes it: host details only for an SSH draft whose details are valid. */
+function wire(d: SandboxDraft): SandboxDraft {
+  if (d.kind === 'ssh' && sshReady(d.ssh)) return d
+  const { ssh: _unused, ...rest } = d
+  void _unused
+  return rest
+}
 
 function Reasons({ draft }: { draft: SandboxDraft }) {
   return (
@@ -49,6 +58,9 @@ function DraftView({ draft }: { draft: SandboxDraft }) {
   const files = Object.entries(draft.files)
   const rows: [string, string][] = [
     ['Name', draft.name], ['Kind', draft.kind === 'ssh' ? 'SSH' : 'Local'], ['Template', draft.template], ['URL', draft.url],
+    ...(draft.kind === 'ssh' && draft.ssh ? [
+      ['Host', draft.ssh.host], ['User', draft.ssh.user], ['Remote folder', draft.ssh.remote_dir], ['Remote port', String(draft.ssh.remote_port ?? '')],
+    ] as [string, string][] : []),
     ['Ready within', `${draft.ready_timeout_s}s`], ['Variables (.env)', draft.env.join(', ')], ['Seed command', draft.seed_command],
   ]
   return (
@@ -113,7 +125,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   const repair = existing ? { name: existing.name } : null
 
   const chat = useMutation({
-    mutationFn: (msgs: DraftChatMessage[]) => api.sandboxSetupChat(repo, { messages: msgs, draft, repair }),
+    mutationFn: (msgs: DraftChatMessage[]) => api.sandboxSetupChat(repo, { messages: msgs, draft: wire(draft), repair }),
     onSuccess: (res, msgs) => {
       setMessages([...msgs, { role: 'assistant', content: res.reply }])
       setDraft(res.draft)
@@ -123,7 +135,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
     },
   })
   const start = useMutation({
-    mutationFn: () => api.sandboxSetupProof(repo, draft),
+    mutationFn: () => api.sandboxSetupProof(repo, wire(draft)),
     onSuccess: (job) => { setJobId(job.id); qc.setQueryData(qk.sandboxProof(repo, job.id), job) },
   })
   const proof = useQuery({
@@ -134,7 +146,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   })
   const job = jobId ? proof.data : undefined
   const apply = useMutation({
-    mutationFn: (overwrite: boolean) => api.sandboxSetupApply(repo, draft, overwrite),
+    mutationFn: (overwrite: boolean) => api.sandboxSetupApply(repo, wire(draft), overwrite),
     onSuccess: () => {
       setStage('done')
       void qc.invalidateQueries({ queryKey: qk.sandboxes(repo) })
@@ -169,7 +181,10 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   const passed = job?.state === 'passed'
   const exists = apply.error instanceof HttpError && apply.error.status === 409 && /already exists/.test(apply.error.message)
   const nameOk = NAME_RE.test(draft.name)
+  const [hostOpen, setHostOpen] = useState(false)
   const ssh = draft.kind === 'ssh'
+  const sshBad = ssh && !sshReady(draft.ssh)
+  const editHost = (next: SandboxDraft['ssh']) => { if (sshBad) setHostOpen(true); setDraft({ ...draft, ssh: next }); setJobId(null); setAnyway(false) }
 
   const close = (o: boolean) => {
     if (!o && (apply.isPending || running)) return
@@ -218,7 +233,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               {([['local', 'Local', 'On this machine, from a temporary checkout.'], ['ssh', 'SSH', 'On another machine you can reach over SSH.']] as const).map(([k, label, hint]) => (
                 <button
                   key={k} type="button" role="radio" aria-checked={draft.kind === k} data-testid={`sandbox-kind-${k}`}
-                  onClick={() => setDraft({ ...draft, kind: k })}
+                  onClick={() => setDraft({ ...draft, kind: k, ssh: k === 'ssh' ? (draft.ssh ?? EMPTY_SSH) : draft.ssh })}
                   className={cn('rounded-lg border p-3 text-left text-sm max-md:min-h-11', draft.kind === k ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50')}
                 >
                   <span className="block font-medium">{label}</span>
@@ -226,11 +241,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
                 </button>
               ))}
             </div>
-            {ssh ? (
-              <p data-testid="sandbox-ssh-note" className="rounded-lg border bg-muted/30 p-2.5 text-xs text-muted-foreground">
-                The host details of a remote sandbox are set up in the remote-sandbox flow, which is not available yet. You can draft the sandbox now; proving it needs that flow.
-              </p>
-            ) : null}
+            {ssh ? <SandboxSshFields repo={repo} value={draft.ssh ?? EMPTY_SSH} onChange={(next) => setDraft({ ...draft, ssh: next })} template={draft.template} /> : null}
             <label className="block space-y-1 text-xs font-medium">
               Name
               <Input aria-label="Sandbox name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="font-mono" />
@@ -275,12 +286,19 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
         {stage === 'review' ? (
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
             <div className="grid gap-3 md:grid-cols-2">
-              <div className="min-w-0"><DraftView draft={draft} /></div>
+              <div className="min-w-0 space-y-3">
+                <DraftView draft={draft} />
+                {ssh ? (
+                  <details data-testid="sandbox-wizard-host" className="rounded-lg border text-xs" open={hostOpen || sshBad} onToggle={(e) => setHostOpen(e.currentTarget.open)}>
+                    <summary className="cursor-pointer px-3 py-2 font-medium max-md:min-h-11">Host details</summary>
+                    <div className="border-t p-2"><SandboxSshFields repo={repo} value={draft.ssh ?? EMPTY_SSH} onChange={editHost} template={draft.template} /></div>
+                  </details>
+                ) : null}
+              </div>
               <div data-testid="sandbox-wizard-proof" className="min-w-0 space-y-2">
                 <p className="text-sm font-medium">Proof</p>
                 <ProofView job={job} pending={start.isPending} error={(start.error as Error | null) ?? null} />
-                {ssh ? <p className="text-xs text-muted-foreground">Proofs of an SSH sandbox are not available yet.</p> : null}
-                <Button type="button" variant="outline" className="max-md:h-11" disabled={running || chat.isPending || ssh || !nameOk} onClick={() => start.mutate()} data-testid="sandbox-wizard-prove">
+                <Button type="button" variant="outline" className="max-md:h-11" disabled={running || chat.isPending || sshBad || !nameOk} onClick={() => start.mutate()} data-testid="sandbox-wizard-prove">
                   {running ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null}
                   {job ? 'Run the proof again' : 'Run the proof'}
                 </Button>
@@ -289,7 +307,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
             {composer}
             {chat.isPending ? <p role="status" className="text-xs text-muted-foreground">Redrafting…</p> : null}
             {chat.isError ? <p role="alert" className="text-xs text-status-fail-text break-words">{(chat.error as Error).message}</p> : null}
-            {!passed && !ssh ? (
+            {!passed ? (
               <label className="flex items-center gap-2 text-xs max-md:min-h-11">
                 <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} data-testid="sandbox-wizard-anyway" />
                 Apply without a passing proof
@@ -322,7 +340,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
           {stage === 'kind' ? (
             <>
               <Button type="button" variant="outline" className="max-md:h-11" onClick={() => close(false)}>Cancel</Button>
-              <Button type="button" className="max-md:h-11" disabled={!nameOk} onClick={() => setStage('explore')} data-testid="sandbox-wizard-next">Explore the repo</Button>
+              <Button type="button" className="max-md:h-11" disabled={!nameOk || sshBad} onClick={() => setStage('explore')} data-testid="sandbox-wizard-next">Explore the repo</Button>
             </>
           ) : null}
           {stage === 'explore' ? (
@@ -338,13 +356,12 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               <Button type="button" variant="outline" className="max-md:h-11" disabled={apply.isPending || running} onClick={() => { apply.reset(); setStage('explore') }}>Back</Button>
               <Button
                 type="button" className="max-md:h-11" data-testid="sandbox-wizard-apply"
-                disabled={apply.isPending || running || chat.isPending || !nameOk || ssh || !(passed || anyway)}
+                disabled={apply.isPending || running || chat.isPending || !nameOk || sshBad || !(passed || anyway)}
                 onClick={() => apply.mutate(exists)}
               >
                 {apply.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null}
                 {exists ? 'Overwrite and apply' : 'Apply'}
               </Button>
-              {ssh ? <p className="text-xs text-muted-foreground">SSH sandboxes need the remote setup (#638).</p> : null}
             </>
           ) : null}
           {stage === 'done' ? <Button type="button" className="max-md:h-11" onClick={() => onOpenChange(false)} data-testid="sandbox-wizard-close">Done</Button> : null}

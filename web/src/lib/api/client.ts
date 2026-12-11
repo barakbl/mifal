@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
@@ -461,6 +461,11 @@ export const api = {
   sandboxSetupProof: (repo: string, draft: SandboxDraft) => req<SandboxProofJob>('POST', r(repo, '/sandboxes/setup/proof'), { draft }),
   getSandboxSetupProof: (repo: string, id: string) => req<SandboxProofJob>('GET', r(repo, `/sandboxes/setup/proof/${enc(id)}`)),
   sandboxSetupApply: (repo: string, draft: SandboxDraft, overwrite: boolean) => req<SandboxApplyResult>('POST', r(repo, '/sandboxes/setup/apply'), { draft, overwrite }),
+  sandboxSshAccess: (repo: string, spec: SshSpec) => req<SshAccessResult>('POST', r(repo, '/sandboxes/ssh/access'), spec),
+  sandboxSshPrerequisites: (repo: string, spec: SshSpec) => req<SshPrereqResult>('POST', r(repo, '/sandboxes/ssh/prerequisites'), spec),
+  sandboxSshConfigBlock: (repo: string, spec: SshSpec) => req<SshConfigBlock>('POST', r(repo, '/sandboxes/ssh/config-block'), spec),
+  sandboxSshConfigBlockWrite: (repo: string, spec: SshSpec, confirm: boolean) =>
+    req<SshConfigBlock>('POST', r(repo, '/sandboxes/ssh/config-block/write'), { ...spec, confirm }),
   prodSetupChat: (repo: string, body: ProdSetupChatRequest) => req<ProdSetupChatResponse>('POST', r(repo, '/prod/setup/chat'), body),
   prodSetupApply: (repo: string, body: ProdSetupApplyRequest) => req<ProdSetupApplyResult>('POST', r(repo, '/prod/setup/apply'), body),
   prodRestore: (repo: string, release: string, confirm: string) => req<ProdActionResult>('POST', r(repo, '/prod/restore'), { release, confirm }),

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from .common import ENV_NAME_PATTERN
 from .chat import DraftChatMessage
 from .sandbox import SANDBOX_NAME_PATTERN
+from .sandbox_ssh import SshSpec
 
 _MAX_FILE_CHARS = 60_000
 _MAX_FILES = 8
@@ -33,6 +34,8 @@ class SandboxDraft(BaseModel):
     ready_timeout_s: int = Field(default=60, ge=1, le=900)
     env: list[str] = Field(default_factory=list, max_length=50)  # variable NAMES the sandbox needs
     seed_command: str = Field(default="", max_length=2000)
+    #: where an ssh sandbox lives (#648): chosen by the person, never by the agent
+    ssh: SshSpec | None = None
     #: other files of the folder (`start.cmd`, a compose override ...), by plain file name
     files: dict[str, str] = Field(default_factory=dict)
     reasons: list[SandboxReason] = Field(default_factory=list, max_length=30)
