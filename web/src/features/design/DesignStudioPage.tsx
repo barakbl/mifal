@@ -108,15 +108,20 @@ function FinishDesign({ number, option, open, setOpen, onDone }: {
   const gate = useFinishGate(number, option)
   const can = gate.data?.can_finish === true
   const blockers = gate.data?.blockers ?? []
+  // a refetch while the button is off (right after a decision): say so instead of showing stale blockers as if final
+  const checking = gate.isFetching && !can
   return (
     <div className="max-md:w-full">
       <Button
-        className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-describedby="finish-blockers"
+        className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-busy={checking} aria-describedby="finish-blockers"
         onClick={() => setOpen(true)}
       >
         <FlagIcon /> Finish design
       </Button>
-      <ul id="finish-blockers" data-testid="finish-blockers" className="mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64">
+      <p role="status" data-testid="finish-checking" hidden={!checking} className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+        {checking && <><Loader2Icon className="size-3 animate-spin" aria-hidden />Checking…</>}
+      </p>
+      <ul id="finish-blockers" data-testid="finish-blockers" className={`mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64${checking ? ' opacity-50' : ''}`}>
         {!can && blockers.map((b) => <li key={b}>{b}</li>)}
       </ul>
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option={option} onDone={onDone} />

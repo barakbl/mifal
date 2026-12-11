@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import type {
   BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitDraft, SplitProposal, StudioState,
@@ -173,6 +173,77 @@ describe('the finish dialog', () => {
     await user.click(await screen.findByTestId('finish-design'))
     await user.click(await screen.findByTestId('finish-create'))
     expect(await screen.findByTestId('finish-error')).toHaveTextContent('not ready')
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
+
+describe('the busy states', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const fake = () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    return userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  }
+
+  it('shows a spinner, the usual time and the elapsed seconds while the tickets are drafted', async () => {
+    const d = deferred<SplitProposal>()
+    m.proposeDesignSplit.mockReturnValue(d.promise)
+    const user = fake()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    const loading = await screen.findByTestId('finish-loading')
+    expect(loading).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByTestId('finish-drafting')).toHaveTextContent('usually 15-30 s')
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+    expect(screen.getByTestId('finish-create')).toHaveTextContent('Drafting…')
+    act(() => { vi.advanceTimersByTime(3000) })
+    expect(screen.getByTestId('finish-elapsed')).toHaveTextContent('3 s')
+    await act(async () => { d.resolve(proposal()) })
+    expect(await screen.findByDisplayValue('Ticket t1')).toBeInTheDocument()
+    expect(screen.getByTestId('finish-create')).toHaveTextContent('Create 2 tickets')
+  })
+
+  it('shows a spinner, "Creating N tickets…", the elapsed time and why it cannot be closed while finishing', async () => {
+    const d = deferred<FinishResult>()
+    m.finishDesign.mockReturnValue(d.promise)
+    const user = fake()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('finish-create'))
+    const btn = await screen.findByTestId('finish-create')
+    await waitFor(() => expect(btn).toHaveTextContent('Creating 2 tickets…'))
+    expect(btn).toBeDisabled()
+    expect(btn).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(screen.getByTestId('finish-progress')).toHaveTextContent('usually under a minute')
+    expect(screen.getByTestId('finish-close-hint')).toHaveTextContent('Closing now could leave it half done')
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(screen.getByTestId('finish-progress-elapsed')).toHaveTextContent('4 s')
+    await user.keyboard('{Escape}')
+    expect(screen.getByTestId('finish-dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    await act(async () => { d.resolve(result()) })
+    expect(await screen.findByTestId('finish-result')).toBeInTheDocument()
+    expect(screen.queryByTestId('finish-progress')).not.toBeInTheDocument()
+  })
+
+  it('says "Checking…" on the header button while the gate refetches after a decision', async () => {
+    m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 finding is undecided.'] }))
+    fake()
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 finding is undecided.'))
+    expect(screen.getByTestId('finish-checking')).not.toBeVisible()
+    const d = deferred<FinishGate>()
+    m.getFinishGate.mockReturnValue(d.promise)
+    act(() => { vi.advanceTimersByTime(5000) }) // the 5 s poll
+    expect(await screen.findByTestId('finish-checking')).toHaveTextContent('Checking…')
+    expect(screen.getByTestId('finish-design')).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { d.resolve(gate({ can_finish: false, blockers: ['1 finding is undecided.'] })) })
+    await waitFor(() => expect(screen.getByTestId('finish-checking')).not.toBeVisible())
   })
 })
 

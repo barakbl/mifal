@@ -1,7 +1,12 @@
 // "Finish design": the split editor. mifal proposes one ticket or several from the brief and the demo; the person edits
 // titles, bodies, order, links, workflow and "start now", and decides on the docs PR. Creating hands off to the dev workflow.
+//
+// The two long waits (drafting ~25 s, creating ~40 s) show a spinner, what is happening, how long it usually takes and the
+// elapsed seconds, in a live region. While creating, the dialog can NOT be closed (Escape, outside click, the X and Cancel are
+// all off) and says why: closing mid-way could leave it half done. The server reports no steps yet; a step list is a follow-up.
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Trash2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, Trash2Icon } from 'lucide-react'
+import { useNow } from '@/lib/format-run'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -9,6 +14,24 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useFinishDesign, useProposeSplit } from './hooks'
+
+/** Whole seconds since `active` became true (0 while it is false). */
+function useElapsed(active: boolean): number {
+  const now = useNow(active)
+  const [start, setStart] = useState<number | null>(null)
+  useEffect(() => { setStart(active ? Date.now() : null) }, [active])
+  return start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000))
+}
+
+/** A spinner and one line of text in a live region. */
+function BusyNote({ testId, children }: { testId: string; children: React.ReactNode }) {
+  return (
+    <p role="status" data-testid={testId} className="flex items-start gap-2 break-words text-sm text-muted-foreground">
+      <Loader2Icon className="mt-0.5 size-4 shrink-0 animate-spin" aria-hidden />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
 
 /** Would "`key` is blocked by `blocker`" close a loop (`blocker` already waits, directly or not, for `key`)? */
 export function wouldCycle(tickets: SplitDraft[], key: string, blocker: string): boolean {
@@ -376,6 +399,9 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   const [umbrella, setUmbrella] = useState('')
   const [result, setResult] = useState<FinishResult | null>(null)
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
+  const drafting = asking || (!proposal && !askFailed)
+  const draftSecs = useElapsed(open && !result && drafting)
+  const finishSecs = useElapsed(finish.isPending)
 
   useEffect(() => {
     if (!open || proposal || asking || askFailed) return
@@ -424,7 +450,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!finish.isPending) onOpenChange(o) }}>
-      <DialogContent data-testid="finish-dialog" className="max-h-[92dvh] gap-3 overflow-x-hidden overflow-y-auto sm:max-w-2xl">
+      <DialogContent data-testid="finish-dialog" showCloseButton={!finish.isPending} className="max-h-[92dvh] gap-3 overflow-x-hidden overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{proposal?.has_ui === false ? 'Split into tickets' : 'Finish design'}</DialogTitle>
           <DialogDescription>
@@ -432,9 +458,11 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
           </DialogDescription>
         </DialogHeader>
 
-        {result ? <Result result={result} /> : asking || (!proposal && !askFailed) ? (
+        {result ? <Result result={result} /> : drafting ? (
           <div data-testid="finish-loading" aria-busy="true" className="space-y-2">
-            <p className="text-sm text-muted-foreground">Drafting the tickets from the brief and the demo…</p>
+            <BusyNote testId="finish-drafting">
+              Drafting the tickets from the brief and the demo… usually 15-30 s · <span data-testid="finish-elapsed">{draftSecs} s</span> elapsed
+            </BusyNote>
             <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
           </div>
         ) : askFailed || !proposal ? (
@@ -491,6 +519,17 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
           </div>
         )}
 
+        {finish.isPending && (
+          <div data-testid="finish-progress" className="space-y-1 rounded-xl border bg-muted/40 p-3">
+            <BusyNote testId="finish-progress-text">
+              {docsPr ? 'Creating the tickets and the docs PR…' : 'Creating the tickets…'} usually under a minute · <span data-testid="finish-progress-elapsed">{finishSecs} s</span>
+            </BusyNote>
+            <p data-testid="finish-close-hint" className="text-xs text-muted-foreground">
+              Finishing… this takes up to a minute. Closing now could leave it half done.
+            </p>
+          </div>
+        )}
+
         <DialogFooter data-testid="finish-footer" className="max-md:sticky max-md:bottom-0 max-md:-mb-4 max-md:bg-popover max-md:py-2">
           {result ? (
             <>
@@ -500,8 +539,12 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
           ) : (
             <>
               <Button variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)} disabled={finish.isPending}>Cancel</Button>
-              <Button className="max-md:h-11" data-testid="finish-create" disabled={!proposal || !valid || finish.isPending} onClick={submit}>
-                {finish.isPending ? 'Creating…' : tickets.length > 1 ? `Create ${tickets.length} tickets` : 'Create ticket'}
+              <Button className="max-md:h-11" data-testid="finish-create" disabled={!proposal || !valid || finish.isPending} aria-busy={finish.isPending || drafting} onClick={submit}>
+                {finish.isPending ? (
+                  <><Loader2Icon className="animate-spin" aria-hidden />{tickets.length === 1 ? 'Creating 1 ticket…' : `Creating ${tickets.length} tickets…`}</>
+                ) : drafting ? (
+                  <><Loader2Icon className="animate-spin" aria-hidden />Drafting…</>
+                ) : tickets.length > 1 ? `Create ${tickets.length} tickets` : 'Create ticket'}
               </Button>
             </>
           )}
