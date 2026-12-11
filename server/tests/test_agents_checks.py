@@ -12,7 +12,7 @@ def test_seed_agents_listed(client):
         "agent-planner.md", "agent-coder.md", "agent-reviewer.md",
         "agent-ui.md", "agent-ux.md", "agent-security.md", "agent-explorer.md", "agent-researcher.md", "agent-data.md", "agent-docs.md",
         "agent-einstein.md", "agent-research-planner.md", "agent-researcher-solo.md", "agent-researcher-writer.md",
-        "agent-release.md", "agent-migration.md", "agent-spec.md", "agent-manager.md", "agent-designer.md",
+        "agent-release.md", "agent-migration.md", "agent-spec.md", "agent-manager.md", "agent-designer.md", "agent-scrum-master.md",
     }
     p = by_file["agent-planner.md"]
     assert p["name"] == "Planner" and p["model"] == "claude-sonnet-5-5" and p["description"]

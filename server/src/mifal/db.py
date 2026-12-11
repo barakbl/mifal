@@ -215,6 +215,45 @@ class WorkflowTypeRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class DailyRow(SQLModel, table=True):
+    """One daily stand-up of a repo (docs/daily.md): its state, summary and action items."""
+
+    __tablename__ = "dailies"
+
+    id: int | None = Field(default=None, primary_key=True)
+    started_at: str = ""
+    ended_at: str | None = None
+    #: starting | running | summarizing | summary_failed | done | interrupted
+    status: str = "starting"
+    ended_by: str | None = None
+    started_by: str = ""
+    summary: str = ""
+    error: str | None = None
+    participants_json: str = "[]"
+    items_json: str = "[]"
+    #: users who joined: [{user_id, name}]
+    users_json: str = "[]"
+    cost_usd: float = 0.0
+
+
+class DailyEntryRow(SQLModel, table=True):
+    """One line of a daily's transcript. `id` is the cursor of the event stream."""
+
+    __tablename__ = "daily_entries"
+
+    id: int | None = Field(default=None, primary_key=True)
+    daily_id: int = Field(index=True)
+    at: str = ""
+    #: scrum_master | agent_report | agent_failed | user | system
+    kind: str = "system"
+    speaker: str = ""
+    agent: str | None = None
+    ticket: int | None = None
+    in_progress: bool = False
+    text: str = ""
+    data_json: str = "{}"
+
+
 class StubRow(SQLModel, table=True):
     """A stand-in a Coder declared because it waits on another ticket (issue #532)."""
 
@@ -658,7 +697,7 @@ class DeploymentRow(SQLModel, table=True):
 REPO_TABLES = [
     DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
-    MergeNoticeRow.__table__,
+    MergeNoticeRow.__table__, DailyRow.__table__, DailyEntryRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,

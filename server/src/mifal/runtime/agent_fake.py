@@ -35,6 +35,9 @@ Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migra
 
 Issue #503: the `triager` role picks the board of a `[fake:board=<id>]` marker (else the first one listed).
 
+The daily stand-up (docs/daily.md): requests with ticket `daily` get a scrum-master turn or a participant's report; a
+participant whose ticket text holds `[fake:fail]` fails.
+
 Issue #411: the `manager` role answers a valid decision (resume or send back, recommended 0, confidence 0.9); rules
 can match the `model` (Sonnet or Opus) to script an escalation.
 
@@ -501,7 +504,32 @@ def _design_default(req: AgentRequest) -> _Base | None:
     return None
 
 
+def _daily_default(req: AgentRequest) -> _Base:
+    """The daily stand-up (docs/daily.md): the scrum master opens, replies (and ends) and summarises; a participant
+    reports. `[fake:fail]` in a participant's own facts (its ticket title) makes that agent's call fail."""
+    prompt = req.prompt
+    if req.node_name == "Daily: Scrum master":
+        if prompt.startswith("# The daily starts"):
+            return _Base(text="", structured={"say": "Good morning. Let us go through the work in progress.", "ask": [], "end": False})
+        if prompt.startswith("# The daily is over"):
+            return _Base(text="", structured={
+                "summary": "Fake summary: the agents reported their progress; nothing is blocked.",
+                "action_items": [
+                    {"title": "Follow up on the slowest ticket", "body": "Look at why it takes longest.", "why": "It was named in the daily."},
+                    {"title": "Add a test for the reported edge case", "body": "Cover it in the suite.", "why": "An agent mentioned it."},
+                ],
+            })
+        return _Base(text="", structured={"say": "Thanks, that covers it. Ending the daily.", "ask": [], "end": True})
+    facts = prompt.split("## Your facts", 1)[-1].split("\n## ", 1)[0]
+    if "[fake:fail]" in facts:
+        return _Base(text="", error="Fake daily failure")
+    mid = "so far " if "mid-run" in facts else ""
+    return _Base(text="", structured={"report": f"Fake report: work {mid}goes on as planned.", "blockers": "", "next": "Keep going."})
+
+
 def _role_default(req: AgentRequest) -> _Base:
+    if req.ticket == "daily":
+        return _daily_default(req)
     design = _design_default(req)
     if design is not None:
         return design
