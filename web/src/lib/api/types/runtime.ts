@@ -99,3 +99,5 @@ export type ServerEvent =
   | { type: 'triage_new'; repo: string; number: number; title: string }
   /** the triage list changed (arrival, suggestion, triage, undo) */
   | { type: 'triage'; repo: string }
+  /** a daily started or changed status (docs/daily.md) */
+  | { type: 'daily'; repo: string; number: number; status: string }
