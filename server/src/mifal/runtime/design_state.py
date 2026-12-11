@@ -5,7 +5,7 @@
     <run>/design/options/<k>/.build-<job>/   a job's staging folder (never listed or served; renamed to v<n+1> on success)
     <run>/design/changes.json            {option: [change, …]}: the one list every change is decided on (#610)
     <run>/design/pins.json               the old {option: {version: [pin, …]}}: read once, to make `changes.json`, never written
-    <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, warnings, brief_sha, …}}}
+    <run>/design/versions.json           {option: {version: {kind, from, job, cost_usd, summary, brief_sha, …}}}
     <run>/design/briefs/<k>-<v>.md       the brief a version was made from (a later brief edit is a change request)
     <run>/design/chat/<k>-<v>.json       the side chat about one version
     <run>/design/options.json            the options plan: {rounds: [{n, brief_sha, options: [{id, name, direction}]}], picked}
@@ -160,20 +160,6 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 
 _INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>", re.I | re.S)
-_ATTR_RE = {k: re.compile(rf'data-{k}\s*=\s*["\']([^"\']+)["\']', re.I) for k in ("screen", "state")}
-
-
-def marked_names(root: Path) -> tuple[set[str], set[str]]:
-    """The `data-screen` / `data-state` names (lower case) found in the demo's HTML."""
-    screens: set[str] = set()
-    states: set[str] = set()
-    for path in root.rglob("*.html"):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        screens |= {m.lower().strip() for m in _ATTR_RE["screen"].findall(text)}
-        states |= {m.lower().strip() for m in _ATTR_RE["state"].findall(text)}
-    return screens, states
-
-
 def validate_demo(root: Path) -> str | None:
     """Why a demo folder cannot become a version, or None when it can.
 

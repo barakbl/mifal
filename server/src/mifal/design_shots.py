@@ -25,7 +25,7 @@ from urllib.parse import unquote, urlsplit
 
 from .runtime import design_state as ds
 from .runtime.runindex import now_iso
-from .schemas import DesignBrief
+from .schemas import DesignBrief, Shot
 
 log = logging.getLogger("mifal.design_shots")
 
@@ -242,6 +242,27 @@ async def _playwright_shooter(
 def read_index(design: Path, option: str, version: str) -> dict[str, Any]:
     base = ds.shots_dir(design, option, version)
     return ds.read_json(base / INDEX_JSON, {}) if base is not None else {}
+
+
+def unreached(index: dict[str, Any], items: list[ShotItem]) -> list[tuple[ShotItem, str]] | None:
+    """The items of the plan that no shot reached, each with what the page showed instead.
+
+    None when the shots were not taken (no index, Chromium missing, the pass failed): nothing is known then.
+    The finish gate and the box over the demo both use this, so they cannot disagree."""
+    if index.get("status") != "ok":
+        return None
+    shots: list[Shot] = []
+    for s in index.get("shots", []):
+        try:
+            shots.append(Shot(**s))
+        except (TypeError, ValueError):
+            continue
+    out: list[tuple[ShotItem, str]] = []
+    for item in items:
+        mine = [s for s in shots if s.screen == item.screen and s.state == item.state]
+        if not any(s.reached for s in mine):
+            out.append((item, next((s.why for s in mine if s.why), "")))
+    return out
 
 
 def write_index(design: Path, option: str, version: str, data: dict[str, Any]) -> None:

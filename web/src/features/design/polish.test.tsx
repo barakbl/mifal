@@ -35,7 +35,7 @@ const studio = (versions: string[], over: Partial<StudioState> = {}): StudioStat
   jobs: [], options: versions.length ? [{ id: 'a', versions }] : [], ...over,
 })
 const version = (id: string): DesignVersion => ({
-  id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1.25, summary: '', warnings: [], created_at: '',
+  id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1.25, summary: '', unreached: [], shots_checked: false, created_at: '',
 })
 const detail = (versions: DesignVersion[]): DesignOptionState => ({
   id: 'a', versions, building: null, failed: null, brief_changed: false, pending_messages: 0,

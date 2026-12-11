@@ -141,8 +141,13 @@ When the job succeeds the folder is checked and renamed to `v1`; otherwise it is
 with the reason, and its cost still counts (a retry is allowed). The check (`design_state.validate_demo`): an
 `index.html`; only the served types; no symlinks; at most 200 files and 5 MB; **no inline `<script>`** (the demo CSP is
 `script-src 'self'`, so it would silently not run). Reachability is a soft check: the Designer marks screens and states
-with `data-screen="<name>"` / `data-state="<name>"`; names from the brief that are not found become `warnings` of the
-version (shown, not a failure).
+with `data-screen="<name>"` / `data-state="<name>"`. There is no static scan of the files (a demo draws its screens from
+JavaScript). The box over a version ("N states could not be reached in this demo", #664) is built from the screenshot
+pass: `DesignVersion.unreached` lists the states of the version's brief that no shot reached (`design_shots.unreached`,
+the same function and the same name rule as the finish gate's missing-shots blocker), each with what the page showed
+instead (`why`, shortened). Shots overridden with a reason or on an approved screen are left out, as in the gate. Before
+the first screenshot pass, or without Chromium (`shots_checked` false), the box shows nothing. Its actions are **Override
+with a reason** and **Ask the Designer to fix the marks** (a prepared chat message).
 
 A job whose process died (a restart) stays `running` on disk; the next read of the option marks it `failed`
 ("interrupted") and frees its budget hold.
@@ -256,7 +261,7 @@ long text, many items, optional fields missing, an error payload) reachable from
 ## Versions
 
 All versions are kept. `GET .../options/a` lists them with how they were made (`build`, `apply`, `restore`), the cost of
-the job, its summary and warnings. **Restore** (`POST .../restore {version}`) copies a version as the newest one: no agent,
+the job, its summary and the states the shots could not reach (`unreached`). **Restore** (`POST .../restore {version}`) copies a version as the newest one: no agent,
 no cost, no pins. **Compare** puts two versions side by side (two sandboxed frames); it is desktop only (`hidden md:block`).
 
 ## Approving a screen

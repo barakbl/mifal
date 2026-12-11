@@ -35,7 +35,7 @@ from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, ScreenFrozen, _spawn,
 )
 from .design_selector import parse_selector
-from .design_shots import plan_shots, read_index, take_shots
+from .design_shots import plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -290,21 +290,8 @@ class DesignReview:
 
     def missing_shots(self, design: Path, option: str, version: str) -> list[MissingShot]:
         """The states of the version's brief that no shot reached (the shots were taken: status ok), overrides aside."""
-        index = read_index(design, option, version)
-        if index.get("status") != "ok":
-            return []
-        shots: list[Shot] = []
-        for s in index.get("shots", []):
-            try:
-                shots.append(Shot(**s))
-            except (TypeError, ValueError):
-                continue
-        out: list[MissingShot] = []
-        for item in plan_shots(self._brief_for(design, option, version)):
-            mine = [s for s in shots if s.screen == item.screen and s.state == item.state]
-            if not any(s.reached for s in mine):
-                out.append(MissingShot(screen=item.screen, state=item.state, why=_why_of(mine, item.screen, item.state)))
-        return out
+        found = unreached(read_index(design, option, version), plan_shots(self._brief_for(design, option, version)))
+        return [MissingShot(screen=i.screen, state=i.state, why=why) for i, why in found or []]
 
     def _override_target(self, number: int, option: str, screen: str, state: str) -> tuple[RunRecord, Path]:
         record = self.b._record(number)
