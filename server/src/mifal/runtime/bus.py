@@ -48,6 +48,10 @@ class _Helpers:
             self.publish({"type": "triage_new", "number": new["number"], "title": new["title"]})
         self.publish({"type": "triage"})
 
+    def daily(self, daily_id: int, status: str) -> None:
+        """A daily stand-up started or changed status (docs/daily.md): the repo page shows Start or Join."""
+        self.publish({"type": "daily", "number": daily_id, "status": status})
+
     def features(self) -> None:
         """mifal's own toggles changed (or the Toggles page was opened)."""
         self.publish({"type": "features"})

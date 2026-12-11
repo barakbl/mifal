@@ -620,7 +620,7 @@ class DoctorReport(BaseModel):
 
 
 class ServerEvent(BaseModel):
-    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features", "attention", "progress", "triage", "triage_new"]
+    type: Literal["board", "run", "step", "trace", "runtime", "repos", "workflows", "types", "knowledge", "profile", "brain", "update", "features", "attention", "progress", "triage", "triage_new", "daily"]
     #: phase 4: `board` events: the workflow whose board changed (None = every board of the repo)
     workflow: str | None = None
     #: phase 3: the repo id the event belongs to (None only for the global `repos` event)
@@ -630,7 +630,8 @@ class ServerEvent(BaseModel):
     step: str | None = None
     offset: int | None = None
     agent: int | None = None  # phase 5: `trace` of a research sub-agent
-    number: int | None = None  # `triage_new`: the new ticket
+    number: int | None = None  # `triage_new`: the new ticket; `daily`: the daily's id
+    status: str | None = None  # `daily`: its status
     title: str | None = None  # `triage_new`
     light: bool | None = None  # `runtime` heartbeat: only the sync time changed
     progress: StepProgressData | None = None  # #303: `progress` of a running test step (never stored)

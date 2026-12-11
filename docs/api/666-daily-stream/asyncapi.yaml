@@ -1,0 +1,35 @@
+asyncapi: 3.0.0
+info: {title: Daily event stream, version: '1'}
+channels:
+  dailyEvents:
+    address: /api/repos/{repo}/dailies/{id}/events
+    description: SSE. Query after=<entry id> or Last-Event-ID resumes after that entry; replays then goes live; closes after the final state frame.
+    messages:
+      entry:
+        payload:
+          type: object
+          required: [type, entry]
+          properties:
+            type: {const: entry}
+            entry:
+              type: object
+              required: [id, at, kind, text]
+              properties: {id: {type: integer}, at: {type: string}, kind: {type: string}, speaker: {type: string}, agent: {type: [string, 'null']}, ticket: {type: [integer, 'null']}, in_progress: {type: boolean}, text: {type: string}}
+        examples:
+          - payload: {type: entry, entry: {id: 4, at: '2026-12-11T09:01:00Z', kind: agent_report, speaker: Coder, agent: agent-coder.md, ticket: 12, in_progress: true, text: 'In progress: tests written'}}
+      state:
+        payload:
+          type: object
+          required: [type, status]
+          properties:
+            type: {const: state}
+            status: {enum: [starting, running, summarizing, summary_failed, done, interrupted]}
+            speaking: {type: [string, 'null']}
+            waiting_for: {type: array, items: {type: string}}
+            present: {type: integer}
+        examples:
+          - payload: {type: state, status: running, speaking: Coder, waiting_for: [Reviewer], present: 2}
+operations:
+  receiveDailyEvents:
+    action: receive
+    channel: {$ref: '#/channels/dailyEvents'}

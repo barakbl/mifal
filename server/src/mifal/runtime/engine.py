@@ -90,6 +90,7 @@ from ..workflows import (
 from .baseline import BaselineService
 from .build import build_ports
 from .bus import Bus
+from .daily import DailyService
 from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for, reviewer_nodes
 from .labels import (
     DEFAULT_TRIGGER,
@@ -334,6 +335,8 @@ class Runtime:
         self.on_verify_event: Callable[[str, RunRecord], None] | None = None
         self._stages_guard = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
+        #: the daily stand-up (docs/daily.md): at most one runs at a time
+        self.daily = DailyService(self)
         #: stacked umbrellas (runtime/stack.py): restack, bottom-up merge, pause on a failed blocker
         self.stack = Stacker(self)
         #: umbrella number -> queued sub-ticket runs that wait only for a slot (set by `_schedule`)
@@ -468,6 +471,7 @@ class Runtime:
                 await asyncio.to_thread(self.index.reindex)
                 await self._reap_leftovers("the last server left")  # #487: before recovery resumes any run
                 recover_interrupted(self.paths, self.index)
+                self.daily.interrupt_leftovers()  # a daily the last server left open is over
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
                 if not self._loops_on:
                     log.info("runtime started without loops (%s) for %s", self.mode, self.project.root)
@@ -571,6 +575,7 @@ class Runtime:
             t.cancel()
         await asyncio.gather(*background, return_exceptions=True)
         self._background.clear()
+        await self.daily.shutdown()
         self.slots.forget(self.repo_key)
         if self._lock_info is not None:
             release_lock(self.paths, self._lock_info)

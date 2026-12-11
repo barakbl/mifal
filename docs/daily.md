@@ -1,0 +1,76 @@
+# The daily
+
+A per-repo stand-up (#658, backend #666). The owner starts it with one call. The `agent-scrum-master` role (Sonnet)
+asks every agent that has an active ticket or run in the repo for a report, answers the people who join, then writes a
+summary and action items. Nothing is created without a person's action. The UI is #667 (start, live) and #668 (result,
+history).
+
+## Flow
+
+1. `POST /dailies` stores the daily and starts **one** task (`mifal-daily-<id>`). It is refused with 409 when no agent
+   has an active ticket (`no_participants`), when a daily already runs in the repo (`daily_running`, with its `id`) or
+   while Claude's usage limit is in effect (`usage_limit`).
+2. **Participants** (`runtime/daily_facts.py`): one per agent step of every active (queued, running, interrupted) or
+   waiting run: the agent steps running now, else the run's last agent step. At most 20. Each carries its ticket (or the
+   run) and `in_progress` (the run is queued or running).
+3. The scrum master opens, then asks each participant in turn. The participant's own agent file answers with read-only
+   tools from its **facts packet** only (ticket, run status, steps so far, cost, last error; wrapped as `<untrusted>`
+   and redacted). A run that goes on is **never interrupted**: its report is stored with `in_progress=true`.
+4. A failed, timed-out or invalid call is stored as an `agent_failed` entry and the daily goes on.
+5. Conversation: the scrum master replies to what people wrote (`POST /messages`), may ask up to three participants a
+   follow-up per turn, and sets `end` when nothing is left. Several users may join and post.
+6. It ends when the scrum master ends it (`scrum_master`), a user ends it (`user`), nobody is present for `GRACE_S`
+   (60 s, `no_users`), `MAX_TURNS` (12 scrum-master turns, `max_turns`) or `MAX_DURATION_S` (45 min, `max_duration`)
+   is reached, or the usage limit hits (`usage_limit`).
+7. Summary: status `summarizing`, then `done` with `summary` and `items` (all `proposed`), or `summary_failed` with
+   `error` (the transcript is kept; `POST /summary` retries).
+
+A user is **present** from Start or Join until Leave, or until their event stream (`?user_id=`) has closed and nobody
+else is present for the grace period. A client that never opens a stream stays present until it leaves.
+
+## Statuses
+
+`starting` → `running` → `summarizing` → `done` | `summary_failed`; `interrupted` when the server stopped while the
+daily was open (never resumed). `starting`, `running` and `summarizing` mean the daily is still going on.
+
+## Usage limit
+
+Every call is an agent call on the account. A `usage_limited` result calls `usage_limit.hit(...)` (the same limit the
+runs share: no run starts either), ends the daily with `ended_by=usage_limit` and the summary fails with that reason
+(no call is spent while the limit lasts). A good call resets the limit's back-off.
+
+## API (`/api/repos/{repo}`)
+
+| Call | |
+|---|---|
+| `GET /dailies/preview` | participants, the running daily, `blocked` (`no_participants`, `daily_running`, `usage_limit`) |
+| `POST /dailies` `{user_id, name}` | start; 201 `DailyView` |
+| `GET /dailies?limit&offset` | history, newest first: `{items: [{id, started_at, ended_at, duration_s, status, ended_by, ...}], total}` |
+| `GET /dailies/{id}` | `DailyView`: participants, entries, summary, items, state |
+| `GET /dailies/{id}/events?after=<entry id>&user_id=` | SSE (below); `Last-Event-ID` works too |
+| `POST /dailies/{id}/join` · `/leave` · `/end` `{user_id, name}` | 409 `not_running` when it is over |
+| `POST /dailies/{id}/messages` `{user_id, name, text}` | adds the user's message to the transcript; 201 |
+| `POST /dailies/{id}/summary` | retry a failed summary; 202 |
+| `POST /dailies/{id}/items/{item_id}` `{action: ticket \| watch \| drop, board?, title?, body?}` | one tap per item |
+
+Users have no accounts: `user_id` is chosen by the client, `name` is shown.
+
+### Action items
+
+`ticket` creates one GitHub issue on `board` (default: the first active board), not started, and stores its number on
+the item. The same action again returns the item without a second ticket; another action on a decided item is 409
+`already_decided`. `watch` keeps the item on the daily; `drop` closes it. Items nobody decided stay `proposed`.
+
+### The stream
+
+Contract: `docs/api/666-daily-stream/asyncapi.yaml`. Frames: `entry` (with `id:` = the entry id, the cursor) and `state`
+(`status`, `speaking`, `waiting_for`, `present`). The stream replays the entries after the cursor, sends the current
+`state`, then follows the daily live and closes after a final state (`done`, `summary_failed`, `interrupted`). A client
+that left and comes back with the last id it saw gets the rest, with no duplicates; with no cursor it gets everything.
+The repo's event bus also carries `{type: "daily", number, status}` when a daily starts or changes status.
+
+## Tests
+
+`server/tests/test_daily.py` drives the real app with scripted agents (`daily_helpers.DailyAgents`) and a manual clock
+for the grace period and the length cap: no sleep. `--fake` mode answers the daily from `runtime/agent_fake.py`;
+`[fake:fail]` in a ticket's title makes that agent's call fail.

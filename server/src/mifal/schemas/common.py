@@ -52,7 +52,7 @@ Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
 
 
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator", "checker", "manager", "triager"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator", "checker", "manager", "triager", "scrum_master"]
 
 
 RuntimeState = Literal["running", "paused", "external", "stopped"]

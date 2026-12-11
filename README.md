@@ -23,6 +23,7 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 [`docs/skills.md`](docs/skills.md) (the skills library: import from GitHub or this machine, pinned snapshots, agent summary, where each skill is active, and manual updates with a diff, versions and rollback, usage and cost),
 [`docs/ci.md`](docs/ci.md) and [`docs/flaky-tests.md`](docs/flaky-tests.md) (CI jobs, the in-job retry, the flaky-test registry, quarantine and fix tickets),
 [`docs/cli.md`](docs/cli.md) (shell completion for zsh and fish, `board`, `triage` and `merged` commands, the full-screen `mifal tui`),
+[`docs/daily.md`](docs/daily.md) (the per-repo daily stand-up: a scrum-master agent, reports, summary and action items),
 [`docs/site.md`](docs/site.md) (the static homepage in `public/` and how to refresh its screenshots).
 
 ## Install
