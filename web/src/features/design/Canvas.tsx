@@ -1,13 +1,14 @@
 // The overview canvas of the design studio: build option A from the approved brief, the demo in its sandboxed frame with
-// markers for the open changes, the changes list (decide, review), the screens list, versions and compare. Requesting
-// changes, the chat and "Apply changes" are in the focus view ("Open full screen", FocusViewPage.tsx).
+// markers for the open changes, the changes list (decide, undo, review), "Apply changes" (the same box as the focus view,
+// and the new version shows here when it is ready), the screens list, versions and compare. Requesting changes and the chat
+// are in the focus view ("Open full screen", FocusViewPage.tsx).
 import { lockedReason } from './lockedReason'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import {
   CameraIcon, CircleAlertIcon, ExpandIcon, GitCompareIcon, MonitorIcon, PaletteIcon,
-  RotateCcwIcon, CheckCircle2Icon, Columns2Icon,
+  RotateCcwIcon, CheckCircle2Icon, Columns2Icon, Loader2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -27,14 +28,15 @@ import { activeOptions, earlierOptions, failedJob, optionJobState, optionLabel, 
 import { OptionsSetup } from './OptionsSetup'
 import { ChangesPanel } from './ChangesPanel'
 import { ReviewStatus } from './ReviewStatus'
+import { ApplyBox, applyHint } from './FocusPanel'
 import { ScreensList } from './ScreensList'
 import { UnreachedBox } from './UnreachedBox'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
-import { briefScreenStates, demoHash, focusSearch } from './pins'
+import { applyPreview, briefScreenStates, demoHash, focusSearch } from './pins'
 import { FocusScreensList } from './FocusScreensList'
 import { useDemoBridge } from './useDemoBridge'
-import { compareDefault, latestVersion, versionLabel } from './versions'
+import { compareDefault, latestVersion, nextVersion, versionLabel } from './versions'
 import { Working } from './Working'
 
 type View = 'demo' | 'shots'
@@ -67,11 +69,21 @@ function OptionPending({ number, state, option, parked }: { number: number; stat
   const build = useBuildOption(number, option.id)
   const running = state.jobs.find((j) => j.option === option.id && j.kind === 'build' && (j.status === 'running' || j.phase === 'selfcheck' || j.phase === 'screenshots'))
   const failed = failedJob(state.jobs, option.id)
+  // the job says succeeded while its self-check still runs and the version is not written yet: the server refuses a second build then
+  const lastBuild = [...state.jobs].reverse().find((j) => j.option === option.id && j.kind === 'build')
+  // the server's flag decides; the job-status guess only stands in while the option state has not loaded
+  const detail = useDesignOption(number, option.id, parked)
+  const finishing = detail.data?.finishing ?? lastBuild?.status === 'succeeded'
   if (running) return <Working number={number} job={running} what={`Building ${optionLabel(option)} from the brief…`} />
   return (
     <div className="space-y-3">
+      {finishing && !failed && (
+        <p role="status" data-testid="build-finishing" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden /> The build of {optionLabel(option)} is finishing: its check is running. If this lasts more than a few minutes, reload the page; the Build button comes back when the check has ended.
+        </p>
+      )}
       {failed && <Failed job={failed} onRetry={() => build.mutate()} retrying={build.isPending} retryLabel="Retry build" />}
-      {!failed && (
+      {!failed && !finishing && (
         <EmptyCard>
           <p className="text-sm font-medium">{optionLabel(option)} has no demo yet</p>
           {parked && !state.paused && (
@@ -154,6 +166,14 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
   const reviewJobs = new Set((reviewQ.data?.review?.reviewers ?? []).map((r) => r.job).filter(Boolean))
   const reviewCost = state.jobs.filter((j) => reviewJobs.has(j.id)).reduce((sum, j) => sum + j.cost_usd, 0)
 
+  const approvedCount = applyPreview(pins)
+  const briefChanged = detail.data?.brief_changed ?? false
+  const hasWork = approvedCount > 0 || briefChanged
+  const canApply = editable && hasWork && !state.paused
+  const hint = applyHint({
+    paused: state.paused, archived: !!info?.archived, needsPick, editable, isLatest: version === latest, latest, version, hasWork, briefChanged,
+    approved: approvedCount,
+  })
   const startApply = () => apply.mutate(version, { onSuccess: () => setPicked(null) })
   const { frameRef, onLoad } = useDemoBridge({ mode: false, pins, focused })
 
@@ -269,6 +289,12 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
           </div>
         </div>
         <div className="space-y-3">
+          {parked && (
+            <ApplyBox
+              approved={approvedCount} briefChanged={briefChanged} canApply={canApply} applying={apply.isPending} hint={hint}
+              onApply={startApply}
+            />
+          )}
           <ChangesPanel
             pins={pins} loading={pinsQ.isPending} error={pinsQ.isError ? errorText(pinsQ.error, 'Could not load the changes') : null}
             editable={editable} draft={null} saving={false} focused={focused} deciding={decide.isPending || decideMany.isPending}
@@ -291,6 +317,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
             <ReviewStatus
               state={reviewQ.data} loading={reviewQ.isPending} error={reviewQ.isError ? errorText(reviewQ.error, 'Could not load the review') : null}
               editable={editable} paused={state.paused} starting={startReview.isPending} cost={reviewCost}
+              waiting={approvedCount} nextVersion={nextVersion(latest)}
               onReview={() => startReview.mutate()}
               retaking={takeShots.isPending} onRetake={() => takeShots.mutate()}
               overriding={shotOverride.isPending}

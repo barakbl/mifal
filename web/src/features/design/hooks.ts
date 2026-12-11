@@ -107,7 +107,7 @@ export function useDesignOption(number: number, option: string, enabled = true) 
     queryKey: qk.designOption(repo, number, option),
     queryFn: () => api.getDesignOption(repo, number, option),
     enabled: enabled && Number.isInteger(number) && number > 0,
-    refetchInterval: (q) => (q.state.data?.building ? 3_000 : false),
+    refetchInterval: (q) => (q.state.data?.building || q.state.data?.finishing ? 3_000 : false),
     retry: false,
   })
 }
@@ -296,7 +296,8 @@ export function useDecideFinding(number: number, option: string, version: string
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: DecisionRequest }) => api.decideFinding(repo, number, option, version, id, body),
-    onSuccess: () => {
+    onSuccess: (_pin, vars) => {
+      if (vars.body.action === 'reopen') toast.success(reopenToast(1))
       void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
@@ -351,13 +352,16 @@ export function useScreenApproval(number: number, option: string) {
   })
 }
 
+const reopenToast = (n: number) => `Moved ${n} ${n === 1 ? 'change' : 'changes'} back to To decide`
+
 /** Accept, dismiss (one reason) or carry to dev several findings in one request. */
 export function useDecideFindings(number: number, option: string, version: string) {
   const repo = useRepoId()
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: BulkDecisionRequest) => api.decideFindings(repo, number, option, version, body),
-    onSuccess: (res) => {
+    onSuccess: (res, body) => {
+      if (body.action === 'reopen' && res.decided.length > 0) toast.success(reopenToast(res.decided.length))
       void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })

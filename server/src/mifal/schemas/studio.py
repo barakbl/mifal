@@ -206,6 +206,8 @@ class DesignOptionState(BaseModel):
     versions: list[DesignVersion] = Field(default_factory=list)
     #: the build / apply job that is running now
     building: StudioJob | None = None
+    #: a job of the option is running or still ending (self-check): no second build starts
+    finishing: bool = False
     #: the last build / apply job when it failed (the next one clears it)
     failed: StudioJob | None = None
     #: the approved brief changed since the latest version was made: "Apply brief edit"
@@ -440,7 +442,7 @@ _ACTIONS = {"accept": "approve", "dismiss": "reject", "defer": "carry"}
 
 class DecisionRequest(BaseModel):
     #: the old names (accept / dismiss / defer) are still read
-    action: Literal["approve", "reject", "carry"]
+    action: Literal["approve", "reject", "carry", "reopen"]
     #: reject: one line, written into the brief as "Decided: ..."; carry: optional note
     reason: str = Field("", max_length=200)
 
@@ -451,7 +453,7 @@ class DecisionRequest(BaseModel):
 
 
 class BulkDecisionRequest(BaseModel):
-    action: Literal["approve", "reject", "carry"]
+    action: Literal["approve", "reject", "carry", "reopen"]
     pin_ids: list[str] = Field(min_length=1, max_length=100)
     reason: str = Field("", max_length=200)
 

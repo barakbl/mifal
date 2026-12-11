@@ -105,7 +105,7 @@ describe('round counts and the demo link', () => {
     expect(roundLine({ id: 'r4', status: 'done', findings: 0, bumped: 4, dropped: 2, reopened: 1 })).toBe('Round 4: 0 new, 4 repeats (bumped), 2 dropped as decided, 1 reopened')
     expect(roundLine({ id: 'r5', status: 'done', findings: 1, bumped: 0, dropped: 0, skipped_nice: 3, no_shot: 1 }))
       .toBe('Round 5: 1 new, 0 repeats (bumped), 0 dropped as decided, 3 nice-to-haves left out, 1 named no screenshot (dropped)')
-    expect(roundLine({ id: 'r6', status: 'done', nothing_changed: true, previous: 'r5' })).toBe('Nothing changed since r5: no review was needed')
+    expect(roundLine({ id: 'r6', status: 'done', nothing_changed: true, previous: 'r5' })).toBe('Nothing changed since the last review. Apply the approved changes to make a new version.')
     expect(roundLine({ id: 'r5', status: 'running' })).toBeNull()
   })
 

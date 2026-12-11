@@ -216,3 +216,11 @@ def test_why_text_names_the_url_what_was_found_and_the_console_error():
     assert "index.html#screen=a&state=b" in text and "screen=[a]" in text and "state=[c]" in text
     assert "console error: boom" in text and "later" not in text
     assert "console error" not in shots.why_text("u", [], [], [])
+
+
+
+def test_a_trailing_explanation_is_not_part_of_the_slug():
+    assert shots.slug("no active agents (Start disabled, with explanation)") == "no-active-agents"
+    assert shots.slug("Daily start (repo page)") == "daily-start"
+    assert shots.slug("(all)") == "all"
+    assert shots.slug("Step (1) of 2") == "step-1-of-2"

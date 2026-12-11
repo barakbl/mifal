@@ -141,6 +141,8 @@ export interface DesignOptionState {
   versions: DesignVersion[]
   /** the build / apply job that is running now */
   building: StudioJob | null
+  /** a job of the option is running or still ending (its self-check): no second build starts */
+  finishing?: boolean
   /** the last build / apply job when it failed */
   failed: StudioJob | null
   /** the approved brief changed since the latest version was made */
@@ -289,7 +291,7 @@ export interface SaveAnswersRequest { answers: AnswerItem[] }
 export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
 export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
-export type DecisionAction = 'approve' | 'reject' | 'carry'
+export type DecisionAction = 'approve' | 'reject' | 'carry' | 'reopen'
 export interface DecisionRequest { action: DecisionAction; reason?: string }
 export interface BulkDecisionRequest { action: DecisionAction; pin_ids: string[]; reason?: string }
 export interface BulkDecisionResult { decided: Pin[]; skipped: { id: string; error: string }[] }

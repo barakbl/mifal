@@ -178,3 +178,16 @@ def test_the_carry_section_is_separate_from_decided_and_read_back():
     assert section_items(both, "## Decided") == ["Decided: colour — dismissed: brand"]
     assert section_items(both, "## Nope") == []
     assert parse_brief_markdown(both).goals == ["Fast"]  # the grill's sections read back the same
+
+
+
+def test_remove_from_section_takes_one_line_and_keeps_the_rest():
+    from mifal.design_brief import add_to_section, remove_from_section
+
+    md = "# T\n\n## Goal\n- keep\n"
+    md = add_to_section(add_to_section(md, "## Decided", "one"), "## Decided", "two")
+    out = remove_from_section(md, "## Decided", "one")
+    assert "- one" not in out and "- two" in out and "## Decided" in out and "- keep" in out
+    assert remove_from_section(out, "## Decided", "missing") == out
+    assert remove_from_section(out, "## Nowhere", "two") == out
+    assert remove_from_section(md, "## Goal", "one") == md

@@ -106,6 +106,35 @@ def test_build_needs_an_approved_brief_with_a_ui_and_one_job_at_a_time(tmp_path)
     run(main())
 
 
+def test_a_second_build_is_refused_while_the_first_is_finishing(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path, approved=False)
+        b = db.DesignBuilder(studio)
+        studio.approve_brief(n, ApproveBriefRequest(markdown=BRIEF, has_ui=True))
+        job = b.build(n, "a")
+        await db.drain()
+        rec = h.record(n)
+        before = len(rec.studio_jobs)
+        key = (rec.ticket, rec.seq, job.id)  # the job says succeeded while its self-check still runs
+        db._ACTIVE.add(key)
+        try:
+            assert b.state(n, "a").finishing is True
+            with pytest.raises(db.OptionBusy, match="still finishing"):
+                b.build(n, "a")
+        finally:
+            db._ACTIVE.discard(key)
+        assert len(h.record(n).studio_jobs) == before and b.state(n, "a").finishing is False
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_build_prompt_names_the_short_screen_and_state_values():
+    brief = db.parse_brief_markdown("## Screens\n- Daily start\n  - no active agents (Start disabled, with explanation)\n")
+    text = "\n".join(db.DesignBuilder._names_rule(brief))
+    assert 'data-screen="daily-start"' in text and "`no-active-agents`" in text and "Start disabled" not in text
+
+
 @pytest.mark.parametrize("flag", ["[fake:bad-demo]", "[fake:inline-script]", "[fake:no-index]"])
 def test_an_unsafe_or_incomplete_demo_is_not_kept_but_its_cost_counts(tmp_path, flag):
     async def main():

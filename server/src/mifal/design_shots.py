@@ -93,8 +93,10 @@ class ShotItem:
 
 
 def slug(name: str) -> str:
-    """The name as the demo's hash convention spells it: lower case, every run of other characters one `-`."""
-    return re.sub(r"[^a-z0-9]+", "-", name.lower().strip()).strip("-")[:40] or "x"
+    """The name as the demo's hash convention spells it: lower case, every run of other characters one `-`. A trailing
+    `( ... )` explanation is not part of the name (`no active agents (Start disabled)` is `no-active-agents`)."""
+    short = re.sub(r"\s*\([^()]*\)\s*$", "", name).strip() or name
+    return re.sub(r"[^a-z0-9]+", "-", short.lower().strip()).strip("-")[:40] or "x"
 
 
 def plan_shots(brief: DesignBrief) -> list[ShotItem]:

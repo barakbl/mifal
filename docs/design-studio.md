@@ -424,6 +424,13 @@ action names `accept`, `dismiss`, `defer` are still read):
   written as `<change> — fix: <fix>` under a `## Carry into implementation` section, never under `## Decided`. The dev
   reviewers may raise it and the generated tickets list it (see Finish).
 
+- `reopen` ("Undo"): allowed for a `carried` or `rejected` item only (an `applied` one is final: 409). The item goes back to
+  `proposed` (To decide) with an empty `reason`, and its line is **removed** from `## Carry into implementation` or
+  `## Decided` in `brief.md`, in every `briefs/*.md` snapshot and, best effort, in the issue comment
+  (`Studio.remove_decisions`, `design_brief.remove_from_section`). The approved flag stays and the removal is no brief change.
+  A finding on an approved screen can be reopened; approving it again still needs the screen reopened. After Finish it is
+  refused like every decision.
+
 Both lines go into every version's brief snapshot, so they are **not a brief change** (no "Apply brief edit", the approval
 stays) and, best effort, into the issue comment (a failed update is only logged).
 
@@ -431,7 +438,23 @@ stays) and, best effort, into the issue comment (a failed update is only logged)
 write of `changes.json`, one brief update, one comment update. One reason serves all (required for `reject`). An item that
 cannot be decided (unknown, or already decided) is listed in `skipped: [{id, error}]` and the others are still decided:
 `{decided: [Pin], skipped}`. The panel has a checkbox per undecided item, "Select all to decide" and a bar with **Approve**,
-**Carry to dev** and **Reject with one reason**.
+**Carry to dev** and **Reject with one reason**. `reopen` works in bulk too. A carried or rejected item has an **Undo**
+button (the status filter *Carried to dev* / *Rejected* lets "Select all to undo" pick them, and the bar then shows **Undo**
+only); a toast says "Moved N changes back to To decide".
+
+**Apply changes** is on the overview as well as in the full-screen view (the same `ApplyBox`, label, hint and rules), above the
+changes list; the apply job's progress shows there and the overview switches to the new version when it is ready. While
+approved changes wait, the review area says "N approved changes are waiting: apply them to make v<next>" and offers no
+review. A review of a version that did not change says "Nothing changed since the last review. Apply the approved changes to
+make a new version." and **Review** is disabled.
+
+**One build at a time.** `POST .../options/<o>/build` (and apply, restore, start options) is refused with 409 "a build of
+option <o> is still finishing" while a job of the option is running or in its self-check (the job can say `succeeded` before
+the version exists). `DesignOptionState.finishing` says so; the UI hides Build / Retry then.
+
+**Names in the demo.** The `data-screen` / `data-state` value and the `#screen=…&state=…` link are the slug of the brief's
+name **without a trailing `( ... )` explanation** (`design_shots.slug`): `no active agents (Start disabled)` is
+`no-active-agents`. The build prompt lists the exact values; the gate, `plan_shots` and the marked-names warning use the same rule.
 
 ## The finish gate
 
