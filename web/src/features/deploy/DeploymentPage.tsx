@@ -3,6 +3,7 @@ import { ArrowLeftIcon, BugIcon, FileDiffIcon, LoaderCircleIcon, RocketIcon, Shi
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
+import { ConfirmSheet } from '@/components/confirm-sheet'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
@@ -327,14 +328,18 @@ export default function DeploymentPage() {
                 </Button>
               </div>
               {marking ? (
-                <div role="alertdialog" aria-label="Mark as deployed" data-testid="deploy-mark-confirm" className="space-y-2 rounded-xl border p-3 text-sm">
-                  <p className="font-medium">Are you sure?</p>
-                  <p className="text-muted-foreground">This records {short(sha)}{rel && rel.commits.length > 1 ? <> and the {rel.commits.length - 1} commit{rel.commits.length - 1 === 1 ? '' : 's'} before it</> : null} as deployed. Nothing is deployed and no command runs.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" data-testid="deploy-mark-yes" disabled={mark.isPending} onClick={() => mark.mutate()} className="max-md:min-h-11">Yes, mark as deployed</Button>
-                    <Button type="button" variant="ghost" data-testid="deploy-mark-cancel" onClick={() => setMarking(false)} className="max-md:min-h-11">Cancel</Button>
-                  </div>
-                </div>
+                <ConfirmSheet
+                  open
+                  testId="deploy-mark-confirm"
+                  title="Are you sure?"
+                  description={<>This records {short(sha)}{rel && rel.commits.length > 1 ? <> and the {rel.commits.length - 1} commit{rel.commits.length - 1 === 1 ? '' : 's'} before it</> : null} as deployed. Nothing is deployed and no command runs.</>}
+                  confirmLabel="Yes, mark as deployed"
+                  confirmTestId="deploy-mark-yes"
+                  cancelTestId="deploy-mark-cancel"
+                  pending={mark.isPending}
+                  onConfirm={() => mark.mutate()}
+                  onCancel={() => setMarking(false)}
+                />
               ) : null}
               {confirming && !verified ? (
                 <DeployConfirm sha={sha} busy={deploy.isPending} disabled={!canDeploy} onConfirm={(typed) => deploy.mutate(typed)} onCancel={() => setConfirming(false)} />

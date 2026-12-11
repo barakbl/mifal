@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
 import { NewTicketDialog, type EditableIssue } from './NewTicketDialog'
@@ -142,6 +142,51 @@ describe('NewTicketDialog', () => {
       },
     ])
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  describe('Save & start on a touch screen', () => {
+    const original = window.matchMedia
+    const pointer = (coarse: boolean) => {
+      window.matchMedia = ((q: string) => ({
+        matches: coarse && q.includes('pointer: coarse'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia
+    }
+    afterEach(() => { window.matchMedia = original })
+
+    it('asks first on a coarse pointer and creates only after the answer', async () => {
+      pointer(true)
+      m.createIssue.mockResolvedValue({ number: 9, url: '', started: true, workflow: 'default' })
+      const user = userEvent.setup()
+      setup()
+      await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+      await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+      await chooseBoard(user)
+      expect(screen.queryByTestId('ticket-start-note')).toBeNull() // the warning is in the sheet on touch
+      await user.click(screen.getByTestId('ticket-save-start'))
+      expect(await screen.findByTestId('ticket-start-confirm')).toHaveTextContent('Starts a run now. Can’t be undone from here.')
+      expect(m.createIssue).not.toHaveBeenCalled()
+      await user.click(screen.getByTestId('ticket-start-confirm-cancel'))
+      await waitFor(() => expect(screen.queryByTestId('ticket-start-confirm')).toBeNull())
+      expect(m.createIssue).not.toHaveBeenCalled()
+      await user.click(screen.getByTestId('ticket-save-start'))
+      await user.click(await screen.findByTestId('ticket-start-confirm-go'))
+      await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+      expect(m.createIssue.mock.calls[0][1]).toMatchObject({ start: true })
+    })
+
+    it('does not ask on desktop, and shows the warning as text next to the buttons', async () => {
+      pointer(false)
+      m.createIssue.mockResolvedValue({ number: 9, url: '', started: true, workflow: 'default' })
+      const user = userEvent.setup()
+      setup()
+      await user.type(screen.getByTestId('ticket-title'), 'Fix login')
+      await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+      await chooseBoard(user)
+      expect(screen.getByTestId('ticket-start-note')).toHaveTextContent('can’t be undone from here')
+      await user.click(screen.getByTestId('ticket-save-start'))
+      await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+      expect(screen.queryByTestId('ticket-start-confirm')).toBeNull()
+    })
   })
 
   it('"Save to Backlog" sends the chosen board with start=false', async () => {

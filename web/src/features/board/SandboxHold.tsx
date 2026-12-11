@@ -5,8 +5,8 @@ import { RocketIcon, RotateCcwIcon, SquareIcon, WrenchIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
+import { ConfirmSheet, TypedYesConfirm } from '@/components/confirm-sheet'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
 import type { SandboxDecisionAction, SandboxHold } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -62,13 +62,11 @@ export function SandboxHoldPanel({
   const repo = useRepoId()
   const decide = useSandboxDecision(workflow)
   const [typing, setTyping] = useState<SandboxDecisionAction | null>(null)
-  const [yes, setYes] = useState('')
   const [stopping, setStopping] = useState(false)
   const canFix = hold.hold === 'smoke_failed' || hold.hold === 'crash'
   const send = (action: SandboxDecisionAction, confirm?: string) => {
-    decide.mutate({ ticket, seq, action, confirm })
-    setTyping(null)
-    setYes('')
+    // The sheet stays open until the answer is saved; a failure keeps it open and shows the error.
+    decide.mutate({ ticket, seq, action, confirm }, { onSuccess: () => { setTyping(null); setStopping(false) } })
   }
   const anyway: SandboxDecisionAction = hold.hold === 'smoke_failed' ? 'deploy_anyway' : 'deploy_without_sandbox'
   const btn = 'h-8 w-fit max-md:h-11'
@@ -111,29 +109,36 @@ export function SandboxHoldPanel({
           <SquareIcon /> Stop
         </Button>
       </div>
-      {stopping && (
-        <div className="flex flex-wrap items-center gap-2" role="group" data-testid={`${testPrefix}-sandbox-stop-confirm`}>
-          <span>Stop and mark the task failed?</span>
-          <Button size="sm" variant="destructive" className={btn} data-testid={`${testPrefix}-sandbox-stop-yes`} disabled={decide.isPending} onClick={() => { setStopping(false); send('stop') }}>
-            Stop the task
-          </Button>
-          <Button size="sm" variant="outline" className={btn} onClick={() => setStopping(false)}>Cancel</Button>
-        </div>
-      )}
+      <ConfirmSheet
+        open={stopping}
+        testId={`${testPrefix}-sandbox-stop-confirm`}
+        title="Stop and mark the task failed?"
+        confirmLabel="Stop the task"
+        confirmTestId={`${testPrefix}-sandbox-stop-yes`}
+        tone="destructive"
+        pending={decide.isPending}
+        onConfirm={() => send('stop')}
+        onCancel={() => setStopping(false)}
+      />
       {typing && (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          data-testid={`${testPrefix}-sandbox-confirm`}
-          onSubmit={(e) => { e.preventDefault(); if (yes.trim().toLowerCase() === 'yes') send(typing, 'yes') }}
-        >
-          <label className="flex flex-col gap-1">
-            <span>This deploys a commit that has not passed the sandbox. Type “yes” to go on.</span>
-            <Input value={yes} onChange={(e) => setYes(e.target.value)} aria-label="Type yes to deploy" data-testid={`${testPrefix}-sandbox-yes`} className="h-9 max-w-40 max-md:h-11" autoComplete="off" />
-          </label>
-          <Button type="submit" size="sm" data-testid={`${testPrefix}-sandbox-yes-go`} disabled={yes.trim().toLowerCase() !== 'yes' || decide.isPending} className={btn}>
-            Deploy
-          </Button>
-        </form>
+        <TypedYesConfirm
+          open
+          testId={`${testPrefix}-sandbox-confirm`}
+          title="Deploy without a passed sandbox?"
+          description={typing === 'deploy_anyway'
+            ? 'This deploys a commit whose sandbox smoke test failed. Type “yes” to go on.'
+            : 'The sandbox never ran for this commit, so it is not tested. Type “yes” to go on.'}
+          inputTestId={`${testPrefix}-sandbox-yes`}
+          inputLabel="Type yes to deploy"
+          confirmTestId={`${testPrefix}-sandbox-yes-go`}
+          confirmLabel="Deploy"
+          pendingLabel="Deploying…"
+          tone="destructive"
+          pending={decide.isPending}
+          error={decide.isError ? decide.error.message : null}
+          onConfirm={() => send(typing, 'yes')}
+          onCancel={() => setTyping(null)}
+        />
       )}
     </div>
   )

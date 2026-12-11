@@ -2,6 +2,8 @@
 // the budget they will hold back, and "Build N options". Also used, in a dialog, to rebuild the options from the brief.
 import { useState } from 'react'
 import { HammerIcon, Loader2Icon, WandSparklesIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,6 +21,7 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   const parked = state.status === 'waiting'
   const brief = useBrief(number, parked)
   const [count, setCount] = useState(DEFAULT_OPTIONS)
+  const [replacing, setReplacing] = useState(false)
   const [drafts, setDrafts] = useState<DirectionDraft[]>(() => Array.from({ length: MAX_OPTIONS }, blank))
   const propose = useProposeDirections(number)
   const start = useStartOptions(number, rebuild)
@@ -31,9 +34,20 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   const canBuild = parked && !!b?.approved && b.has_ui && !state.paused
   const valid = directionsValid(used)
   const edit = (i: number, patch: Partial<DirectionDraft>) => setDrafts((d) => d.map((x, k) => (k === i ? { ...x, ...patch } : x)))
-  const doPropose = () => propose.mutate(count, {
-    onSuccess: (p) => setDrafts((d) => d.map((x, i) => p.options[i] ?? x)),
-  })
+  const typed = used.filter((d) => d.name.trim() || d.direction.trim()).length
+  const doPropose = () => {
+    setReplacing(false)
+    // What was there when the person asked; Undo puts it back (also covers text typed while the job ran).
+    const before = drafts
+    propose.mutate(count, {
+      onSuccess: (p) => {
+        const hadText = before.slice(0, count).some((d) => d.name.trim() || d.direction.trim())
+        setDrafts((d) => d.map((x, i) => p.options[i] ?? x))
+        if (hadText) toast('Directions replaced', { action: { label: 'Undo', onClick: () => setDrafts(before) } })
+      },
+    })
+  }
+  const askPropose = () => (typed > 0 ? setReplacing(true) : doPropose())
   const doStart = () => start.mutate(used.map((d) => ({ name: d.name.trim(), direction: d.direction.trim() })), { onSuccess: () => onStarted?.() })
 
   if (!parked) return <Note>This design is closed.</Note>
@@ -65,12 +79,25 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
         </div>
         <Button
           variant="outline" size="sm" className="max-md:h-11" data-testid="propose-directions"
-          disabled={propose.isPending || state.paused || remaining < DIRECTIONS_CAP_USD} onClick={doPropose}
+          disabled={propose.isPending || state.paused || remaining < DIRECTIONS_CAP_USD} onClick={askPropose}
         >
           {propose.isPending ? <Loader2Icon className="animate-spin" /> : <WandSparklesIcon />} Propose directions
           <span className="text-xs text-muted-foreground">up to {formatCost(DIRECTIONS_CAP_USD)}</span>
         </Button>
       </div>
+
+      <ConfirmSheet
+        open={replacing}
+        testId="propose-replace-confirm"
+        title={`Replace your ${typed} ${typed === 1 ? 'direction' : 'directions'}?`}
+        description="Propose directions writes new names and directions over what you typed. You can undo it afterwards."
+        confirmLabel="Replace"
+        confirmTestId="propose-replace-yes"
+        cancelLabel="Keep mine"
+        cancelTestId="propose-replace-cancel"
+        onConfirm={doPropose}
+        onCancel={() => setReplacing(false)}
+      />
 
       <ol className={cn('grid gap-3', count === 2 && 'md:grid-cols-2', count === 3 && 'lg:grid-cols-3')}>
         {used.map((d, i) => {

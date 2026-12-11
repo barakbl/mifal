@@ -137,12 +137,15 @@ describe('Sandbox column', () => {
     expect(m.sandboxDecision).toHaveBeenCalledWith('test', '82', 2, 'fix', undefined)
     await userEvent.click(c.getByTestId('card-82-sandbox-stop'))
     expect(m.sandboxDecision).toHaveBeenCalledTimes(1) // Stop asks first
-    await userEvent.click(c.getByTestId('card-82-sandbox-stop-yes'))
+    await userEvent.click(await screen.findByTestId('card-82-sandbox-stop-yes'))
     expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '82', 2, 'stop', undefined)
+    await waitFor(() => expect(screen.queryByTestId('card-82-sandbox-stop-confirm')).toBeNull()) // closes once saved
     await userEvent.click(c.getByTestId('card-82-sandbox-deploy'))
-    expect(c.getByTestId('card-82-sandbox-yes-go')).toBeDisabled()
-    await userEvent.type(c.getByTestId('card-82-sandbox-yes'), 'yes')
-    await userEvent.click(c.getByTestId('card-82-sandbox-yes-go'))
+    await waitFor(() => expect(screen.getByTestId('card-82-sandbox-yes')).toHaveFocus()) // the typed box takes focus
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('sandbox smoke test failed')
+    expect(screen.getByTestId('card-82-sandbox-yes-go')).toBeDisabled()
+    await userEvent.keyboard('yes')
+    await userEvent.click(screen.getByTestId('card-82-sandbox-yes-go'))
     expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '82', 2, 'deploy_anyway', 'yes')
   })
 
@@ -155,8 +158,10 @@ describe('Sandbox column', () => {
     await userEvent.click(c.getByTestId('card-83-sandbox-retry'))
     expect(m.sandboxDecision).toHaveBeenCalledWith('test', '83', 2, 'retry', undefined)
     await userEvent.click(c.getByTestId('card-83-sandbox-deploy'))
-    await userEvent.type(c.getByTestId('card-83-sandbox-yes'), 'yes')
-    await userEvent.click(c.getByTestId('card-83-sandbox-yes-go'))
+    await waitFor(() => expect(screen.getByTestId('card-83-sandbox-yes')).toHaveFocus())
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('sandbox never ran')
+    await userEvent.keyboard('yes')
+    await userEvent.click(screen.getByTestId('card-83-sandbox-yes-go'))
     expect(m.sandboxDecision).toHaveBeenLastCalledWith('test', '83', 2, 'deploy_without_sandbox', 'yes')
   })
 })
