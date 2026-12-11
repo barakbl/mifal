@@ -154,6 +154,45 @@ def test_the_fake_triager_picks_the_marked_board(tmp_path):
     run(main())
 
 
+def test_a_suggestion_waits_for_a_card_that_is_not_cached_yet(tmp_path, monkeypatch):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        monkeypatch.setattr(triage, "_ROW_WAIT_S", 30.0)
+        monkeypatch.setattr(triage, "_ROW_POLL_S", 0.01)
+        n = _new(h, body="Fix the page [fake:board=docs]")
+        with Session(h.engine) as s:  # arrived (untriaged) but the card is not cached yet
+            s.add(TriageRow(number=n, arrived_at=START))
+            s.commit()
+        task = asyncio.ensure_future(triage.suggest(h.rt, n))
+        await asyncio.sleep(0)
+        assert not task.done()  # waiting for the row
+        await h.rt.sync_now()  # the card arrives
+        await asyncio.wait_for(task, 60)
+        row = _row(h, n)
+        assert row is not None and row.suggestion_json is not None and json.loads(row.suggestion_json)["board"] == "docs"
+
+    run(main())
+
+
+def test_a_card_that_never_arrives_stores_nothing_and_says_so(tmp_path, monkeypatch, caplog):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        monkeypatch.setattr(triage, "_ROW_WAIT_S", 0.05)
+        monkeypatch.setattr(triage, "_ROW_POLL_S", 0.01)
+        with Session(h.engine) as s:
+            s.add(TriageRow(number=999, arrived_at=START))
+            s.commit()
+        with caplog.at_level("INFO"):
+            await triage.suggest(h.rt, 999)
+        row = _row(h, 999)
+        assert row is not None and row.suggestion_json is None
+        assert "#999" in caplog.text and "not in the issues cache" in caplog.text
+
+    run(main())
+
+
 @pytest.mark.parametrize("script", [
     {"structured": {"board": "docs", "reason": "?", "confidence": 0.3}},  # unsure
     {"structured": {"board": "nowhere", "reason": "?", "confidence": 0.9}},  # unknown board

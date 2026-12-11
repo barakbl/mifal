@@ -331,7 +331,13 @@ GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflict
 - **Carried commits.** A run that was stacked and continues on the base branch (the stack was dropped, see #466) can still
   carry its blocker's commits. Before the PR opens, when the blocker has merged (its branch is gone or its PR merged),
   the CI step drops them with `git rebase --onto origin/<base> <last carried commit>`, as the Stacker's bottom-up move does,
-  and keeps the old head at `refs/mifal/replaced/<ticket>-<sha>`. A conflict goes to the Coder.
+  and keeps the old head at `refs/mifal/replaced/<ticket>-<sha>`. A conflict goes to the Coder, who may resolve it by
+  merging `origin/<base>` (a rebase is not required). When `origin/<base>` is already an ancestor of the branch, nothing is
+  dropped: the carried commits' content is on the base, the PR's net diff and the squash merge only take this ticket's change,
+  and an `info` event says the commits stay in the history (#681); so a merge never ends in a conflict loop.
+- **Stray backup files (#681).** Before the PR opens, a changed file ending `-e` (macOS `sed -i -e`), `.orig` or `.rej`
+  with its real file beside it goes back to the Coder (no CI retry used) with a hint to use `sed -i ''`. The same files
+  twice in a row fail the run.
 
 ### Stacked runs and conflicts (#579)
 

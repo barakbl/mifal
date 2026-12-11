@@ -250,22 +250,43 @@ def open_untriaged(rt: Any, number: int, *, suggest_board: bool = True) -> None:
         rt._spawn_side_job(suggest(rt, number))
 
 
+#: how long `suggest` waits for a card that is not in the local cache yet (the next sync brings it), and the poll step
+_ROW_WAIT_S = 10.0
+_ROW_POLL_S = 0.2
+
+
 async def suggest(rt: Any, number: int) -> None:
     """Ask Haiku for a board and store the answer. Any failure (error, usage limit, timeout, bad output) stores nothing:
     the ticket is listed without a suggestion. Never raises."""
     try:
         boards = rt.active_workflows()
-        with Session(rt.engine) as s:
-            issue, row = s.get(IssueRow, number), s.get(TriageRow, number)
-            if issue is None or row is None or row.state != "untriaged" or not boards:
-                return
-            s.expunge(issue)
+        waited = 0.0
+        while True:
+            with Session(rt.engine) as s:
+                issue, row = s.get(IssueRow, number), s.get(TriageRow, number)
+                if issue is not None or waited >= _ROW_WAIT_S:
+                    if issue is not None:
+                        s.expunge(issue)
+                    break
+            await asyncio.sleep(_ROW_POLL_S)  # the card arrives with the next sync
+            waited += _ROW_POLL_S
+        if issue is None:
+            log.info("triage: no suggestion for #%s: it is not in the issues cache (waited %.1fs)", number, waited)
+            return
+        if row is None or row.state != "untriaged":
+            log.info("triage: no suggestion for #%s: it is not untriaged", number)
+            return
+        if not boards:
+            log.info("triage: no suggestion for #%s: there is no active board", number)
+            return
         suggestion = await _ask_haiku(rt, boards, issue.title, issue.body or "", str(number))
         if suggestion is None:
+            log.info("triage: no suggestion for #%s: Haiku gave none", number)
             return
         with Session(rt.engine) as s:
             row = s.get(TriageRow, number)
             if row is None or row.state != "untriaged":
+                log.info("triage: suggestion for #%s dropped: it is no longer untriaged", number)
                 return
             row.suggestion_json = suggestion.model_dump_json()
             s.add(row)
