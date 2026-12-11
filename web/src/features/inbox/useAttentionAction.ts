@@ -14,11 +14,17 @@ export function isOneClick(item: AttentionItem): boolean {
 export type RowState = { status: 'pending' } | { status: 'done'; message: string } | { status: 'error'; message: string }
 
 /** What a `manager` row's buttons ask for: one of its options, or Dismiss. */
-export type ManagerOp = { option: number } | { dismiss: true }
+export type ManagerOp = { option: number } | { dismiss: true } | { stub: 'ticket' | 'repoint' | 'drop'; ticket?: number; note?: string }
 
 async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
+  if (item.kind === 'stub') {
+    const id = Number((item.problem_key ?? '').replace('stub:', ''))
+    if (!op || !('stub' in op) || !Number.isInteger(id)) throw new Error('This stub has nothing to decide.')
+    const res = await api.resolveStub(item.repo, id, { action: op.stub, ticket: op.ticket, note: op.note })
+    return res.message || 'Done'
+  }
   if (item.kind === 'manager') {
-    if (!item.problem_key || !op) throw new Error('This suggestion has nothing to apply.')
+    if (!item.problem_key || !op || 'stub' in op) throw new Error('This suggestion has nothing to apply.')
     const res = 'dismiss' in op ? await api.dismissManagerProblem(item.repo, item.problem_key) : await api.applyManagerOption(item.repo, item.problem_key, op.option)
     return res.message || 'Done'
   }

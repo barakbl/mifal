@@ -260,6 +260,10 @@ class GitHub(Protocol):
         """Most recent PR (any state) whose head branch is `head`."""
         ...
 
+    def closing_pr(self, number: int) -> GhPr | None:
+        """The merged pull request (on any branch) that closed the issue `number`; None when none did (issue #651)."""
+        ...
+
     def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr: ...
 
     def mark_pr_ready(self, number: int) -> None:

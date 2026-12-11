@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
-    "manager",
+    "manager", "stub",
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
@@ -15,6 +15,7 @@ AttentionAction = Literal[
     "open_board",  # base_red (#383): the ticket "main is red" is on the board
     "wait",
     "manager_apply",  # manager (#411): the item's own options are the buttons
+    "stub_orphaned",  # stub (#651): its waited-on ticket closed without merging; the options are the buttons
 ]
 
 

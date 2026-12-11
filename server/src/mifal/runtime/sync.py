@@ -726,8 +726,13 @@ class Syncer:
         # stubs that wait on a ticket whose PR merged (issue #532); idempotent, an unresolved one is retried next pass
         from . import stubs as stubs_mod
 
-        for number in sorted({int(m.group(1)) for p in prs if p.state == "merged" and (m := _BRANCH_RE.match(p.head))}):
+        merged_numbers = {int(m.group(1)) for p in prs if p.state == "merged" and (m := _BRANCH_RE.match(p.head))}
+        for number in sorted(merged_numbers):
             await stubs_mod.on_merged(self.rt, gh, number)
+        try:  # a ticket closed without a merged mifal PR: merged by hand, or not coming (issue #651)
+            await stubs_mod.check_waiting(self.rt, gh, merged_numbers)
+        except Exception:  # noqa: BLE001 - bookkeeping on top of the sync: tried again on the next pass
+            log.warning("could not check the tickets the stubs wait on", exc_info=True)
         git = self.rt.ports.git
         if git is None:
             return

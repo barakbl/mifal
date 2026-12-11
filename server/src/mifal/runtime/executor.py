@@ -2629,7 +2629,10 @@ class RunExecutor:
             failure_notes=failure_notes, branch_stat=branch_stat,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
             where_to_look=render_markdown(r.where_to_look, markers=False) if role == "reviewer" and r.where_to_look else "",
-            stubs=stubs_mod.brief_section(stubs_mod.open_for_run(self.env.engine, r.ticket, r.seq)) if role == "reviewer" else "",
+            stubs=stubs_mod.brief_section(
+                stubs_mod.open_for_run(self.env.engine, r.ticket, r.seq),
+                stubs_mod.orphaned_for_run(self.env.engine, r.ticket, r.seq),
+            ) if role == "reviewer" else "",
             **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
@@ -2684,6 +2687,7 @@ class RunExecutor:
                     stubs_mod.record, self.env, r.ticket, r.seq, step.id,
                     step.handoff.stubs if step.handoff is not None else [],
                 )
+                await stubs_mod.validate_declared(self.env, env.ports.github, r.ticket, r.seq)  # issue #651
         step.files.output = OUTPUT_MD
         if is_write_role(role):
             if role == "coder":

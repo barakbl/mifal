@@ -32,6 +32,7 @@ from .api.triage_routes import global_router as triage_global_router, router as 
 from .api.log_routes import router as log_router
 from .api.feature_routes import router as feature_router
 from .api.manager_routes import global_router as manager_global_router, router as manager_router
+from .api.stub_routes import router as stub_router
 from .api.toggle_routes import router as toggle_router
 from .api.repo_routes import router as repo_router
 from .api.design_routes import kit_router as design_kit_router
@@ -278,6 +279,7 @@ def create_app(
     app.include_router(toggle_router)
     app.include_router(feature_router)
     app.include_router(manager_router)
+    app.include_router(stub_router)
     app.include_router(manager_global_router)
 
     catch_all = APIRouter(prefix="/api")

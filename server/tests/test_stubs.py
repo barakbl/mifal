@@ -35,7 +35,8 @@ def coder(text: str, *paths: str) -> dict[str, Any]:
     return {"match": {"role": "coder"}, "text": text, "edits": [{"path": p, "content": f"{p}\n"} for p in paths]}
 
 
-def make(tmp_path, responses, umbrellas: bool = False) -> tuple[Harness, Spy, int]:
+def make(tmp_path, responses, umbrellas: bool = False, waits: tuple[int, ...] = ()) -> tuple[Harness, Spy, int]:
+    """`waits`: the tickets the stubs wait on; they exist and are open (a missing one orphans the stub, issue #651)."""
     h = Harness(tmp_path, responses=responses, defaults={} if umbrellas else None) if umbrellas else Harness(tmp_path, responses=responses)
     if umbrellas:
         home = open_home()
@@ -43,7 +44,10 @@ def make(tmp_path, responses, umbrellas: bool = False) -> tuple[Harness, Spy, in
         set_features(home, umbrellas=True)
     spy = Spy(h.agents)
     h.ports.agents = spy  # type: ignore[assignment]
-    return h, spy, h.issue()
+    owner = h.issue()
+    for number in waits:
+        h.gh.add_issue(f"blocker {number}", labels=(), number=number)
+    return h, spy, owner
 
 
 def rows(h: Harness) -> list[StubRow]:
@@ -68,7 +72,7 @@ async def sync_cleanup(h: Harness) -> None:
 def test_a_declared_stub_is_recorded_and_a_closed_owner_gets_a_follow_up_ticket(tmp_path):
     async def main():
         blocker = 9000
-        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")])
+        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")], waits=(blocker,))
         await h.rt.start()
         await h.run_to_idle()
         assert h.record(n).status == "succeeded"
@@ -94,7 +98,7 @@ def test_a_declared_stub_is_recorded_and_a_closed_owner_gets_a_follow_up_ticket(
 def test_an_open_owner_gets_a_feedback_run_with_the_stub_text(tmp_path):
     async def main():
         blocker = 9001
-        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")])
+        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")], waits=(blocker,))
         await h.rt.start()
         await h.run_to_idle()
         merge_blocker(h, blocker)
@@ -114,7 +118,7 @@ def test_an_open_owner_gets_a_feedback_run_with_the_stub_text(tmp_path):
 def test_an_open_owner_whose_pr_merged_gets_a_follow_up_ticket(tmp_path):
     async def main():
         blocker = 9002
-        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")])
+        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")], waits=(blocker,))
         await h.rt.start()
         await h.run_to_idle()
         own = h.gh.find_pr(f"mifal/issue-{n}")
@@ -132,7 +136,7 @@ def test_an_open_owner_whose_pr_merged_gets_a_follow_up_ticket(tmp_path):
 
 def test_a_later_round_replaces_the_declared_stubs_of_the_run(tmp_path):
     async def main():
-        h, spy, n = make(tmp_path, [coder(handoff(stub(7001), stub(7002, "other")), "src/a.py")])
+        h, spy, n = make(tmp_path, [coder(handoff(stub(7001), stub(7002, "other")), "src/a.py")], waits=(7001, 7002))
         await h.rt.start()
         await h.run_to_idle()
         assert [r.waits_on for r in rows(h)] == [7001, 7002]
@@ -156,7 +160,7 @@ def test_a_stub_feedback_run_fits_the_dashboard_and_pr_comment_schemas():
 
 def test_the_reviewer_prompt_lists_the_stubs_and_asks_for_undeclared_ones(tmp_path):
     async def main():
-        h, spy, n = make(tmp_path, [coder(handoff(stub(7001)), "src/a.py")])
+        h, spy, n = make(tmp_path, [coder(handoff(stub(7001)), "src/a.py")], waits=(7001,))
         await h.rt.start()
         await h.run_to_idle()
         reviews = spy.prompts("reviewer")
@@ -211,7 +215,7 @@ def test_the_block_helpers_add_replace_and_remove():
 def test_the_umbrella_body_lists_open_stubs_and_drops_them_when_resolved_and_stays_open(tmp_path):
     async def main():
         blocker = 9100
-        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")], umbrellas=True)
+        h, spy, n = make(tmp_path, [coder(handoff(stub(blocker)), "src/a.py")], umbrellas=True, waits=(blocker,))
         other = h.issue("other", labels=())
         u = checklist_umbrella(h, [n, other])
         await h.rt.start()

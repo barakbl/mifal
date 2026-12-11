@@ -4,6 +4,10 @@ The Coder lists them in its handover (`mifal-handoff`, `stubs`). mifal records t
 ones in the umbrella body (`## Open stubs`), and when the ticket a stub waits on merges it re-queues the stub's owner
 ticket as a small `feedback` run or, when that ticket is closed, opens a follow-up ticket claimed for the same board.
 An umbrella with open stubs does not close.
+
+A stub whose ticket can no longer merge (it does not exist, is the run's own ticket, or was closed without a merged PR)
+is `orphaned` (issue #651): it asks the owner (attention item `stub`) to turn it into a ticket, re-point it or drop it.
+Statuses: `open | resolved | orphaned | dropped`. An orphaned stub keeps the umbrella open too.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, col, select
 
 from ..db import IssueRow, RunRow, StubRow, utcnow
+from ..github.transport import _NotFound
 from ..schemas.runs import FeedbackRef, Stub
 from ..workflows import claim_label
 from .states import is_active
@@ -28,6 +33,17 @@ log = logging.getLogger("mifal.runtime")
 MARK_START = "<!-- mifal:stubs -->"
 MARK_END = "<!-- /mifal:stubs -->"
 HEADING = "## Open stubs"
+#: stubs that are unfinished work: they keep an umbrella open
+UNFINISHED = ("open", "orphaned")
+ACTIONS = ("ticket", "repoint", "drop")
+
+
+class StubError(ValueError):
+    """An owner action on a stub that cannot be done (`missing`: no such stub; otherwise a refused input)."""
+
+    def __init__(self, message: str, missing: bool = False) -> None:
+        super().__init__(message)
+        self.missing = missing
 
 
 def where(row: StubRow | Stub) -> str:
@@ -39,7 +55,8 @@ def record(rt: Runtime, ticket: str, seq: int, step_id: str, stubs: list[Stub]) 
     """The stubs a Coder step declared. They replace what the run declared before (a later round overrides an earlier
     one); resolved rows stay as the record."""
     with Session(rt.engine) as s:
-        for old in s.exec(select(StubRow).where(StubRow.run_ticket == ticket, StubRow.run_seq == seq, StubRow.status == "open")).all():
+        for old in s.exec(select(StubRow).where(StubRow.run_ticket == ticket, StubRow.run_seq == seq,
+                col(StubRow.status).in_(UNFINISHED))).all():
             s.delete(old)
         for st in stubs:
             s.add(StubRow(
@@ -55,20 +72,31 @@ def open_for_run(engine, ticket: str, seq: int) -> list[StubRow]:
             StubRow.run_ticket == ticket, StubRow.run_seq == seq, StubRow.status == "open").order_by(col(StubRow.id))).all())
 
 
+def orphaned_for_run(engine, ticket: str, seq: int) -> list[StubRow]:
+    with Session(engine) as s:
+        return list(s.exec(select(StubRow).where(
+            StubRow.run_ticket == ticket, StubRow.run_seq == seq, StubRow.status == "orphaned").order_by(col(StubRow.id))).all())
+
+
 def open_for_tickets(engine, tickets: set[str]) -> list[StubRow]:
-    """Open stubs whose owner is one of `tickets`."""
+    """Unfinished stubs (open or orphaned) whose owner is one of `tickets`."""
     if not tickets:
         return []
     with Session(engine) as s:
         return list(s.exec(select(StubRow).where(
-            col(StubRow.run_ticket).in_(tickets), StubRow.status == "open").order_by(col(StubRow.id))).all())
+            col(StubRow.run_ticket).in_(tickets), col(StubRow.status).in_(UNFINISHED)).order_by(col(StubRow.id))).all())
 
 
-def brief_section(rows: list[StubRow]) -> str:
+def brief_section(rows: list[StubRow], orphaned: list[StubRow] | None = None) -> str:
     """The reviewers' `## Declared stubs` section: what the Coder declared, and the rule for the undeclared ones."""
     lines = ["## Declared stubs", ""]
-    if rows:
+    if rows or orphaned:
         lines += [f"- `{where(r)}` waits on #{r.waits_on}: {r.what}" for r in rows]
+        lines += [
+            f"- `{where(r)}` waits on #{r.waits_on}: {r.what}. ORPHANED: {r.resolution}. The Coder must fix the stand-in "
+            f"or the number in this run (report it as `should_fix` otherwise)."
+            for r in orphaned or []
+        ]
     else:
         lines.append("The Coder declared no stubs.")
     lines += [
@@ -88,7 +116,11 @@ def render_block(rows: list[StubRow]) -> str:
     if not rows:
         return ""
     lines = [MARK_START, HEADING, ""]
-    lines += [f"- `{where(r)}` waits on #{r.waits_on} (from #{r.run_ticket}): {r.what}" for r in rows]
+    for r in rows:
+        line = f"- `{where(r)}` waits on #{r.waits_on} (from #{r.run_ticket}): {r.what}"
+        if r.status == "orphaned":  # the item is on the owner ticket in the mifal inbox
+            line += f" **orphaned: needs your decision** ({r.resolution}); see the item on #{r.run_ticket} in the mifal inbox"
+        lines.append(line)
     lines.append(MARK_END)
     return "\n".join(lines)
 
@@ -162,23 +194,31 @@ async def _resolve(rt: Runtime, gh: GitHub, row: StubRow) -> bool:
         if pr_number is not None:
             return False  # its workflow is not active: tried again on the next pass
         # open issue, but no open PR to send the work back on: a follow-up ticket below
+    title = f"{row.what}, now that #{row.waits_on} merged"
+    await _follow_up(rt, gh, row, owner, workflow_id, title, _followup_body(row), f"waited on #{row.waits_on}, which merged")
+    return True
+
+
+async def _follow_up(
+    rt: Runtime, gh: GitHub, row: StubRow, owner: int, workflow_id: str | None, title: str, body: str, why: str,
+) -> int:
+    """A follow-up ticket for a stub (Backlog on the owner's board, triage skipped) and the stub marked resolved."""
     wf = workflow_id or next((m.id for m in rt.active_workflows()), None)
     meta = next((m for m in rt.active_workflows() if m.id == wf), None)
     labels = [*(meta.filter_labels if meta is not None else []), *([claim_label(wf)] if wf else [])]
     from .. import triage as triage_mod
 
-    title = f"{row.what}, now that #{row.waits_on} merged"[:200]
-    created = await asyncio.to_thread(gh.create_issue, title, _followup_body(row), list(dict.fromkeys(labels)))
+    created = await asyncio.to_thread(gh.create_issue, title[:200], body, list(dict.fromkeys(labels)))
     triage_mod.mark_mifal_created(rt.engine, created.number)
     await _mark(rt, row, f"follow-up #{created.number}", created.number)
     try:
         await asyncio.to_thread(
             gh.create_comment, owner,
-            f"<!-- mifal:note -->\nmifal: `{where(row)}` waited on #{row.waits_on}, which merged. Follow-up: #{created.number}.",
+            f"<!-- mifal:note -->\nmifal: `{where(row)}` {why}. Follow-up: #{created.number}.",
         )
     except Exception as exc:  # noqa: BLE001 - the comment is best effort; the stub is linked on the row
         log.info("could not link the stub follow-up on #%s: %s", owner, exc)
-    return True
+    return created.number
 
 
 async def _mark(rt: Runtime, row: StubRow, resolution: str, ticket: int | None) -> None:
@@ -201,3 +241,168 @@ async def _open_pr(rt: Runtime, gh: GitHub, owner: int) -> int | None:
     branch = (latest.branch if latest is not None else None) or issue_branch(owner)
     pr = await asyncio.to_thread(gh.find_pr, branch)
     return pr.number if pr is not None and pr.state == "open" else None
+
+
+# ---- orphaned stubs (issue #651) -----------------------------------------------------------------------------
+
+
+def _not_found(exc: BaseException) -> bool:
+    """Only an HTTP 404 answer (the transport's `_NotFound`, or the fake's same-worded error) says "does not exist"."""
+    return isinstance(exc, _NotFound) or str(exc).startswith("GitHub returned HTTP 404")
+
+
+async def _target_problem(gh: GitHub, number: int, own: str) -> str | None:
+    """Why a stub cannot wait on `number` (None: it can). A GitHub failure other than "not found" is raised."""
+    if str(number) == own:
+        return f"#{number} is the stub's own ticket"
+    try:
+        detail = await asyncio.to_thread(gh.get_issue, number)
+    except Exception as exc:  # noqa: BLE001 - only "not found" is an answer
+        if _not_found(exc):
+            return f"#{number} does not exist"
+        raise
+    if detail.state == "closed":
+        return f"#{number} is already closed"
+    return None
+
+
+async def _orphan(rt: Runtime, row: StubRow, reason: str) -> bool:
+    """`open` -> `orphaned` with the reason (idempotent: only an open stub changes)."""
+    def write() -> bool:
+        with Session(rt.engine) as s:
+            fresh = s.get(StubRow, row.id)
+            if fresh is None or fresh.status != "open":
+                return False
+            fresh.status, fresh.resolution = "orphaned", reason
+            s.add(fresh)
+            s.commit()
+            return True
+
+    done = await asyncio.to_thread(write)
+    if done:
+        log.info("stub %s of #%s is orphaned: %s", where(row), row.run_ticket, reason)
+    return done
+
+
+async def validate_declared(rt: Runtime, gh: GitHub | None, ticket: str, seq: int) -> int:
+    """Right after a Coder step declared its stubs: a number that does not exist, is the run's own ticket or is already
+    closed is orphaned at once (the reviewers' brief says so). A GitHub failure leaves the stub open for the sync pass."""
+    if gh is None:
+        return 0
+    orphaned = 0
+    for row in await asyncio.to_thread(open_for_run, rt.engine, ticket, seq):
+        try:
+            problem = await _target_problem(gh, row.waits_on, ticket)
+        except Exception as exc:  # noqa: BLE001 - checked again by the sync pass
+            log.info("could not check the ticket #%s a stub waits on: %s", row.waits_on, exc)
+            continue
+        if problem is not None and await _orphan(rt, row, problem):
+            orphaned += 1
+    return orphaned
+
+
+async def check_waiting(rt: Runtime, gh: GitHub, merged: set[int]) -> None:
+    """Sync pass: an open stub whose ticket is closed without a merged mifal PR. A PR on another branch that closed it
+    resolves the stub as merged; otherwise the stub is orphaned. Tickets in `merged` (their mifal PR merged) are left
+    to `on_merged`."""
+    with Session(rt.engine) as s:
+        numbers = sorted({r.waits_on for r in s.exec(select(StubRow).where(StubRow.status == "open")).all()} - merged)
+    for number in numbers:
+        try:
+            detail = await asyncio.to_thread(gh.get_issue, number)
+        except Exception as exc:  # noqa: BLE001
+            if not _not_found(exc):
+                log.info("could not read #%s for the stubs waiting on it: %s", number, exc)
+                continue
+            await _orphan_waiting(rt, number, f"#{number} does not exist")
+            continue
+        if detail.state != "closed":
+            continue
+        try:  # a ticket closed as not planned was not done by a PR, whatever merely mentions it
+            closing = (await asyncio.to_thread(gh.closing_pr, number)) if detail.state_reason != "not_planned" else None
+        except Exception as exc:  # noqa: BLE001 - tried again on the next pass
+            log.info("could not read what closed #%s: %s", number, exc)
+            continue
+        if closing is not None and closing.state == "merged":
+            await on_merged(rt, gh, number)
+            continue
+        how = "as not planned" if detail.state_reason == "not_planned" else "without a merged pull request"
+        await _orphan_waiting(rt, number, f"#{number} was closed {how}")
+
+
+async def _orphan_waiting(rt: Runtime, number: int, reason: str) -> None:
+    with Session(rt.engine) as s:
+        rows = list(s.exec(select(StubRow).where(StubRow.waits_on == number, StubRow.status == "open")).all())
+    for row in rows:
+        await _orphan(rt, row, reason)
+
+
+def _orphaned_row(rt: Runtime, stub_id: int) -> StubRow:
+    with Session(rt.engine) as s:
+        row = s.get(StubRow, stub_id)
+        if row is None:
+            raise StubError(f"no stub {stub_id}", missing=True)
+        if row.status != "orphaned":
+            raise StubError(f"stub {stub_id} is {row.status}, not orphaned")
+        s.expunge(row)
+        return row
+
+
+async def act(
+    rt: Runtime, gh: GitHub, stub_id: int, action: str, ticket: int | None = None, note: str = "",
+) -> StubRow:
+    """The owner's decision on an orphaned stub: `ticket` (a follow-up ticket), `repoint` (wait on `ticket`) or `drop`."""
+    if action not in ACTIONS:
+        raise StubError(f"unknown action {action!r}")
+    row = await asyncio.to_thread(_orphaned_row, rt, stub_id)
+    note = note.strip()
+    if action == "ticket":
+        owner = int(row.run_ticket) if row.run_ticket.isdigit() else None
+        if owner is None:
+            raise StubError(f"the owner of stub {stub_id} is not a ticket")
+        with Session(rt.engine) as s:
+            issue = s.get(IssueRow, owner)
+            run = s.exec(select(RunRow).where(RunRow.ticket == row.run_ticket, RunRow.seq == row.run_seq)).first()
+        workflow_id = (issue.workflow_id if issue is not None else None) or (run.workflow_id if run is not None else None)
+        body = (
+            "<!-- mifal:stub -->\n"
+            f"{row.what}.\n\n"
+            f"A stand-in is waiting for this: `{where(row)}` (declared by the Coder of #{row.run_ticket}). "
+            f"It waited on #{row.waits_on}, which will not merge: {row.resolution}.\n"
+            + (f"\nOwner's note: {note}\n" if note else "")
+        )
+        await _follow_up(rt, gh, row, owner, workflow_id, row.what, body, f"waited on #{row.waits_on} ({row.resolution})")
+    elif action == "repoint":
+        if ticket is None:
+            raise StubError("choose the ticket to wait on")
+        try:
+            problem = await _target_problem(gh, ticket, row.run_ticket)
+        except Exception as exc:  # noqa: BLE001 - the owner can retry
+            raise StubError(f"could not check #{ticket}: {exc}") from exc
+        if problem is not None:
+            raise StubError(problem)
+
+        def repoint() -> None:
+            with Session(rt.engine) as s:
+                fresh = s.get(StubRow, stub_id)
+                if fresh is not None:
+                    fresh.waits_on, fresh.status, fresh.resolution = ticket, "open", ""
+                    s.add(fresh)
+                    s.commit()
+
+        await asyncio.to_thread(repoint)
+    else:
+        def drop() -> None:
+            with Session(rt.engine) as s:
+                fresh = s.get(StubRow, stub_id)
+                if fresh is not None:
+                    fresh.status, fresh.resolution, fresh.resolved_at = "dropped", note or "dropped by the owner", utcnow()
+                    s.add(fresh)
+                    s.commit()
+
+        await asyncio.to_thread(drop)
+    with Session(rt.engine) as s:
+        out = s.get(StubRow, stub_id)
+        assert out is not None
+        s.expunge(out)
+        return out

@@ -368,6 +368,39 @@ def _draft_of(option: dict[str, Any]) -> str | None:
     return text if option.get("action") == "answer" and isinstance(text, str) and text.strip() else None
 
 
+def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """Issue #651: a stub whose ticket was closed without merging waits for the owner: turn it into a ticket, re-point
+    it or drop it. One item per stub, listed on the owner ticket."""
+    from .db import StubRow
+
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(select(StubRow).where(StubRow.status == "orphaned").order_by(col(StubRow.id))).all())
+        if not rows:
+            return []
+        issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
+    out: list[AttentionItem] = []
+    for row in rows:
+        owner = int(row.run_ticket) if row.run_ticket.isdigit() else None
+        issue = issues.get(owner) if owner is not None else None
+        where = f"{row.file}:{row.line}" if row.line else row.file
+        out.append(AttentionItem(
+            id=_id("stub", row.id, row.waits_on), kind="stub", repo=ctx.id, repo_name=name,
+            workflow=issue.workflow_id if issue is not None else None, issue_number=owner,
+            title=issue.title if issue is not None else "", run_seq=row.run_seq,
+            summary=f"`{where}` waited on #{row.waits_on}, which was closed without merging ({row.resolution}). "
+                    f"The stand-in: {row.what}",
+            action="stub_orphaned", link=repo_link(ctx.id, f"/runs/{row.run_ticket}/{row.run_seq}"),
+            problem_key=f"stub:{row.id}",
+            options=[
+                AttentionOption(index=0, label="Turn into a ticket", action="stub_ticket",
+                                why="A follow-up ticket in Backlog on the owner's board", recommended=True),
+                AttentionOption(index=1, label="Re-point", action="stub_repoint", why="Wait on another ticket"),
+                AttentionOption(index=2, label="Drop", action="stub_drop", why="The stand-in is fine as it is"),
+            ],
+        ))
+    return out
+
+
 def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
     """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
     and the cause keys of those problems (their plain items are not listed next to them)."""
@@ -430,6 +463,7 @@ def build_repo(
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
                       ("base_red", lambda: _base_red_items(ctx, name)),
+                      ("stubs", lambda: _stub_items(ctx, name)),
                       ("flaky_env", lambda: _flaky_env_items(ctx, name))):
         try:
             out.extend(fn())

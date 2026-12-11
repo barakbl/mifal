@@ -37,6 +37,7 @@ SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
     "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
+    "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
@@ -49,9 +50,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "stub": "🪧"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "stub": "Orphaned stub"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
