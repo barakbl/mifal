@@ -62,7 +62,7 @@ describe('TimeReportPage', () => {
     const rows = screen.getAllByTestId('time-ticket')
     expect(rows).toHaveLength(2)
     expect(within(rows[0]).getAllByTestId(/^seg-/).map((e) => e.dataset.testid)).toEqual(['seg-coding', 'seg-tests'])
-    expect(within(rows[0]).getByTestId('seg-tests')).toHaveAttribute('title', expect.stringContaining('above the core count'))
+    expect(within(rows[0]).getByTestId('seg-tests').closest('[data-hint]')).toHaveAccessibleDescription(expect.stringContaining('above the core count'))
     const table = screen.getByTestId('time-phases')
     expect(within(table).getByText('Waiting for a check slot')).toBeInTheDocument()
     expect(within(table).getAllByText('10m 00s').length).toBeGreaterThan(0)

@@ -1,5 +1,6 @@
 // The chat about one version of a demo. A message adds nothing to the changes list. When the agent proposes changes, each
 // shows as one editable line with "Add to changes" (a `proposed` item); nothing is added without the click.
+import { useComposerKeys } from '@/lib/composer-keys'
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlertIcon, MessageSquareIcon, SendIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -65,6 +66,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
     if (!t || sending) return
     onSend(t, () => { setText(''); setBring('') }, bring && bringChoices.some((c) => c.id === bring) ? bring : undefined)
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   return (
     <section aria-label="Chat" data-testid="chat-panel" className={cn('space-y-2.5 rounded-xl border bg-card p-3.5', className)}>
       <h2 className="flex items-center gap-2 text-sm font-semibold"><MessageSquareIcon className="size-4 text-muted-foreground" aria-hidden /> Chat</h2>
@@ -105,7 +107,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
           <Textarea
             data-testid="chat-input" aria-label="Message" value={text} rows={2} maxLength={4000} placeholder="Ask or describe a change…"
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
+            onKeyDown={composerKeys}
           />
           <Button size="icon" className="max-md:size-11" data-testid="chat-send" aria-label="Send" disabled={!text.trim() || sending} onClick={submit}>
             <SendIcon />

@@ -1,5 +1,6 @@
 // Layout for every `/r/:repo/*` route: resolves the repo, shows the "not found" / "folder missing" pages, and records
 // the repo as the last-used one. Also the legacy (pre-multi-repo) redirects.
+import { Hint } from '@/components/hint'
 import { Fragment, useEffect } from 'react'
 import { FolderSearchIcon, LayoutGridIcon, RotateCwIcon, SearchXIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router'
@@ -89,9 +90,9 @@ export function RepoMissing({ repo }: { repo: RepoSummary }) {
         {repo.state_detail && !/no longer (exists|a git repository)$/.test(repo.state_detail) && (
           <p className="mt-2 text-sm text-balance break-words text-muted-foreground" data-testid="repo-missing-detail">{repo.state_detail}</p>
         )}
-        <p className="mt-3 max-w-full rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all text-muted-foreground" title={repo.state_detail ?? undefined}>
+        <p className="mt-3 max-w-full rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all text-muted-foreground"><Hint text={repo.state_detail ?? undefined}>
           {repo.path}
-        </p>
+        </Hint></p>
         <div className="mt-6 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
           <Button className="max-md:h-11" onClick={() => useRelocateRepoDialog.getState().open(repo.id)} data-testid="repo-relocate">
             <FolderSearchIcon /> Relocate…

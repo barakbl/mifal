@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeftIcon, RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
@@ -47,9 +48,9 @@ const pct = (share: number) => `${Math.round(share * 100)}%`
 
 function LoadFlag({ label }: { label: string }) {
   return (
-    <span title={label} aria-label={label} className="inline-flex align-middle text-amber-600">
+    <Hint text={label}><span aria-label={label} className="inline-flex align-middle text-amber-600">
       <TriangleAlertIcon className="size-3.5" />
-    </span>
+    </span></Hint>
   )
 }
 
@@ -91,13 +92,11 @@ function TicketBar({ t, max, labels }: { t: TicketTime; max: number; labels: Map
       style={{ width: `${Math.max(4, (t.total_ms / max) * 100)}%` }}
     >
       {ids.map((id) => (
-        <span
-          key={id}
+        <Hint key={id} text={`${labels.get(id) ?? id}: ${fmtMs(t.phases[id])}${t.high_load.includes(id) ? ' (the load was above the core count)' : ''}`}><span
           data-testid={`seg-${id}`}
-          title={`${labels.get(id) ?? id}: ${fmtMs(t.phases[id])}${t.high_load.includes(id) ? ' (the load was above the core count)' : ''}`}
           className={cn('h-full', t.high_load.includes(id) && 'bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgb(0_0_0/0.18)_3px_5px)]')}
           style={{ width: `${(t.phases[id] / t.total_ms) * 100}%`, backgroundColor: PHASE_COLORS[id] ?? '#94a3b8' }}
-        />
+        /></Hint>
       ))}
     </div>
   )
@@ -108,7 +107,7 @@ function TicketRow({ t, max, labels, showRepo }: { t: TicketTime; max: number; l
     <li data-testid="time-ticket" className="flex flex-col gap-1.5 border-b px-3 py-2.5 last:border-b-0 md:flex-row md:items-center md:gap-4">
       <div className="flex min-w-0 items-baseline gap-2 md:w-72 md:shrink-0">
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{showRepo ? `${t.repo_name} ` : ''}#{t.number ?? '?'}</span>
-        <span className="truncate text-sm" title={t.title}>{t.title}</span>
+        <Hint text={t.title}><span className="truncate text-sm">{t.title}</span></Hint>
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="min-w-0 flex-1">{t.total_ms > 0 ? <TicketBar t={t} max={max} labels={labels} /> : <span className="text-xs text-muted-foreground">No timings recorded</span>}</div>

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useId, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Cable, Copy, CopyPlus, Loader2, Minus, Plus, Trash2 } from 'lucide-react'
@@ -822,9 +823,9 @@ function Connections({ node }: { node: WorkflowNode }) {
                   <span className="flex-1 text-muted-foreground">Not connected</span>
                 )}
                 {parallel && i === 0 && (
-                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground" title="These branches run at the same time">
+                  <Hint text={"These branches run at the same time"}><span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
                     {edges.length} in parallel
-                  </span>
+                  </span></Hint>
                 )}
               </li>
             )

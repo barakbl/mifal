@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownIcon, ArrowUpIcon, ExternalLinkIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
@@ -73,7 +74,7 @@ function RepoRow({ repo, index, count, busy, onMove, onRename, onRemove }: {
           <StateBadge repo={repo} />
         </div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="truncate font-mono" title={repo.path}>{tildify(repo.path)}</span>
+          <Hint text={repo.path}><span className="truncate font-mono">{tildify(repo.path)}</span></Hint>
           {repo.github && <span className="inline-flex items-center gap-1"><GithubMark className="size-3" />{repo.github}</span>}
         </div>
       </div>

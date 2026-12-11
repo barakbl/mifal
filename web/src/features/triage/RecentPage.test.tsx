@@ -72,7 +72,7 @@ describe('Recently triaged', () => {
     expect(within(rows[1]).getByTestId('undo-button')).toBeDisabled()
     expect(within(rows[1]).getByTestId('undo-button')).toHaveTextContent('Undo expired')
     expect(within(rows[2]).getByTestId('undo-button')).toHaveTextContent('Moved on')
-    expect(within(rows[2]).getByTestId('undo-button')).toHaveAttribute('title', 'a run started')
+    expect(within(rows[2]).getByTestId('undo-button').closest('[data-hint]')).toHaveAccessibleDescription('a run started')
     expect(screen.getByTestId('recent-tab-count')).toHaveTextContent('1')
     expect(within(rows[0]).getByText('mobile')).toBeInTheDocument()
     expect(within(rows[0]).getByText('Normal')).toBeInTheDocument()

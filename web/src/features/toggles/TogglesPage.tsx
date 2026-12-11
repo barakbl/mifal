@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangleIcon, HistoryIcon, RotateCwIcon, ToggleRightIcon, TrashIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -74,10 +75,10 @@ function Refs({ t, own = false }: { t: ToggleView; own?: boolean }) {
     <span className="inline-flex flex-wrap gap-1.5 font-mono text-xs">
       {t.ticket !== null && (own
         ? <a data-testid="toggle-ticket" title="Ticket" href={`${MIFAL_GITHUB}/issues/${t.ticket}`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">#{t.ticket}</a>
-        : <span data-testid="toggle-ticket" title="Ticket">#{t.ticket}</span>)}
+        : <Hint text={"Ticket"}><span data-testid="toggle-ticket">#{t.ticket}</span></Hint>)}
       {t.pr !== null && (own
         ? <a data-testid="toggle-pr" title="Pull request" href={`${MIFAL_GITHUB}/pull/${t.pr}`} target="_blank" rel="noreferrer" className="text-muted-foreground underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">PR #{t.pr}</a>
-        : <span data-testid="toggle-pr" title="Pull request" className="text-muted-foreground">PR #{t.pr}</span>)}
+        : <Hint text={"Pull request"}><span data-testid="toggle-pr" className="text-muted-foreground">PR #{t.pr}</span></Hint>)}
     </span>
   )
 }
@@ -85,7 +86,7 @@ function Refs({ t, own = false }: { t: ToggleView; own?: boolean }) {
 function Meta({ t }: { t: ToggleView }) {
   return (
     <span className="text-xs text-muted-foreground">
-      {t.changed_by || 'unknown'} · <time dateTime={t.changed_at} title={t.changed_at}>{relativeTime(t.changed_at) || '–'}</time>
+      {t.changed_by || 'unknown'} · <Hint text={t.changed_at}><time dateTime={t.changed_at}>{relativeTime(t.changed_at) || '–'}</time></Hint>
     </span>
   )
 }
@@ -171,13 +172,13 @@ function Table({ rows, a, own = false }: { rows: Row[]; a: Actions; own?: boolea
                 {!own && <td className="px-3 py-2.5 text-muted-foreground">{row.service.name}</td>}
                 <td className="max-w-72 px-3 py-2.5">
                   <p className="font-mono text-[13px] font-medium">{row.toggle.name}<Badges row={row} a={a} /></p>
-                  {row.toggle.description && <p className="line-clamp-2 text-xs text-muted-foreground" title={row.toggle.description}>{row.toggle.description}</p>}
+                  {row.toggle.description && <p className="line-clamp-2 text-xs text-muted-foreground"><Hint text={row.toggle.description}>{row.toggle.description}</Hint></p>}
                 </td>
                 <td className="px-3 py-2.5">
                   <StateSwitch id={id} label={row.toggle.name} value={row.toggle.state} states={switchStates(row)} disabled={a.busy === id} onChange={(s) => a.onChange(row, s)} />
                 </td>
                 <td className="px-3 py-2.5 max-lg:hidden"><Refs t={row.toggle} own={isMifal(row)} /></td>
-                <td className="px-3 py-2.5 tabular-nums text-muted-foreground max-lg:hidden" title={row.toggle.created_at}>{age(row.toggle.created_at)}</td>
+                <td className="px-3 py-2.5 tabular-nums text-muted-foreground max-lg:hidden"><Hint text={row.toggle.created_at}>{age(row.toggle.created_at)}</Hint></td>
                 <td className="px-3 py-2.5"><Meta t={row.toggle} /></td>
                 <td className="px-3 py-2.5 text-right"><RowActions row={row} a={a} /></td>
               </tr>

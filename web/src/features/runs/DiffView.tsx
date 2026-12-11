@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRightIcon, FileDiffIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -60,9 +61,9 @@ const FileSection = memo(function FileSection({ file, id, defaultOpen, focused =
           className="flex w-full items-center gap-2 bg-muted/50 px-2.5 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
         >
           <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
-          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>
+          <Hint focusable={false} text={file.path}><span className="min-w-0 flex-1 truncate font-mono text-xs">
             {file.status === 'renamed' && file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-          </span>
+          </span></Hint>
           {label && <span className="rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground">{label}</span>}
           <Counts add={file.additions} del={file.deletions} />
         </button>
@@ -135,7 +136,7 @@ export function DiffBody({ patch, stats, focusPath }: { patch: string; stats?: D
                 onClick={() => document.getElementById(`diff-file-${f.idx}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
                 className="flex w-full items-center gap-2 px-2.5 py-1 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
               >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}>{f.path}</span>
+                <Hint focusable={false} text={f.path}><span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span></Hint>
                 <Counts add={f.additions} del={f.deletions} />
               </button>
             </li>

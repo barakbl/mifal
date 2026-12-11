@@ -1,4 +1,5 @@
 // The Prod verify facts of a `verify` run (docs/prod.md): commit, release, prod link and, in Ask mode, Approve deploy.
+import { Hint } from '@/components/hint'
 import { ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { recoveryText, useApproveDeploy, useCancelDeploy, VerifyActionButtons } from '@/features/board/prodVerify'
@@ -20,7 +21,7 @@ export function RunVerify({ record }: { record: RunRecord }) {
       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
         <RocketIcon className="size-4" aria-hidden /> Prod verify
       </span>
-      <span className="font-mono text-xs text-muted-foreground" data-testid="run-verify-sha" title={v.sha}>{v.sha.slice(0, 7)}</span>
+      <Hint text={v.sha}><span className="font-mono text-xs text-muted-foreground" data-testid="run-verify-sha">{v.sha.slice(0, 7)}</span></Hint>
       {v.release && <span className="font-mono text-xs" data-testid="run-verify-release">release {v.release}</span>}
       {v.url && (
         <a

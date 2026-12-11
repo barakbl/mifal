@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ArchiveIcon, RotateCcwIcon, TriangleAlertIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -49,7 +50,7 @@ export function TriageStrip({ triaged, onTriaged }: { triaged: boolean; onTriage
           <TriangleAlertIcon className="size-3" /> {high} high-impact pending
         </Badge>
       )}
-      {text && <p data-testid="triage-summary" className="min-w-0 text-sm break-words text-muted-foreground" title="Triage in the last 7 days">{text}</p>}
+      {text && <p data-testid="triage-summary" className="min-w-0 text-sm break-words text-muted-foreground"><Hint text={"Triage in the last 7 days"}>{text}</Hint></p>}
       <button
         type="button"
         aria-pressed={triaged}

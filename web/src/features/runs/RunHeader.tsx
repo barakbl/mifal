@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -93,7 +94,7 @@ function RetroLine({ retro, repo }: { retro: NonNullable<RunDetail['record']['re
         </Link>
       )}
       {retro.status === 'running' && <span className="text-xs text-muted-foreground" data-testid="retro-status">Reviewing what this run learned…</span>}
-      {retro.status === 'failed' && <span className="text-xs text-muted-foreground" data-testid="retro-status" title={retro.error ?? undefined}>Learning review failed</span>}
+      {retro.status === 'failed' && <Hint text={retro.error ?? undefined}><span className="text-xs text-muted-foreground" data-testid="retro-status">Learning review failed</span></Hint>}
     </div>
   )
 }
@@ -285,7 +286,7 @@ export function RunHeader({
         {r.branch && (
           <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
             <GitBranchIcon className="size-3.5 shrink-0" aria-hidden />
-            <code className="truncate font-mono text-xs text-foreground/90" title={r.branch}>{r.branch}</code>
+            <Hint text={r.branch}><code className="truncate font-mono text-xs text-foreground/90">{r.branch}</code></Hint>
             <CopyButton text={r.branch} label="Copy branch name" />
           </span>
         )}
@@ -336,7 +337,7 @@ export function RunHeader({
         {canSendBack && (
           <Button
             size="sm" variant="outline" data-testid="run-send-back" className="max-md:h-11" disabled={!!sendBackReason}
-            title={sendBackReason ?? undefined} aria-describedby={sendBackReason ? 'run-send-back-reason' : undefined}
+            aria-describedby={sendBackReason ? 'run-send-back-reason' : undefined}
             onClick={() => setSendingBack(true)}
           >
             <SendIcon />Send back to Coder

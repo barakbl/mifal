@@ -102,12 +102,13 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
             return (
               <DropdownMenuItem key={a} disabled data-testid={`action-${a}`}>
                 <m.icon /> {m.label}
+                <span className="ml-auto text-xs text-muted-foreground" data-testid={`action-${a}-reason`}>{a === 'move_down' ? 'Already last' : 'Already first'}</span>
               </DropdownMenuItem>
             )
           }
           if (blocked) {
             return (
-              <DropdownMenuItem key={a} disabled title={blocked} data-testid={`action-${a}`}>
+              <DropdownMenuItem key={a} disabled data-testid={`action-${a}`}>
                 <m.icon /> {m.label}
                 <span className="ml-auto text-xs text-muted-foreground" data-testid="action-send_back-reason">{blocked}</span>
               </DropdownMenuItem>

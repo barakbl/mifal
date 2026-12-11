@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { CheckCircle2Icon, CircleDashedIcon, CircleSlashIcon, ListTodoIcon, RotateCcwIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
 import type { ScreenStatus, ScreenStatusName, ScreensState } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { ApproveDialog } from './ApproveDialog'
@@ -17,7 +18,7 @@ const LABEL: Record<ScreenStatusName, { text: string; tone: string; icon: typeof
 }
 
 export function ScreensList({
-  number, option, version, state, loading, editable, busy, onApprove, onReopen, onOverride,
+  number, option, version, state, loading, editable, busy, lockedReason, onApprove, onReopen, onOverride,
 }: {
   number: number; option: string
   /** the latest version: the thumbnails of a screen that is not approved come from it */
@@ -25,6 +26,8 @@ export function ScreensList({
   state: ScreensState | undefined; loading: boolean
   /** the design is open and no job runs */
   editable: boolean; busy: boolean
+  /** why `editable` is false, shown when a disabled button is tapped */
+  lockedReason?: string | null
   onApprove: (screen: string) => void; onReopen: (screen: string) => void
   onOverride?: (screen: string, state: string, reason: string | null) => void
 }) {
@@ -49,13 +52,17 @@ export function ScreensList({
               <span className="min-w-0 flex-1 break-words font-medium [overflow-wrap:anywhere]">{s.screen}</span>
               <Badge variant="outline" data-testid="screen-status" className={cn('gap-1', l.tone)}><Icon className="size-3" aria-hidden /> {l.text}</Badge>
               {s.status === 'approved' ? (
-                <Button variant="ghost" size="sm" className="max-md:h-11" data-testid="screen-reopen" disabled={!editable || busy} onClick={() => onReopen(s.screen)}>
-                  <RotateCcwIcon /> Reopen
-                </Button>
+                <DisabledReason reason={!editable ? lockedReason : busy ? 'Saving the last change…' : null}>
+                  <Button variant="ghost" size="sm" className="max-md:h-11" data-testid="screen-reopen" disabled={!editable || busy} onClick={() => onReopen(s.screen)}>
+                    <RotateCcwIcon /> Reopen
+                  </Button>
+                </DisabledReason>
               ) : s.status !== 'not needed' ? (
-                <Button variant="outline" size="sm" className="max-md:h-11" data-testid="screen-approve" disabled={!editable || busy} onClick={() => setAskingName(s.screen)}>
-                  Approve…
-                </Button>
+                <DisabledReason reason={!editable ? lockedReason : busy ? 'Saving the last change…' : null}>
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="screen-approve" disabled={!editable || busy} onClick={() => setAskingName(s.screen)}>
+                    Approve…
+                  </Button>
+                </DisabledReason>
               ) : null}
               {(s.reason || s.open_items > 0) && s.status !== 'approved' && (
                 <p data-testid="screen-reason" className="basis-full break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">

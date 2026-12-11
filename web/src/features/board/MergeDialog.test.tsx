@@ -337,7 +337,7 @@ describe('card merge badge', () => {
     renderCard({ merge_state: 'merge_failed', merge_detail: 'Merge failed: the rebase could not resolve the merge conflict. README.md' })
     const badge = screen.getByTestId('merge-state-7')
     expect(badge).toHaveTextContent('Merge failed')
-    expect(badge).toHaveAttribute('title', expect.stringContaining('README.md'))
+    expect(badge.closest('[data-hint]')).toHaveAccessibleDescription(expect.stringContaining('README.md'))
     expect(screen.getByTestId('merge-detail-7')).toHaveTextContent('README.md')
   })
 
@@ -345,7 +345,7 @@ describe('card merge badge', () => {
     renderCard({ merge_state: 'merging', merge_detail: '' })
     const badge = screen.getByTestId('merge-state-7')
     expect(badge).toHaveTextContent('In progress')
-    expect(badge).toHaveAttribute('title', expect.stringContaining('Merge in progress'))
+    expect(badge.closest('[data-hint]')).toHaveAccessibleDescription(expect.stringContaining('Merge in progress'))
     expect(badge.querySelector('.animate-spin')).not.toBeNull()
     expect(screen.queryByTestId('merge-detail-7')).toBeNull()
   })

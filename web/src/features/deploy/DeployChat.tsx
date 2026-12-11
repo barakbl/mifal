@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { LoaderCircleIcon, SendIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -24,6 +25,7 @@ export function DeployChat({ repo, sha, exclude }: { repo: string; sha: string; 
     setText('')
     send.mutate(next)
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   return (
     <section data-testid="deploy-chat" aria-label="Chat with the deployment agent" className="space-y-3 rounded-xl border p-4">
       <h2 className="text-sm font-medium">Ask the deployment agent</h2>
@@ -46,7 +48,7 @@ export function DeployChat({ repo, sha, exclude }: { repo: string; sha: string; 
           rows={2}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
+          onKeyDown={composerKeys}
           placeholder="Is it safe to deploy this today?"
           className="min-h-11 min-w-0 flex-1 resize-y rounded-lg border bg-background px-3 py-2 text-sm"
         />

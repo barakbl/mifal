@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, CheckIcon, LoaderCircleIcon, SendIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -48,6 +49,7 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
       onError: (e) => setItems((cur) => [...cur, { role: 'assistant', content: e instanceof Error ? e.message : 'The chat failed.', error: true }]),
     })
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => send(draft))
 
   const patch = (idx: number, ai: number, next: Partial<ActionState>) =>
     setItems((cur) => cur.map((it, i) => (i !== idx ? it : { ...it, actions: it.actions?.map((a, j) => (j === ai ? { ...a, ...next } : a)) })))
@@ -103,7 +105,7 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
       <form className="flex items-end gap-2 border-t p-2" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
         <Textarea
           value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Message" rows={1} placeholder="Ask about this problem…"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }}
+          onKeyDown={composerKeys}
           className="max-h-32 min-h-9 flex-1 resize-none"
         />
         <Button type="submit" size="icon" disabled={!draft.trim() || chat.isPending} aria-label="Send"><SendIcon /></Button>

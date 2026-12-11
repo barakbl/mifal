@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { CalendarIcon, CircleCheckIcon, CopyIcon, ExternalLinkIcon, KanbanSquareIcon, MoreHorizontalIcon, PencilIcon, PowerIcon, PowerOffIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -141,9 +142,9 @@ export function WorkflowCard({ workflow: w, type, activating, onActivate, onDeac
           </Tooltip>
         )}
         {w.has_draft && (
-          <span data-testid="draft-dot" className="inline-flex items-center gap-1 text-xs text-muted-foreground" title="Has unpublished changes">
+          <Hint text={"Has unpublished changes"}><span data-testid="draft-dot" className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             <span aria-hidden className="size-1.5 rounded-full bg-status-warn" /> Draft
-          </span>
+          </span></Hint>
         )}
         {w.counts.review > 0 && (
           <span data-testid="card-review-chip" className="inline-flex h-5 items-center rounded-full bg-brand/10 px-2 text-[11px] font-medium text-brand ring-1 ring-brand/25 ring-inset">

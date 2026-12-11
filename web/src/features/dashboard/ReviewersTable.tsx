@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import type { DashReviewer } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
@@ -32,11 +33,11 @@ export function ReviewersTable({ reviewers }: Props) {
                 <th scope="col" className={cn(head, sticky, 'text-left')}>Reviewer</th>
                 <th scope="col" className={head}>Sessions</th>
                 <th scope="col" className={head}>Cost</th>
-                <th scope="col" className={head} title="Blocking / should fix / nice to have">Findings</th>
-                <th scope="col" className={head} title="Fixed, plus follow-ups that became a ticket">Accepted</th>
-                <th scope="col" className={head} title="Accepted of raised">Resolution</th>
-                <th scope="col" className={head} title="Cost of the reviewer divided by its accepted findings">Cost / accepted</th>
-                <th scope="col" className={head} title="Share of review rounds in which it asked for changes">Asks for changes</th>
+                <th scope="col" className={head}><Hint text={"Blocking / should fix / nice to have"}>Findings</Hint></th>
+                <th scope="col" className={head}><Hint text={"Fixed, plus follow-ups that became a ticket"}>Accepted</Hint></th>
+                <th scope="col" className={head}><Hint text={"Accepted of raised"}>Resolution</Hint></th>
+                <th scope="col" className={head}><Hint text={"Cost of the reviewer divided by its accepted findings"}>Cost / accepted</Hint></th>
+                <th scope="col" className={head}><Hint text={"Share of review rounds in which it asked for changes"}>Asks for changes</Hint></th>
               </tr>
             </thead>
             <tbody>

@@ -43,7 +43,6 @@ describe('InboxPage manager suggestions', () => {
     expect(options.map((o) => o.textContent)).toEqual(['Resume the run', 'Send back to the Coder'])
     expect(options[0]).toHaveAttribute('data-recommended', 'true')
     expect(options[1]).not.toHaveAttribute('data-recommended')
-    expect(options[0]).toHaveAttribute('title', 'Continues at the failed step.')
     expect(row.getAllByTestId('manager-why')[0]).toHaveTextContent('Recommended. Continues at the failed step.')
     expect(row.getByTestId('manager-dismiss')).toHaveTextContent('Dismiss')
     for (const b of [...options, row.getByTestId('manager-dismiss')]) expect(b.className).toContain('max-md:min-h-10')

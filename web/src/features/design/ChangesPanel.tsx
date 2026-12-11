@@ -2,6 +2,7 @@
 // Your own pins, chat suggestions and the UI / UX review findings are items on it; each is approved, rejected (a one-line
 // reason, written into the brief) or carried to dev. Filter by source, severity, screen and status; an item jumps the demo
 // to its screen and state.
+import { Hint } from '@/components/hint'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -41,9 +42,9 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
   useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [click])
   return (
     <div ref={ref} data-testid="pin-draft" className="space-y-2 rounded-lg border border-brand/40 bg-brand/5 p-3">
-      <p className="truncate text-xs text-muted-foreground" title={click.selector}>
+      <p className="truncate text-xs text-muted-foreground"><Hint text={click.selector}>
         New change on <code className="break-all font-mono">{click.label || click.selector}</code>
-      </p>
+      </Hint></p>
       <Textarea
         autoFocus data-testid="pin-draft-text" aria-label="Change request" value={text} maxLength={1000} rows={3}
         placeholder="What should change here?" onChange={(e) => setText(e.target.value)}

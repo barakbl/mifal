@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { elapsedMs } from '@/lib/format-run'
 import type { StepProgressData } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -128,29 +129,28 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
     <div className="flex flex-col gap-1 pl-6" data-testid="step-progress">
       <div className="flex items-center gap-2">
         {bar}
-        <span
+        <Hint text={counts ? undefined : waiting ? 'Another check holds the slots' : 'Estimated from earlier runs'}><span
           className={cn('shrink-0 text-[10.5px] tabular-nums', failing ? 'font-medium text-status-fail-text' : 'text-muted-foreground')}
-          title={counts ? undefined : waiting ? 'Another check holds the slots' : 'Estimated from earlier runs'}
           data-testid={waiting ? 'progress-waiting' : undefined}
         >
           {text}
-        </span>
+        </span></Hint>
       </div>
       {counts && (
         <div className="flex min-w-0 items-baseline gap-x-2 text-[10.5px] text-muted-foreground">
           {counts.phase && <span className="shrink-0 font-medium">{counts.phase}</span>}
-          {timeText && <span className="shrink-0 tabular-nums" title="Time since the step got a check slot, and the usual time from earlier runs">{timeText}</span>}
-          {counts.current && <span className="min-w-0 flex-1 truncate font-mono" title={counts.current}>{counts.current}</span>}
+          {timeText && <Hint text={"Time since the step got a check slot, and the usual time from earlier runs"}><span className="shrink-0 tabular-nums">{timeText}</span></Hint>}
+          {counts.current && <Hint text={counts.current}><span className="min-w-0 flex-1 truncate font-mono">{counts.current}</span></Hint>}
         </div>
       )}
       {stallText && <span data-testid="progress-stalled" className="text-[11px] font-medium text-status-warn-text">{stallText}</span>}
       {shown.length > 0 && (
         <ul data-testid="progress-failures" className="space-y-0.5" aria-label="Failed tests so far">
           {shown.map((f) => (
-            <li key={f} className="truncate font-mono text-[10.5px] text-status-fail-text" title={f}>{f}</li>
+            <li key={f} className="truncate font-mono text-[10.5px] text-status-fail-text"><Hint text={f}>{f}</Hint></li>
           ))}
           {counts && counts.failed > shown.length && (
-            <li className="text-[10.5px] text-muted-foreground" title={failures.slice(FAILURES_SHOWN).join('\n') || undefined}>+{num(counts.failed - shown.length)} more</li>
+            <li className="text-[10.5px] text-muted-foreground"><Hint text={failures.slice(FAILURES_SHOWN).join('\n') || undefined}>+{num(counts.failed - shown.length)} more</Hint></li>
           )}
         </ul>
       )}

@@ -86,7 +86,7 @@ describe('RunView', () => {
     setup()
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Paginate the issues endpoint')
     expect(screen.getByTestId('current-steps')).toHaveTextContent('Coder')
-    expect(screen.getByText('mifal/issue-42')).toBeInTheDocument()
+    expect(screen.getByText('mifal/issue-42', { selector: ':not([hidden])' })).toBeInTheDocument()
     expect(screen.getByText('$1.37')).toBeInTheDocument()
     const rows = await screen.findAllByTestId('step-row')
     expect(rows.map((r) => r.getAttribute('data-step'))).toEqual([

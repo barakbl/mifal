@@ -1,4 +1,5 @@
 // Shared visuals: kind icons, step-role colours, board colour chip.
+import { Hint } from '@/components/hint'
 import { CircleDotIcon, GitMergeIcon, GitPullRequestIcon, RocketIcon, SearchIcon, SearchCheckIcon, type LucideIcon } from 'lucide-react'
 import type { DashLane, DashRun, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 import { WORKFLOW_COLOR_CLASSES } from '@/lib/workflow-style'
@@ -39,10 +40,10 @@ export const roleLabel = (role: string | null, nodeType?: string) => role ?? (no
 export function BoardChip({ lane, className }: { lane: Pick<DashLane, 'repo_name' | 'workflow' | 'explore'>; className?: string }) {
   const c = WORKFLOW_COLOR_CLASSES[lane.workflow.color as keyof typeof WORKFLOW_COLOR_CLASSES] ?? WORKFLOW_COLOR_CLASSES.slate
   return (
-    <span title={`${lane.repo_name}${lane.explore ? '' : ` / ${lane.workflow.name}`}`} className={cn('inline-flex h-[18px] max-w-full items-center gap-1 rounded-full px-1.5 text-[10.5px] font-medium', c.bg, c.fg, className)}>
+    <Hint text={`${lane.repo_name}${lane.explore ? '' : ` / ${lane.workflow.name}`}`}><span className={cn('inline-flex h-[18px] max-w-full items-center gap-1 rounded-full px-1.5 text-[10.5px] font-medium', c.bg, c.fg, className)}>
       <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', c.dot)} />
       <span className="truncate">{lane.repo_name}{lane.explore ? '' : ` / ${lane.workflow.name}`}</span>
-    </span>
+    </span></Hint>
   )
 }
 

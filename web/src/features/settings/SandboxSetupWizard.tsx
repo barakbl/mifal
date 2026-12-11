@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon, SendIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -340,7 +341,9 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
           {stage === 'kind' ? (
             <>
               <Button type="button" variant="outline" className="max-md:h-11" onClick={() => close(false)}>Cancel</Button>
-              <Button type="button" className="max-md:h-11" disabled={!nameOk || sshBad} onClick={() => setStage('explore')} data-testid="sandbox-wizard-next">Explore the repo</Button>
+              <DisabledReason reason={!nameOk ? 'Give the sandbox a name first: lowercase letters, digits and dashes, up to 40.' : sshBad ? 'Fill in the SSH host details first.' : null}>
+                <Button type="button" className="max-md:h-11" disabled={!nameOk || sshBad} onClick={() => setStage('explore')} data-testid="sandbox-wizard-next">Explore the repo</Button>
+              </DisabledReason>
             </>
           ) : null}
           {stage === 'explore' ? (

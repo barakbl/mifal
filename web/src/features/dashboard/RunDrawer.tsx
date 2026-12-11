@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ExternalLinkIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { StatusBadge, StatusIcon } from '@/components/run-status'
@@ -84,9 +85,9 @@ export function RunDetails({ lane, run, now, onSelectRun }: { lane: DashLane; ru
         {run.release && <Row label="Release"><span className="font-mono" data-testid="drawer-release">{run.release}</span></Row>}
         <Row label="Cost">{formatCost(run.cost_usd)}{run.billing === 'subscription' && <span className="ml-1.5 text-xs text-muted-foreground">subscription</span>}</Row>
         <Row label="Tokens">
-          <span title={`input ${tk.input} · output ${tk.output} · cache write ${tk.cache_write} · cache read ${tk.cache_read}`}>
+          <Hint text={`input ${tk.input} · output ${tk.output} · cache write ${tk.cache_write} · cache read ${tk.cache_read}`}><span>
             {formatTokens(tk.input + tk.output + tk.cache_read + tk.cache_write)}
-          </span>
+          </span></Hint>
           <span className="block text-xs text-muted-foreground">in {formatTokens(tk.input)} · out {formatTokens(tk.output)} · cache write {formatTokens(tk.cache_write)} · read {formatTokens(tk.cache_read)}</span>
         </Row>
       </dl>

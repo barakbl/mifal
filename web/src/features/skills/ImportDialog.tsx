@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { CheckCircle2Icon, DownloadIcon, Loader2Icon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useDebounced } from '@/features/repos/PathField'
@@ -43,7 +44,7 @@ function Picker({ preview, picked, setPicked, disabled }: {
                   {c.already_imported && <span className="text-xs font-normal text-muted-foreground">already imported</span>}
                 </span>
                 {c.description && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{c.description}</span>}
-                <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground" title={c.path}>{c.path}</span>
+                <Hint text={c.path}><span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{c.path}</span></Hint>
               </span>
             </label>
           </li>
@@ -86,7 +87,7 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-sm font-medium">{r.name}</span>
                 {r.description && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{r.description}</span>}
-                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground" title={hubMeta(r)}>{hubMeta(r)}</span>
+                <Hint text={hubMeta(r)}><span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{hubMeta(r)}</span></Hint>
               </span>
               <Button type="button" size="sm" className="max-md:h-11" disabled={disabled} aria-label={`Import ${r.name}`} onClick={() => onPick(r.slug)}>
                 {picking === r.slug ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />} Import

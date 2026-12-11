@@ -1,5 +1,6 @@
 // Prod verify on the board (docs/prod.md): the board's autonomy setting, the Approve deploy action, the paused banner
 // and the release / prod link block of a card after the merge.
+import { Hint } from '@/components/hint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLinkIcon, PauseIcon, RocketIcon, RotateCcwIcon, ToggleLeftIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -195,14 +196,13 @@ export function ProdVerifyControl({ workflow, mode }: { workflow: string; mode: 
         </SelectContent>
       </Select>
       {unavailable && current !== 'off' && (
-        <span
+        <Hint text={"The repo has no .mifal/prod/ yet, so merges are not verified. Set it up in the repo's Production settings."}><span
           data-testid="prod-verify-unavailable"
-          title="The repo has no .mifal/prod/ yet, so merges are not verified. Set it up in the repo's Production settings."
           className="inline-flex items-center gap-1 text-xs text-status-warn-text"
         >
           <TriangleAlertIcon className="size-3.5" aria-hidden />
           No .mifal/prod/ yet
-        </span>
+        </span></Hint>
       )}
     </div>
   )

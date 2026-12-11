@@ -29,14 +29,13 @@ export function Palette() {
                 )}
                 <PaletteButton
                   testId={`palette-item-${t}`} nodeType={t} drag={t} disabled={disabled}
-                  disabledTitle={`This workflow already has a ${m.label} node`}
                   meta={m} onAdd={() => actions.addNode(t)}
                 />
               </li>
               {t === 'check' && (
                 <li>
                   <PaletteButton
-                    testId="palette-item-ci" nodeType="check" drag={PALETTE_CI} disabled={false} disabledTitle=""
+                    testId="palette-item-ci" nodeType="check" drag={PALETTE_CI} disabled={false}
                     meta={{ ...m, label: 'GitHub CI', icon: GitPullRequestArrow, description: 'Pushes the branch, waits for the GitHub checks, and sends a red run back to the Coder.' }}
                     onAdd={() => actions.addCiNode()}
                   />
@@ -50,12 +49,11 @@ export function Palette() {
   )
 }
 
-function PaletteButton({ testId, nodeType, drag, disabled, disabledTitle, meta, onAdd }: {
+function PaletteButton({ testId, nodeType, drag, disabled, meta, onAdd }: {
   testId: string
   nodeType: NodeType
   drag: string
   disabled: boolean
-  disabledTitle: string
   meta: NodeMeta
   onAdd: () => void
 }) {
@@ -67,7 +65,6 @@ function PaletteButton({ testId, nodeType, drag, disabled, disabledTitle, meta, 
       aria-disabled={disabled || undefined}
       disabled={disabled}
       draggable={!disabled}
-      title={disabled ? disabledTitle : undefined}
       onDragStart={(e) => {
         e.dataTransfer.setData(PALETTE_MIME, drag)
         e.dataTransfer.setData('text/plain', drag)

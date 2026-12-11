@@ -1,3 +1,4 @@
+import { DisabledReason } from '@/components/hint'
 import { useState } from 'react'
 import { LocateFixedIcon, PlusIcon, Trash2Icon, UsersIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -99,13 +100,14 @@ function Editor({ service }: { service: ServiceToggles }) {
                   disabled={machine} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
                   className="min-w-32 flex-1 max-md:h-11"
                 />
-                <Button
-                  type="button" variant="ghost" size="icon" aria-label={`Remove ${r.ip}`} disabled={machine}
-                  title={machine ? 'Kept current automatically' : undefined} className="max-md:size-11"
-                  onClick={() => setRows(rows.filter((_, j) => j !== i))}
-                >
-                  <Trash2Icon />
-                </Button>
+                <DisabledReason reason={machine ? 'Kept current automatically' : null}>
+                  <Button
+                    type="button" variant="ghost" size="icon" aria-label={`Remove ${r.ip}`} disabled={machine} className="max-md:size-11"
+                    onClick={() => setRows(rows.filter((_, j) => j !== i))}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </DisabledReason>
               </li>
             )
           })}
@@ -137,7 +139,7 @@ function Editor({ service }: { service: ServiceToggles }) {
         {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => { setRows(service.testers); setRemoteChanged(false) }}>Discard</Button>}
         <Button
           type="button" variant="outline" onClick={applyCurrentIp} disabled={dirty || machineIp.isPending}
-          title={dirty ? 'Save or discard your edits first' : undefined} data-testid="tester-use-my-ip" className="max-md:h-11 sm:ml-auto"
+          data-testid="tester-use-my-ip" className="max-md:h-11 sm:ml-auto"
         >
           <LocateFixedIcon /> {machineIp.isPending ? 'Checking…' : 'Use my current IP'}
         </Button>

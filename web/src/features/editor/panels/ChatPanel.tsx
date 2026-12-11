@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useComposerKeys } from '@/lib/composer-keys'
 import { CheckIcon, LoaderCircleIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Button } from '@/components/ui/button'
@@ -120,6 +121,7 @@ export function ChatPanel({ className }: { className?: string }) {
   const submit = () => {
     if (sendText(text)) setText('') // keep the draft while a reply is pending
   }
+  const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   const retry = () => void ask(items.filter((i) => !i.error))
   const apply = (index: number) => {
     const item = useEditorUi.getState().chat[index]
@@ -216,12 +218,7 @@ export function ChatPanel({ className }: { className?: string }) {
           placeholder={full ? 'This chat is full. Start a new chat.' : 'Ask about this workflow…'}
           disabled={full}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
+          onKeyDown={composerKeys}
           className="max-h-32 min-h-10 resize-none"
         />
         <Button type="submit" size="icon" aria-label="Send" data-testid="chat-send" disabled={!text.trim() || pending || full} className="size-11 md:size-8">

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useRef, useState } from 'react'
 import { CircleCheckIcon, ImagePlusIcon, InfoIcon, LoaderCircleIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -55,7 +56,7 @@ function Screenshots({ repo, state }: { repo: string; state: DesignProfileState 
           {state.screenshots.map((s) => (
             <li key={s.id} className="relative overflow-hidden rounded-lg border bg-muted" data-testid="design-profile-shot">
               <img src={api.profileScreenshotUrl(repo, s.id)} alt={s.name || 'Screenshot of the app'} loading="lazy" className="aspect-video w-full object-cover object-top" />
-              <p className="truncate px-2 py-1 text-[11px] text-muted-foreground" title={s.name}>{s.name}</p>
+              <p className="truncate px-2 py-1 text-[11px] text-muted-foreground"><Hint text={s.name}>{s.name}</Hint></p>
               <button
                 type="button"
                 aria-label={`Remove screenshot ${s.name}`}

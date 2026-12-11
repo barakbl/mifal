@@ -116,6 +116,8 @@ describe('DashboardPage', () => {
     expect(screen.getByTestId('drawer-error')).toHaveTextContent('retries_exhausted')
     expect(screen.getByTestId('drawer-pr')).toHaveTextContent('PR #9')
     await userEvent.keyboard('{Escape}')
+    // the first focus in the drawer can land on a hint, whose tooltip then takes the first Escape
+    if (router.state.location.search !== '') await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(router.state.location.search).toBe(''))
   })
 

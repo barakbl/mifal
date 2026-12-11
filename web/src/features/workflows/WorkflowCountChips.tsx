@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { Link } from 'react-router'
 import type { WorkflowCounts } from '@/lib/api/types'
 import { workflowBoardPath } from '@/lib/repo'
@@ -56,7 +57,7 @@ export function WorkflowCountChips({ repo, workflows, max = 4, link = false, nam
                 {body}
               </Link>
             ) : (
-              <span title={describe(w)} aria-label={describe(w)} data-testid={`workflow-count-${w.workflow}`} className={chip}>{body}</span>
+              <Hint text={describe(w)}><span aria-label={describe(w)} data-testid={`workflow-count-${w.workflow}`} className={chip}>{body}</span></Hint>
             )}
           </li>
         )

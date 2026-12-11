@@ -1,5 +1,6 @@
 // The options next to each other (desktop): one frame per built option of the active round, each with its direction and
 // "Pick this option". On a phone only the tabs are shown.
+import { Hint } from '@/components/hint'
 import { CheckCircle2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { PlannedOption } from '@/lib/api/types'
@@ -27,7 +28,7 @@ export function SideBySide({ number, options, versionsOf, picked, picking, onPic
               <h3 className="flex items-center gap-1.5 text-sm font-medium">
                 {optionLabel(o)} {picked === o.id && <CheckCircle2Icon className="size-4 text-brand" aria-label="Picked" />}
               </h3>
-              {o.direction && <p className="line-clamp-2 text-xs text-muted-foreground" title={o.direction}>{o.direction}</p>}
+              {o.direction && <p className="line-clamp-2 text-xs text-muted-foreground"><Hint text={o.direction}>{o.direction}</Hint></p>}
             </div>
             {version && <DemoFrame number={number} option={o.id} version={version} className="h-[55dvh]" />}
             {picked === o.id ? (

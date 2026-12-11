@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { ArrowDownRightIcon, ArrowUpRightIcon, InfoIcon, MinusIcon, SparklesIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -11,12 +12,11 @@ import { Sparkline } from './Sparkline'
 export function DeltaChip({ d, what, className }: { d: Delta; what: string; className?: string }) {
   const Icon = d.dir === 'up' ? ArrowUpRightIcon : d.dir === 'down' ? ArrowDownRightIcon : MinusIcon
   return (
-    <span
+    <Hint text={"Against the previous window of the same length"}><span
       data-testid="kpi-delta"
       data-tone={d.tone}
       data-dir={d.dir}
       aria-label={deltaLabel(d, what)}
-      title="Against the previous window of the same length"
       className={cn(
         'inline-flex h-5 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-medium tabular-nums',
         d.tone === 'good' && 'bg-status-ok/12 text-foreground [&_svg]:text-status-ok-text',
@@ -27,7 +27,7 @@ export function DeltaChip({ d, what, className }: { d: Delta; what: string; clas
     >
       {d.dir !== 'none' && d.dir !== 'new' && <Icon aria-hidden className="size-3" />}
       {d.text}
-    </span>
+    </span></Hint>
   )
 }
 
@@ -116,21 +116,22 @@ function CostTile({ data }: { data: DashboardResponse }) {
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <Big>{formatCost(c.cost_usd)}</Big>
           {subscription && (
-            <span data-testid="kpi-subscription" className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-0.5 text-[10.5px] font-medium text-brand" title={`${c.billing_subscription} run${c.billing_subscription === 1 ? '' : 's'} on a subscription`}>
+            <Hint text={`${c.billing_subscription} run${c.billing_subscription === 1 ? '' : 's'} on a subscription`}><span data-testid="kpi-subscription" className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-0.5 text-[10.5px] font-medium text-brand">
               <SparklesIcon aria-hidden className="size-3" /> <span className="max-sm:sr-only">subscription</span>
-            </span>
+            </span></Hint>
           )}
         </div>
         <DeltaChip d={d} what="Cost" />
       </div>
-      <div
-        role="img"
-        aria-label={`${formatTokens(total)} tokens: ${split.map((s) => `${s.label} ${formatTokens(s.value)}`).join(', ')}`}
-        className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
-        title={split.map((s) => `${s.label} ${formatTokens(s.value)}`).join(' · ')}
-      >
-        {split.map((s) => <span key={s.key} className={TOKEN_BG[s.key]} style={{ width: `${s.pct}%` }} />)}
-      </div>
+      <Hint className="w-full py-1.5" text={split.map((s) => `${s.label} ${formatTokens(s.value)}`).join(' · ')}>
+        <div
+          role="img"
+          aria-label={`${formatTokens(total)} tokens: ${split.map((s) => `${s.label} ${formatTokens(s.value)}`).join(', ')}`}
+          className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        >
+          {split.map((s) => <span key={s.key} className={TOKEN_BG[s.key]} style={{ width: `${s.pct}%` }} />)}
+        </div>
+      </Hint>
       <Sparkline values={data.series.map((s) => s.cost_usd)} label="Cost per day" />
     </Tile>
   )
