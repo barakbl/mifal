@@ -72,6 +72,28 @@ The run budget is `studio_budget_usd` (default $10). It counts studio jobs only.
 ends. At the cap the next job gets `402 budget_exhausted` and the studio shows "paused"; `POST /issues/{n}/design/budget`
 raises it (only up).
 
+## What a running job shows
+
+A build or apply job takes minutes, so the `Working` box (overview and focus view) says what it is doing instead of
+showing a spinner (#663). A `studio_jobs` entry carries a `phase`: `starting` → `working` (the designer's agent) →
+`screenshots` → `selfcheck` (#612, the second pass in `jobs/<id>/selfcheck/`) → `done`, or `failed`. The job counts as
+running (`building` in the option state) through the self-check even though its first agent call has ended. Apply jobs
+also carry `applying` (how many changes were sent).
+
+On read, the job entry also gets `last_activity_at` (the mtime of its newest `trace.jsonl`, main or self-check; nothing
+is written per step) and `typical_s` (`[low, high]` seconds: the quartiles of the finished jobs of the same kind in this
+design run; none with fewer than two). The box shows the phase, the elapsed time (ticking), the "usually 5–8 min" hint,
+"Last step 4 s ago" and, after two quiet minutes, a calm note (not an alert). The cost is `up to $cap` while the job
+runs: the trace carries the cost only in its final result, so there is no live figure and no "so far" until the job has
+one (after the first pass, during the self-check). There is no cancel for studio jobs.
+
+`GET /issues/{n}/design/jobs/{id}/trace?offset=&limit=` (or `tail=N` for the last N steps) returns the job's tool
+calls, the self-check's after the main trace (`selfcheck: true`), with the totals (`counts`) and the latest step. A step
+is a tool name, its kind (edit / read / command / other), a file's base name and a label ("Editing app.js", "Running a
+check"). Prompt text, the agent's words, tool input beyond that base name and tool output never leave the server. The
+page polls it every 3 s while the job runs and shows the latest step and the counts, with the recent steps behind a
+toggle (a short scroll area, so the demo stays on screen on a phone).
+
 ## State on disk (in the run folder)
 
 ```

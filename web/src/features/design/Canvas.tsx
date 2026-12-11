@@ -65,9 +65,9 @@ function Failed({ job, onRetry, retrying, retryLabel }: { job: StudioJob; onRetr
 /** An option of the active round that has no demo yet: it is building, it failed (retry), or nothing ran. */
 function OptionPending({ number, state, option, parked }: { number: number; state: StudioState; option: PlannedOption; parked: boolean }) {
   const build = useBuildOption(number, option.id)
-  const running = state.jobs.find((j) => j.option === option.id && j.kind === 'build' && j.status === 'running')
+  const running = state.jobs.find((j) => j.option === option.id && j.kind === 'build' && (j.status === 'running' || j.phase === 'selfcheck' || j.phase === 'screenshots'))
   const failed = failedJob(state.jobs, option.id)
-  if (running) return <Working job={running} what={`Building ${optionLabel(option)} from the brief…`} />
+  if (running) return <Working number={number} job={running} what={`Building ${optionLabel(option)} from the brief…`} />
   return (
     <div className="space-y-3">
       {failed && <Failed job={failed} onRetry={() => build.mutate()} retrying={build.isPending} retryLabel="Retry build" />}
@@ -225,7 +225,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
         </p>
       )}
       {info?.direction && <p data-testid="option-direction" className="text-sm text-muted-foreground">{info.direction}</p>}
-      {building && <Working job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />}
+      {building && <Working number={number} job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />}
       {!building && detail.data?.failed && detail.data.failed.kind === 'apply' && (
         <Failed job={detail.data.failed} onRetry={startApply} retrying={apply.isPending} retryLabel="Try again" />
       )}

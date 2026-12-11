@@ -15,6 +15,9 @@ StudioJobStatus = Literal["running", "succeeded", "failed"]
 #: default run budget of a design run, in USD; raisable from the studio
 STUDIO_DEFAULT_BUDGET_USD = 10.0
 
+#: where a running build / apply job is (#663): shown by the studio's `Working` box
+StudioJobPhase = Literal["starting", "working", "selfcheck", "screenshots", "done", "failed"]
+
 
 class StudioJob(BaseModel):
     """One short one-shot agent job of a parked design run: a step-like entry with its cost and files."""
@@ -37,6 +40,14 @@ class StudioJob(BaseModel):
     #: a build / apply / chat job of a demo: which option, and the version it writes (or talks about)
     option: str | None = None
     version: str | None = None
+    #: #663: what the job is doing now, since when, and when its trace last grew (read time: not stored)
+    phase: StudioJobPhase = "starting"
+    phase_at: str | None = None
+    last_activity_at: str | None = None
+    #: apply: how many changes were sent
+    applying: int | None = None
+    #: usual duration of this kind of job in seconds, `[low, high]`; None without history (read time: not stored)
+    typical_s: list[int] | None = None
 
 
 class StudioState(BaseModel):

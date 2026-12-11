@@ -235,7 +235,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
     <FocusPanel
       tab={tab} onTab={setTab} changesCount={pins.filter((p) => p.status === 'approved' || p.status === 'proposed').length}
       chat={chatPanel} changes={changesPanel}
-      working={building ? <Working job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />
+      working={building ? <Working number={number} job={building} what={building.kind === 'apply' ? `Applying changes into ${building.version ?? 'the next version'}…` : 'Building…'} />
         : failedApply ? <p role="alert" data-testid="focus-apply-failed" className="rounded-xl border border-status-fail-text/30 p-3 text-sm text-status-fail-text">Applying failed{failedApply.error ? `: ${failedApply.error}` : ''}. Press Apply to try again.</p> : null}
     />
   )

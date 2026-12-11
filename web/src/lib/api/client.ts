@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
@@ -322,6 +322,9 @@ export const api = {
   },
   deleteProfileScreenshot: (repo: string, id: string) => req<void>('DELETE', r(repo, `/design/profile/screenshots/${enc(id)}`)),
   profileScreenshotUrl: (repo: string, id: string) => r(repo, `/design/profile/screenshots/${enc(id)}`),
+  /** the last `tail` steps of a studio job and the totals (#663) */
+  getJobTrace: (repo: string, n: number, jobId: string, tail = 30) =>
+    req<JobTracePage>('GET', r(repo, `/issues/${n}/design/jobs/${enc(jobId)}/trace?tail=${tail}`)),
   getBrief: (repo: string, n: number) => req<BriefState>('GET', r(repo, `/issues/${n}/design/brief`)),
   saveBrief: (repo: string, n: number, body: SaveBriefRequest) => req<BriefState>('PUT', r(repo, `/issues/${n}/design/brief`), body),
   /** answer open questions of the brief (or "Coder decides"): they land under `## Answers` */
@@ -559,6 +562,7 @@ export const qk = {
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
   optionsPlan: (repo: string, n: number) => ['repo', repo, 'design', n, 'plan'] as const,
+  designJobTrace: (repo: string, n: number, jobId: string) => ['repo', repo, 'design', n, 'job', jobId, 'trace'] as const,
   designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,
   pins: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'pins'] as const,
   chat: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'chat'] as const,

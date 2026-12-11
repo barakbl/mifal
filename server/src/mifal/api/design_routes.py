@@ -12,11 +12,12 @@ from importlib import resources
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..design_build import DesignBuilder
+from ..design_jobtrace import page as job_trace_page
 from ..design_finish import DesignFinisher, GithubFailed
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
@@ -27,7 +28,7 @@ from ..schemas import (
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
-    DirectionsProposal, DirectionsRequest, OptionsPlan, StartOptionsRequest,
+    DirectionsProposal, DirectionsRequest, JobTracePage, OptionsPlan, StartOptionsRequest,
 )
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -115,6 +116,26 @@ def get_design(number: IssueParam, request: Request) -> StudioState:
         return _studio(request).state(number)
     except StudioError as exc:
         raise _api_error(exc) from exc
+
+
+@router.get("/issues/{number}/design/jobs/{job_id}/trace")
+def get_job_trace(
+    number: IssueParam, request: Request,
+    job_id: Annotated[str, PathParam(pattern=r"^j[0-9]{1,6}$")],
+    offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    tail: Annotated[int | None, Query(ge=1, le=500)] = None,
+) -> JobTracePage:
+    """The steps a studio job took (#663): tool and file names only, the self-check's after the main trace."""
+    studio = _studio(request)
+    try:
+        record = studio.latest(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    job = next((j for j in record.studio_jobs if j.id == job_id), None)
+    if job is None:
+        raise HTTPException(404, f"no job {job_id}")
+    finished = job.status != "running" and job.phase in ("done", "failed")
+    return job_trace_page(design_state.job_dir(studio.paths.design_dir(record.ticket, record.seq), job_id), offset, limit, finished, tail)
 
 
 @router.get("/issues/{number}/design/brief")

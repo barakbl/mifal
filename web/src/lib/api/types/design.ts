@@ -3,6 +3,8 @@
 import type { FindingSeverity } from './runs'
 
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
+/** #663: where a build / apply job is */
+export type StudioJobPhase = 'starting' | 'working' | 'selfcheck' | 'screenshots' | 'done' | 'failed'
 
 /** One short one-shot agent job of a parked design run, counted against the run budget. */
 export interface StudioJob {
@@ -22,6 +24,34 @@ export interface StudioJob {
   /** a build / apply / chat job of a demo: its option and the version it writes or talks about */
   option?: string | null
   version?: string | null
+  phase?: StudioJobPhase
+  phase_at?: string | null
+  /** when the job's trace last grew; null before its first line */
+  last_activity_at?: string | null
+  /** apply: how many changes were sent */
+  applying?: number | null
+  /** usual duration in seconds, `[low, high]`; null without history */
+  typical_s?: [number, number] | null
+}
+
+/** One tool call of a job: tool and file names only (never prompt text or tool output) */
+export interface JobStep {
+  seq: number
+  ts: string
+  tool: string
+  kind: 'edit' | 'read' | 'command' | 'other'
+  target: string | null
+  label: string
+  selfcheck: boolean
+}
+
+/** `GET /issues/{n}/design/jobs/{id}/trace` */
+export interface JobTracePage {
+  steps: JobStep[]
+  next_offset: number
+  done: boolean
+  counts: { edits: number; reads: number; commands: number; other: number }
+  latest: JobStep | null
 }
 
 export interface DemoOption { id: string; versions: string[] }

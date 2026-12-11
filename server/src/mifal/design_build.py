@@ -32,6 +32,7 @@ from . import design_selfcheck as sc
 from . import design_shots as dc_shots
 from .config import Project
 from .design_brief import parse_brief_markdown
+from .design_jobtrace import with_progress
 from .design_profile import DEMO_CSS, DesignProfileStore
 from .design_schemas import collect_schemas
 from .design_selector import parse_selector, selector_matches
@@ -245,16 +246,24 @@ class DesignBuilder:
         """A running demo job this process does not run was interrupted (a restart): free its budget hold."""
         stale = [
             j for j in record.studio_jobs
-            if j.status == "running" and j.option is not None and (record.ticket, record.seq, j.id) not in _ACTIVE
+            if j.option is not None and (record.ticket, record.seq, j.id) not in _ACTIVE
+            # a job in its self-check or screenshots has status "succeeded" but is not over (#663)
+            and (j.status == "running" or (j.kind in JOB_KINDS and j.phase in ("working", "selfcheck", "screenshots") and j.status != "failed"))
         ]
         for job in stale:
             self.studio.fail_job(int(record.ticket), record.seq, job.id, "interrupted: mifal stopped while the job ran")
         return self.studio.index.load(record.ticket, record.seq) if stale else record
 
     def _running(self, record: RunRecord, option: str) -> StudioJob | None:
-        return next(
-            (j for j in record.studio_jobs if j.option == option and j.kind in JOB_KINDS and j.status == "running"), None,
+        """The job of this option that is not over: running, or finished its agent and still in the self-check (#663)."""
+        job = next(
+            (
+                j for j in record.studio_jobs
+                if j.option == option and j.kind in JOB_KINDS
+                and (j.status == "running" or (j.phase not in ("done", "failed") and (record.ticket, record.seq, j.id) in _ACTIVE))
+            ), None,
         )
+        return with_progress([job], self.studio.paths.design_dir(record.ticket, record.seq))[0] if job is not None else None
 
     def _last_failed(self, record: RunRecord, option: str) -> StudioJob | None:
         last = next((j for j in reversed(record.studio_jobs) if j.option == option and j.kind in JOB_KINDS), None)
@@ -771,6 +780,8 @@ class DesignBuilder:
             number, kind="apply", prompt=prompt, system_prompt=body, model=APPLY_MODEL, max_budget_usd=cap, option=option, version=version,
         )
         _ACTIVE.add((record.ticket, record.seq, job.id))
+        self.studio.set_applying(number, record.seq, job.id, len(pins))
+        job = job.model_copy(update={"applying": len(pins)})
         stage = ds.staging_dir(design, option, job.id)
         ds.copy_tree(self._version_dir(design, option, latest), stage)
         self._stage_css(stage)
@@ -831,6 +842,7 @@ class DesignBuilder:
                     reason = ds.validate_demo(stage)
                 if reason is None:
                     finish(done, result)
+                    self.studio.set_phase(number, record.seq, job.id, "done")
                 else:
                     self.studio.fail_job(number, record.seq, job.id, f"the demo was not accepted: {reason}")
             except Exception as exc:  # noqa: BLE001 - never leave a job `succeeded` without a version
