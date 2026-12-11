@@ -52,8 +52,9 @@ const result = (over: Partial<FinishResult> = {}): FinishResult => ({
 })
 
 function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/r/test/design/9']}>
         <Routes>
           <Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} />
@@ -62,6 +63,7 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return client
 }
 
 beforeEach(() => {
@@ -234,12 +236,20 @@ describe('the busy states', () => {
   it('says "Checking…" on the header button while the gate refetches after a decision', async () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 finding is undecided.'] }))
     fake()
-    renderPage()
+    const client = renderPage()
     await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 finding is undecided.'))
     expect(screen.getByTestId('finish-checking')).not.toBeVisible()
+    const poll = deferred<FinishGate>()
+    m.getFinishGate.mockReturnValue(poll.promise)
+    // the silent 5 s poll does not blink the header
+    act(() => { vi.advanceTimersByTime(5000) })
+    await waitFor(() => expect(m.getFinishGate).toHaveBeenCalledTimes(2))
+    expect(screen.getByTestId('finish-checking')).not.toBeVisible()
+    await act(async () => { poll.resolve(gate({ can_finish: false, blockers: ['1 finding is undecided.'] })) })
+    // a decision invalidates the gate query: now it says so
     const d = deferred<FinishGate>()
     m.getFinishGate.mockReturnValue(d.promise)
-    act(() => { vi.advanceTimersByTime(5000) }) // the 5 s poll
+    act(() => { void client.invalidateQueries({ queryKey: ['repo', 'test', 'design', 9, 'option'] }) })
     expect(await screen.findByTestId('finish-checking')).toHaveTextContent('Checking…')
     expect(screen.getByTestId('finish-design')).toHaveAttribute('aria-busy', 'true')
     await act(async () => { d.resolve(gate({ can_finish: false, blockers: ['1 finding is undecided.'] })) })

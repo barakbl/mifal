@@ -1,5 +1,6 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
 import { CircleAlertIcon, FlagIcon, Loader2Icon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
 import NotFound from '@/app/NotFound'
@@ -11,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { usePageTitle } from '@/hooks/use-page-title'
-import { HttpError } from '@/lib/api/client'
+import { HttpError, qk } from '@/lib/api/client'
 import type { StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -108,8 +109,12 @@ function FinishDesign({ number, option, open, setOpen, onDone }: {
   const gate = useFinishGate(number, option)
   const can = gate.data?.can_finish === true
   const blockers = gate.data?.blockers ?? []
-  // a refetch while the button is off (right after a decision): say so instead of showing stale blockers as if final
-  const checking = gate.isFetching && !can
+  // a refetch while the button is off, on first load or right after a decision (which invalidates the gate query): say so
+  // instead of showing stale blockers as if final. The silent 5 s poll is not shown, so the header does not blink.
+  const qc = useQueryClient()
+  const repo = useRepoId()
+  const invalidated = qc.getQueryState(qk.finishGate(repo, number, option))?.isInvalidated === true
+  const checking = gate.isFetching && !can && (gate.isLoading || invalidated)
   return (
     <div className="max-md:w-full">
       <Button

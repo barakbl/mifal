@@ -461,7 +461,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
         {result ? <Result result={result} /> : drafting ? (
           <div data-testid="finish-loading" aria-busy="true" className="space-y-2">
             <BusyNote testId="finish-drafting">
-              Drafting the tickets from the brief and the demo… usually 15-30 s · <span data-testid="finish-elapsed">{draftSecs} s</span> elapsed
+              Drafting the tickets from the brief and the demo… usually 15-30 s · <span data-testid="finish-elapsed" aria-hidden="true">{draftSecs} s elapsed</span>
             </BusyNote>
             <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
           </div>
@@ -522,7 +522,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
         {finish.isPending && (
           <div data-testid="finish-progress" className="space-y-1 rounded-xl border bg-muted/40 p-3">
             <BusyNote testId="finish-progress-text">
-              {docsPr ? 'Creating the tickets and the docs PR…' : 'Creating the tickets…'} usually under a minute · <span data-testid="finish-progress-elapsed">{finishSecs} s</span>
+              {docsPr ? 'Creating the tickets and the docs PR…' : 'Creating the tickets…'} usually under a minute · <span data-testid="finish-progress-elapsed" aria-hidden="true">{finishSecs} s</span>
             </BusyNote>
             <p data-testid="finish-close-hint" className="text-xs text-muted-foreground">
               Finishing… this takes up to a minute. Closing now could leave it half done.
