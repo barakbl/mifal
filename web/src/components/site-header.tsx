@@ -36,7 +36,6 @@ export function SiteHeader() {
             data-testid="crumb-repo"
             to={repoPath(repo, '/daily')}
             aria-label={`Daily: ${slug}`}
-            title={`Daily: ${slug}`}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-offset-2 hover:bg-muted hover:text-foreground max-md:size-11 max-md:justify-center"
           >
             <MessagesSquareIcon className="size-4 shrink-0 md:hidden" />
