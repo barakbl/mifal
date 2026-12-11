@@ -152,4 +152,12 @@ describe('DailyStartPage', () => {
     expect(screen.queryByTestId('daily-participants')).toBeNull()
     expect(screen.getByTestId('daily-recap-line')).toHaveTextContent('1 merged')
   })
+
+  it('a joiner of a running daily still sees the recap line', async () => {
+    const running = view({ id: 9, started_by: 'Dana', participants: 5 })
+    m.dailyPreview.mockResolvedValue({ ...READY, running, blocked: 'daily_running', recap: recap() })
+    renderPage()
+    expect(await screen.findByTestId('daily-recap-line')).toHaveTextContent('1 merged')
+    expect(screen.getByTestId('daily-join')).toBeInTheDocument()
+  })
 })

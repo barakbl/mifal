@@ -147,7 +147,7 @@ export default function DailyStartPage() {
               )}
             </div>
 
-            {data.recap && !running && <RecapLine repo={repo} recap={data.recap} />}
+            {data.recap && <RecapLine repo={repo} recap={data.recap} />}
 
             {data.participants.length > 0 && (
               <section className="mt-8" aria-labelledby="daily-who">
