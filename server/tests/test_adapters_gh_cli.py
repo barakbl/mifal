@@ -265,6 +265,22 @@ def test_list_checks_maps_runs_and_statuses(h):
     assert c.list_checks("") == []
 
 
+def test_list_checks_treats_a_concluded_run_as_finished_whatever_its_status(h):
+    done = "2026-12-10T23:13:59Z"
+    h.route("GET repos/acme/widgets/commits/abc/check-runs?per_page=100", {"check_runs": [
+        {"id": 1, "name": "changes", "status": "in_progress", "conclusion": "success",
+         "started_at": "2026-12-10T23:13:53Z", "completed_at": done},
+        {"id": 2, "name": "running", "status": "in_progress", "conclusion": None},
+        {"id": 3, "name": "bad", "status": "in_progress", "conclusion": "failure", "completed_at": done},
+        {"id": 4, "name": "no-time", "status": "in_progress", "conclusion": "success", "completed_at": None},
+        {"id": 5, "name": "no-conclusion", "status": "in_progress", "conclusion": None, "completed_at": done},
+        {"id": 6, "name": "skip", "status": "completed", "conclusion": "skipped", "completed_at": done}]})
+    h.route("GET repos/acme/widgets/commits/abc/status", {"statuses": []})
+    assert [(x.name, x.state) for x in h.client().list_checks("abc")] == [
+        ("changes", "success"), ("running", "pending"), ("bad", "failure"),
+        ("no-time", "pending"), ("no-conclusion", "pending"), ("skip", "success")]
+
+
 def test_rerun_failed_jobs_posts_to_the_run(h):
     h.route("POST repos/acme/widgets/actions/runs/77/rerun-failed-jobs", "")
     h.client().rerun_failed_jobs(77)
