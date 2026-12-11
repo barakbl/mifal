@@ -101,11 +101,11 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
   const busy = access.isPending || prereq.isPending || write.isPending
 
   return (
-    <div data-testid="sandbox-ssh-fields" className="space-y-3 rounded-lg border p-3">
+    <div data-testid="sandbox-ssh-fields" className="@container space-y-3 rounded-lg border p-3">
       <p className="text-xs text-muted-foreground">
         The remote machine. Use a host from your <code className="font-mono">~/.ssh/config</code> or a name you can reach. mifal never stores a key or a password: ssh signs in through your agent.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 @sm:grid-cols-2">
         <Field label="Host" error={show('host')} hint="An alias or a name, e.g. staging-box">
           <Input aria-label="Host" value={value.host} onChange={(e) => set({ host: e.target.value.trim() })} className="font-mono max-md:h-11" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </Field>
@@ -127,7 +127,7 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
       </div>
       <details className="rounded-lg border text-xs">
         <summary className="cursor-pointer px-3 py-2 font-medium max-md:min-h-11">Advanced</summary>
-        <div className="grid gap-3 border-t p-3 sm:grid-cols-3">
+        <div className="grid gap-3 border-t p-3 @lg:grid-cols-3">
           <Field label="Address" error={show('hostname')} hint="Only to add a new Host block">
             <Input aria-label="Address" value={value.hostname} onChange={(e) => set({ hostname: e.target.value.trim() })} className="font-mono max-md:h-11" />
           </Field>

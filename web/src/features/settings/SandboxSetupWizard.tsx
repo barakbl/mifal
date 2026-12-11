@@ -181,9 +181,10 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   const passed = job?.state === 'passed'
   const exists = apply.error instanceof HttpError && apply.error.status === 409 && /already exists/.test(apply.error.message)
   const nameOk = NAME_RE.test(draft.name)
+  const [hostOpen, setHostOpen] = useState(false)
   const ssh = draft.kind === 'ssh'
   const sshBad = ssh && !sshReady(draft.ssh)
-  const editHost = (next: SandboxDraft['ssh']) => { setDraft({ ...draft, ssh: next }); setJobId(null); setAnyway(false) }
+  const editHost = (next: SandboxDraft['ssh']) => { if (sshBad) setHostOpen(true); setDraft({ ...draft, ssh: next }); setJobId(null); setAnyway(false) }
 
   const close = (o: boolean) => {
     if (!o && (apply.isPending || running)) return
@@ -288,7 +289,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               <div className="min-w-0 space-y-3">
                 <DraftView draft={draft} />
                 {ssh ? (
-                  <details data-testid="sandbox-wizard-host" className="rounded-lg border text-xs" open={sshBad}>
+                  <details data-testid="sandbox-wizard-host" className="rounded-lg border text-xs" open={hostOpen || sshBad} onToggle={(e) => setHostOpen(e.currentTarget.open)}>
                     <summary className="cursor-pointer px-3 py-2 font-medium max-md:min-h-11">Host details</summary>
                     <div className="border-t p-2"><SandboxSshFields repo={repo} value={draft.ssh ?? EMPTY_SSH} onChange={editHost} template={draft.template} /></div>
                   </details>
