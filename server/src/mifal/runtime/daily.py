@@ -459,7 +459,7 @@ class DailyService:
         try:
             reply = await self._ask(
                 role="reviewer", agent_file=p.agent_file, node_name=f"Daily: {p.node_name}", system=system, prompt=brief,
-                model_cls=AgentReportOut, model=prompts.MODEL, tools=list(roles.READ_ONLY_TOOLS), max_turns=AGENT_TURNS,
+                model_cls=AgentReportOut, model=prompts.MODEL, tools=[], max_turns=AGENT_TURNS,  # the packet is all it needs; permission_mode dontAsk denies every unlisted tool
                 timeout_s=AGENT_TIMEOUT_S, budget=AGENT_BUDGET_USD, live=live,
             )
         finally:
@@ -531,7 +531,9 @@ class DailyService:
                 live, prompts.turn_brief(live.participants, self._transcript(live), live.turns, MAX_TURNS, fresh), ScrumTurnOut,
             )
             if reply.data is None:
-                if not reply.limited:
+                if reply.limited:
+                    live.ended_by = "usage_limit"
+                else:
                     self._say(live, "system", "", f"The scrum master could not answer: {reply.error}")
                     live.ended_by = "error"
                 return
@@ -574,6 +576,8 @@ class DailyService:
             return
         reply = await self._scrum(live, prompts.summary_brief(live.participants, self._transcript(live)), ScrumSummaryOut)
         if reply.data is None:
+            if reply.limited:
+                live.ended_by = live.ended_by or "usage_limit"
             self._finish(live, "summary_failed", error=reply.error or "The summary could not be written")
             return
         out: ScrumSummaryOut = reply.data

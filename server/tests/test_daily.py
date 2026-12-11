@@ -135,10 +135,12 @@ def test_a_mid_run_agent_is_not_interrupted_and_answers_from_its_facts(d):
     coder = d.agents.of("Daily: Coder")[0]
     assert "mid-run" in coder.prompt and "so far" in coder.prompt and "Add dark mode" in coder.prompt
     assert "Plan written" in coder.prompt  # the facts packet carries the steps so far
-    assert coder.tools == READ_ONLY_TOOLS and coder.agent_file == "agent-coder.md"
+    assert coder.tools == [] and coder.agent_file == "agent-coder.md"
     rec = d.rt.index.load("101", 1)
     assert rec.status == "running" and rec.steps[-1].status == "running"  # the run was left alone
-    assert all(c.tools == READ_ONLY_TOOLS for c in d.agents.calls)  # nobody can change anything
+    # nobody can change anything; participants answer from the packet and get no tools at all
+    assert all(c.tools == READ_ONLY_TOOLS for c in d.agents.of("Daily: Scrum master"))
+    assert all(c.tools == [] for c in d.agents.calls if c.node_name != "Daily: Scrum master")
 
 
 def test_one_daily_runs_per_repo_and_a_new_one_starts_after_it_ends(d):
@@ -482,6 +484,20 @@ def test_a_call_that_hits_the_limit_sets_it_for_every_run_and_ends_the_daily(d):
     assert [e["speaker"] for e in view["entries"] if e["kind"] == "agent_report"] == ["Coder"]
     assert d.c.post(f"{R}/dailies/{daily_id}/summary").json()["reason"] == "usage_limit"  # not while it lasts
     assert len(d.agents.of("Daily: Scrum master")) == 1  # no summary call was spent on a refused account
+
+
+def test_a_limit_hit_on_a_conversation_turn_ends_the_daily_as_usage_limit(d):
+    def script(req):
+        if req.node_name == "Daily: Scrum master" and not req.prompt.startswith(("# The daily starts", "# The daily is over")):
+            return AgentResult(
+                status="usage_limited", error="You've hit your 5-hour limit",
+                limit_until=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        return None
+
+    d.agents.script = script
+    view = wait_status(d, start(d), *FINAL)
+    assert view["ended_by"] == "usage_limit" and view["status"] == "summary_failed"
 
 
 def test_good_calls_reset_the_blind_back_off(d):
