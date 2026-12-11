@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -94,7 +95,7 @@ function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pendi
   const [ticket, setTicket] = useState('')
   const [note, setNote] = useState('')
   const number = Number(ticket)
-  const field = 'h-9 min-w-0 rounded-md border bg-background px-2 text-sm sm:w-48'
+  const field = 'min-w-0 max-md:h-10 sm:w-48'
   return (
     <div data-testid="stub-options" className="flex flex-col gap-2">
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -110,13 +111,13 @@ function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pendi
       </div>
       {mode === 'repoint' && (
         <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (Number.isInteger(number) && number > 0) onRun(item, { stub: 'repoint', ticket: number }) }}>
-          <input data-testid="stub-ticket-input" aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
+          <Input data-testid="stub-ticket-input" aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} disabled={pending} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
           <Button type="submit" data-testid="stub-repoint-confirm" className={btn} disabled={pending || !(Number.isInteger(number) && number > 0)}>Wait on this ticket</Button>
         </form>
       )}
       {mode === 'drop' && (
         <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); onRun(item, { stub: 'drop', note }) }}>
-          <input data-testid="stub-note-input" aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-72')} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Input data-testid="stub-note-input" aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-auto sm:flex-1')} disabled={pending} value={note} onChange={(e) => setNote(e.target.value)} />
           <Button type="submit" data-testid="stub-drop-confirm" className={btn} disabled={pending}>Drop the stub</Button>
         </form>
       )}
@@ -177,7 +178,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
   const discussing = onDiscuss ? !!openProp : localOpen
   const setDiscussing = (open: boolean) => (onDiscuss ? onDiscuss(open) : setLocalOpen(open))
   return (
-    <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && 'sm:flex-row sm:items-center')}>
+    <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && !stub && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', look.cls)} />
         <div className="min-w-0 flex-1">
@@ -197,7 +198,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
           </p>
         </div>
       </div>
-      <div className={cn('flex flex-col gap-1.5', suggests ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
+      <div className={cn('flex flex-col gap-1.5', suggests || stub ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
         {state?.status === 'done' ? (
           <p data-testid="inbox-result" role="status" className="inline-flex items-center gap-1.5 text-sm font-medium text-status-ok-text">
             <CheckIcon aria-hidden className="size-4" />{state.message}

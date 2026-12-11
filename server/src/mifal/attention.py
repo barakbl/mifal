@@ -375,6 +375,8 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
 
     with Session(ctx.engine) as s:
         rows = list(s.exec(select(StubRow).where(StubRow.status == "orphaned").order_by(col(StubRow.id))).all())
+        if not rows:
+            return []
         issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
     out: list[AttentionItem] = []
     for row in rows:

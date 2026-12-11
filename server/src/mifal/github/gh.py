@@ -328,7 +328,9 @@ class GhCliGitHub:
             if not isinstance(e, dict) or e.get("event") != "cross-referenced":
                 continue
             src = (e.get("source") or {}).get("issue") or {}
-            if isinstance(src, dict) and src.get("pull_request") and isinstance(src.get("number"), int):
+            repo_url = str(src.get("repository_url") or "") if isinstance(src, dict) else ""
+            same_repo = repo_url.endswith(f"/repos/{self._repo}") if repo_url else True
+            if isinstance(src, dict) and same_repo and src.get("pull_request") and isinstance(src.get("number"), int):
                 numbers.append(src["number"])
         for n in reversed(numbers):
             pr = self._pr(self._get(self._repo_path(f"pulls/{n}")))

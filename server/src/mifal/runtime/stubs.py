@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, col, select
 
 from ..db import IssueRow, RunRow, StubRow, utcnow
+from ..github.transport import _NotFound
 from ..schemas.runs import FeedbackRef, Stub
 from ..workflows import claim_label
 from .states import is_active
@@ -246,8 +247,8 @@ async def _open_pr(rt: Runtime, gh: GitHub, owner: int) -> int | None:
 
 
 def _not_found(exc: BaseException) -> bool:
-    text = str(exc)
-    return "404" in text or "Not Found" in text
+    """Only an HTTP 404 answer (the transport's `_NotFound`, or the fake's same-worded error) says "does not exist"."""
+    return isinstance(exc, _NotFound) or str(exc).startswith("GitHub returned HTTP 404")
 
 
 async def _target_problem(gh: GitHub, number: int, own: str) -> str | None:
@@ -317,8 +318,8 @@ async def check_waiting(rt: Runtime, gh: GitHub, merged: set[int]) -> None:
             continue
         if detail.state != "closed":
             continue
-        try:
-            closing = await asyncio.to_thread(gh.closing_pr, number) if hasattr(gh, "closing_pr") else None
+        try:  # a ticket closed as not planned was not done by a PR, whatever merely mentions it
+            closing = (await asyncio.to_thread(gh.closing_pr, number)) if detail.state_reason != "not_planned" else None
         except Exception as exc:  # noqa: BLE001 - tried again on the next pass
             log.info("could not read what closed #%s: %s", number, exc)
             continue
