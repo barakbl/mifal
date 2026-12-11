@@ -241,7 +241,8 @@ async def _stray_to_coder(ex: "RunExecutor", step: StepRecord, worktree: Any) ->
     git, r = ex.env.ports.git, ex.record
     assert git is not None and r.base_sha is not None
     try:
-        changed = await _call(git.changed_files, worktree, r.base_sha)
+        # only files the branch adds: a backup-style file already in the repo is not ours to remove
+        changed = [p for code, p, _old in await _call(git.changed_name_status, worktree, r.base_sha) if code == "A"]
     except (RunFailure, GitError) as exc:
         ex._event("warning", f"Could not check the branch for stray backup files: {exc}", step=step.id)
         return False
