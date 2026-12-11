@@ -115,8 +115,10 @@ The last test of a sandbox is kept in `.mifal/runtime/sandbox-last/<name>.json` 
 
 **Add a sandbox** (or Edit / Repair of an existing one) opens a wizard:
 
-1. **Local or SSH?** and the name. For SSH the host details come with the remote-sandbox flow (#638): until then an SSH
-   draft can be made and applied, but its proof says "not available yet".
+1. **Local or SSH?** and the name. For SSH the wizard asks for the host details (host, user, ports, key path, remote
+   folder, remote app port) and offers **Check access** and **Check the host** (the #638 endpoints below, including the
+   confirm-gated `~/.ssh/config` block). The details are the person's: the agent's reply never changes `kind` or `ssh`.
+   The proof checks the access first, then runs over ssh like any other; Apply writes them into `sandbox.yaml`.
 2. **Explore.** A read-only agent (like the production wizard: at most 12 turns, 5 minutes, $0.50; run files under
    `.mifal/runtime/sandbox-setup`, the last 20) reads the Dockerfile, compose files, Makefile, package scripts, the
    how-to-run notes, `.env.example`, health routes and seed / migration commands, and drafts the whole sandbox: the

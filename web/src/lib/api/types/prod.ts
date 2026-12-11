@@ -153,6 +153,23 @@ export interface SandboxView {
 }
 export interface SandboxTestResult { ok: boolean; status: 'ok' | 'failed'; summary: string; logs_hint: string | null; log_tail: string; at: string }
 export interface SandboxReason { key: string; text: string }
+/** where an ssh sandbox lives (#638): never a key or a password, `identity_file` is a path */
+export interface SshSpec {
+  host: string
+  hostname: string
+  user: string
+  ssh_port: number | null
+  identity_file: string
+  remote_dir: string
+  remote_port: number | null
+  template: 'ssh-process' | 'ssh-compose'
+  ship: 'auto' | 'git' | 'rsync'
+  min_disk_mb: number
+}
+export interface SshAccessResult { ok: boolean; summary: string; hint: string; missing_alias: boolean }
+export interface SshPrereqItem { id: string; label: string; ok: boolean; detail: string; fix: string }
+export interface SshPrereqResult { ok: boolean; items: SshPrereqItem[]; summary: string }
+export interface SshConfigBlock { path: string; block: string; exists: boolean }
 /** a whole sandbox as the setup wizard drafts it (docs/sandbox.md) */
 export interface SandboxDraft {
   name: string
@@ -165,6 +182,8 @@ export interface SandboxDraft {
   seed_command: string
   files: Record<string, string>
   reasons: SandboxReason[]
+  /** kind ssh: the host details the person typed (the agent never changes them) */
+  ssh?: SshSpec | null
 }
 export interface SandboxSetupChatRequest { messages: DraftChatMessage[]; draft: SandboxDraft; repair?: { name: string } | null }
 export interface SandboxSetupChatResponse { reply: string; draft: SandboxDraft; ready: boolean }

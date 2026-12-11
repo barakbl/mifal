@@ -87,6 +87,22 @@ components:
         ready_timeout_s: {type: integer}
         env: {type: array, items: {type: string}}
         seed_command: {type: string}
+        ssh:
+          description: Where an ssh sandbox lives (the person's choice, the agent never changes it). Required for kind ssh; never a key or a password.
+          type: object
+          nullable: true
+          required: [host]
+          properties:
+            host: {type: string}
+            hostname: {type: string}
+            user: {type: string}
+            ssh_port: {type: integer, nullable: true}
+            identity_file: {type: string, description: a path only}
+            remote_dir: {type: string}
+            remote_port: {type: integer, nullable: true}
+            template: {type: string, enum: [ssh-process, ssh-compose]}
+            ship: {type: string, enum: [auto, git, rsync]}
+            min_disk_mb: {type: integer}
         reasons: {type: array, items: {type: object, properties: {key: {type: string}, text: {type: string}}}}
         files: {type: object, additionalProperties: {type: string}}
     ChatRequest:

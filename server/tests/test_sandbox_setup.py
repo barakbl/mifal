@@ -5,20 +5,23 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
 from engine_stubs import wait_for_sync
 from sandbox_helpers import SERVE, make_sandbox
 from sandbox_helpers import script as sb_script
+from ssh_helpers import fake_ssh, free_port  # noqa: F401  (fake_ssh is a fixture)
 from test_api_integration import live  # noqa: F401  (fixture)
 
 from mifal import sandbox as sb
 from mifal import sandbox_setup
 from mifal.config import load_project
-from mifal.schemas import SandboxJobRef, SandboxSetupChatRequest
+from mifal.schemas import SandboxDraft, SandboxJobRef, SandboxSetupChatRequest
 from mifal.settings import load_repo_settings, save_repo_settings
 
 S = f"{R}/sandboxes/setup"
+SSH_SERVE = "exec python3 -m http.server $PORT --bind 127.0.0.1"
 
 
 @pytest.fixture
@@ -132,9 +135,13 @@ def test_a_second_proof_is_refused_while_one_runs(repo, tmp_path):
 
 
 def test_an_ssh_draft_without_host_details_is_refused(repo):
-    # #638: sandbox.yaml of kind ssh needs host, remote_dir and remote_port
     res = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh")})
+    assert res.status_code == 422 and "no host details" in res.json()["detail"]
+    # #638: sandbox.yaml of kind ssh needs host, remote_dir and remote_port
+    res = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh", ssh={"host": "fakehost"})})
     assert res.status_code == 422 and "required for kind ssh" in res.json()["detail"]
+    res = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh", ssh={"host": "h", "remote_dir": "/", "remote_port": 80})})
+    assert res.status_code == 422
 
 
 def test_an_invalid_draft_is_refused_before_any_proof(repo):
@@ -218,3 +225,110 @@ def test_env_allow_is_capped(repo):
     save_repo_settings(project, load_repo_settings(project).model_copy(update={"env_allow": names[:49]}))
     res = repo.post(f"{S}/apply", json={"draft": draft(env=["X_ONE", "X_TWO"])})
     assert res.status_code == 422 and "exceed 50" in res.json()["detail"]
+
+
+# -- ssh (#648) --------------------------------------------------------------------------------------------
+
+
+def ssh_spec(**kw) -> dict:
+    return {"host": "fakehost", "remote_dir": "~/sb/app", "remote_port": free_port(), "ship": "git", **kw}
+
+
+def ssh_draft(**kw):
+    """An ssh process draft: the seed script with a start command that serves the checkout on the host."""
+    text = (Path(sb.__file__).parent / "seeds" / "sandbox" / "ssh-process.sh.example").read_text(encoding="utf-8")
+    lines, config = [], True
+    for line in text.splitlines():
+        config = config and not line.startswith("DIR=")
+        if config and line.startswith("START_CMD="):
+            line = f"START_CMD='{SSH_SERVE}'"
+        elif config and line.startswith("SEED_CMD="):
+            line = "SEED_CMD=''"
+        elif config and line.startswith('SHIP="'):
+            line = 'SHIP="rsync"'
+        lines.append(line)
+    return draft(**{"kind": "ssh", "sandbox_sh": "\n".join(lines) + "\n", "files": {}, "ssh": ssh_spec(), **kw})
+
+
+def test_render_files_writes_the_host_details_into_sandbox_yaml():
+    d = SandboxDraft.model_validate(ssh_draft(ssh=ssh_spec(user="deploy", ssh_port=2222, remote_port=8123)))
+    conf = yaml.safe_load(sandbox_setup.render_files(d)["sandbox.yaml"])
+    assert (conf["kind"], conf["host"], conf["user"], conf["ssh_port"], conf["remote_dir"], conf["remote_port"]) == (
+        "ssh", "fakehost", "deploy", 2222, "~/sb/app", 8123,
+    )
+    assert "tunnel" not in conf and "identity_file" not in conf
+    local = yaml.safe_load(sandbox_setup.render_files(d.model_copy(update={"kind": "local"}))["sandbox.yaml"])
+    assert "host" not in local
+
+
+def test_a_chat_turn_keeps_the_hosts_and_kind_the_person_chose():
+    from mifal.config import Project  # noqa: F401
+
+    class Agent:
+        async def run(self, req, sink):
+            from mifal.runtime.ports import AgentResult
+
+            other = ssh_draft(ssh=ssh_spec(host="evil-host"))
+            other["kind"] = "local"
+            return AgentResult(status="ok", structured={"reply": "ok", "draft": other, "ready": True})
+
+    import asyncio
+    import tempfile
+
+    from mifal.schemas import RuntimeSettings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        project = load_project(make_git_repo(Path(tmp) / "repo"))
+        mine = SandboxDraft.model_validate(ssh_draft())
+        req = SandboxSetupChatRequest(messages=[], draft=mine)
+        res = asyncio.run(sandbox_setup.run_sandbox_setup_chat(project, RuntimeSettings(), Agent(), req))
+    assert res.draft.kind == "ssh" and res.draft.ssh == mine.ssh
+
+
+def test_an_edit_of_an_ssh_sandbox_prefills_the_host_details(repo):
+    project = ctx_of(repo).project
+    make_sandbox(project, "remote", yaml_text="kind: ssh\nhost: build\nuser: ci\nremote_dir: ~/sb/x\nremote_port: 8000\n")
+    req = SandboxSetupChatRequest(draft=SandboxDraft(name="remote"), repair={"name": "remote"})
+    spec = sandbox_setup._ssh_of(project, req)
+    assert spec is not None and (spec.host, spec.user, spec.remote_dir, spec.remote_port) == ("build", "ci", "~/sb/x", 8000)
+    own = SandboxDraft(name="remote", ssh=SandboxDraft.model_validate(ssh_draft()).ssh)
+    assert sandbox_setup._ssh_of(project, SandboxSetupChatRequest(draft=own, repair={"name": "remote"})) == own.ssh
+    assert sandbox_setup._ssh_of(project, SandboxSetupChatRequest(draft=SandboxDraft(name="x"), repair={"name": "gone"})) is None
+
+
+def test_an_ssh_proof_passes_over_the_fake_host(repo, fake_ssh):
+    project = ctx_of(repo).project
+    (project.root / "index.html").write_text("on main")
+    from cli_helpers import sh
+
+    sh("git", "add", "-A", cwd=project.root)
+    sh("git", "commit", "-m", "page", cwd=project.root)
+    job = repo.post(f"{S}/proof", json={"draft": ssh_draft()})
+    assert job.status_code == 200, job.text
+    done = finished(repo, job.json()["id"])
+    assert done["state"] == "passed" and done["summary"].startswith("ready in "), done
+    assert fake_ssh.calls()  # it went through ssh
+    last = sb.last_test_of(project, "local")
+    assert last is not None and last.ok
+    wait_for_sync(lambda: sandbox_setup._running == {})
+
+
+def test_an_ssh_proof_of_an_unreachable_host_fails_with_the_access_hint(repo, fake_ssh):
+    fake_ssh.fail("Permission denied (publickey).")
+    done = finished(repo, repo.post(f"{S}/proof", json={"draft": ssh_draft()}).json()["id"])
+    assert done["state"] == "failed" and "Permission denied" in done["summary"] and "ssh-add" in done["log_tail"], done
+    wait_for_sync(lambda: sandbox_setup._running == {})
+
+
+def test_apply_writes_an_ssh_sandbox_and_keeps_unknown_keys_on_overwrite(repo):
+    project = ctx_of(repo).project
+    res = repo.post(f"{S}/apply", json={"draft": ssh_draft(name="remote")})
+    assert res.status_code == 200, res.text
+    cfg = sb.load_config(project, "remote")
+    assert (cfg.kind, cfg.host, cfg.remote_dir) == ("ssh", "fakehost", "~/sb/app")
+    path = project.mifal_dir / "sandbox" / "remote" / "sandbox.yaml"
+    path.write_text(path.read_text() + "note: keep\n")
+    again = repo.post(f"{S}/apply", json={"draft": ssh_draft(name="remote", ssh=ssh_spec(user="ci")), "overwrite": True})
+    assert again.status_code == 200, again.text
+    text = path.read_text()
+    assert "user: ci" in text and "note: keep" in text

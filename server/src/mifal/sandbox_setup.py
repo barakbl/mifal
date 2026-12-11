@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Callable
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
-from . import sandbox, settings as settings_mod, yamlio
+from . import sandbox, sandbox_ssh, settings as settings_mod, yamlio
 from .config import Project
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
@@ -34,7 +34,7 @@ from .runtime.roles import READ_ONLY_TOOLS, _schema_of
 from .runtime.trace import TraceWriter
 from .schemas import (
     RuntimeSettings, SandboxApplyRequest, SandboxApplyResult, SandboxConfig, SandboxDraft, SandboxJobRef,
-    SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult,
+    SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshSpec,
 )
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
@@ -72,6 +72,9 @@ SYSTEM_PROMPT = (
     "you found it in.\n"
     "- `reply`: a short friendly message about what you drafted or changed, and what the person should put in `.env`.\n"
     "- `ready`: true when the draft is complete enough to be proven.\n"
+    "For `kind: ssh` the host details (`ssh`) are fixed by the person: leave them as given. The script runs on THIS "
+    "machine and drives the host with `$MIFAL_SANDBOX_HOST`, `$MIFAL_SANDBOX_SSH_OPTS`, `$MIFAL_SANDBOX_REMOTE_DIR` and "
+    "`$MIFAL_SANDBOX_PORT`, as in mifal's `ssh-process.sh.example`.\n"
     "NEVER ask for, write or repeat a secret value (token, password, key). Give the variable NAME in `env` and tell the "
     "person to put the value in the repo's `.env`. Answer only through the structured output."
 )
@@ -110,6 +113,13 @@ def render_files(draft: SandboxDraft) -> dict[str, str]:
     conf: dict[str, Any] = {"kind": draft.kind, "url": draft.url, "ready_timeout_s": draft.ready_timeout_s}
     if draft.env:
         conf["env"] = list(draft.env)
+    if draft.kind == "ssh" and draft.ssh is not None:
+        spec = draft.ssh
+        for key in ("host", "user", "ssh_port", "identity_file", "remote_dir", "remote_port"):
+            value = getattr(spec, key)
+            if value not in ("", None):
+                conf[key] = value
+        conf["min_disk_mb"] = spec.min_disk_mb
     out = {sandbox.SCRIPT: script, sandbox.CONFIG: yaml.safe_dump(conf, sort_keys=False)}
     if draft.seed_command.strip():
         out["seed.cmd"] = draft.seed_command.rstrip() + "\n"
@@ -123,6 +133,8 @@ def draft_hash(draft: SandboxDraft) -> str:
 
 def validate_draft(project: Project, draft: SandboxDraft) -> dict[str, str]:
     """The files of the draft, or `SandboxDraftInvalid` with a reason a person can act on."""
+    if draft.kind == "ssh" and draft.ssh is None:
+        raise SandboxDraftInvalid("the draft has no host details")
     files = render_files(draft)
     if not files[sandbox.SCRIPT].strip():
         raise SandboxDraftInvalid("the draft has no sandbox.sh (or a start.cmd for the process template)")
@@ -202,6 +214,22 @@ def _prune(root: Path, keep: int) -> None:
         shutil.rmtree(old, ignore_errors=True)
 
 
+def _ssh_of(project: Project, req: SandboxSetupChatRequest) -> SshSpec | None:
+    """The host details of the person's draft; Edit/Repair of an ssh sandbox starts from its `sandbox.yaml`."""
+    if req.draft.ssh is not None or req.repair is None:
+        return req.draft.ssh
+    try:
+        cfg = sandbox.load_config(project, req.repair.name)
+        if cfg.kind != "ssh":
+            return None
+        return SshSpec(
+            host=cfg.host, user=cfg.user, ssh_port=cfg.ssh_port, identity_file=cfg.identity_file,
+            remote_dir=cfg.remote_dir, remote_port=cfg.remote_port, min_disk_mb=cfg.min_disk_mb,
+        )
+    except (sandbox.SandboxError, ValidationError, ValueError, OSError):
+        return None
+
+
 async def run_sandbox_setup_chat(
     project: Project, settings: RuntimeSettings, agents: AgentRunner, req: SandboxSetupChatRequest
 ) -> SandboxSetupChatResponse:
@@ -239,6 +267,9 @@ async def run_sandbox_setup_chat(
     except ValidationError:
         log.info("sandbox setup: dropping a draft that does not validate")
         proposed = req.draft
+    ssh = _ssh_of(project, req)
+    kind = "ssh" if ssh is not None and req.draft.ssh is None else req.draft.kind  # Edit/Repair of an ssh sandbox
+    proposed = proposed.model_copy(update={"kind": kind, "ssh": ssh})
     return SandboxSetupChatResponse(
         reply=red.text(out.reply).strip() or "Let's set up a sandbox.", draft=_redact_draft(proposed, red), ready=out.ready,
     )
@@ -321,12 +352,11 @@ def _proof_thread(ctx: RepoContext, job: SandboxProofJob, draft: SandboxDraft) -
         final = job.model_copy(update={"state": "failed", "phase": "done", "summary": f"the proof crashed: {type(exc).__name__}: {exc}"})
     try:
         _save(project, final)
-        if draft.kind != "ssh":
-            # the list status and Repair read the last result under the sandbox's name
-            sandbox.record_last_test(project, draft.name, SandboxTestResult(
-                ok=final.state == "passed", status="ok" if final.state == "passed" else "failed",
-                summary=final.summary, log_tail=final.log_tail,
-            ))
+        # the list status and Repair read the last result under the sandbox's name
+        sandbox.record_last_test(project, draft.name, SandboxTestResult(
+            ok=final.state == "passed", status="ok" if final.state == "passed" else "failed",
+            summary=final.summary, log_tail=final.log_tail,
+        ))
         with contextlib.suppress(OSError):
             _prune_jobs(project)
     finally:
@@ -351,9 +381,12 @@ def _prove(ctx: RepoContext, job: SandboxProofJob, draft: SandboxDraft) -> Sandb
         with contextlib.suppress(OSError):
             _save(project, job)
 
-    if draft.kind == "ssh":
-        return failed("proofs of a remote (SSH) sandbox are not available yet")
     files = validate_draft(project, draft)
+    cfg = SandboxConfig.model_validate(yaml.safe_load(files[sandbox.CONFIG]))
+    if cfg.kind == "ssh":
+        access = sandbox_ssh.check_access(cfg, sandbox.redactor(project, cfg))
+        if not access.ok:
+            return failed(access.summary, access.hint)
     tmp = Path(tempfile.mkdtemp(prefix="mifal-sandbox-proof-"))
     folder, work = tmp / "sandbox" / draft.name, tmp / "src"
     git = GitCli(project.root)
@@ -368,7 +401,6 @@ def _prove(ctx: RepoContext, job: SandboxProofJob, draft: SandboxDraft) -> Sandb
         sha = git.rev_parse(ref)
         _write_folder(folder, files)
         git.ensure_detached_worktree(work, sha)
-        cfg = SandboxConfig.model_validate(yaml.safe_load(files[sandbox.CONFIG]))
         target = sandbox.new_target(project, draft.name, cfg, folder)
         res = sandbox.start_and_wait(project, target, sha, work, lines.append)
         red = sandbox.redactor(project, cfg)

@@ -10,7 +10,10 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return {
     ...mod,
-    api: { sandboxSetupChat: vi.fn(), sandboxSetupProof: vi.fn(), getSandboxSetupProof: vi.fn(), sandboxSetupApply: vi.fn() },
+    api: {
+      sandboxSetupChat: vi.fn(), sandboxSetupProof: vi.fn(), getSandboxSetupProof: vi.fn(), sandboxSetupApply: vi.fn(),
+      sandboxSshAccess: vi.fn(), sandboxSshPrerequisites: vi.fn(), sandboxSshConfigBlock: vi.fn(), sandboxSshConfigBlockWrite: vi.fn(),
+    },
   }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -19,6 +22,10 @@ const DRAFT: SandboxDraft = {
   name: 'local', kind: 'local', template: 'process', sandbox_sh: '', url: 'http://127.0.0.1:{port}', ready_timeout_s: 15,
   env: ['DATABASE_URL'], seed_command: '', files: { 'start.cmd': 'npm start\n' },
   reasons: [{ key: 'template', text: 'One web process: the process template.' }],
+}
+const SSH_DRAFT: SandboxDraft = {
+  ...DRAFT, kind: 'ssh',
+  ssh: { host: 'staging-box', hostname: '', user: '', ssh_port: null, identity_file: '', remote_dir: '~/sb/app', remote_port: 8080, template: 'ssh-process', ship: 'auto', min_disk_mb: 2048 },
 }
 const FIRST: SandboxSetupChatResponse = { reply: 'I drafted a local sandbox.', draft: DRAFT, ready: true }
 const job = (over: Partial<SandboxProofJob> = {}): SandboxProofJob => ({
@@ -40,15 +47,100 @@ async function toReview() {
 }
 
 describe('SandboxSetupWizard', () => {
-  it('step 1 asks Local or SSH first; SSH shows the host-details note', async () => {
+  it('step 1 asks Local or SSH first; SSH shows the host fields and blocks Next until they are valid', async () => {
     renderIt()
     const kind = screen.getByTestId('sandbox-wizard-kind')
     expect(within(kind).getByRole('radio', { name: /Local/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('sandbox-ssh-fields')).toBeNull()
     await userEvent.click(within(kind).getByRole('radio', { name: /SSH/ }))
-    expect(screen.getByTestId('sandbox-ssh-note')).toHaveTextContent('remote-sandbox flow')
+    expect(screen.getByTestId('sandbox-ssh-fields')).toBeInTheDocument()
+    expect(screen.getByTestId('sandbox-wizard-next')).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Host'), 'staging-box')
+    await userEvent.type(screen.getByLabelText('Remote folder'), '~/mifal-sandbox/app')
+    expect(screen.getByTestId('sandbox-wizard-next')).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('App port on the host'), '8080')
+    expect(screen.getByTestId('sandbox-wizard-next')).toBeEnabled()
     await userEvent.click(within(kind).getByRole('radio', { name: /Local/ }))
-    expect(screen.queryByTestId('sandbox-ssh-note')).toBeNull()
+    expect(screen.queryByTestId('sandbox-ssh-fields')).toBeNull()
+    expect(screen.getByTestId('sandbox-wizard-next')).toBeEnabled()
     expect(m.sandboxSetupChat).not.toHaveBeenCalled()
+  })
+
+  it('Check access shows the hint and, for an unknown host, the config block with a confirm-gated write', async () => {
+    m.sandboxSshAccess
+      .mockResolvedValueOnce({ ok: false, summary: 'Could not resolve hostname', hint: 'ssh does not know it', missing_alias: true })
+      .mockResolvedValue({ ok: true, summary: 'connected to staging-box', hint: '', missing_alias: false })
+    m.sandboxSshConfigBlock.mockResolvedValue({ path: '/home/me/.ssh/config', block: 'Host staging-box\n  HostName 10.0.0.5', exists: false })
+    m.sandboxSshConfigBlockWrite.mockResolvedValue({ path: '/home/me/.ssh/config', block: '', exists: true })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    renderIt()
+    await userEvent.click(screen.getByRole('radio', { name: /SSH/ }))
+    await userEvent.type(screen.getByLabelText('Host'), 'staging-box')
+    await userEvent.type(screen.getByLabelText('Remote folder'), '~/sb/app')
+    await userEvent.type(screen.getByLabelText('App port on the host'), '8080')
+    await userEvent.click(screen.getByText('Advanced'))
+    await userEvent.type(screen.getByLabelText('Address'), '10.0.0.5')
+    await userEvent.click(screen.getByTestId('sandbox-ssh-check-access'))
+    expect(await screen.findByTestId('sandbox-ssh-access')).toHaveTextContent('ssh does not know it')
+    expect(await screen.findByTestId('sandbox-ssh-block')).toHaveTextContent('HostName 10.0.0.5')
+    await userEvent.click(screen.getByTestId('sandbox-ssh-write-block'))
+    expect(m.sandboxSshConfigBlockWrite).not.toHaveBeenCalled() // declined
+    await userEvent.click(screen.getByTestId('sandbox-ssh-write-block'))
+    await waitFor(() => expect(m.sandboxSshConfigBlockWrite).toHaveBeenCalledWith('widgets', expect.objectContaining({ host: 'staging-box' }), true))
+    expect(await screen.findByText(/connected to staging-box/)).toBeInTheDocument() // checked again after the write
+    confirm.mockRestore()
+  })
+
+  it('Check the host lists the items with the fix to run by hand', async () => {
+    m.sandboxSshPrerequisites.mockResolvedValue({
+      ok: false, summary: '1 of 2 checks failed',
+      items: [{ id: 'git', label: 'git', ok: true, detail: '2.43', fix: '' }, { id: 'docker', label: 'docker', ok: false, detail: 'not found', fix: 'sudo apt install docker.io' }],
+    })
+    renderIt()
+    await userEvent.click(screen.getByRole('radio', { name: /SSH/ }))
+    await userEvent.click(screen.getByTestId('sandbox-ssh-check-host'))
+    expect(m.sandboxSshPrerequisites).not.toHaveBeenCalled() // the fields are not valid yet
+    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
+    await userEvent.type(screen.getByLabelText('Host'), 'staging-box')
+    await userEvent.type(screen.getByLabelText('Remote folder'), '~/sb/app')
+    await userEvent.type(screen.getByLabelText('App port on the host'), '8080')
+    await userEvent.click(screen.getByTestId('sandbox-ssh-check-host'))
+    expect(await screen.findByTestId('sandbox-ssh-prereqs')).toHaveTextContent('sudo apt install docker.io')
+    expect(m.sandboxSshPrerequisites).toHaveBeenCalledWith('widgets', expect.objectContaining({ host: 'staging-box', remote_port: 8080, template: 'ssh-process' }))
+  })
+
+  it('an SSH draft can be proven and applied', async () => {
+    m.sandboxSetupChat.mockResolvedValue({ ...FIRST, draft: SSH_DRAFT })
+    m.sandboxSetupProof.mockResolvedValue(job())
+    m.getSandboxSetupProof.mockResolvedValue(job({ state: 'passed', phase: 'done', summary: 'ready in 9s' }))
+    m.sandboxSetupApply.mockResolvedValue({ written: ['remote/sandbox.yaml'], env_allow: [], default: true })
+    renderIt({ name: 'remote', mode: 'edit' })
+    await toReview()
+    expect(screen.getByTestId('sandbox-wizard-draft')).toHaveTextContent('staging-box')
+    expect(screen.getByTestId('sandbox-wizard-apply')).toBeDisabled()
+    expect(screen.getByTestId('sandbox-wizard-anyway')).toBeInTheDocument()
+    expect(screen.getByTestId('sandbox-wizard-prove')).toBeEnabled()
+    await userEvent.click(screen.getByTestId('sandbox-wizard-prove'))
+    expect(m.sandboxSetupProof).toHaveBeenCalledWith('widgets', expect.objectContaining({ kind: 'ssh', ssh: SSH_DRAFT.ssh }))
+    await waitFor(() => expect(screen.getByTestId('sandbox-wizard-apply')).toBeEnabled())
+    await userEvent.click(screen.getByTestId('sandbox-wizard-apply'))
+    expect(await screen.findByTestId('sandbox-wizard-done')).toBeInTheDocument()
+    expect(m.sandboxSetupApply).toHaveBeenCalledWith('widgets', expect.objectContaining({ kind: 'ssh', ssh: SSH_DRAFT.ssh }), false)
+  })
+
+  it('changing the host details in the review drops the proof', async () => {
+    m.sandboxSetupChat.mockResolvedValue({ ...FIRST, draft: SSH_DRAFT })
+    m.sandboxSetupProof.mockResolvedValue(job())
+    m.getSandboxSetupProof.mockResolvedValue(job({ state: 'passed', phase: 'done', summary: 'ready in 9s' }))
+    renderIt({ name: 'remote', mode: 'edit' })
+    await toReview()
+    await userEvent.click(screen.getByTestId('sandbox-wizard-prove'))
+    await waitFor(() => expect(screen.getByTestId('sandbox-wizard-apply')).toBeEnabled())
+    await userEvent.click(screen.getByText('Host details'))
+    await userEvent.type(screen.getByLabelText('User'), 'ci')
+    expect(screen.getByTestId('sandbox-wizard-apply')).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText('Host'))
+    expect(screen.getByTestId('sandbox-wizard-prove')).toBeDisabled()
   })
 
   it('explores, shows the reasons, and a bad name blocks the next step', async () => {
@@ -170,13 +262,5 @@ describe('SandboxSetupWizard', () => {
     expect(await screen.findByTestId('sandbox-wizard-error')).toHaveTextContent('boom')
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('I drafted a local sandbox.')).toBeInTheDocument()
-  })
-
-  it('an SSH draft cannot be proven yet', async () => {
-    m.sandboxSetupChat.mockResolvedValue({ ...FIRST, draft: { ...DRAFT, kind: 'ssh' } })
-    renderIt({ name: 'remote', mode: 'edit' })
-    await toReview()
-    expect(screen.getByTestId('sandbox-wizard-prove')).toBeDisabled()
-    expect(screen.getByTestId('sandbox-wizard-proof')).toHaveTextContent('not available yet')
   })
 })
