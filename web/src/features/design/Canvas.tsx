@@ -28,6 +28,7 @@ import { OptionsSetup } from './OptionsSetup'
 import { ChangesPanel } from './ChangesPanel'
 import { ReviewStatus } from './ReviewStatus'
 import { ScreensList } from './ScreensList'
+import { UnreachedBox } from './UnreachedBox'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
 import { briefScreenStates, demoHash, focusSearch } from './pins'
@@ -228,12 +229,13 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
       {!building && detail.data?.failed && detail.data.failed.kind === 'apply' && (
         <Failed job={detail.data.failed} onRetry={startApply} retrying={apply.isPending} retryLabel="Try again" />
       )}
-      {meta && meta.warnings.length > 0 && (
-        <div data-testid="version-warnings" className="rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm">
-          <p className="font-medium">Not everything in the brief is marked in this demo</p>
-          <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">{meta.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-        </div>
-      )}
+      <UnreachedBox
+        meta={meta} editable={editable} busy={shotOverride.isPending} asking={send.isPending}
+        onOverride={(screen, state, reason) => shotOverride.mutate({ body: { screen, state, reason } })}
+        onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
+          onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }),
+        })}
+      />
       {meta?.summary && meta.kind === 'apply' && <p className="text-xs text-muted-foreground" data-testid="version-summary">{meta.summary}</p>}
 
       {comparing && pair ? (

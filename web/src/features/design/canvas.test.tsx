@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(),
       getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(),
-      getDesignShots: vi.fn(), listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), setShotOverride: vi.fn(), listRepos: vi.fn(),
       getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn(),
     },
   }
@@ -33,7 +33,7 @@ const studio = (versions: string[], over: Partial<StudioState> = {}): StudioStat
   jobs: [], options: versions.length ? [{ id: 'a', versions }] : [], ...over,
 })
 const version = (id: string, over: Partial<DesignVersion> = {}): DesignVersion => ({
-  id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1.25, summary: '', warnings: [], created_at: '', ...over,
+  id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1.25, summary: '', unreached: [], shots_checked: false, created_at: '', ...over,
 })
 const option = (versions: DesignVersion[], over: Partial<DesignOptionState> = {}): DesignOptionState => ({
   id: 'a', versions, building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0, ...over,
@@ -147,11 +147,35 @@ describe('a built demo', () => {
     expect(screen.getByTestId('job-j2')).toHaveTextContent('$0.50')
   })
 
-  it('lists brief screens that the demo does not mark, without failing', async () => {
+  const unreached = [
+    { screen: 'Daily start (repo page)', state: '', why: 'the page showed Home' },
+    { screen: 'Detail', state: 'Empty', why: 'no such state' },
+  ]
+
+  it('lists the states the screenshot pass could not reach, with the count, why, an override and an ask', async () => {
     m.getDesign.mockResolvedValue(studio(['v1']))
-    m.getDesignOption.mockResolvedValue(option([version('v1', { warnings: ['Screen “Detail” is not marked in the demo'] })]))
+    m.getDesignOption.mockResolvedValue(option([version('v1', { unreached, shots_checked: true })]))
+    m.setShotOverride.mockResolvedValue({})
+    m.sendDesignChat.mockResolvedValue({})
     renderPage()
-    expect(await screen.findByTestId('version-warnings')).toHaveTextContent('Detail')
+    expect(await screen.findByTestId('unreached-title')).toHaveTextContent('2 states could not be reached in this demo')
+    expect(screen.getAllByTestId('unreached-why')[0]).toHaveTextContent('the page showed Home')
+    await userEvent.click(screen.getAllByTestId('unreached-override-open')[1])
+    await userEvent.type(screen.getByTestId('unreached-reason'), 'drawn on request')
+    await userEvent.click(screen.getByTestId('unreached-override-save'))
+    await waitFor(() => expect(m.setShotOverride).toHaveBeenCalled())
+    expect(m.setShotOverride.mock.calls[0]).toContainEqual({ screen: 'Detail', state: 'Empty', reason: 'drawn on request' })
+    await userEvent.click(screen.getByTestId('unreached-ask'))
+    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
+    expect(JSON.stringify(m.sendDesignChat.mock.calls[0])).toContain('Daily start (repo page)')
+  })
+
+  it('shows no box before the shots were taken or when every state was reached', async () => {
+    m.getDesign.mockResolvedValue(studio(['v1']))
+    m.getDesignOption.mockResolvedValue(option([version('v1', { unreached, shots_checked: false })]))
+    renderPage()
+    await screen.findByTestId('demo-frame')
+    expect(screen.queryByTestId('version-warnings')).not.toBeInTheDocument()
   })
 
   it('lists the changes with their status and reason, holds one back and puts it in again', async () => {

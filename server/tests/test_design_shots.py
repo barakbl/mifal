@@ -60,6 +60,19 @@ async def _fake_shooter(design, option, version, items, out):
     return made
 
 
+def test_unreached_is_none_without_shots_and_names_what_no_shot_reached():
+    items = shots.plan_shots(parse_brief_markdown(BRIEF))
+    assert shots.unreached({}, items) is None
+    assert shots.unreached({"status": "unavailable"}, items) is None
+    one = items[0]
+    index = {"status": "ok", "shots": [
+        {"screen": i.screen, "state": i.state, "viewport": "360", "theme": "light", "file": i.file, "reached": i is not one,
+         "why": "showed Home" if i is one else ""}
+        for i in items
+    ]}
+    assert shots.unreached(index, items) == [(one, "showed Home")]
+
+
 def test_take_shots_writes_every_state_viewport_and_theme_to_the_index(tmp_path, monkeypatch):
     monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)
     design = tmp_path / "design"

@@ -106,6 +106,14 @@ PinSource = Literal["you", "chat", "ui", "ux", "brief"]
 VersionKind = Literal["build", "apply", "restore"]
 
 
+class MissingShot(BaseModel):
+    """A state of the brief that no screenshot shows (and that nobody overrode)."""
+
+    screen: str
+    state: str = ""
+    why: str = ""
+
+
 class DesignVersion(BaseModel):
     id: str  # "v2"
     kind: VersionKind
@@ -114,8 +122,9 @@ class DesignVersion(BaseModel):
     job: str | None = None
     cost_usd: float = 0.0
     summary: str = ""
-    #: brief screens / states the demo does not mark (`data-screen` / `data-state`): shown, not a failure
-    warnings: list[str] = Field(default_factory=list)
+    #: #664: the states the screenshot pass could not reach (overrides aside), and whether it ran at all
+    unreached: list[MissingShot] = Field(default_factory=list)
+    shots_checked: bool = False
     created_at: str = ""
 
 
@@ -378,14 +387,6 @@ class ReviewInfo(BaseModel):
     nothing_changed: bool = False
     skipped_nice: int = 0
     no_shot: int = 0
-
-
-class MissingShot(BaseModel):
-    """A state of the brief that no screenshot shows (and that nobody overrode)."""
-
-    screen: str
-    state: str = ""
-    why: str = ""
 
 
 class ShotOverrideRequest(BaseModel):

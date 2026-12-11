@@ -72,8 +72,9 @@ export interface DesignVersion {
   job: string | null
   cost_usd: number
   summary: string
-  /** brief screens / states the demo does not mark: shown, not a failure */
-  warnings: string[]
+  /** the states the screenshot pass could not reach (overrides aside), and whether the pass ran (#664) */
+  unreached: { screen: string; state: string; why: string }[]
+  shots_checked: boolean
   created_at: string
 }
 

@@ -29,7 +29,7 @@ const studio = (over: Partial<StudioState> = {}): StudioState => ({
   jobs: [], options: [{ id: 'a', versions: ['v1'] }], ...over,
 })
 const version = (): DesignVersion => ({
-  id: 'v1', kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', warnings: [], created_at: '',
+  id: 'v1', kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', unreached: [], shots_checked: false, created_at: '',
 })
 const option = (): DesignOptionState => ({ id: 'a', versions: [version()], building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0 })
 const brief = (): BriefState => ({ markdown: '# T\n', has_ui: true, approved: true, comment_url: null, demos_exist: true })

@@ -305,6 +305,7 @@ export function useShotOverride(number: number, option: string, version: string)
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
       void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.designOption(repo, number, option) })
     },
     onError: (e) => toast.error('Could not save the override', { description: errText(e) }),
   })

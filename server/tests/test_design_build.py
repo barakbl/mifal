@@ -12,6 +12,7 @@ from test_design_run import run, setup_design, studio_of
 
 from mifal import design_build as db
 from mifal import design_shots as shots
+from mifal.design_brief import parse_brief_markdown
 from mifal.design_profile import DesignProfileStore
 from mifal.design_profile import drain as dp_drain
 from mifal.design_selector import parse_selector, selector_matches
@@ -74,7 +75,7 @@ def test_build_writes_v1_from_the_approved_brief_and_counts_its_cost(tmp_path):
         assert (job.kind, job.option, job.version, job.status) == ("build", "a", "v1", "succeeded")
         assert job.model == "claude-opus-5-5" and job.cost_usd > 0
         assert state.versions[0].cost_usd == job.cost_usd and studio.state(n).spent_usd == job.cost_usd
-        assert state.versions[0].warnings == []
+        assert state.versions[0].unreached == [] and not state.versions[0].shots_checked
         assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))  # the staging folder is gone
         await h.rt.stop()
 
@@ -125,12 +126,52 @@ def test_an_unsafe_or_incomplete_demo_is_not_kept_but_its_cost_counts(tmp_path, 
     run(main())
 
 
-def test_missing_brief_states_are_warnings_not_failures(tmp_path):
+def _shot(screen, state, reached, why=""):
+    return {"screen": screen, "state": state, "viewport": "360", "theme": "light", "file": "x.png", "reached": reached, "why": why}
+
+
+def test_the_box_lists_only_what_the_shots_could_not_reach_and_agrees_with_the_gate(tmp_path):
+    from mifal import design_shots as dsh
+    from mifal.design_review import DesignReview
+
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        design = design_of(h, n)
+        v = lambda: b.state(n, "a").versions[0]  # noqa: E731
+        assert v().unreached == [] and v().shots_checked is False  # no shots yet: nothing listed
+        brief = parse_brief_markdown((design / "briefs" / "a-v1.md").read_text())
+        items = dsh.plan_shots(brief)
+        assert items
+        # every state reached: no box
+        dsh.write_index(design, "a", "v1", {"status": "ok", "shots": [_shot(i.screen, i.state, True) for i in items]})
+        assert v().shots_checked is True and v().unreached == []
+        # one screen not reached: its states only, with the why (shortened), and the gate lists the same
+        bad = items[0].screen
+        dsh.write_index(design, "a", "v1", {"status": "ok", "shots": [
+            _shot(i.screen, i.state, i.screen != bad, "the page showed Home " * 20 if i.screen == bad else "") for i in items
+        ]})
+        want = [(i.screen, i.state) for i in items if i.screen == bad]
+        assert [(m.screen, m.state) for m in v().unreached] == want
+        assert all(len(m.why) <= 120 and m.why.startswith("the page showed Home") for m in v().unreached)
+        gate = DesignReview(b).missing_shots(design, "a", "v1")
+        assert [(m.screen, m.state) for m in gate] == want
+        # an override takes the state off the box
+        ds.write_json(design / ds.SHOT_OVERRIDES_JSON, {"a": {f"{want[0][0]}::{want[0][1]}": "drawn on request"}})
+        assert [(m.screen, m.state) for m in v().unreached] == want[1:]
+        # no Chromium / a failed pass: nothing listed
+        dsh.write_index(design, "a", "v1", {"status": "unavailable", "shots": []})
+        assert v().unreached == [] and v().shots_checked is False
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_missing_brief_states_are_not_failures(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         html = design_of(h, n) / "options" / "a" / "v1" / "index.html"
         # an option made by hand whose screens are not marked
-        assert b.state(n, "a").versions[0].warnings == []
+        assert b.state(n, "a").versions[0].unreached == []
         meta = ds.read_json(design_of(h, n) / ds.VERSIONS_JSON, {})
         assert meta["a"]["v1"]["brief_sha"]
         assert html.is_file()

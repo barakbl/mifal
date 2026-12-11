@@ -26,7 +26,7 @@ const studio = (versions: string[], over: Partial<StudioState> = {}): StudioStat
   ticket: '9', seq: 1, status: 'waiting', stage: 'Design studio', budget_usd: 10, spent_usd: 1, remaining_usd: 9, paused: false,
   jobs: [], options: [{ id: 'a', versions }], ...over,
 })
-const version = (id: string): DesignVersion => ({ id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', warnings: [], created_at: '' })
+const version = (id: string): DesignVersion => ({ id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', unreached: [], shots_checked: false, created_at: '' })
 const option = (versions: string[], over: Partial<DesignOptionState> = {}): DesignOptionState => ({
   id: 'a', versions: versions.map(version), building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0, ...over,
 })

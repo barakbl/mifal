@@ -41,7 +41,7 @@ from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
 from .schemas import (
     AddPinRequest, ApplyRequest, BringFrom, ChatElement, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
-    DirectionsProposal, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
+    DirectionsProposal, MissingShot, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
 )
 from .studio import (
     Studio, StudioBudgetExceeded, StudioError, _parked_step, remaining_usd,
@@ -262,6 +262,22 @@ class DesignBuilder:
 
     # -- state -------------------------------------------------------------------------------------
 
+    def _unreached(self, design: Path, option: str, version: str) -> dict[str, Any]:
+        """What the screenshot pass could not reach in this version (#664): the box over the demo and the finish gate
+        read the same answer; an override or an approved screen takes a state off the list."""
+        snap = ds.brief_snapshot_file(design, option, version)
+        text = snap.read_text(encoding="utf-8") if snap is not None and snap.is_file() else self._brief_text(design)
+        found = dc_shots.unreached(dc_shots.read_index(design, option, version), dc_shots.plan_shots(parse_brief_markdown(text)))
+        if found is None:
+            return {"unreached": [], "shots_checked": False}
+        overrides = ds.read_json(design / ds.SHOT_OVERRIDES_JSON, {}).get(option, {})
+        overrides = overrides if isinstance(overrides, dict) else {}
+        frozen = da.frozen_screens(design, option)
+        return {"shots_checked": True, "unreached": [
+            MissingShot(screen=i.screen, state=i.state, why=why[:120]) for i, why in found
+            if f"{i.screen}::{i.state}" not in overrides and i.screen not in frozen
+        ]}
+
     def state(self, number: int, option: str) -> DesignOptionState:
         record = self._sweep(self._record(number))
         design = self._design(record)
@@ -274,7 +290,7 @@ class DesignBuilder:
             out.append(DesignVersion(
                 id=v, kind=m.get("kind", "build"), from_version=m.get("from"), job=m.get("job"),
                 cost_usd=float(m.get("cost_usd", 0.0)), summary=str(m.get("summary", "")),
-                warnings=[str(w) for w in m.get("warnings", [])], created_at=str(m.get("created_at", "")),
+                created_at=str(m.get("created_at", "")), **self._unreached(design, option, v),
             ))
         changed = False
         pending = approved = 0
@@ -839,17 +855,9 @@ class DesignBuilder:
             raise DesignError(f"{option}/{version} already exists")
         os.replace(stage, target)
         brief = parse_brief_markdown(brief_text)
-        screens, states = ds.marked_names(target)
-        warnings: list[str] = []
-        for s in brief.screens:
-            if s.name.lower().strip() not in screens:
-                warnings.append(f"Screen “{s.name}” is not marked in the demo")
-            warnings += [
-                f"State “{st}” of “{s.name}” is not marked in the demo" for st in s.states if st.lower().strip() not in states
-            ]
         self._write_meta(design, option, version, {
             "kind": kind, "from": from_version, "job": job.id, "cost_usd": job.cost_usd, "summary": summary[:2000],
-            "warnings": warnings[:50], "brief_sha": _sha(brief_text), "created_at": now_iso(),
+            "brief_sha": _sha(brief_text), "created_at": now_iso(),
             "profile_fingerprint": profile,
         })
         self._write_snapshot(design, option, version, brief_text)
@@ -934,7 +942,7 @@ class DesignBuilder:
         brief_text = snap.read_text(encoding="utf-8") if snap is not None and snap.is_file() else self._brief_text(design)
         self._write_meta(design, option, new, {
             "kind": "restore", "from": version, "job": None, "cost_usd": 0.0, "summary": f"Restored from {version}",
-            "warnings": src_meta.get("warnings", []), "brief_sha": _sha(brief_text), "created_at": now_iso(),
+            "brief_sha": _sha(brief_text), "created_at": now_iso(),
         })
         self._write_snapshot(design, option, new, brief_text)
         if da.approved(design, option):  # #612: the restored version may not look like the approved screens
