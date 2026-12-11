@@ -1,4 +1,4 @@
-import { SearchIcon } from 'lucide-react'
+import { MessagesSquareIcon, SearchIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { useCommandStore } from '@/app/commands'
 import { AppNav } from '@/components/header-nav'
@@ -9,7 +9,7 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
-import { useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
+import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 
 /**
  * One width rule on every page (as wide as the board), and one row that never wraps: the nav takes the leftover width
@@ -19,7 +19,9 @@ import { useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 export function SiteHeader() {
   const setOpen = useCommandStore((s) => s.setOpen)
   const repo = useOptionalRepoId()
-  const repoOk = useCurrentRepo()?.state === 'ok'
+  const current = useCurrentRepo()
+  const repoOk = current?.state === 'ok'
+  const slug = current?.github ?? current?.name ?? repo
   return (
     <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
@@ -28,6 +30,18 @@ export function SiteHeader() {
           <LogoMark className="md:hidden" />
         </Link>
         <RepoSwitcher className="max-w-[min(60vw,18rem)] md:ml-1 md:min-w-[9rem]" />
+        {repo && repoOk && (
+          <Link
+            id="crumb-repo"
+            data-testid="crumb-repo"
+            to={repoPath(repo, '/daily')}
+            aria-label={`Daily: ${slug}`}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-offset-2 hover:bg-muted hover:text-foreground max-md:size-11 max-md:justify-center"
+          >
+            <MessagesSquareIcon className="size-4 shrink-0 md:hidden" />
+            <span className="max-w-[10rem] truncate max-md:sr-only">{slug}</span>
+          </Link>
+        )}
         <AppNav className="ml-3 max-md:hidden" />
         <div className="min-w-0 flex-1 md:hidden" />
         {repo && repoOk && <RuntimePill />}
