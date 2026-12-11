@@ -258,6 +258,17 @@ def _merged_rows(ctx: RepoContext, since: str | None = None, limit: int | None =
     return out
 
 
+def merged_between(ctx: RepoContext, since: str, until: str) -> list[tuple[RunRow, TicketTime]]:
+    """The tickets whose PR merged in [since, until], newest first, each with its phases (what the daily recap reuses).
+    `ctx` needs only `id`, `name`, `project` and `engine`."""
+    rows = [r for r in _merged_rows(ctx, since=since) if (r.pr_merged_at or "") <= until]
+    return [(r, _ticket_time(ctx, r, "", None)) for r in rows]
+
+
+def phase_label(phase_id: str) -> str:
+    return next((p.label for p in PHASES if p.id == phase_id), phase_id)
+
+
 def _titles(ctx: RepoContext, numbers: set[int]) -> dict[int, tuple[str, str]]:
     if not numbers:
         return {}

@@ -20,6 +20,7 @@ from ..schemas import (
     CreateIssueRequest, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest, DailyPreview, DailyState,
     DailyUserRequest, DailyView, StartDailyRequest,
 )
+from ..util import iso
 from .deps import ApiError, ctx_of, resolve_ctx
 from .sse import SSE_HEADERS, TICK_S, _server_exiting
 from .workflow_routes import create_ticket
@@ -54,12 +55,13 @@ async def preview(request: Request) -> DailyPreview:
     svc = _svc(request)
     row = svc.running()
     running = daily_store.summary_of(row) if row is not None else None
-    participants = daily_facts.participants(svc.rt)
+    recap = svc.recap_at(iso(svc.clock.now()))
+    participants = daily_facts.participants(svc.rt, recap)
     blocked = (
         "daily_running" if running is not None else "usage_limit" if svc.rt.usage_limit.active()
-        else None if participants else "no_participants"
+        else None if participants or recap.happened() else "no_participants"
     )
-    return DailyPreview(participants=participants, running=running, blocked=blocked)
+    return DailyPreview(participants=participants, running=running, blocked=blocked, recap=recap)
 
 
 @router.post("/dailies", response_model=DailyView, status_code=201)

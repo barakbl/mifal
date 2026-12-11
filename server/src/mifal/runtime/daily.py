@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from ..schemas import (
-    ActionItemOut, AgentReportOut, DailyEntry, DailyItem, DailyParticipant, DailyState, DailyView, ScrumSummaryOut, ScrumTurnOut,
+    ActionItemOut, AgentReportOut, DailyEntry, DailyItem, DailyParticipant, DailyRecap, DailyState, DailyView, ScrumSummaryOut, ScrumTurnOut,
 )
 from ..util import iso
 from . import daily_facts as facts
@@ -46,6 +46,8 @@ AGENT_TIMEOUT_S, AGENT_TURNS, AGENT_BUDGET_USD = 120, 3, 0.5
 #: one scrum-master call
 SCRUM_TIMEOUT_S, SCRUM_TURNS, SCRUM_BUDGET_USD = 180, 3, 1.0
 MAX_ITEMS = 10
+
+NO_PARTICIPANTS = "No agent has an active ticket or run in this repo, and nothing happened since the last daily"
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -97,6 +99,7 @@ class _Live:
     id: int
     participants: list[DailyParticipant]
     started: float
+    recap: DailyRecap | None = None
     users: dict[str, _User] = field(default_factory=dict)
     inbox: asyncio.Event = field(default_factory=asyncio.Event)
     #: replaced on every change: a stream waits on the current one
@@ -198,7 +201,7 @@ class DailyService:
         return DailyView(
             **base.model_dump(), summary=row.summary, error=row.error, cost_usd=row.cost_usd,
             participant_list=store.participants_of(row), entries=store.entries_after(self.rt.engine, daily_id),
-            item_list=store.items_of(row), users=users, state=state,
+            item_list=store.items_of(row), users=users, recap=store.recap_of(row), state=state,
         )
 
     def live(self, daily_id: int) -> _Live | None:
@@ -206,21 +209,28 @@ class DailyService:
 
     # ---- the calls of the owner's clients ----------------------------------------------------
 
+    def recap_at(self, until: str) -> DailyRecap:
+        """The "Since last daily" recap of a daily that starts at `until` (see `daily_store.window_start`)."""
+        since, capped = store.window_start(self.rt.engine, datetime.fromisoformat(until))
+        return facts.recap(self.rt, since, until, capped)
+
     def start(self, user_id: str, name: str) -> int:
         if self.rt.usage_limit.active():
             raise DailyError(409, "usage_limit", "Claude's usage limit is in effect; a daily starts after it resets")
         row = self.running()
         if row is not None:
             raise DailyError(409, "daily_running", "A daily is already running in this repo", id=row.id)
-        found = facts.participants(self.rt)
-        if not found:
-            raise DailyError(409, "no_participants", "No agent has an active ticket or run in this repo")
+        started_at = self._at()
+        recap = self.recap_at(started_at)
+        found = facts.participants(self.rt, recap)
+        if not found and not recap.happened():
+            raise DailyError(409, "no_participants", NO_PARTICIPANTS)
         users = {user_id: _User(name=name)}
         daily_id = store.create(
-            self.rt.engine, started_at=self._at(), started_by=name or user_id, participants=found,
-            users=[{"user_id": user_id, "name": name}],
+            self.rt.engine, started_at=started_at, started_by=name or user_id, participants=found,
+            users=[{"user_id": user_id, "name": name}], recap=recap,
         )
-        live = _Live(id=daily_id, participants=found, started=self._ts(), users=users)
+        live = _Live(id=daily_id, participants=found, started=self._ts(), users=users, recap=recap)
         self._live[daily_id] = live
         self.rt.bus.daily(daily_id, "starting")
         self._spawn(live, self._main(live))
@@ -309,7 +319,9 @@ class DailyService:
             raise DailyError(409, "not_failed", "The summary of this daily did not fail")
         if self.rt.usage_limit.active():
             raise DailyError(409, "usage_limit", "Claude's usage limit is in effect; retry after it resets")
-        live = _Live(id=daily_id, participants=store.participants_of(row), started=self._ts(), ended_by=row.ended_by)
+        live = _Live(
+            id=daily_id, participants=store.participants_of(row), started=self._ts(), ended_by=row.ended_by, recap=store.recap_of(row),
+        )
         self._live[daily_id] = live
         self._set_status(live, "summarizing", error=None)
         self._say(live, "system", "", "Writing the summary again")
@@ -497,7 +509,7 @@ class DailyService:
 
     async def _conduct(self, live: _Live) -> None:
         self._set_status(live, "running")
-        opening = await self._scrum(live, prompts.opening_brief(live.participants), ScrumTurnOut)
+        opening = await self._scrum(live, prompts.opening_brief(live.participants, live.recap), ScrumTurnOut)
         if opening.data is not None:
             self._say(live, "scrum_master", "Scrum master", opening.data.say)
         elif not opening.limited:
@@ -528,7 +540,7 @@ class DailyService:
             fresh = live.unanswered > 0
             live.unanswered, live.turns = 0, live.turns + 1
             reply = await self._scrum(
-                live, prompts.turn_brief(live.participants, self._transcript(live), live.turns, MAX_TURNS, fresh), ScrumTurnOut,
+                live, prompts.turn_brief(live.participants, self._transcript(live), live.turns, MAX_TURNS, fresh, live.recap), ScrumTurnOut,
             )
             if reply.data is None:
                 if reply.limited:
@@ -574,7 +586,7 @@ class DailyService:
         if self.rt.usage_limit.active():
             self._finish(live, "summary_failed", error="Claude's usage limit is in effect; retry the summary after it resets")
             return
-        reply = await self._scrum(live, prompts.summary_brief(live.participants, self._transcript(live)), ScrumSummaryOut)
+        reply = await self._scrum(live, prompts.summary_brief(live.participants, self._transcript(live), live.recap), ScrumSummaryOut)
         if reply.data is None:
             if reply.limited:
                 live.ended_by = live.ended_by or "usage_limit"

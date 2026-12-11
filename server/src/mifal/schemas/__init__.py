@@ -110,6 +110,7 @@ from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
 )
 from .stubs import Stub
+from .daily_recap import DailyRecap, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
 from .daily import (
     DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
     DailyParticipant, DailyPreview, DailyState, DailySummary, DailyUserRequest, DailyView, ScrumSummaryOut, ScrumTurnOut,
@@ -168,7 +169,7 @@ from .workflow import (
 
 __all__ = [
     "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
-    "DailyMessageRequest", "DailyParticipant", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
+    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",

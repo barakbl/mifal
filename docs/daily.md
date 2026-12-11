@@ -8,11 +8,14 @@ history).
 ## Flow
 
 1. `POST /dailies` stores the daily and starts **one** task (`mifal-daily-<id>`). It is refused with 409 when no agent
-   has an active ticket (`no_participants`), when a daily already runs in the repo (`daily_running`, with its `id`) or
+   has an active ticket **and** nothing happened since the last daily (`no_participants`: "No agent has an active
+   ticket or run in this repo, and nothing happened since the last daily"), when a daily already runs in the repo (`daily_running`, with its `id`) or
    while Claude's usage limit is in effect (`usage_limit`).
 2. **Participants** (`runtime/daily_facts.py`): one per agent step of every active (queued, running, interrupted) or
    waiting run: the agent steps running now, else the run's last agent step. At most 20. Each carries its ticket (or the
-   run) and `in_progress` (the run is queued or running).
+   run) and `in_progress` (the run is queued or running). After the active ones come the agents of runs that **failed
+   or were cancelled** in the window and have no newer run (the run's last agent step, `in_progress=false`); they count
+   toward the 20.
 3. The scrum master opens, then asks each participant in turn. The participant's own agent file answers with read-only
    tools from its **facts packet** only (ticket, run status, steps so far, cost, last error; wrapped as `<untrusted>`
    and redacted). A run that goes on is **never interrupted**: its report is stored with `in_progress=true`.
@@ -27,6 +30,32 @@ history).
 
 A user is **present** from Start or Join until Leave, or until their event stream (`?user_id=`) has closed and nobody
 else is present for the grace period. A client that never opens a stream stays present until it leaves.
+
+## Since last daily (#685)
+
+The daily covers what happened since the last one, not only what is on the board. `runtime/daily_facts.recap` builds it
+from what the runtime records (no agent call) and `start` stores it on the daily (`since`, `until`, `window_capped`,
+`recap_json`).
+
+- **Window:** from the start of the last daily that reached `done` (an `interrupted` or `summary_failed` daily does not
+  close it), to this daily's start, **never more than 7 days back**. With no done daily in the last week the window is
+  exactly the last 7 days and `capped` is true ("Last 7 days" in the UI).
+- **Merged:** tickets whose PR merged in the window, with total time and the longest phase (reusing
+  `time_report.merged_between`) and the cost of their runs.
+- **Failed or cancelled:** runs of kind issue or feedback that ended `failed` or `cancelled` in the window with no newer
+  run of the ticket, with the failed step and reason. A run that was retried appears only as active.
+- **Closed without merge:** closed tickets (their `updated_at` stands in for the close time) in the window that never
+  merged.
+- **New and triaged:** tickets created or triaged in the window, with where they came from when known (the triage `via`,
+  or a daily action item).
+- **Last daily's items:** each action item with its status (`proposed`, `ticket`, `watch`, `dropped`) and, for a
+  ticket, its state now (`open`, `closed`, `merged`).
+- Titles are redacted and cut; in prompts they are wrapped as `<untrusted>`.
+
+The scrum master opens with a "Since last daily" recap from these facts (its own turn, no extra call) and the summary
+covers it; action items may follow ("retry #N", "#M was closed without merging: drop it or reopen it?"). Start is allowed
+when anything happened in the window (a **recap-only** daily: the recap and the conversation); the last daily's open
+items alone do not count.
 
 ## Statuses
 
@@ -43,7 +72,7 @@ runs share: no run starts either), ends the daily with `ended_by=usage_limit` an
 
 | Call | |
 |---|---|
-| `GET /dailies/preview` | participants, the running daily, `blocked` (`no_participants`, `daily_running`, `usage_limit`) |
+| `GET /dailies/preview` | participants, the running daily, `blocked` (`no_participants`, `daily_running`, `usage_limit`) and `recap` (window `since`/`until`/`capped`, the lists and `counts` of merged, failed, closed, new, open_items) |
 | `POST /dailies` `{user_id, name}` | start; 201 `DailyView` |
 | `GET /dailies?limit&offset` | history, newest first: `{items: [{id, started_at, ended_at, duration_s, status, ended_by, ...}], total}` |
 | `GET /dailies/{id}` | `DailyView`: participants, entries, summary, items, state |
@@ -94,3 +123,9 @@ summary is written the page re-reads the daily every 2 s, up to a cap. A failed 
 `server/tests/test_daily.py` drives the real app with scripted agents (`daily_helpers.DailyAgents`) and a manual clock
 for the grace period and the length cap: no sleep. `--fake` mode answers the daily from `runtime/agent_fake.py`;
 `[fake:fail]` in a ticket's title makes that agent's call fail.
+
+## UI of the recap
+
+The start panel shows "Since Tue 09:12: 4 merged · 1 failed · …" under the participants; each count opens its tickets.
+Start is enabled on a recap-only day. The result screen has a "Since last daily" section above the summary with the
+window and the lists (tickets link to their run, else to GitHub); the history rows show the window.

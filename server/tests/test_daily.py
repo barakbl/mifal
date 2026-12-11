@@ -13,18 +13,23 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from api_helpers import R, app_client, ctx_of
+from api_helpers import R, add_issue, app_client, ctx_of, step, write_run
 from cli_helpers import make_git_repo
 from daily_helpers import DailyAgents, ManualClock, seed_runs, summary, turn
 from engine_stubs import wait_for_sync
 
+from sqlmodel import Session, select
+
 from mifal.config import load_project
+from mifal.db import IssueRow, RunRow, TriageRow
 from mifal.github.fake import FakeGitHub
 from mifal.runtime import daily as daily_mod
 from mifal.runtime import daily_store
 from mifal.runtime.paths import RuntimePaths
+from mifal.runtime.runindex import RunIndex, save_record
 from mifal.runtime.ports import AgentResult
 from mifal.runtime.roles import READ_ONLY_TOOLS
+from mifal.schemas import PrRef, RunError
 
 FINAL = ("done", "summary_failed", "interrupted")
 
@@ -520,3 +525,182 @@ def test_a_daily_left_open_by_a_dead_server_is_marked_interrupted(d):
     assert get(d, done)["status"] == "done"
     assert d.c.get(f"{R}/dailies/preview").json()["running"] is None  # a new daily can start
     assert read(d, stale)[-1][1]["status"] == "interrupted"  # and the stream of the dead one closes at once
+
+
+# ---- "Since last daily": the recap (#685) ---------------------------------------------------------
+
+
+def ago(d, **kw: float) -> str:
+    return (d.clock.t - timedelta(**kw)).isoformat()
+
+
+def seed_ended(d, ticket: int, seq: int, status: str, *, finished: str, title: str | None = None, pr_merged: str | None = None,
+               error: RunError | None = None, cost: float = 0.0, state: str = "open", created: str | None = None) -> None:
+    """A run that ended at `finished` (a failed one with its error, a merged one with its PR)."""
+    add_issue(d.ctx.engine, ticket, title=title or f"Ticket {ticket}", state=state)
+    pr = PrRef(number=ticket + 1000, url="u", state="merged", merged_at=pr_merged) if pr_merged else None
+    rec = write_run(
+        d.ctx.project, d.ctx.engine, str(ticket), seq, status=status, error=error, pr=pr, cost_usd=cost,
+        steps=[step(1, "n_code", "Coder", agent="agent-coder.md", role="coder", status="failed" if status == "failed" else "succeeded")],
+    )
+    rec.finished_at = finished
+    save_record(RuntimePaths(d.ctx.project), rec)
+    RunIndex(d.ctx.project, d.ctx.engine).upsert(rec)
+    if created:
+        with Session(d.ctx.engine) as s:
+            row = s.get(IssueRow, ticket)
+            row.created_at = created
+            s.add(row)
+            s.commit()
+
+
+def seed_daily(d, status: str, started: str, items: list[dict[str, Any]] | None = None) -> int:
+    daily_id = daily_store.create(d.ctx.engine, started_at=started, started_by="Ann", participants=[], users=[])
+    daily_store.update(d.ctx.engine, daily_id, status=status, ended_at=started, items_json=json.dumps(items or []))
+    return daily_id
+
+
+def clear_active(d) -> None:
+    """The quiet board: the seeded active runs are over (their issues stay, long before any window)."""
+    for n in (101, 102):
+        with Session(d.ctx.engine) as s:
+            for r in s.exec(select(RunRow).where(RunRow.ticket == str(n))):
+                r.status = "succeeded"
+                s.add(r)
+            s.commit()
+
+
+def recap(d) -> dict[str, Any]:
+    return d.c.get(f"{R}/dailies/preview").json()["recap"]
+
+
+def test_a_merge_after_the_last_done_daily_is_in_the_recap_with_time_and_cost_and_one_before_is_not(d):
+    seed_daily(d, "done", ago(d, days=2))
+    seed_ended(d, 201, 1, "succeeded", finished=ago(d, days=1), pr_merged=ago(d, days=1), cost=1.25, title="Merged after")
+    seed_ended(d, 202, 1, "succeeded", finished=ago(d, days=3), pr_merged=ago(d, days=3), title="Merged before")
+    out = recap(d)
+    assert [m["number"] for m in out["merged"]] == [201]
+    m = out["merged"][0]
+    assert m["title"] == "Merged after" and m["cost_usd"] == 1.25 and m["pr"] == 1201 and "total_ms" in m
+    assert out["since"] == ago(d, days=2) and out["capped"] is False and out["counts"]["merged"] == 1
+
+
+def test_an_interrupted_or_failed_summary_daily_does_not_move_the_window(d):
+    seed_daily(d, "done", ago(d, days=5))
+    seed_daily(d, "interrupted", ago(d, days=3))
+    seed_daily(d, "summary_failed", ago(d, days=1))
+    seed_ended(d, 203, 1, "succeeded", finished=ago(d, days=4), pr_merged=ago(d, days=4))
+    out = recap(d)
+    assert out["since"] == ago(d, days=5) and [m["number"] for m in out["merged"]] == [203]
+
+
+@pytest.mark.parametrize("last_done_days", [10, None])
+def test_the_window_is_never_more_than_a_week_back(d, last_done_days):
+    if last_done_days:
+        seed_daily(d, "done", ago(d, days=last_done_days))
+    seed_ended(d, 204, 1, "succeeded", finished=ago(d, days=8), pr_merged=ago(d, days=8))
+    seed_ended(d, 205, 1, "succeeded", finished=ago(d, days=6), pr_merged=ago(d, days=6))
+    out = recap(d)
+    assert out["capped"] is True and out["since"] == ago(d, days=7)
+    assert [m["number"] for m in out["merged"]] == [205]
+
+
+def test_a_failed_run_with_no_newer_run_is_a_participant_and_its_agent_reports(d):
+    clear_active(d)
+    seed_ended(d, 206, 1, "failed", finished=ago(d, hours=3), title="Broken build",
+               error=RunError(reason="step_failed", message="tests did not pass", step="01-Coder"))
+    out = d.c.get(f"{R}/dailies/preview").json()
+    assert out["blocked"] is None
+    assert [(p["ticket"], p["run_status"], p["in_progress"]) for p in out["participants"]] == [(206, "failed", False)]
+    f = out["recap"]["failed"][0]
+    assert f["ticket"] == 206 and f["step"] == "01-Coder" and "tests did not pass" in f["reason"]
+    daily_id = start(d)
+    view = wait_status(d, daily_id, *FINAL)
+    reports = [e for e in view["entries"] if e["kind"] == "agent_report"]
+    assert [e["ticket"] for e in reports] == [206] and "tests did not pass" in d.agents.calls[1].prompt
+
+
+def test_a_failed_run_that_was_retried_and_runs_again_appears_once_as_active(d):
+    seed_ended(d, 207, 1, "failed", finished=ago(d, hours=3), error=RunError(reason="x", message="boom"))
+    write_run(d.ctx.project, d.ctx.engine, "207", 2, status="running", active=["n_code"],
+              steps=[step(1, "n_code", "Coder", agent="agent-coder.md", status="running", role="coder")])
+    out = d.c.get(f"{R}/dailies/preview").json()
+    assert out["recap"]["failed"] == []
+    assert [(p["ticket"], p["run_seq"], p["in_progress"]) for p in out["participants"] if p["ticket"] == 207] == [(207, 2, True)]
+
+
+def test_a_cancelled_run_is_listed_too(d):
+    seed_ended(d, 208, 1, "cancelled", finished=ago(d, hours=2))
+    assert [(f["ticket"], f["status"]) for f in recap(d)["failed"]] == [(208, "cancelled")]
+
+
+def test_closed_without_merge_new_and_triaged_tickets(d):
+    seed_ended(d, 209, 1, "succeeded", finished=ago(d, days=1), state="closed", title="Design done")
+    with Session(d.ctx.engine) as s:
+        s.get(IssueRow, 209).updated_at = ago(d, days=1)
+        s.commit()
+    add_issue(d.ctx.engine, 210, title="Fresh ticket")
+    add_issue(d.ctx.engine, 211, title="From the daily")
+    with Session(d.ctx.engine) as s:
+        for n in (210, 211):
+            row = s.get(IssueRow, n)
+            row.created_at = ago(d, hours=5)
+            s.add(row)
+        s.add(TriageRow(number=210, state="triaged", triaged_at=d.clock.t - timedelta(hours=4), board="main", via="board"))
+        s.commit()
+    seed_daily(d, "done", ago(d, days=2), [{"id": "i1", "title": "Do it", "status": "ticket", "ticket": 211}])
+    out = recap(d)
+    assert [t["number"] for t in out["closed"]] == [209]
+    new = {t["number"]: t for t in out["new"]}
+    assert set(new) == {210, 211} and new[210]["origin"] == "board" and new[211]["origin"] == "daily action item"
+    assert "triaged to main" in new[210]["detail"]
+
+
+def test_the_last_dailys_items_appear_with_their_outcome(d):
+    add_issue(d.ctx.engine, 212, title="Item ticket", state="closed")
+    seed_daily(d, "done", ago(d, days=2), [
+        {"id": "i1", "title": "Retry it", "status": "ticket", "ticket": 212},
+        {"id": "i2", "title": "Watch it", "status": "watch"},
+        {"id": "i3", "title": "Drop it", "status": "dropped"},
+        {"id": "i4", "title": "Undecided", "status": "proposed"},
+    ])
+    out = recap(d)
+    assert [(i["id"], i["status"], i["ticket_state"]) for i in out["items"]] == [
+        ("i1", "ticket", "closed"), ("i2", "watch", None), ("i3", "dropped", None), ("i4", "proposed", None),
+    ]
+    assert out["counts"]["open_items"] == 1
+
+
+def test_a_quiet_day_with_a_merge_starts_a_recap_only_daily(d):
+    clear_active(d)
+    seed_ended(d, 213, 1, "succeeded", finished=ago(d, hours=2), pr_merged=ago(d, hours=2), title="Shipped")
+    assert d.c.get(f"{R}/dailies/preview").json()["blocked"] is None
+    daily_id = start(d)
+    view = wait_status(d, daily_id, "running", *FINAL)
+    d.agents.ends = True
+    view = wait_status(d, daily_id, *FINAL)
+    assert view["status"] == "done" and view["participant_list"] == []
+    assert view["since"] and view["until"] == d.clock.t.isoformat() and view["recap"]["counts"]["merged"] == 1
+    opening = d.agents.calls[0].prompt
+    assert "## Since last daily" in opening and "merged #213" in opening and "<untrusted>\nShipped\n</untrusted>" in opening
+    assert not any(e["kind"] == "agent_report" for e in view["entries"])
+    assert get(d, daily_id)["since"] == view["since"]
+    assert d.c.get(f"{R}/dailies").json()["items"][0]["since"] == view["since"]
+
+
+def test_nothing_active_and_nothing_in_the_window_is_still_refused(d):
+    clear_active(d)
+    res = d.c.post(f"{R}/dailies", json={"user_id": "u1"})
+    assert res.status_code == 409 and res.json()["reason"] == "no_participants"
+    assert "nothing happened since the last daily" in res.json()["detail"]
+    assert d.c.get(f"{R}/dailies/preview").json()["blocked"] == "no_participants"
+
+
+def test_the_fake_scrum_master_answers_the_recap():
+    from mifal.runtime.agent_fake import _daily_default
+
+    req = SimpleNamespace(
+        node_name="Daily: Scrum master", ticket="daily",
+        prompt="# The daily starts\n\n## Since last daily\nCounts: 2 merged, 0 failed or cancelled.\n",
+    )
+    assert "Since last daily: 2 merged" in _daily_default(req).structured["say"]  # type: ignore[arg-type]

@@ -12,10 +12,11 @@ import type { DailyParticipant } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { AgentIcon } from './AgentIcon'
 import { clock, sinceLabel } from './lib'
+import { RecapLine } from './RecapSection'
 import { useDailyUser } from './identity'
 
 const WHY: Record<string, string> = {
-  no_participants: 'A daily needs at least one agent with an active ticket or run. Start a run from the board, then come back.',
+  no_participants: 'No agent has an active ticket or run, and nothing happened since the last daily. Start a run from the board, then come back.',
   usage_limit: 'Claude’s usage limit is in effect, so a daily cannot start now. It can start when the limit ends.',
 }
 
@@ -145,6 +146,8 @@ export default function DailyStartPage() {
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><GaugeIcon className="size-3.5" aria-hidden />Uses the shared 5-hour Claude limit.</p>
               )}
             </div>
+
+            {data.recap && <RecapLine repo={repo} recap={data.recap} />}
 
             {data.participants.length > 0 && (
               <section className="mt-8" aria-labelledby="daily-who">

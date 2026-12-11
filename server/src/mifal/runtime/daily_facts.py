@@ -8,13 +8,21 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from sqlmodel import Session
+from datetime import datetime
+from types import SimpleNamespace
 
+from sqlmodel import Session, col, func, select
+
+from .. import time_report
 from ..agents import name_from_filename
-from ..db import IssueRow
-from ..schemas import DailyParticipant, RunRecord, StepRecord
+from ..db import IssueRow, RunRow, TriageRow
+from ..schemas import (
+    DailyParticipant, DailyRecap, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket, RunRecord, StepRecord,
+)
+from ..util import iso
+from . import daily_store
 from .redact import project_redactor
-from .states import QUEUED_OR_RUNNING
+from .states import FAILED_OR_CANCELLED, QUEUED_OR_RUNNING
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -59,11 +67,18 @@ def _title_of(rt: Runtime, record: RunRecord) -> str:
     return issue.title if issue is not None else (record.issue.title if record.issue is not None else "")
 
 
-def participants(rt: Runtime) -> list[DailyParticipant]:
-    """One participant per agent step of every active or waiting run of the repo, in run order, at most 20."""
+def participants(rt: Runtime, recap: DailyRecap | None = None) -> list[DailyParticipant]:
+    """One participant per agent step of every active or waiting run of the repo, in run order, then the agent that
+    last ran in each failed or cancelled run of the recap, at most 20."""
     out: list[DailyParticipant] = []
     seen: set[str] = set()
-    for record in [*rt.index.active(), *rt.index.waiting()]:
+    records = [*rt.index.active(), *rt.index.waiting()]
+    for f in (recap.failed if recap is not None else []):
+        try:
+            records.append(rt.index.load(str(f.ticket) if f.ticket is not None else "explore", f.run_seq))
+        except Exception:  # noqa: BLE001 - a run folder that cannot be read has no agent to ask; the recap still lists it
+            log.warning("daily: could not read the failed run %s/%s", f.ticket, f.run_seq)
+    for record in records:
         title = _title_of(rt, record)
         for step in _agent_steps(record):
             key = f"{record.ticket}-{record.seq}-{step.id}"
@@ -76,6 +91,110 @@ def participants(rt: Runtime) -> list[DailyParticipant]:
                 run_seq=record.seq, run_status=record.status, in_progress=record.status in QUEUED_OR_RUNNING,
             ))
     return out[:MAX_PARTICIPANTS]
+
+
+# ---- the "Since last daily" recap ------------------------------------------------------------------------
+
+
+def _in_window(value: str | None, since: str, until: str) -> bool:
+    return bool(value) and since <= (value or "") <= until
+
+
+def _dt(value: datetime | None) -> str | None:
+    return iso(value) if value is not None else None
+
+
+def recap(rt: Runtime, since: str, until: str, capped: bool = False) -> DailyRecap:
+    """What happened in [since, until]: merged, failed or cancelled, closed without a merge, new or triaged, and what
+    became of the last daily's action items. Facts from what the runtime records; no agent call. Titles are redacted."""
+    redact = project_redactor(rt.project).text
+
+    def clean(text: str) -> str:
+        return redact(cut(text, CUT_TITLE))
+
+    ctx = SimpleNamespace(id=rt.repo_key, name=rt.project.root.name, project=rt.project, engine=rt.engine)
+    out = DailyRecap(since=since, until=until, capped=capped)
+    with Session(rt.engine) as s:
+        issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
+        merged_numbers = {
+            n for n in s.exec(select(RunRow.issue_number).where(RunRow.pr_state == "merged", col(RunRow.issue_number).is_not(None))).all()
+            if n is not None
+        }
+        costs = dict(s.exec(select(RunRow.issue_number, func.sum(RunRow.cost_usd)).where(col(RunRow.issue_number).is_not(None)).group_by(RunRow.issue_number)).all())
+
+        # merged
+        for row, tt in time_report.merged_between(ctx, since, until):  # type: ignore[arg-type]
+            issue = issues.get(row.issue_number) if row.issue_number is not None else None
+            longest = max(tt.phases.items(), key=lambda kv: kv[1], default=None)
+            if row.issue_number is None:
+                continue
+            out.merged.append(RecapMerged(
+                number=row.issue_number, title=clean(issue.title if issue else ""), url=issue.url if issue else None,
+                detail="merged", at=row.pr_merged_at, run_seq=row.seq, pr=row.pr_number, total_ms=tt.total_ms,
+                cost_usd=round(float(costs.get(row.issue_number) or 0.0), 4),
+                longest_phase=time_report.phase_label(longest[0]) if longest else None, longest_phase_ms=longest[1] if longest else 0,
+            ))
+
+        # failed or cancelled, with no newer run of the ticket
+        failed = s.exec(
+            select(RunRow).where(col(RunRow.status).in_(FAILED_OR_CANCELLED), col(RunRow.kind).in_(("issue", "feedback")))
+            .order_by(col(RunRow.finished_at).desc())
+        ).all()
+        for r in failed:
+            if not _in_window(r.finished_at, since, until):
+                continue
+            newer = s.exec(
+                select(RunRow.id).where(RunRow.ticket == r.ticket, RunRow.seq > r.seq, col(RunRow.kind).in_(("issue", "feedback")))
+            ).first()
+            if newer is not None:
+                continue
+            issue = issues.get(r.issue_number) if r.issue_number is not None else None
+            step, reason = None, r.error_reason or ""
+            try:
+                record = rt.index.load(r.ticket, r.seq)
+                if record.error is not None:
+                    step, reason = record.error.step, f"{record.error.reason}: {cut(record.error.message, CUT_ERROR)}"
+            except Exception:  # noqa: BLE001 - the index row still says the reason
+                log.warning("daily: could not read the run %s/%s for the recap", r.ticket, r.seq)
+            out.failed.append(RecapFailed(
+                ticket=r.issue_number, title=clean(issue.title if issue else ""), url=issue.url if issue else None,
+                run_seq=r.seq, status=r.status, step=step, reason=redact(reason), at=r.finished_at,
+            ))
+
+        # closed without a merge (`updated_at` of a closed issue stands in for the close time)
+        for n, issue in issues.items():
+            if issue.state == "closed" and n not in merged_numbers and _in_window(issue.updated_at, since, until):
+                out.closed.append(RecapTicket(number=n, title=clean(issue.title), url=issue.url or None, detail="closed without a merge", at=issue.updated_at))
+
+        # new or triaged
+        last = daily_store.last_done(rt.engine)
+        from_daily = {i.ticket for i in daily_store.items_of(last) if i.ticket is not None} if last is not None else set()
+        triage = {t.number: t for t in s.exec(select(TriageRow)).all()}
+        for n, issue in issues.items():
+            t = triage.get(n)
+            triaged_at = _dt(t.triaged_at) if t is not None and t.state == "triaged" else None
+            created = _in_window(issue.created_at, since, until)
+            if not (created or _in_window(triaged_at, since, until)):
+                continue
+            origin = "daily action item" if n in from_daily or "_Proposed by the daily" in (issue.body or "") else (t.via if t is not None else None)
+            detail = ("new" if created else "") + (", " if created and triaged_at else "") + (f"triaged to {t.board}" if triaged_at and t is not None and t.board else "triaged" if triaged_at else "")
+            out.new.append(RecapTicket(number=n, title=clean(issue.title), url=issue.url or None, detail=detail, origin=origin, at=issue.created_at if created else triaged_at))
+
+        # the last daily's action items
+        if last is not None:
+            for it in daily_store.items_of(last):
+                state = None
+                if it.ticket is not None:
+                    issue = issues.get(it.ticket)
+                    state = "merged" if it.ticket in merged_numbers else (issue.state if issue is not None else None)
+                out.items.append(RecapItem(id=it.id, title=clean(it.title), status=it.status, ticket=it.ticket, ticket_state=state, url=it.url))
+
+    out.merged.sort(key=lambda m: m.at or "", reverse=True)
+    out.counts = RecapCounts(
+        merged=len(out.merged), failed=len(out.failed), closed=len(out.closed), new=len(out.new),
+        open_items=sum(1 for i in out.items if i.status == "proposed"),
+    )
+    return out
 
 
 def _step_line(step: StepRecord) -> str:
