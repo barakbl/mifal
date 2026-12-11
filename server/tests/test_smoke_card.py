@@ -262,6 +262,33 @@ def test_a_crash_in_the_runner_is_an_error_state(live: TestClient, service, monk
     assert done["state"] == "error" and "playwright is gone" in done["error"] and done["report"] is None
 
 
+def test_a_run_that_finishes_while_it_is_polled_is_never_interrupted(live: TestClient, monkeypatch):
+    """#677: the job writes its final state and then leaves _running; a poll that read state.json just before that
+    must not see "not live + stale running" and call the run interrupted."""
+    project = ctx_of(live).project
+    run_id = sc._new_id(project)
+    d = sc.runs_dir(project) / run_id
+    d.mkdir(parents=True)
+    sc._write_state(d, state="running", started_at="t0")
+    sc._running[str(project.root)] = sc.SmokeRunning(id=run_id, started_at="t0")
+    real_read = sc._read_json
+    calls = []
+
+    def finishing_read(path):
+        if not calls:  # the job finishes right after the poll's first read
+            sc._write_state(d, state="error", started_at="t0", finished_at="t1", error="x")
+            sc._running.pop(str(project.root), None)
+            calls.append(path)
+            return {"state": "running", "started_at": "t0"}
+        return real_read(path)
+
+    monkeypatch.setattr(sc, "_read_json", finishing_read)
+    view = sc.get_run(project, run_id)
+    assert view is not None and view.state != "interrupted"
+    monkeypatch.setattr(sc, "_read_json", real_read)
+    assert sc.get_run(project, run_id).state == "error"
+
+
 def test_run_needs_prod_set_up_and_a_url(live: TestClient):
     r = live.post(f"{URL}/run")
     assert r.status_code == 422 and "not set up" in r.json()["detail"]
