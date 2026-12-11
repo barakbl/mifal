@@ -135,6 +135,9 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    - Every counted check on the head must have succeeded and at least one must be present. A running check is a wait;
      a failed one follows the normal `checks` path (rerun, then back to the Coder). GitHub reports a skipped check as
      a success, so a head where every check was skipped counts as passed.
+   - A check run that GitHub leaves at `status: in_progress` although it already has a `conclusion` and a
+     `completed_at` (seen on #645's `changes`) is finished: it counts with that conclusion, so the stage does not wait
+     on it (`_check_run_state` in `github/gh.py`, used by `list_checks`, which every check reader goes through).
    - The board rule `required_checks` (default `test`) names checks that must be present and green, so one quick job
      such as `lint` finishing first is not enough: "Waiting for required checks on `abc1234`: test (not started)." A
      name is demanded only when the base branch's head has a check of that name, so a repo whose job is named otherwise

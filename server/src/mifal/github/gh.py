@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import re
 import subprocess
 import zipfile
@@ -35,6 +36,29 @@ from ..runtime.ports import (
 
 _PER_PAGE = 100
 _NOT_LOGGED_IN = re.compile(r"not logged in|gh auth login|authentication required|no oauth token", re.I)
+
+_log = logging.getLogger(__name__)
+_INCONSISTENT_LOGGED: set[Any] = set()
+
+
+def _check_run_state(d: dict) -> str:
+    """pending | success | failure for one check-run payload.
+
+    A run with a conclusion and a `completed_at` is finished whatever `status` says: GitHub sometimes
+    leaves `status: in_progress` on a run that has already concluded (#649)."""
+    conclusion = d.get("conclusion")
+    if conclusion and d.get("completed_at"):
+        if d.get("status") != "completed":
+            key = d.get("id") or (d.get("name"), d.get("completed_at"))
+            if key not in _INCONSISTENT_LOGGED:
+                if len(_INCONSISTENT_LOGGED) > 1000:
+                    _INCONSISTENT_LOGGED.clear()
+                _INCONSISTENT_LOGGED.add(key)
+                _log.debug("check run %r has status %r but conclusion %r and completed_at: treating it as finished",
+                           d.get("name"), d.get("status"), conclusion)
+    elif d.get("status") != "completed":
+        return "pending"
+    return "success" if conclusion in ("success", "neutral", "skipped") else "failure"
 
 
 def _login(user: Any) -> str | None:
@@ -357,12 +381,7 @@ class GhCliGitHub:
         out: list[GhCheck] = []
         runs = self._get(self._repo_path(f"commits/{sha}/check-runs?per_page={_PER_PAGE}"))
         for d in (runs or {}).get("check_runs") or []:
-            if d.get("status") != "completed":
-                state = "pending"
-            elif d.get("conclusion") in ("success", "neutral", "skipped"):
-                state = "success"
-            else:
-                state = "failure"
+            state = _check_run_state(d)
             out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or "",
                                completed_at=d.get("completed_at") or ""))  # type: ignore[arg-type]
         status = self._get(self._repo_path(f"commits/{sha}/status"))
