@@ -130,12 +130,12 @@ export default function DailyStartPage() {
                   <AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />{WHY[blocked] ?? 'A daily cannot start now.'}
                 </p>
               )}
-              {(start.isError || join.isError) && (
+              {((start.isError && !running) || join.isError) && (
                 <div role="alert" className="flex w-full max-w-md flex-col items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-center text-sm" data-testid="daily-error">
-                  <p>{running ? join.error?.message : `Could not start the daily. ${startError ?? ''}`}</p>
+                  <p>{join.isError ? `Could not join the daily. ${join.error.message}` : `Could not start the daily. ${startError ?? ''}`}</p>
                   <Button
                     variant="outline" size="sm" className="max-md:h-11" data-testid="daily-retry"
-                    onClick={() => { if (running) join.mutate(running.id); else { void preview.refetch(); start.mutate() } }}
+                    onClick={() => { if (join.isError && running) join.mutate(running.id); else { void preview.refetch(); start.mutate() } }}
                   >
                     Retry
                   </Button>

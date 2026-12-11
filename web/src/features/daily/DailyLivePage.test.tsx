@@ -100,6 +100,20 @@ describe('DailyLivePage', () => {
     expect(screen.getByTestId('daily-agent-b')).toHaveAttribute('data-status', 'failed')
   })
 
+  it('own messages are told by user id, not by name', async () => {
+    store.set('mifal:daily-user', JSON.stringify({ user_id: 'me-1', name: 'Dana' }))
+    m.getDaily.mockResolvedValue(view({
+      entries: [
+        entry(1, { kind: 'user', speaker: 'Dana', text: 'mine', data: { user_id: 'me-1' } }),
+        entry(2, { kind: 'user', speaker: 'Dana', text: 'theirs', data: { user_id: 'other' } }),
+      ],
+    }))
+    renderPage()
+    const mine = (await screen.findByText('mine')).closest('li')!
+    expect(mine.className).toContain('flex-row-reverse')
+    expect(screen.getByText('theirs').closest('li')!.className).not.toContain('flex-row-reverse')
+  })
+
   it('a broken stream shows the reconnecting banner and it goes away when it is back', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {

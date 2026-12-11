@@ -23,7 +23,7 @@ function Avatar({ name, kind }: { name: string; kind: DailyEntry['kind'] }) {
 
 const Row = memo(function Row({ e, mine }: { e: DailyEntry; mine: boolean }) {
   if (e.kind === 'system') {
-    return <li data-entry={e.id} className="py-1 text-center text-xs text-muted-foreground [content-visibility:auto]">{e.text}</li>
+    return <li data-entry={e.id} className="py-1 text-center text-xs text-muted-foreground [content-visibility:auto] [contain-intrinsic-size:auto_64px]">{e.text}</li>
   }
   const failed = e.kind === 'agent_failed'
   const timedOut = failed && (e.data.timed_out === true || /timed? ?out/i.test(e.text))
@@ -33,7 +33,7 @@ const Row = memo(function Row({ e, mine }: { e: DailyEntry; mine: boolean }) {
     : e.kind === 'agent_report' ? 'border bg-card'
     : mine ? 'bg-brand text-brand-foreground' : 'bg-muted'
   return (
-    <li data-entry={e.id} data-kind={e.kind} className={cn('flex gap-3 py-2 [content-visibility:auto]', mine && 'flex-row-reverse')}>
+    <li data-entry={e.id} data-kind={e.kind} className={cn('flex gap-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_64px]', mine && 'flex-row-reverse')}>
       <Avatar name={e.speaker || '?'} kind={e.kind} />
       <div className={cn('min-w-0 max-w-[85%] md:max-w-[75%]', mine && 'flex flex-col items-end')}>
         <p className="mb-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -71,9 +71,17 @@ function Typing({ name }: { name: string }) {
  * The chat stream. Shows the last `PAGE` entries; "Show earlier messages" prepends a page and keeps the row you were
  * reading in place. New entries follow the bottom only while you are within ~80 px of it, otherwise a pill offers them.
  */
-export function Transcript({ entries, state, userName, starting }: {
+/** A user entry is mine by its `data.user_id`; the name only decides for entries that carry no id. */
+function isMine(e: DailyEntry, userId: string, userName: string): boolean {
+  if (e.kind !== 'user') return false
+  const id = e.data?.user_id
+  return typeof id === 'string' ? id === userId : e.speaker === userName
+}
+
+export function Transcript({ entries, state, userId, userName, starting }: {
   entries: DailyEntry[]
   state: DailyState
+  userId: string
   userName: string
   starting: boolean
 }) {
@@ -147,7 +155,7 @@ export function Transcript({ entries, state, userName, starting }: {
             </p>
           )}
           <ol aria-label="Daily transcript" aria-live="polite" aria-relevant="additions">
-            {visible.map((e) => <Row key={e.id} e={e} mine={e.kind === 'user' && e.speaker === userName} />)}
+            {visible.map((e) => <Row key={e.id} e={e} mine={isMine(e, userId, userName)} />)}
           </ol>
           {state.speaking && <Typing name={state.speaking} />}
           {!state.speaking && waiting.length > 0 && (

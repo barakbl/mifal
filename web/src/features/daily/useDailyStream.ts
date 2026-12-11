@@ -1,11 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, dailyEventsUrl, qk } from '@/lib/api/client'
+import { api, dailyEventsUrl, HttpError, qk } from '@/lib/api/client'
 import { isDailyFinal } from '@/lib/api/types'
 import type { DailyStreamFrame, DailyView } from '@/lib/api/types'
 import { cursorOf, dailyReducer, EMPTY_STATE, type DailyLive } from './stream'
 
-export type DailyConnection = 'connecting' | 'live' | 'reconnecting' | 'ended'
+export type DailyConnection = 'connecting' | 'live' | 'reconnecting' | 'ended' | 'failed'
 
 export const BACKOFF_START_MS = 1000
 export const BACKOFF_MAX_MS = 10_000
@@ -65,6 +65,21 @@ export function useDailyStream(repo: string, id: number, userId: string, makeSou
         setConnection('reconnecting')
         timer = setTimeout(open, delay)
         delay = Math.min(delay * 2, BACKOFF_MAX_MS)
+        // a daily that is gone (404) or over cannot be reached by trying again: stop and say so
+        api.getDaily(repo, id).then(
+          (v) => {
+            if (stopped || !isDailyFinal(v.state.status)) return
+            stopped = true
+            clearTimeout(timer)
+            setConnection('ended')
+          },
+          (err) => {
+            if (stopped || !(err instanceof HttpError) || err.status !== 404) return
+            stopped = true
+            clearTimeout(timer)
+            setConnection('failed')
+          },
+        )
       }
     }
 

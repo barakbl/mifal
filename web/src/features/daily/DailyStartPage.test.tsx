@@ -102,6 +102,13 @@ describe('DailyStartPage', () => {
     expect(m.startDaily).toHaveBeenCalledTimes(2)
   })
 
+  it('a refused start (409) says a daily is already running instead of an empty error', async () => {
+    m.startDaily.mockRejectedValueOnce(new HttpError(409, 'daily_running'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('daily-start'))
+    expect(await screen.findByTestId('daily-error')).toHaveTextContent('A daily is already running')
+  })
+
   it('a failed preview shows a retryable error', async () => {
     m.dailyPreview.mockRejectedValueOnce(new HttpError(500, 'down')).mockResolvedValue(READY)
     renderPage()

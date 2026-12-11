@@ -77,7 +77,7 @@ export default function DailyLivePage() {
         <>
           <ParticipantStrip participants={view.participant_list} entries={live.entries} state={live.state} />
           <ConnectionBanner connection={connection} status={status} />
-          <Transcript entries={live.entries} state={live.state} userName={user.name} starting={status === 'starting'} />
+          <Transcript entries={live.entries} state={live.state} userId={user.user_id} userName={user.name} starting={status === 'starting'} />
           <Composer
             participants={view.participant_list} disabled={over}
             onSend={async (text) => { await api.postDailyMessage(repo, id, who, text) }}

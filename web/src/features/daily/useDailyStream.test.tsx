@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import { entry, view } from './testData'
 import { BACKOFF_MAX_MS, BACKOFF_START_MS, useDailyStream } from './useDailyStream'
 
@@ -81,6 +81,16 @@ describe('useDailyStream', () => {
       delay = Math.min(delay * 2, BACKOFF_MAX_MS)
     }
     expect(delay).toBe(BACKOFF_MAX_MS)
+  })
+
+  it('stops retrying when the daily is gone (404)', async () => {
+    const { result } = setup()
+    await waitFor(() => expect(FakeSource.all).toHaveLength(1))
+    getDaily.mockRejectedValue(new HttpError(404, 'not found'))
+    act(() => { FakeSource.all[0].onerror?.() })
+    await waitFor(() => expect(result.current.connection).toBe('failed'))
+    act(() => { vi.advanceTimersByTime(BACKOFF_MAX_MS * 2) })
+    expect(FakeSource.all).toHaveLength(1)
   })
 
   it('a final state closes the stream and is not reopened', async () => {
