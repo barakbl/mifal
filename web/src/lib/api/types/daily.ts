@@ -1,6 +1,7 @@
 // The per-repo daily stand-up (docs/daily.md, schemas/daily.py).
 export type DailyStatus = 'starting' | 'running' | 'summarizing' | 'summary_failed' | 'done' | 'interrupted'
 export type DailyEntryKind = 'scrum_master' | 'agent_report' | 'agent_failed' | 'user' | 'system'
+export type DailyItemStatus = 'proposed' | 'ticket' | 'watch' | 'dropped'
 
 export interface DailyParticipant {
   key: string
@@ -32,7 +33,7 @@ export interface DailyItem {
   title: string
   body: string
   why: string
-  status: 'proposed' | 'ticket' | 'watch' | 'dropped'
+  status: DailyItemStatus
   ticket: number | null
   board: string | null
   url: string | null
@@ -45,6 +46,7 @@ export interface DailyState {
   present: number
 }
 
+/** One row of the history. */
 export interface DailySummary {
   id: number
   started_at: string
@@ -68,6 +70,20 @@ export interface DailyView extends DailySummary {
   state: DailyState
 }
 
+export interface DailyList {
+  items: DailySummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface DailyItemRequest {
+  action: 'ticket' | 'watch' | 'drop'
+  /** `ticket`: the board (workflow) id; null = the server picks the first active one */
+  board?: string | null
+  title?: string | null
+  body?: string | null
+}
 export interface DailyPreview {
   participants: DailyParticipant[]
   running: DailySummary | null

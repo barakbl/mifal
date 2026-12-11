@@ -33,6 +33,7 @@ const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
 const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
+const DailyPage = lazy(() => import('@/features/daily/DailyPage'))
 const DeployPage = lazy(() => import('@/features/deploy/DeployPage'))
 const DeploymentPage = lazy(() => import('@/features/deploy/DeploymentPage'))
 const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
@@ -157,6 +158,8 @@ const router = createBrowserRouter([
             path: 'logs',
             element: <Suspense fallback={<PageFallback label="Loading logs" />}><LogsPage /></Suspense>,
           },
+          { path: 'dailies', element: <Suspense fallback={<PageFallback label="Loading dailies" />}><DailyPage /></Suspense> },
+          { path: 'dailies/:id', element: <Suspense fallback={<PageFallback label="Loading daily" />}><DailyPage /></Suspense> },
           {
             path: 'daily',
             element: <Suspense fallback={<PageFallback label="Loading daily" />}><DailyStartPage /></Suspense>,

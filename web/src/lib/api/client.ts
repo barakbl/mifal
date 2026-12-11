@@ -14,8 +14,9 @@ import type {
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
   StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
+  DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
-  DailyPreview, DailyView,
+  DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
 } from './types'
 
@@ -138,6 +139,12 @@ export const api = {
   // ---- per repo: triage of new tickets (docs/triage.md). 409 = already triaged, 422 = refused, 502 = GitHub failed
   getRepoTriage: (repo: string) => req<TriageList>('GET', r(repo, '/triage')),
   triageTicket: (repo: string, number: number, body: TriageRequest) => req<TriageResult>('POST', r(repo, `/triage/${number}`), body),
+
+  // ---- per repo: the daily stand-up (history, one daily, summary retry, the action item decisions)
+  listDailies: (repo: string, limit: number, offset: number) => req<DailyList>('GET', r(repo, `/dailies?limit=${limit}&offset=${offset}`)),
+  retryDailySummary: (repo: string, id: number) => req<DailyView>('POST', r(repo, `/dailies/${id}/summary`)),
+  decideDailyItem: (repo: string, id: number, itemId: string, body: DailyItemRequest) =>
+    req<DailyItem>('POST', r(repo, `/dailies/${id}/items/${enc(itemId)}`), body),
 
   // ---- per repo: workflows (phase 4, docs/workflows.md §6)
   listWorkflows: (repo: string) => req<WorkflowSummary[]>('GET', r(repo, '/workflows')),
@@ -568,6 +575,7 @@ export const shotUrl = (repo: string, n: number, option: string, version: string
   r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots/${enc(viewport)}/${enc(theme)}/${enc(file)}`)
 
 export const qk = {
+  dailies: (repo: string) => ['repo', repo, 'dailies'] as const,
   dailyPreview: (repo: string) => ['repo', repo, 'daily', 'preview'] as const,
   daily: (repo: string, id: number) => ['repo', repo, 'daily', id] as const,
   shots: (repo: string, n: number, option: string, version: string) => ['repo', repo, 'design', n, 'option', option, version, 'shots'] as const,
