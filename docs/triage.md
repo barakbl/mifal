@@ -26,7 +26,10 @@ ticket a person creates gets a board decision before it lands on a board:
 - **With a `workflow`** they triage it there at once (`triage.triage_one`: normal priority, the `mifal:wf:<id>` claim),
   so it shows in that board's Backlog **only**; `start` then moves it to Ready in the same request. A failure after the
   issue exists answers `Created issue #N, but could not assign it…` and leaves it untriaged.
-- A batch uses one board for all tasks and their umbrella (none: all untriaged).
+- A batch uses one board for all tasks and their umbrella (none: all untriaged). The umbrella goes to the batch's board,
+  else to the board its tasks all share (Design Finish sets none per batch), and to Triage only when they differ; it is
+  put in the issues cache at once so Haiku's suggestion runs for it. `suggest` waits a few seconds for a card that is
+  not cached yet, and logs every case where it stores nothing.
 - The form ends with a **board step**: it asks Haiku through `POST /issues/suggest-board` (`triage.suggest_text`, the same
   prompt, model and rules as intake), shows the suggestion, reason and runner-ups, and has three buttons: **Save & start**
   (board, then Ready), **Save to Backlog** (board, no run) and **Save untriaged** (no board).

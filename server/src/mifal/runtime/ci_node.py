@@ -90,6 +90,8 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         elif r.stack_on is None and r.kind in ("issue", "feedback"):
             if await _drop_carried_commits(ex, step, worktree) == "fail":
                 return "fail"
+        if r.kind in ("issue", "feedback") and await _stray_to_coder(ex, step, worktree):
+            return "fail"
         if not await _call(git.has_diff, worktree, r.base_sha):
             raise RunFailure("no_changes", f"The branch has no changes compared to {r.base_branch}")
         previous, local_head = await push_branch(denv, worktree, branch)
@@ -182,6 +184,16 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
             blocker = await _call(hub.find_pr, issue_branch(other))
             if blocker is None or blocker.state != "merged":
                 return None  # the blocker is still open: its commits belong here
+        if await _call(git.is_ancestor, f"origin/{base}", "HEAD", worktree):
+            # the branch already holds the base (the Coder merged it): the carried commits' content is on the base, the PR's
+            # net diff and the squash merge only take this ticket's change, so there is nothing to drop (#681)
+            r.base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
+            ex._diff_snap = None
+            ex._event(
+                "info", f"#{other}'s commits stay in the history; their content is already on {base}", step=step.id,
+            )
+            ex._save()
+            return None
         old = await _call(git.rev_parse, "HEAD", worktree)
         conflicted = await _call(git.rebase_onto, worktree, f"origin/{base}", upstream)
         if conflicted:
@@ -205,6 +217,62 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
     )
     ex._save()
     return "moved"
+
+
+_STRAY_SUFFIXES = ("-e", ".orig", ".rej")
+
+
+def stray_backup_files(names: list[str], exists: Any) -> list[str]:
+    """The changed paths that are a backup file left by a tool (`sed -i -e` on macOS leaves `x.ts-e`, patch leaves `.orig`
+    and `.rej`): the name ends in `-e`, `.orig` or `.rej` and the file without that suffix exists beside it. `exists` tells
+    whether a path is there."""
+    out = []
+    for n in names:
+        for suffix in _STRAY_SUFFIXES:
+            if n.endswith(suffix) and len(n) > len(suffix) and exists(n) and exists(n[: -len(suffix)]):
+                out.append(n)
+                break
+    return out
+
+
+async def _stray_to_coder(ex: "RunExecutor", step: StepRecord, worktree: Any) -> bool:
+    """New backup files in the branch go back to the Coder on the step's `fail` edge (the same way as a conflict, no CI
+    retry used). Returns True when the step fails. Capped like conflicts: the same files twice fail the run."""
+    git, r = ex.env.ports.git, ex.record
+    assert git is not None and r.base_sha is not None
+    try:
+        # only files the branch adds: a backup-style file already in the repo is not ours to remove
+        changed = [p for code, p, _old in await _call(git.changed_name_status, worktree, r.base_sha) if code == "A"]
+    except (RunFailure, GitError) as exc:
+        ex._event("warning", f"Could not check the branch for stray backup files: {exc}", step=step.id)
+        return False
+    stray = stray_backup_files(changed, lambda n: (worktree / n).exists())
+    if not stray:
+        return False
+    why = f"The branch adds backup files: {', '.join(stray[:5])}"
+    found = ex._fail_coder(step.node_id)
+    if found is None:
+        raise RunFailure("git_error", f"{why} and no Coder follows {step.node_name}")
+    sig = f"stray:{','.join(sorted(stray))}"
+    rounds = r.conflict_rounds.get(sig, 0) + 1
+    r.conflict_rounds[sig] = rounds
+    if rounds >= 2:
+        msg = f"{why} again after the Coder's round: remove them by hand, then resume"
+        step.summary = msg
+        _write(ex, step, CheckRunResult(status="fail", summary=msg, details={"stray_files": stray}))
+        ex._save()
+        raise _ConflictLoop("git_error", msg, step.id)
+    names = "\n".join(f"- `{f}`" for f in stray)
+    ex._uncounted_fail = step.id
+    ex._node_change[found[0].id] = (
+        f"**Delete these backup files; they are not part of the change.** A tool left them beside the real file:\n{names}\n\n"
+        "On macOS use `sed -i '' -e ...` (BSD sed takes the backup suffix as a separate argument; `sed -i -e` makes "
+        "`file-e`), or `sed -i.bak` and remove the `.bak` file. Remove them and commit."
+    )
+    step.summary = why
+    _write(ex, step, CheckRunResult(status="fail", summary=why, details={"stray_files": stray}))
+    ex._event("error", f"{why}: the Coder removes them", step=step.id)
+    return True
 
 
 _CONFLICT_ROUNDS_MAX = 3  # conflicts sent to the Coder in one run, over all heads and file sets
@@ -238,7 +306,7 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
     ex._conflict_files = list(files)
     ex._node_change[coder.id] = (
         f"{lead.format(base=base)}\n{names}\n\n"
-        f"Merge `origin/{base}` into the branch, resolve these files, and commit."
+        f"Merge `origin/{base}` into the branch (a merge is enough, a rebase is not required), resolve these files, and commit."
     )
     step.summary = why
     _write(ex, step, CheckRunResult(status="fail", summary=why, details={"conflicts": files}))

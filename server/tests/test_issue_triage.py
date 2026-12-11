@@ -101,6 +101,50 @@ def test_batch_without_a_board_leaves_the_tasks_and_the_umbrella_untriaged(two_b
     wait_for_sync(lambda: set(numbers) <= set(suggested))
 
 
+def test_an_umbrella_goes_to_the_board_all_its_tasks_share(two_boards, suggested):
+    res = two_boards.post(f"{R}/issues/batch", json={"tasks": [
+        {"key": "a", "title": "A", "workflow": "other"}, {"key": "b", "title": "B", "workflow": "other"},
+    ]})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    umbrella = out["umbrella"]["number"]
+    assert out["umbrella"]["workflow"] == "other"
+    row = _row(two_boards, umbrella)
+    assert row is not None and row.state == "triaged" and row.board == "other"
+    assert umbrella in _on_board(two_boards, "other") and umbrella not in _on_board(two_boards, "default")
+    assert "mifal:wf:other" in _fake(two_boards).labels_of(umbrella)
+    assert umbrella not in suggested
+
+
+def test_an_umbrella_of_tasks_on_different_boards_is_untriaged_with_a_suggestion(two_boards, suggested):
+    res = two_boards.post(f"{R}/issues/batch", json={"tasks": [
+        {"key": "a", "title": "A", "workflow": "other"}, {"key": "b", "title": "B", "workflow": "default"},
+    ]})
+    assert res.status_code == 200, res.text
+    umbrella = res.json()["umbrella"]["number"]
+    row = _row(two_boards, umbrella)
+    assert row is not None and row.state == "untriaged"
+    wait_for_sync(lambda: umbrella in suggested)
+
+
+def test_an_umbrella_is_in_the_issues_cache_when_the_suggestion_starts(two_boards, monkeypatch):
+    from mifal.db import IssueRow
+
+    cached: dict[int, bool] = {}
+
+    async def fake_suggest(rt, number: int) -> None:
+        with Session(rt.engine) as s:
+            cached[number] = s.get(IssueRow, number) is not None
+
+    monkeypatch.setattr(triage_mod, "suggest", fake_suggest)
+    res = two_boards.post(f"{R}/issues/batch", json={"tasks": [
+        {"key": "a", "title": "A", "workflow": "other"}, {"key": "b", "title": "B", "workflow": "default"},
+    ]})
+    umbrella = res.json()["umbrella"]["number"]
+    wait_for_sync(lambda: umbrella in cached)
+    assert cached[umbrella]
+
+
 def test_a_chat_ticket_is_untriaged_but_a_machine_ticket_is_not(live, suggested):  # noqa: F811
     from mifal.api.workflow_routes import create_ticket
 

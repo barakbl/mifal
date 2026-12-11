@@ -918,15 +918,19 @@ async def create_batch(
     if umbrella is None and len(everything) >= 2 and (created or existing):
         first = everything[0][1]
         title = " ".join((body.umbrella_title or "").split()) or f"Umbrella: {first} (+{len(everything) - 1})"
-        labels = list(ctx.workflows.meta(workflow).filter_labels) if workflow and ctx.workflows.exists(workflow) else []
+        # the umbrella goes to the board its tasks share (the batch's board, else the tasks' when they all agree), else Triage
+        task_boards = {starts[t.key][1] for t in tasks if items[t.key].number is not None}
+        umb_board = workflow or (next(iter(task_boards)) if len(task_boards) == 1 else None)
+        labels = list(ctx.workflows.meta(umb_board).filter_labels) if umb_board and ctx.workflows.exists(umb_board) else []
         try:
             u = await asyncio.to_thread(
                 remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues), labels,
             )
             triage_mod.mark_mifal_created(ctx.engine, u.number)  # `_place` makes it untriaged itself
-            made = CreatedIssue(number=u.number, url=u.url, workflow=workflow)
-            if workflow and ctx.workflows.exists(workflow):  # claimed for the board (its Backlog), not left to Triage
-                await runtime.claim_issue(u.number, workflow)
+            seed_issue(runtime.engine, u)  # in the cache now, as the tasks are: the board suggestion needs the row
+            made = CreatedIssue(number=u.number, url=u.url, workflow=umb_board)
+            if umb_board and ctx.workflows.exists(umb_board):  # claimed for the board (its Backlog), not left to Triage
+                await runtime.claim_issue(u.number, umb_board)
         except GitHubError as exc:
             umbrella_error = f"GitHub refused the umbrella issue: {exc}"
         except Exception as exc:  # noqa: BLE001 - the umbrella exists; say it is not on the board
@@ -946,7 +950,7 @@ async def create_batch(
         await runtime.sync_now()
     if made is not None and not machine:  # the umbrella goes to the board of its tasks, else it is untriaged too
         try:
-            await _place(ctx, made.number, made.url, workflow)
+            await _place(ctx, made.number, made.url, made.workflow)
         except HTTPException as exc:
             umbrella_error = str(exc.detail)
     return CreatedIssues(items=[items[t.key] for t in tasks], umbrella=made, umbrella_error=umbrella_error)

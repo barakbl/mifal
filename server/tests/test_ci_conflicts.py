@@ -216,3 +216,111 @@ def test_a_conflict_while_dropping_the_carried_commits_goes_to_the_coder(tmp_pat
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+class CoderMergesMain:
+    """The Coder's second round (after a conflict went to it) merges `origin/main` into the branch, keeping its own side."""
+
+    def __init__(self, h: Any, inner: Any, ticket: int) -> None:
+        self.h, self.inner, self.ticket, self.rounds = h, inner, str(ticket), 0
+
+    async def run(self, req: Any, on_trace: Any) -> Any:
+        out = await self.inner.run(req, on_trace)
+        if req.role == "coder" and req.ticket == self.ticket:
+            self.rounds += 1
+            if self.rounds == 2:
+                wt = str(self.h.paths.worktree(self.ticket))
+                for cmd in (["fetch", "origin"], ["-c", "user.name=m", "-c", "user.email=m@e.x", "merge", "-q", "-X", "ours", "-m", "Merge main", "origin/main"]):
+                    subprocess.run(["git", *cmd], cwd=wt, check=True, capture_output=True)
+        return out
+
+
+def test_a_coder_that_merged_main_after_a_conflicting_drop_is_not_a_conflict_loop(tmp_path):
+    async def main():
+        h = single(tmp_path, responses=[coder(1, "shared.txt", "mine\n")])
+        h.ports.agents = CoderMergesMain(h, CarryBlockerCommit(h, 1, 9, "shared.txt"), 1)  # type: ignore[assignment]
+        await h.rt.start()
+        assert h.issue() == 1
+        await run_with_green_ci(h)
+        rec = h.record(1)
+        assert rec.status == "succeeded", rec.error
+        assert ci_outcomes(rec) == ["fail", "pass"]
+        files = set(remote(h, "diff", "--name-only", "main...mifal/issue-1").split())
+        assert files == {"shared.txt"}  # the ticket's own file only: the blocker's other changes are on main
+        assert any("commits stay in the history" in e["message"] for e in h.events(1))
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_drop_is_skipped_when_the_branch_already_holds_main(tmp_path):
+    async def main():
+        h = single(tmp_path)
+        carry = CarryBlockerCommit(h, 1, 9, "blocker.txt")
+        h.ports.agents = carry  # type: ignore[assignment]
+        await h.rt.start()
+        assert h.issue() == 1
+        orig = carry.run
+
+        async def merging(req: Any, on_trace: Any) -> Any:
+            out = await orig(req, on_trace)
+            wt = str(h.paths.worktree("1"))
+            for cmd in (["fetch", "origin"], ["-c", "user.name=m", "-c", "user.email=m@e.x", "merge", "-q", "-X", "ours", "-m", "Merge main", "origin/main"]):
+                subprocess.run(["git", *cmd], cwd=wt, check=True, capture_output=True)
+            return out
+
+        carry.run = merging  # type: ignore[method-assign]
+        await run_with_green_ci(h)
+        rec = h.record(1)
+        assert rec.status == "succeeded", rec.error
+        assert "mifal(#9)" in remote(h, "log", "--format=%s", "main..mifal/issue-1")  # kept: nothing was dropped
+        assert not stack_events(h, 1, "stack.retargeted")
+        assert any("#9's commits stay in the history" in e["message"] for e in h.events(1))
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# ---- stray backup files --------------------------------------------------------------------------------------
+
+
+def test_stray_backup_files_need_the_real_file_beside_them():
+    have = {"a.ts", "a.ts-e", "b.py", "b.py.orig", "c.rej", "x-e", "d.txt.rej"}
+    names = ["a.ts-e", "b.py.orig", "c.rej", "x-e", "d.txt.rej", "a.ts", "-e"]
+    assert ci_node.stray_backup_files(names, lambda n: n in have) == ["a.ts-e", "b.py.orig"]
+
+
+class RemovesStrayOnSecondRound:
+    """Round 1 (the scripted edits) leaves a backup file; the Coder's second round removes it."""
+
+    def __init__(self, h: Any, ticket: int, stray: str) -> None:
+        self.h, self.inner, self.ticket, self.stray, self.rounds = h, h.agents, str(ticket), stray, 0
+
+    async def run(self, req: Any, on_trace: Any) -> Any:
+        out = await self.inner.run(req, on_trace)
+        if req.role == "coder" and req.ticket == self.ticket:
+            self.rounds += 1
+            if self.rounds == 2:
+                (self.h.paths.worktree(self.ticket) / self.stray).unlink()
+        return out
+
+
+@pytest.mark.parametrize("stray", ["foo.txt-e", "foo.txt.orig", "foo.txt.rej"])
+def test_a_backup_file_beside_the_real_one_goes_back_to_the_coder_until_it_is_removed(tmp_path, stray):
+    async def main():
+        h = single(tmp_path, responses=[{
+            "match": {"role": "coder", "ticket": "1"},
+            "edits": [{"path": "foo.txt", "content": "x\n"}, {"path": stray, "content": "old\n"}],
+        }])
+        h.ports.agents = RemovesStrayOnSecondRound(h, 1, stray)  # type: ignore[assignment]
+        await h.rt.start()
+        assert h.issue() == 1
+        await run_with_green_ci(h)
+        rec = h.record(1)
+        assert rec.status == "succeeded", rec.error
+        first = next(s for s in rec.steps if s.check_kind == "ci")
+        assert first.outcome == "fail" and stray in first.summary
+        assert stray not in remote(h, "ls-tree", "-r", "--name-only", "mifal/issue-1").split()
+        await h.rt.stop()
+
+    asyncio.run(main())
