@@ -131,6 +131,27 @@ describe('ManagerSection', () => {
     expect(fromRepoForm(latest, { limits: {}, env_allow: [] } as never).manager?.levels).toEqual({})
   })
 
+  it('has a Daily digest switch that is off by default and saved globally, keeping the other keys', async () => {
+    renderApp(<Harness scope="global" initial={globalForm()} />)
+    await screen.findByTestId('mgr-action-resume')
+    expect(screen.getByTestId('row-mgr-digest')).toHaveTextContent(/08:00 UTC/)
+    const sw = screen.getByTestId('settings-mgr-digest')
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(sw)
+    const body = fromGlobalForm(latest, { ...(GLOBAL_BASE as object), manager: MANAGER_DEFAULTS } as never)
+    expect(body.manager).toEqual({ ...MANAGER_DEFAULTS, digest: true })
+  })
+
+  it('shows the inherited digest value for a repo and saves an override', async () => {
+    renderApp(<Harness scope="repo" initial={repoForm()} inherited={{ ...MANAGER_DEFAULTS, digest: true }} />)
+    await screen.findByTestId('mgr-action-resume')
+    expect(screen.getByTestId('mgr-inherited-digest')).toHaveTextContent('Inherited from global (on)')
+    await pick('settings-mgr-digest', 'Off')
+    expect(fromRepoForm(latest, { limits: {}, env_allow: [] } as never).manager?.digest).toBe(false)
+    await pick('settings-mgr-digest', 'Inherit (on)')
+    expect(fromRepoForm(latest, { limits: {}, env_allow: [] } as never).manager?.digest).toBeNull()
+  })
+
   it('refuses a negative cap and a bad model before the save', async () => {
     renderApp(<Harness scope="global" initial={globalForm()} />)
     await screen.findByTestId('mgr-action-resume')

@@ -141,7 +141,9 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    - The board rule `required_checks` (default `test`) names checks that must be present and green, so one quick job
      such as `lint` finishing first is not enough: "Waiting for required checks on `abc1234`: test (not started)." A
      name is demanded only when the base branch's head has a check of that name, so a repo whose job is named otherwise
-     is not blocked forever.
+     is not blocked forever. The Merge manager dialog edits the list as chips (at most 20; an empty list waits for every
+     check the PR has) and suggests the check names of the base branch's head, from
+     `GET /workflows/{id}/merge-rules/check-names` (`{names}`, sorted, at most 30, `[]` when GitHub can't be asked).
    - The `Checks` step names what it accepted: "Checks passed: test, lint on `abc1234`."
 
    Failing checks fail the stage (`checks`). The

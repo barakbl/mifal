@@ -209,6 +209,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     effort_choice: effortToForm(o.default_effort),
     learn_from_runs: learnToForm(o.learn_from_runs),
     stack_umbrellas: learnToForm(o.stack_umbrellas),
+    reuse_agent_tests: learnToForm(o.reuse_agent_tests),
     follow_up_cleanup: learnToForm(o.follow_up_cleanup),
     follow_up_cleanup_day: o.follow_up_cleanup_day ?? INHERIT,
     labels_locked: learnToForm(o.labels_locked),
@@ -252,6 +253,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     env_allow: envFromForm(v.env_allow),
     learn_from_runs: learnFromForm(v.learn_from_runs),
     stack_umbrellas: learnFromForm(v.stack_umbrellas),
+    reuse_agent_tests: learnFromForm(v.reuse_agent_tests),
     follow_up_cleanup: learnFromForm(v.follow_up_cleanup),
     follow_up_cleanup_day: WEEKDAYS.find((d) => d.value === v.follow_up_cleanup_day)?.value ?? null,
     labels_locked: learnFromForm(v.labels_locked),
@@ -262,7 +264,6 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
-    ...(base.reuse_agent_tests != null ? { reuse_agent_tests: base.reuse_agent_tests } : {}), // same
     manager: managerFromRepoForm(v),
   }
 }

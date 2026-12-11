@@ -274,7 +274,7 @@ step passes without starting a test: `Ran 0 of 12 selected: 12 already passed in
 CI runs the full suite`. The files and the session numbers are in `step.json` (`reused_tests`) and on the run page. A
 failure in an agent session is never reused (and does not fail the check): the check runs that file itself. Not reused:
 the baseline, the merge stage's Tests, a repo without full CI, a session on a different tree, a file with a quarantined
-test, a rerun after a flake. Turn it off with `reuse_agent_tests: false` in the repo settings (default on). Vitest runs are
+test, a rerun after a flake. Turn it off with `reuse_agent_tests: false` in the repo settings (default on; the repo settings page has it as **Reuse the Coder's tests**, inherit / on / off, under Tests). Vitest runs are
 not recorded yet (pytest only).
 
 ## 4. Worktree setup (S1)

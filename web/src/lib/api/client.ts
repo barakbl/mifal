@@ -210,6 +210,8 @@ export const api = {
   previewRiskRules: (repo: string, rules: RiskRules, refresh = false) =>
     req<RiskPreview>('POST', r(repo, '/risk-rules/preview'), { rules, refresh }),
   getMergeRules: (repo: string, workflow: string) => req<MergeRules>('GET', r(repo, `/workflows/${workflow}/merge-rules`)),
+  getMergeCheckNames: (repo: string, workflow: string) =>
+    req<{ names: string[] }>('GET', r(repo, `/workflows/${workflow}/merge-rules/check-names`)),
   putMergeRules: (repo: string, workflow: string, body: MergeRules) =>
     req<MergeRules>('PUT', r(repo, `/workflows/${workflow}/merge-rules`), body),
   /** #622: the board's default autonomy level */
@@ -595,6 +597,7 @@ export const qk = {
   issueAutonomy: (repo: string, n: number) => ['repo', repo, 'issue', n, 'autonomy'] as const,
   decisionsHold: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'decisions-hold'] as const,
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
+  mergeCheckNames: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules', 'check-names'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
   managerCatalog: ['manager', 'catalog'] as const,
   managerStatus: (repo: string) => ['repo', repo, 'manager', 'status'] as const,

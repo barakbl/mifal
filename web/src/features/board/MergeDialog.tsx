@@ -9,7 +9,8 @@ import { useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { inTurn, lineCards, stepText, waitingText } from './mergeLine'
 import { PendingSpinner } from './PendingSpinner'
-import { MERGE_OUTCOME, MERGE_TONE, mergeBadge, canSendBackFromMerge, mergeCandidates, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
+import { RequiredChecks } from './RequiredChecks'
+import { MERGE_OUTCOME, MERGE_TONE, mergeBadge, canSendBackFromMerge, mergeCandidates, useMergeCheckNames, useMergeRules, useRunMerge, useSaveMergeRules } from './merge'
 
 const MIN_WAIT = 5
 const MAX_WAIT = 240
@@ -218,6 +219,7 @@ export function MergeDialog({
   open, onOpenChange, workflow, cards, onSendBack,
 }: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[]; onSendBack?: (n: number) => void }) {
   const rules = useMergeRules(workflow, open)
+  const checkNames = useMergeCheckNames(workflow, open)
   const save = useSaveMergeRules(workflow)
   const run = useRunMerge(workflow)
   const [draft, setDraft] = useState<MergeRules | null>(null)
@@ -397,6 +399,11 @@ export function MergeDialog({
             <p className="text-xs text-muted-foreground" data-testid="test-budget-note">
               A PR that adds more than this to the suite's test time, or a new test over 5 s, gets one comment per commit and “Adds N s of tests” on its card. A warning only: the merge is never blocked.
             </p>
+            <RequiredChecks
+              checks={current.required_checks ?? ['test']}
+              suggestions={checkNames.data?.names ?? []}
+              onChange={(required_checks) => change({ required_checks })}
+            />
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>

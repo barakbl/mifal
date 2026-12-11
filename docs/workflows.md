@@ -37,7 +37,8 @@ binding; this file is the contract every builder works against.
 - `name` (1–80), `description` (required, 1–200, one line), `type` (a `WorkflowType.id`), `filter_labels` (with
   `backlog: all`: show only unclaimed issues having ALL these labels; `[]` = no filter), `backlog` (`labeled`, the
   default, or `all`; see Backlog below) are editable any time and are not
-  versioned. `created_at` is fixed.
+  versioned. The web edits `name`, `description`, `type` and `backlog` in the editor's Details dialog (Backlog: "Only
+  claimed tickets" or "Also open unclaimed issues"; saving reloads the board); `filter_labels` has no control there yet. `created_at` is fixed.
 - `active_version`: a version number or null (inactive). It lives in `workflow.yaml` (committable).
 - **Versions are immutable.** Publishing writes `versions/v<N+1>.yaml` (N = highest existing) and deletes the draft.
   Nothing ever rewrites a version file. Version numbers are never reused (deleting a workflow deletes the folder).

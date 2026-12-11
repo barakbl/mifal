@@ -199,7 +199,8 @@ The owner always sees what the manager saw, decided and did (5/7).
   like any attention item.
 * **Daily digest.** `runtime.manager.digest` (default off): at the first sweep after 08:00 UTC, one inbox item (a
   `manager` item without options; **Dismiss** removes it) and its Telegram message say what the manager handled alone
-  yesterday, how many problems wait now, and the cost. A day with nothing to say sends nothing.
+  yesterday, how many problems wait now, and the cost. A day with nothing to say sends nothing. The switch is **Daily digest** in the Board manager section of the global
+  settings (on/off) and of each repo's settings (inherit / on / off).
 
 ## Learning
 
