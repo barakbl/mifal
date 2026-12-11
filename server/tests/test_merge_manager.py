@@ -1242,3 +1242,26 @@ def test_mark_ready_route_answers_502_when_github_keeps_refusing(live, no_undraf
     r = live.post(f"{R}/issues/87/mark-ready")
     assert r.status_code == 502 and "could not mark the PR ready" in r.json()["detail"]
     assert is_draft(live, pr)
+
+
+def test_check_names_of_the_base_head_are_suggested(live):
+    port = fake(live)
+    sha = port.get_ref_sha(port.default_branch())
+    port.set_checks(sha, [GhCheck(name="test", state="success"), GhCheck(name="lint", state="success"),
+                          GhCheck(name="test", state="failure"), GhCheck(name="quarantine", state="failure")])
+    r = live.get(f"{R}/workflows/default/merge-rules/check-names")
+    assert r.status_code == 200
+    assert r.json() == {"names": ["lint", "test"]}  # sorted, unique, the optional quarantine job left out
+    assert live.get(f"{R}/workflows/nope/merge-rules/check-names").status_code == 404
+
+
+def test_check_names_are_empty_when_github_fails(live, monkeypatch):
+    port = fake(live)
+
+    def boom(sha):
+        raise GitHubError("down")
+
+    monkeypatch.setattr(port, "list_checks", boom)
+    r = live.get(f"{R}/workflows/default/merge-rules/check-names")
+    assert r.status_code == 200
+    assert r.json() == {"names": []}

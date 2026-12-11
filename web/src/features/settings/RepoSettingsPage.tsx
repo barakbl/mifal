@@ -31,7 +31,7 @@ import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
 import { SandboxesSection } from './SandboxesSection'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, StackUmbrellasRow, TextRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TextRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -332,6 +332,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">
             <LocalTestsRow values={values} set={set} />
+            <ReuseAgentTestsRow values={values} set={set} />
           </SectionCard>
 
           <SectionCard id="brain" title="Brain" description="Which notes the librarian writes wait for your approval.">

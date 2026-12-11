@@ -3,12 +3,12 @@ import type { ManagerCatalogEntry, ManagerDefaults, ManagerOverrides } from '@/l
 
 export const MANAGER_DEFAULTS: ManagerDefaults = {
   enabled: false, levels: {}, model: 'claude-sonnet-5-5', escalation_model: 'claude-opus-5-5', daily_cap_usd: 5,
-  sweep_interval_s: 300, stuck_factor: 3, max_auto_per_cause: 2, paused: false,
+  sweep_interval_s: 300, stuck_factor: 3, max_auto_per_cause: 2, paused: false, digest: false,
 }
 
 /** What a repo that overrides nothing sends back. */
 export const NO_MANAGER_OVERRIDES: ManagerOverrides = {
-  enabled: null, paused: null, model: null, escalation_model: null, daily_cap_usd: null, sweep_interval_s: null,
+  enabled: null, paused: null, digest: null, model: null, escalation_model: null, daily_cap_usd: null, sweep_interval_s: null,
   stuck_factor: null, max_auto_per_cause: null, levels: {},
 }
 

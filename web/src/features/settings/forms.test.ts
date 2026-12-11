@@ -24,7 +24,12 @@ describe('reuse_agent_tests in the repo form', () => {
     expect(fromRepoForm(toRepoForm(off), off).reuse_agent_tests).toBe(false)
   })
 
-  it('leaves it unset when the repo never set it', () => {
-    expect(fromRepoForm(toRepoForm(base), base).reuse_agent_tests).toBeUndefined()
+  it('inherits (null) when the repo never set it, and round-trips on and off', () => {
+    expect(toRepoForm(base).reuse_agent_tests).toBe('__inherit')
+    expect(fromRepoForm(toRepoForm(base), base).reuse_agent_tests).toBeNull()
+    const on = { ...base, reuse_agent_tests: true } as RepoSettings
+    expect(toRepoForm(on).reuse_agent_tests).toBe('on')
+    expect(fromRepoForm(toRepoForm(on), on).reuse_agent_tests).toBe(true)
+    expect(fromRepoForm({ ...toRepoForm(on), reuse_agent_tests: '__inherit' }, on).reuse_agent_tests).toBeNull()
   })
 })

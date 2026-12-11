@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +15,7 @@ import { MergeDialog } from './MergeDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getMergeRules: vi.fn(), putMergeRules: vi.fn(), runMerge: vi.fn() } }
+  return { ...mod, api: { getMergeRules: vi.fn(), getMergeCheckNames: vi.fn(), putMergeRules: vi.fn(), runMerge: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -38,6 +38,7 @@ function setup(cards?: BoardCard[]) {
 beforeEach(() => {
   vi.resetAllMocks()
   m.getMergeRules.mockResolvedValue(RULES)
+  m.getMergeCheckNames.mockResolvedValue({ names: [] })
 })
 
 describe('MergeDialog', () => {
@@ -168,11 +169,41 @@ describe('MergeDialog', () => {
     await userEvent.type(input, '@octocat{Enter}')
     await userEvent.type(input, 'OctoCat')
     await userEvent.click(screen.getByTestId('auto-author-add')) // the same account in another case is not added twice
-    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['@barakbl', '@octocat'])
+    expect(within(screen.getByTestId('auto-authors')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['@barakbl', '@octocat'])
     await userEvent.click(screen.getByTestId('auto-author-remove-barakbl'))
     await userEvent.click(screen.getByTestId('merge-save'))
     await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
     expect((m.putMergeRules.mock.calls[0][2] as MergeRules).auto_authors).toEqual(['octocat'])
+  })
+
+  it('shows the default required check and edits the list, keeping unknown keys', async () => {
+    m.getMergeRules.mockResolvedValue({ ...RULES, ci_no_checks_min: 30 })
+    m.getMergeCheckNames.mockResolvedValue({ names: ['test', 'lint'] })
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    expect(await screen.findByTestId('required-check-test')).toBeInTheDocument()
+    expect(screen.queryByTestId('required-check-suggest-test')).toBeNull() // already listed
+    await userEvent.click(await screen.findByTestId('required-check-suggest-lint'))
+    const input = screen.getByTestId('required-check-input')
+    await userEvent.type(input, ' lint {Enter}') // a duplicate is ignored
+    await userEvent.type(input, 'build{Enter}')
+    await userEvent.click(screen.getByTestId('required-check-remove-test'))
+    expect(within(screen.getByTestId('required-checks')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['lint', 'build'])
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect(m.putMergeRules.mock.calls[0][2]).toMatchObject({ required_checks: ['lint', 'build'], ci_no_checks_min: 30 })
+  })
+
+  it('shows saved required checks, allows none, and refuses a 21st', async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `job${i}`)
+    m.getMergeRules.mockResolvedValue({ ...RULES, required_checks: names })
+    setup()
+    expect(await screen.findByTestId('required-check-job19')).toBeInTheDocument()
+    await userEvent.type(screen.getByTestId('required-check-input'), 'extra{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('At most 20')
+    expect(screen.queryByTestId('required-check-extra')).toBeNull()
+    for (const n of names) await userEvent.click(screen.getByTestId(`required-check-remove-${n}`))
+    expect(screen.getByTestId('required-checks-empty')).toBeInTheDocument()
   })
 
   it('warns that nothing auto-merges when the list is empty', async () => {

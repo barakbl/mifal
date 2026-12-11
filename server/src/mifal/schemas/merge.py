@@ -184,3 +184,9 @@ class MergeStageRecord(BaseModel):
     waiting: bool = False  # timed out with the checks still running: the card shows Waiting for CI, not Merge failed
     cause: str | None = None  # "github": GitHub did not answer (the tick retries it once)
     summary: str | None = None  # the one-line summary of a failed stage (merge_summary.py)
+
+
+class MergeCheckNames(BaseModel):
+    """The check names on the base branch head: suggestions for `required_checks`."""
+
+    names: list[str] = Field(default_factory=list, max_length=30)

@@ -411,13 +411,14 @@ export function PersistenceProvider({ id, detail, children }: { id: string; deta
       try {
         const res = await api.updateWorkflow(repo, id, patch)
         syncDetail(res)
+        if (patch.backlog !== undefined) void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, id) })
         toast.success('Workflow details saved')
         return { ok: true as const }
       } catch (e) {
         return { ok: false as const, error: e instanceof Error ? e.message : 'Could not save.' }
       }
     },
-    [repo, id, syncDetail],
+    [repo, id, syncDetail, qc],
   )
 
   const value = useMemo<Persistence>(

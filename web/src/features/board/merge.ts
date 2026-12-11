@@ -11,6 +11,17 @@ export function useMergeRules(workflow: string, enabled = true) {
   return useQuery({ queryKey: qk.mergeRules(repo, workflow), queryFn: () => api.getMergeRules(repo, workflow), enabled })
 }
 
+/** Check names seen on the base branch head: suggestions for the required checks. */
+export function useMergeCheckNames(workflow: string, enabled = true) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: qk.mergeCheckNames(repo, workflow),
+    queryFn: () => api.getMergeCheckNames(repo, workflow),
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
 export function useSaveMergeRules(workflow: string) {
   const repo = useRepoId()
   const qc = useQueryClient()

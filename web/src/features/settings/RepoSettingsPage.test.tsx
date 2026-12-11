@@ -141,7 +141,7 @@ describe('RepoSettingsPage', () => {
     expect(repo).toBe('widgets')
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
-      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
+      limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, reuse_agent_tests: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
       labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
       manager: NO_MANAGER_OVERRIDES,
     })
@@ -329,6 +329,26 @@ describe('Weekly follow-up cleanup (repo)', () => {
     const saved = m.saveRepoSettings.mock.calls[0][1] as RepoSettings
     expect(saved.follow_up_cleanup).toBe(false)
     expect(saved.follow_up_cleanup_day).toBe('fri')
+  })
+})
+
+describe('Reuse the Coder\'s tests (repo)', () => {
+  it('shows the default, can be turned off, shows Overridden, saves false and resets to inherit', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const row = await screen.findByTestId('row-reuse-agent-tests')
+    expect(row).toHaveTextContent(/already ran cleanly/)
+    const trigger = screen.getByTestId('settings-reuse-agent-tests')
+    expect(trigger).toHaveTextContent('Default (on)')
+    expect(within(row).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    expect(within(row).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).reuse_agent_tests).toBe(false)
+    await userEvent.click(within(row).getByTestId('override-reset'))
+    expect(screen.getByTestId('settings-reuse-agent-tests')).toHaveTextContent('Default (on)')
   })
 })
 

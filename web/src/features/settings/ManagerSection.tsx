@@ -47,7 +47,7 @@ function InheritedNote({ field, text }: { field: string; text: string }) {
 }
 
 function SwitchRow({ field, label, help, scope, values, set, inherited, testId }: {
-  field: 'enabled' | 'paused'; label: string; help: string; testId: string; inherited?: boolean
+  field: 'enabled' | 'paused' | 'digest'; label: string; help: string; testId: string; inherited?: boolean
 } & Pick<Props, 'scope' | 'values' | 'set'>) {
   const f = useFieldIds()
   const key = `mgr_${field}`
@@ -184,6 +184,8 @@ export function ManagerSection({ scope, values, set, errors, inherited }: Props)
         help="Detects failed runs, red CI, stuck steps, questions and more, and asks an agent what to do. What it may do by itself is set per action below." />
       <SwitchRow field="paused" label="Pause" testId="row-mgr-paused" scope={scope} values={values} set={set} inherited={inherited?.paused}
         help="While paused the manager only suggests; it applies nothing by itself. The board toolbar has the same switch." />
+      <SwitchRow field="digest" label="Daily digest" testId="row-mgr-digest" scope={scope} values={values} set={set} inherited={inherited?.digest}
+        help="Once a day, at the first sweep after 08:00 UTC, one inbox item (and a Telegram message) says what the manager handled alone yesterday, how many problems wait now and what it cost. Off by default." />
       <TextField field="model" label="Model" help="The model that analyses a problem." inherited={inherited?.model} {...common} />
       <TextField field="escalation_model" label="Escalation model" help="Asked when the first answer is unsure, or the owner already said no to the first." inherited={inherited?.escalation_model} {...common} />
       <NumField spec={MANAGER_NUMS.daily_cap_usd} inherited={inherited?.daily_cap_usd} {...common} />

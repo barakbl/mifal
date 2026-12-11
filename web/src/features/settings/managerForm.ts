@@ -40,11 +40,13 @@ export function toManagerForm(m: ManagerDefaults | ManagerOverrides | undefined,
     const g = m as ManagerDefaults | undefined
     out.mgr_enabled = g?.enabled ? 'on' : 'off'
     out.mgr_paused = g?.paused ? 'on' : 'off'
+    out.mgr_digest = g?.digest ? 'on' : 'off'
     out.mgr_model = g?.model ?? ''
     out.mgr_escalation_model = g?.escalation_model ?? ''
   } else {
     out.mgr_enabled = triFrom(m?.enabled)
     out.mgr_paused = triFrom(m?.paused)
+    out.mgr_digest = triFrom(m?.digest)
     out.mgr_model = m?.model ?? ''
     out.mgr_escalation_model = m?.escalation_model ?? ''
   }
@@ -91,6 +93,7 @@ export function managerFromGlobalForm(v: Values, base: ManagerDefaults): Manager
   return {
     enabled: v.mgr_enabled === 'on',
     paused: v.mgr_paused === 'on',
+    digest: v.mgr_digest === 'on',
     model: (v.mgr_model ?? '').trim() || base.model,
     escalation_model: (v.mgr_escalation_model ?? '').trim() || base.escalation_model,
     daily_cap_usd: numOf(v, 'daily_cap_usd') ?? base.daily_cap_usd,
@@ -105,6 +108,7 @@ export function managerFromRepoForm(v: Values): ManagerOverrides {
   return {
     enabled: triTo(v.mgr_enabled),
     paused: triTo(v.mgr_paused),
+    digest: triTo(v.mgr_digest),
     model: (v.mgr_model ?? '').trim() || null,
     escalation_model: (v.mgr_escalation_model ?? '').trim() || null,
     daily_cap_usd: numOf(v, 'daily_cap_usd'),

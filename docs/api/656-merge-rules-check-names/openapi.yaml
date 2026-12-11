@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Merge rules check names
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/workflows/{workflow_id}/merge-rules/check-names:
+    get:
+      summary: Names of the checks on the base branch head, as suggestions for required_checks
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: workflow_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Check names; empty when GitHub is unreachable or there is no runtime
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [names]
+                properties:
+                  names:
+                    type: array
+                    maxItems: 30
+                    items: {type: string}
+              example: {names: [test, lint]}
+        '404':
+          description: Unknown workflow
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail: {type: string}
+              example: {detail: workflow not found}

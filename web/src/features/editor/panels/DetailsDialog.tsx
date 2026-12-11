@@ -11,6 +11,10 @@ import { usePersistence } from '../persistence'
 
 const NAME_MAX = 80
 const DESC_MAX = 200
+const BACKLOG_ITEMS = [
+  { value: 'labeled', label: 'Only claimed tickets' },
+  { value: 'all', label: 'Also open unclaimed issues' },
+]
 
 /** Name, description and type: workflow meta, not versioned, so it saves immediately. */
 export function DetailsDialog() {
@@ -20,6 +24,7 @@ export function DetailsDialog() {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [type, setType] = useState('')
+  const [backlog, setBacklog] = useState<'labeled' | 'all'>('labeled')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -28,6 +33,7 @@ export function DetailsDialog() {
       setName(p.meta.name)
       setDescription(p.meta.description)
       setType(p.meta.type)
+      setBacklog(p.meta.backlog ?? 'labeled')
       setBusy(false)
       setError(null)
     }
@@ -37,7 +43,7 @@ export function DetailsDialog() {
   const trimmedName = name.trim()
   const trimmedDesc = description.trim().replace(/\s*\n\s*/g, ' ')
   const valid = trimmedName.length >= 1 && trimmedName.length <= NAME_MAX && trimmedDesc.length >= 1 && trimmedDesc.length <= DESC_MAX
-  const unchanged = trimmedName === p.meta.name && trimmedDesc === p.meta.description && type === p.meta.type
+  const unchanged = trimmedName === p.meta.name && trimmedDesc === p.meta.description && type === p.meta.type && backlog === (p.meta.backlog ?? 'labeled')
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -49,6 +55,7 @@ export function DetailsDialog() {
       ...(trimmedName !== p.meta.name && { name: trimmedName }),
       ...(trimmedDesc !== p.meta.description && { description: trimmedDesc }),
       ...(type !== p.meta.type && { type }),
+      ...(backlog !== (p.meta.backlog ?? 'labeled') && { backlog }),
     })
     setBusy(false)
     if (r.ok) p.setDetailsOpen(false)
@@ -106,6 +113,23 @@ export function DetailsDialog() {
               ))}
             </SelectContent>
           </Select>
+        </div>
+        <div className="grid gap-1.5">
+          <label htmlFor="wf-backlog" className="text-xs font-medium text-muted-foreground">Backlog</label>
+          <Select value={backlog} items={BACKLOG_ITEMS} onValueChange={(v) => setBacklog(v as 'labeled' | 'all')}>
+            <SelectTrigger id="wf-backlog" data-testid="details-backlog" className="h-10 w-full md:h-8">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {BACKLOG_ITEMS.map((i) => (
+                <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground" data-testid="details-backlog-help">
+            Only claimed tickets: the board's Backlog lists just the tickets claimed for this workflow. Also open unclaimed
+            issues: it also lists open issues nobody has claimed, narrowed by the filter labels when the workflow has any.
+          </p>
         </div>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

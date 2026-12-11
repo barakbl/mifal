@@ -69,6 +69,7 @@ from ..schemas import (
     GrillResearchRequest,
     GrillResearchResponse,
     MergeRequest,
+    MergeCheckNames,
     MergeRules,
     ProdVerifyModeBody,
     ProdVerifySettings,
@@ -430,6 +431,22 @@ def get_merge_rules(workflow_id: WorkflowParam, request: Request) -> MergeRules:
     ctx.workflows.meta(workflow_id)  # 404
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
     return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+
+
+@router.get("/workflows/{workflow_id}/merge-rules/check-names")
+def get_merge_check_names(workflow_id: WorkflowParam, request: Request) -> MergeCheckNames:
+    """Check names on the base branch head, to suggest as `required_checks`. Empty when GitHub can't be asked."""
+    ctx = ctx_of(request)
+    ctx.workflows.meta(workflow_id)  # 404
+    port = ctx.runtime.ports.github if ctx.runtime is not None else None
+    if port is None:
+        return MergeCheckNames()
+    try:
+        found = merge_manager.counted(port.list_checks(port.get_ref_sha(port.default_branch())))
+    except GitHubError:
+        log.warning("could not list the base branch checks", exc_info=True)
+        return MergeCheckNames()
+    return MergeCheckNames(names=sorted({c.name for c in found})[:30])
 
 
 @router.put("/workflows/{workflow_id}/merge-rules")
