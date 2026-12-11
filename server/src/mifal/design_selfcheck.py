@@ -140,6 +140,7 @@ async def run(
         if job.cap_usd - job.cost_usd < MIN_LEFT_USD:
             return result
         shutil.rmtree(stage / "_ref", ignore_errors=True)
+        builder.studio.set_phase(number, record.seq, job.id, "screenshots")
         index = await take_shots(design, option, version, parse_brief_markdown(brief_text), out=check, stage=stage)
         if index.get("status") != "ok" or not index.get("shots"):
             return result  # no browser (or the demo does not render): nothing to look at, nothing is penalised

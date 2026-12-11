@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
+  AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
   PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -108,6 +108,18 @@ export function useDesignOption(number: number, option: string, enabled = true) 
     queryFn: () => api.getDesignOption(repo, number, option),
     enabled: enabled && Number.isInteger(number) && number > 0,
     refetchInterval: (q) => (q.state.data?.building ? 3_000 : false),
+    retry: false,
+  })
+}
+
+/** The steps a running studio job took (#663): polled while it runs; `enabled` is off for a finished job. */
+export function useJobTrace(number: number, jobId: string, running: boolean) {
+  const repo = useRepoId()
+  return useQuery<JobTracePage>({
+    queryKey: qk.designJobTrace(repo, number, jobId),
+    queryFn: () => api.getJobTrace(repo, number, jobId),
+    enabled: Number.isInteger(number) && number > 0,
+    refetchInterval: running ? 3_000 : false,
     retry: false,
   })
 }

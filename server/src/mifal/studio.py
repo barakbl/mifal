@@ -22,6 +22,7 @@ from typing import Any
 from .config import Project
 from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, keep_answers, parse_brief_markdown, set_answer, with_has_ui
 from .runtime import design_state
+from .design_jobtrace import with_progress
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import project_redactor
@@ -29,7 +30,7 @@ from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.status_comment import review_comment_url
 from .runtime.runindex import RunIndex, append_event, now_iso, save_record
 from .runtime.trace import TraceWriter
-from .schemas import AnswerItem, ApproveBriefRequest, BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioState
+from .schemas import AnswerItem, ApproveBriefRequest, BriefState, RunRecord, SaveBriefRequest, StartStudioJobRequest, StudioJob, StudioJobPhase, StudioState
 from .settings import load_settings
 
 log = logging.getLogger("mifal.studio")
@@ -89,7 +90,7 @@ def state_of(record: RunRecord, paths: RuntimePaths) -> StudioState:
     return StudioState(
         ticket=record.ticket, seq=record.seq, status=record.status, stage=step.node_name,
         budget_usd=record.studio_budget_usd, spent_usd=spent, remaining_usd=remaining_usd(record),
-        paused=remaining_usd(record) <= _EPS, jobs=list(record.studio_jobs),
+        paused=remaining_usd(record) <= _EPS, jobs=with_progress(list(record.studio_jobs), paths.design_dir(record.ticket, record.seq)),
         options=design_state.list_options(paths.design_dir(record.ticket, record.seq)),
         title=(record.issue.title if record.issue else "") or "",
     )
@@ -320,7 +321,7 @@ class Studio:
             )
         job = StudioJob(
             id=f"j{len(record.studio_jobs) + 1}", kind=kind, model=model or load_settings(self.project).default_model,
-            started_at=now_iso(), cap_usd=round(min(max_budget_usd, remaining), 6), option=option, version=version,
+            started_at=now_iso(), phase="starting", phase_at=now_iso(), cap_usd=round(min(max_budget_usd, remaining), 6), option=option, version=version,
         )
         design = self.paths.design_dir(record.ticket, record.seq)
         jdir = design_state.job_dir(design, job.id)
@@ -344,7 +345,11 @@ class Studio:
         `again` (#612, the designer's self-check): a second pass inside the same job. Its trace goes to `jdir/selfcheck`, its
         cost is added to the job's, it gets what is left of the job's cap, and it never changes the job's status."""
         if again:
+            self.set_phase(number, seq, job.id, "selfcheck")
             jdir = jdir / "selfcheck"
+        else:
+            self.set_phase(number, seq, job.id, "working")
+        if again:
             jdir.mkdir(parents=True, exist_ok=True)
         cap = round(max(job.cap_usd - job.cost_usd, 0.0), 6) if again else job.cap_usd
         writer = TraceWriter(jdir, project_redactor(self.project))
@@ -364,6 +369,23 @@ class Studio:
             writer.close()
         return self._finish(number, seq, job.id, result, None, int((time.monotonic() - t0) * 1000), jdir, again=again), result
 
+    def set_applying(self, number: int, seq: int, job_id: str, count: int) -> None:
+        """An apply job: how many changes it carries (the page says "Applying 15 changes")."""
+        record = self.index.load(str(number), seq)
+        job = next((j for j in record.studio_jobs if j.id == job_id), None)
+        if job is not None:
+            job.applying = count
+            self._save(record, f"Studio job {job.id} applies {count} changes", "studio.job.applying", job=job.id, applying=count)
+
+    def set_phase(self, number: int, seq: int, job_id: str, phase: StudioJobPhase) -> None:
+        """Move a job to the next phase of what the page shows (#663)."""
+        record = self.index.load(str(number), seq)
+        job = next((j for j in record.studio_jobs if j.id == job_id), None)
+        if job is None or job.phase == phase:
+            return
+        job.phase, job.phase_at = phase, now_iso()
+        self._save(record, f"Studio job {job.id} phase: {phase}", "studio.job.phase", job=job.id, phase=phase)
+
     def fail_job(self, number: int, seq: int, job_id: str, reason: str) -> StudioJob:
         """A job whose agent run ended but whose result could not be used: the cost stays, the entry says failed."""
         record = self.index.load(str(number), seq)
@@ -372,6 +394,7 @@ class Studio:
             job.ended_at = now_iso()
             job.cost_usd = 0.0
         job.status = "failed"
+        job.phase, job.phase_at = "failed", now_iso()
         job.error = project_redactor(self.project).text(reason)[:2000]
         self._save(record, f"Studio job {job.id} failed: {job.error}", "studio.job.finished", job=job.id, status="failed", cost_usd=job.cost_usd)
         return job
@@ -406,6 +429,10 @@ class Studio:
             job.cost_usd = 0.0
             job.status, job.error = "failed", error
         job.error = project_redactor(self.project).text(job.error) if job.error else None
+        if job.status == "failed":
+            job.phase, job.phase_at = "failed", now_iso()
+        elif job.option is None:  # a demo job goes on (self-check, screenshots) and ends its phase itself
+            job.phase, job.phase_at = "done", now_iso()
         record.cost_usd = round(record.cost_usd + job.cost_usd, 6)
         self._save(
             record, f"Studio job {job.id} {job.status} (${job.cost_usd:.2f})", "studio.job.finished", job=job.id,
