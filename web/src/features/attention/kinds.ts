@@ -17,6 +17,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   base_red: ['red main', 'red main'],
   usage_limit: ['usage limit', 'usage limits'],
   manager: ['suggestion', 'suggestions'],
+  stub: ['orphaned stub', 'orphaned stubs'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

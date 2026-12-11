@@ -24,6 +24,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
   manager: { icon: CompassIcon, cls: 'text-brand' },
+  stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -39,6 +40,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   wait: 'Open board',
   open_board: 'Open board',
   manager_apply: 'Apply',
+  stub_orphaned: 'Decide',
 }
 
 export function actionLabel(item: AttentionItem): string {
@@ -82,6 +84,42 @@ function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: 
       <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} disabled={pending} aria-expanded={open}>
         <MessageSquareIcon aria-hidden /> Discuss
       </Button>
+    </div>
+  )
+}
+
+/** An orphaned stub (#651): turn it into a ticket, re-point it at another ticket, or drop it with a note. */
+function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun'] }) {
+  const [mode, setMode] = useState<'repoint' | 'drop' | null>(null)
+  const [ticket, setTicket] = useState('')
+  const [note, setNote] = useState('')
+  const number = Number(ticket)
+  const field = 'h-9 min-w-0 rounded-md border bg-background px-2 text-sm sm:w-48'
+  return (
+    <div data-testid="stub-options" className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button type="button" data-testid="stub-ticket" className={btn} disabled={pending} onClick={() => onRun(item, { stub: 'ticket' })}>
+          {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}Turn into a ticket
+        </Button>
+        <Button type="button" variant="outline" data-testid="stub-repoint" className={btn} disabled={pending} aria-expanded={mode === 'repoint'} onClick={() => setMode(mode === 'repoint' ? null : 'repoint')}>
+          Re-point
+        </Button>
+        <Button type="button" variant="outline" data-testid="stub-drop" className={btn} disabled={pending} aria-expanded={mode === 'drop'} onClick={() => setMode(mode === 'drop' ? null : 'drop')}>
+          Drop
+        </Button>
+      </div>
+      {mode === 'repoint' && (
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (Number.isInteger(number) && number > 0) onRun(item, { stub: 'repoint', ticket: number }) }}>
+          <input data-testid="stub-ticket-input" aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
+          <Button type="submit" data-testid="stub-repoint-confirm" className={btn} disabled={pending || !(Number.isInteger(number) && number > 0)}>Wait on this ticket</Button>
+        </form>
+      )}
+      {mode === 'drop' && (
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); onRun(item, { stub: 'drop', note }) }}>
+          <input data-testid="stub-note-input" aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-72')} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Button type="submit" data-testid="stub-drop-confirm" className={btn} disabled={pending}>Drop the stub</Button>
+        </form>
+      )}
     </div>
   )
 }
@@ -134,6 +172,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
   const pending = state?.status === 'pending'
   const btn = 'w-full sm:w-auto max-md:min-h-10'
   const suggests = item.kind === 'manager'
+  const stub = item.kind === 'stub'
   const [localOpen, setLocalOpen] = useState(false)
   const discussing = onDiscuss ? !!openProp : localOpen
   const setDiscussing = (open: boolean) => (onDiscuss ? onDiscuss(open) : setLocalOpen(open))
@@ -168,6 +207,8 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
             {item.promotion && <Promotion item={item} btn={btn} />}
             <ManagerOptions item={item} pending={pending} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} />
           </>
+        ) : stub ? (
+          <StubOptions item={item} pending={pending} btn={btn} onRun={onRun} />
         ) : isOneClick(item) ? (
           <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} onClick={() => onRun(item)}>
             {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}

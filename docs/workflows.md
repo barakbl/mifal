@@ -660,6 +660,23 @@ that #N merged"), or, if it is closed, a follow-up ticket claimed for the same w
 declared stubs, and a comment or code that says "until #N", "when … lands", "placeholder" or "TODO(#N)" with no
 matching stub is a `should_fix`.
 
+**Orphaned stubs (issue #651).** Statuses: `open | resolved | orphaned | dropped`; `resolution` keeps the text (while
+orphaned: why). A stub becomes `orphaned` when the ticket it waits on can no longer merge:
+
+- *When declared*: right after the Coder's step, `waits_on` is checked against GitHub. A number that does not exist, is
+  the run's own ticket, or is already closed is orphaned at once, and the reviewer's brief lists it as ORPHANED so the
+  Coder fixes the stand-in or the number in the same run. A GitHub failure leaves the stub open for the sync pass.
+- *On each sync pass*: for an open stub whose ticket is closed without a merged `mifal/issue-N` PR, mifal asks GitHub
+  whether a merged PR (on any branch) closed it. If so the stub is resolved as merged (same path as above); if not it is
+  orphaned with the reason ("#N was closed as not planned"). A ticket that does not exist is orphaned too.
+
+An orphaned stub is an attention item (kind `stub`, one notification, on the owner ticket) with three actions:
+**Turn into a ticket** (the same follow-up ticket as above, Backlog on the owner's board, triage skipped, with the reason
+in the body; the stub is `resolved`), **Re-point** (wait on another open ticket; the stub is `open` again and resolves
+when that ticket merges) and **Drop** (the stand-in is fine; `dropped`, with the owner's note). An orphaned stub still
+keeps its umbrella open: `## Open stubs` marks it "orphaned: needs your decision" with the reason. The umbrella closes
+once every stub is resolved or dropped.
+
 ## Autonomy
 
 Every ticket has an autonomy level (3 decide for me, 2 ask when it matters, 1 ask me everything), with a default per

@@ -48,6 +48,8 @@ class FakeGitHub:
         self._tlock = threading.RLock()
         self._sig: tuple[int, int] | None = None
         self._faults: dict[str, tuple[Exception, int, bool]] = {}
+        #: issue number -> the PR number that closed it (a test helper: `set_closing_pr`)
+        self._closing: dict[int, int] = {}
         if state_path is not None:
             if state is not None or not state_path.exists():
                 self._write()
@@ -306,6 +308,16 @@ class FakeGitHub:
         with self._locked():
             matches = [p for p in self._state.prs if p.head == head]
             return max(matches, key=lambda p: p.number).model_copy() if matches else None
+
+    def set_closing_pr(self, number: int, pr_number: int) -> None:
+        """Test helper: the PR `pr_number` closed the issue `number`."""
+        self._closing[number] = pr_number
+
+    def closing_pr(self, number: int) -> GhPr | None:
+        with self._locked():
+            pr_number = self._closing.get(number)
+            pr = next((p for p in self._state.prs if p.number == pr_number), None)
+            return pr.model_copy() if pr is not None and pr.state == "merged" else None
 
     def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
         self._fault("create_pr")

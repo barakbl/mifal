@@ -258,6 +258,9 @@ export const api = {
     req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/promote`)),
   dismissManagerProblem: (repo: string, key: string) =>
     req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/problems/${key}/dismiss`)),
+  /** The owner's decision on an orphaned stub (#651): a follow-up ticket, wait on another ticket, or drop it */
+  resolveStub: (repo: string, id: number, body: { action: 'ticket' | 'repoint' | 'drop'; ticket?: number; note?: string }) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/stubs/${id}/resolve`), body),
   /** Pause and Undo (#412): is the manager on and paused, its log, take back one of its actions */
   getManagerCatalog: () => req<ManagerCatalogEntry[]>('GET', '/api/manager/catalog'),
   getManagerStatus: (repo: string) => req<ManagerStatus>('GET', r(repo, '/manager/status')),

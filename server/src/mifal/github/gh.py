@@ -320,6 +320,22 @@ class GhCliGitHub:
         prs.sort(key=lambda d: (d.get("created_at") or "", d["number"]), reverse=True)
         return self._pr(prs[0])
 
+    def closing_pr(self, number: int) -> GhPr | None:
+        """The merged PR a closed issue was closed by: a PR that cross-references it in the timeline and is merged."""
+        events = self._get(self._repo_path(f"issues/{number}/timeline?per_page={_PER_PAGE}"), paginate=True)
+        numbers: list[int] = []
+        for e in events if isinstance(events, list) else []:
+            if not isinstance(e, dict) or e.get("event") != "cross-referenced":
+                continue
+            src = (e.get("source") or {}).get("issue") or {}
+            if isinstance(src, dict) and src.get("pull_request") and isinstance(src.get("number"), int):
+                numbers.append(src["number"])
+        for n in reversed(numbers):
+            pr = self._pr(self._get(self._repo_path(f"pulls/{n}")))
+            if pr.state == "merged":
+                return pr
+        return None
+
     def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> GhPr:
         payload: dict[str, Any] = {"head": head, "base": base, "title": title, "body": body}
         if draft:
