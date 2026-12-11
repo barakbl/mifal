@@ -386,10 +386,12 @@ def get_run(project: Project, run_id: str) -> SmokeRunView | None:
     d = runs_dir(project) / run_id
     if not d.is_dir():
         return None
-    state = _read_json(d / STATE_JSON) or {}
-    report = _read_json(d / SMOKE_JSON)
+    # Check liveness BEFORE reading the files: _job writes the final state, then pops _running, so "not live" here
+    # means the files already hold the final state (reading files first could see a stale "running").
     with _state_lock:
         live = _running.get(str(project.root))
+    state = _read_json(d / STATE_JSON) or {}
+    report = _read_json(d / SMOKE_JSON)
     name = str(state.get("state") or "")
     if live is not None and live.id == run_id:
         name = "running"
