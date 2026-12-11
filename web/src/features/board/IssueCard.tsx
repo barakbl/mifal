@@ -102,7 +102,7 @@ export function Labels({ labels: all, className, showStatus = false }: { labels:
             'max-w-full truncate rounded-full px-1.5 py-px text-[11px] leading-4 font-medium',
             isMifalLabel(l) ? 'bg-brand/10 text-brand ring-1 ring-brand/20 ring-inset' : 'bg-muted text-muted-foreground',
           )}
-        ><Hint text={l}>
+        ><Hint className="block min-w-0 truncate" text={l}>
           {l}
         </Hint></li>
       ))}

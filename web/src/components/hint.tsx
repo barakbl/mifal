@@ -22,7 +22,7 @@ export function Hint({
   children: ReactNode
   className?: string
   side?: 'top' | 'bottom' | 'left' | 'right'
-  /** false when the hint sits inside a button or link (no second tab stop; a tap on it opens the hint, not the parent) */
+  /** false when the hint sits inside a button or link (no second tab stop; on touch the tap goes to the parent and no popover opens) */
   focusable?: boolean
 }) {
   const coarse = useCoarsePointer()
@@ -37,6 +37,15 @@ export function Hint({
   }
   // the description lives in <body>, not beside the trigger: it must not become part of the text of a link or a cell around it
   const sr = typeof document === 'undefined' ? null : createPortal(<span id={id} hidden>{text}</span>, document.body)
+  if (coarse && !focusable) {
+    // inside a button, link or card: the tap belongs to the parent, so no popover here (the text still reaches assistive technology)
+    return (
+      <>
+        <span {...common}>{children}</span>
+        {sr}
+      </>
+    )
+  }
   if (coarse) {
     return (
       <Popover open={open} onOpenChange={setOpen}>

@@ -54,7 +54,7 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
   return (
     <li data-testid="recent-row" data-state={item.via && item.via !== 'closed' ? 'closed' : undo.isPending ? 'undoing' : failed ? 'failed' : live ? 'undoable' : 'closed'} className="flex flex-col gap-2.5 px-3 py-3 sm:px-4">
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium"><Hint text={item.title}>{item.title}</Hint></p>
+        <p className="truncate text-sm font-medium"><Hint className="block min-w-0 truncate" text={item.title}>{item.title}</Hint></p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1"><GitBranchIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{repoName}</span></span>
           <span>#{item.number}</span>

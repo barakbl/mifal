@@ -29,6 +29,16 @@ describe('Hint', () => {
     expect(trigger).toHaveAttribute('tabindex', '0')
   })
 
+  it('leaves the tap to the parent link or button when not focusable', () => {
+    setPointer(true)
+    let clicked = false
+    render(<button onClick={() => { clicked = true }}><Hint focusable={false} text="More">label</Hint></button>)
+    fireEvent.click(screen.getByText('label'))
+    expect(clicked).toBe(true)
+    expect(screen.queryByTestId('hint-popover')).toBeNull()
+    expect(document.querySelector('[role="button"][data-hint]')).toBeNull()
+  })
+
   it('renders children untouched without text', () => {
     render(<Hint text="">plain</Hint>)
     expect(document.querySelector('[data-hint]')).toBeNull()

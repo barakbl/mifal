@@ -22,6 +22,13 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(input).toHaveValue('')
     })
 
+    test('a tap on a tab bar label still navigates', async ({ page }) => {
+      await page.goto('/dashboard?repo=alpha')
+      await page.getByTestId('tab-board').getByText('Board').tap()
+      await expect(page).not.toHaveURL(/\/dashboard/)
+      await expect(page.getByTestId('hint-popover')).toHaveCount(0)
+    })
+
     test('a former title opens on tap', async ({ page }) => {
       await page.goto('/dashboard?repo=alpha')
       const trigger = page.locator('[data-hint]:visible').first()
