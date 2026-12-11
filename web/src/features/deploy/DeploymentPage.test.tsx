@@ -135,7 +135,9 @@ describe('DeploymentPage', () => {
     await screen.findByTestId('deploy-commits')
     expect(screen.getByTestId('deploy-unverified')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('deploy-go'))
-    expect(screen.getByTestId('deploy-sure')).toHaveTextContent('Are you sure?')
+    expect(await screen.findByTestId('deploy-sure')).toHaveTextContent('Are you sure?')
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('deploy-sure-input')).toHaveFocus()) // the typed box takes focus
     const go = screen.getByTestId('deploy-confirm')
     expect(go).toBeDisabled()
     await userEvent.type(screen.getByTestId('deploy-sure-input'), 'ye')

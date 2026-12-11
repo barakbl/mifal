@@ -25,6 +25,8 @@ import { AutonomyField } from '@/features/autonomy/AutonomyField'
 import { CreatedNotPlacedAlert, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
+import { ConfirmSheet } from '@/components/confirm-sheet'
+import { useCoarsePointer } from '@/features/editor/lib/hooks'
 import type { ActiveSkill, Autonomy, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import {
@@ -90,6 +92,8 @@ export function NewTicketDialog({
   // an active "Grill me": the text typed when it started and the draft its questions are about
   const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  const coarse = useCoarsePointer()
+  const [confirmStart, setConfirmStart] = useState(false) // touch: "Save & start" asks first
   const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [step, setStep] = useState<'form' | 'board'>('form') // a new ticket ends with the board step
@@ -280,6 +284,12 @@ export function NewTicketDialog({
     triageSave.mutate({ number: placed.number, body: { board: placed.board, priority: 'normal', labels: [] } }, { onSuccess: close })
   }
 
+  /** Save & start begins a run and cannot be undone from here: on touch it asks first, on desktop it goes straight through. */
+  const requestStart = () => {
+    if (!board) return
+    if (coarse) setConfirmStart(true)
+    else save(true, board)
+  }
   const saveChanges = () => {
     if (!issue || !titleOk || !changed || busy) return
     update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft) }, { onSuccess: close })
@@ -408,7 +418,7 @@ export function NewTicketDialog({
               e.preventDefault()
               if (editing) saveChanges()
               else if (step === 'form') chooseBoard()
-              else if (board && !placed) save(true, board)
+              else if (!placed) requestStart()
             }
           }}
         >
@@ -659,7 +669,7 @@ export function NewTicketDialog({
                 </Button>
                 <Button
                   type="button"
-                  onClick={() => board && save(true, board)}
+                  onClick={requestStart}
                   disabled={!board || busy}
                   data-testid="ticket-save-start"
                   title={`${MOD_LABEL}+Enter`}
@@ -670,9 +680,26 @@ export function NewTicketDialog({
                 </Button>
               </>
             )}
+            {step === 'board' && !placed && !editing && !coarse ? (
+              <p data-testid="ticket-start-note" className="w-full text-right text-xs text-muted-foreground">
+                Save &amp; start begins a run now and can’t be undone from here. <kbd className="rounded border px-1 font-sans">{MOD_LABEL}+Enter</kbd>
+              </p>
+            ) : null}
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmSheet
+        open={confirmStart}
+        testId="ticket-start-confirm"
+        title="Start a run now?"
+        description="Starts a run now. Can’t be undone from here."
+        confirmLabel={multi ? `Save ${tasks.length} & start` : 'Save & start'}
+        confirmTestId="ticket-start-confirm-go"
+        cancelTestId="ticket-start-confirm-cancel"
+        onConfirm={() => { setConfirmStart(false); if (board) save(true, board) }}
+        onCancel={() => setConfirmStart(false)}
+      />
 
       <AlertDialog open={confirmTab !== null} onOpenChange={(o) => !o && setConfirmTab(null)}>
         <AlertDialogContent>
