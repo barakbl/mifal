@@ -148,7 +148,7 @@ drafts and old versions stay, and hand-made graphs are left alone.
   net (`scope: area`, or `paths` when the files share no folder) if none runs, and goes to the person (`fail` leads to Planner
   questions) with "Building the area net (#n)". They answer when the net is ready and the Planner plans again. A refactor plan that
   names no files stops the same way. Other tickets pass with a note.
-- Not yet: recording `reach.json` (the reach runner is not wired, see above, so the check falls back to the surface tags), approving
+- Not yet: recording `reach.json` (the reach gauge does not write it, so the check falls back to the surface tags), approving
   the area net automatically (a person approves its survey), and fake-mode agent rules for each state.
 
 The two steps show on the run page: Net first as "Building the area net" or "Net ready · Coder started · net frozen", the check
