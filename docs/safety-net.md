@@ -104,7 +104,8 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   net, Done (`deliver: false`, no PR). Moving a card to Ready on that board starts the net first; a refused start
   (`net_running`) refuses the move. A net started any other way (the dialog, the label) is queued on the board by the next
   sync, if a workflow of this type is active. The umbrella run parks at the Safety net node (a User review of kind `net`, in the
-  Review column); its card links to `/r/<repo>/net/<issue>`.
+  Review column); its card links to `/r/<repo>/net/<issue>`. Closing the net ends the parked run on the next sync and
+  closes the umbrella issue, so the card leaves the Review column.
 - **Harness child.** The child ticket gets the label `safety-net-harness` and the claim of the workflow with id `lean`
   (template `dev/lean`: Coder, Lint, Typecheck, Run tests, one Code review; no Planner, no specialist reviews), so it
   skips planning. If `lean` is not installed and active, the label alone is set and the repo's default workflow runs it.

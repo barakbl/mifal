@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..net_service import UMBRELLA_LABEL, NetError, NetService
-from ..schemas import MoveIssueRequest, NetView, StartNetRequest
+from ..schemas import CloseReviewRequest, MoveIssueRequest, NetView, StartNetRequest
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -47,6 +47,25 @@ async def sync_pass(rt: Runtime, gh: GitHub, issues: list[GhIssue], may_touch: C
             log.info("safety net on #%s: %s", issue.number, exc)
         except Exception:  # noqa: BLE001 - one issue must not fail the pass
             log.warning("could not start the safety net on #%s", issue.number, exc_info=True)
+    await release_closed(rt, service)
+
+
+async def release_closed(rt: Runtime, service: NetService) -> None:
+    """A closed net no longer needs its parked umbrella: end the waiting `net` run (like "Close design") and close the
+    umbrella issue, so the card leaves the Review column. Retried by the next pass on failure."""
+    for net in service.list():
+        if net.state != "closed":
+            continue
+        latest = rt.index.latest_for_issue(net.issue)
+        if latest is None or latest.status != "waiting":
+            continue
+        step = next((s for s in latest.steps if s.status == "waiting" and s.review is not None), None)
+        if step is None or step.review.kind != "net":
+            continue
+        try:
+            await rt.close_review(net.issue, CloseReviewRequest(note="The safety net is closed."))
+        except Exception:  # noqa: BLE001 - one net must not fail the pass
+            log.warning("could not release the umbrella of closed net #%s", net.issue, exc_info=True)
 
 
 async def _park(rt: Runtime, number: int, service: NetService) -> None:

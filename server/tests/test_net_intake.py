@@ -186,3 +186,18 @@ async def _test_a_board_move_is_refused_while_another_net_runs(h: Harness) -> No
         await h.rt.sync_now()
         with pytest.raises(ValueError, match="already running"):
             await h.rt.move_issue(second, MoveIssueRequest(to="ready", workflow="net"))
+
+
+def test_closing_the_net_releases_the_parked_umbrella(h: Harness) -> None:
+    asyncio.run(_test_closing_the_net_releases_the_parked_umbrella(h))
+
+
+async def _test_closing_the_net_releases_the_parked_umbrella(h: Harness) -> None:
+    async with _started(h):
+        _install(h, "net", "net", "stage")
+        number = h.issue("Net", labels=(UMBRELLA_LABEL,))
+        await h.run_to_idle()
+        assert h.record(number).status == "waiting"
+        NetService(h.project, h.gh).close(number)
+        await h.run_to_idle()
+        assert h.record(number).status == "succeeded"
