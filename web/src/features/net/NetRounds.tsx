@@ -1,4 +1,6 @@
 import { GitPullRequestIcon } from 'lucide-react'
+import { Link } from 'react-router'
+import { repoPath, useRepoId } from '@/lib/repo'
 import type { ChildStatus, ChildTicket, NetLoopState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
@@ -48,13 +50,14 @@ export function RoundsTable({ loop, budget, plateau }: { loop: NetLoopState; bud
 }
 
 export function ChildList({ items }: { items: ChildTicket[] }) {
+  const repo = useRepoId()
   if (items.length === 0) return <p className="text-sm text-muted-foreground" data-testid="net-children-empty">No tickets yet.</p>
   const sorted = [...items].sort((a, b) => Number(b.kind === 'harness') - Number(a.kind === 'harness') || a.issue - b.issue)
   return (
     <ul className="grid gap-2">
       {sorted.map((c) => (
         <li key={c.issue} data-testid={`child-${c.issue}`} data-status={c.status} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-muted/40 px-3 py-2 text-sm">
-          <span className="font-medium tabular-nums">#{c.issue}</span>
+          <Link to={repoPath(repo, `/?issue=${c.issue}`)} className="inline-flex min-h-11 items-center font-medium tabular-nums underline-offset-2 hover:underline md:min-h-0" data-testid={`ticket-link-${c.issue}`}>#{c.issue}</Link>
           <span>{KIND_LABEL[c.kind]}{c.kind !== 'harness' && c.targets.length > 0 && <span className="text-muted-foreground"> · {c.targets.length} item{c.targets.length === 1 ? '' : 's'}</span>}</span>
           <span className={cn('rounded-full px-2 py-px text-xs font-medium', STATUS_TONE[c.status])}>{STATUS_LABEL[c.status]}</span>
           {c.pr != null && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><GitPullRequestIcon className="size-3" aria-hidden />PR #{c.pr}</span>}

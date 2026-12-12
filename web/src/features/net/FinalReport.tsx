@@ -1,6 +1,8 @@
 import { ListChecksIcon } from 'lucide-react'
+import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import type { NetLoopState, NetView } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { useAddNetCheck } from './hooks'
 
 const WHY = {
@@ -11,6 +13,7 @@ const WHY = {
 
 /** What the net ended with: why it stopped, what is still not covered, and the action that puts it into the dev workflow. */
 export function FinalReport({ net, loop }: { net: NetView; loop: NetLoopState }) {
+  const repo = useRepoId()
   const add = useAddNetCheck(net.issue)
   const why = WHY[loop.stop.state as keyof typeof WHY]
   return (
@@ -32,7 +35,7 @@ export function FinalReport({ net, loop }: { net: NetView; loop: NetLoopState })
           </Button>
         ) : (
           <span role="status" data-testid="net-check-ticket" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-status-ok/10 px-3 text-sm text-status-ok-text md:min-h-9">
-            <ListChecksIcon className="size-4" aria-hidden /> Ticket #{loop.check_ticket} adds the check
+            <ListChecksIcon className="size-4" aria-hidden /> <Link to={repoPath(repo, `/?issue=${loop.check_ticket}`)} className="underline-offset-2 hover:underline" data-testid="net-check-link">Ticket #{loop.check_ticket}</Link> adds the check
           </span>
         )}
       </div>
