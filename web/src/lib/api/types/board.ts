@@ -61,6 +61,8 @@ export interface CardReview {
   questions: number
   answered: boolean
   comment_url: string | null
+  /** kind not_done (#710): why the run looks unfinished */
+  reasons?: string[]
 }
 
 export interface CardRun {

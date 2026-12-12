@@ -293,6 +293,10 @@ class GitHub(Protocol):
         """One PR with `mergeable` / `mergeable_state` filled in (the list endpoints leave them empty)."""
         ...
 
+    def close_pr(self, number: int, comment: str | None = None) -> None:
+        """Close the PR without merging it, optionally commenting first (#710: the person parked a run as not done)."""
+        ...
+
     def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
         """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError. With `sha`, GitHub
         refuses the merge when the PR head is no longer that commit."""

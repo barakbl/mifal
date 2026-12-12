@@ -16,7 +16,7 @@ from mifal.runtime.where_to_look import (
     INSIDE_PLAN, MARK_END, MARK_START, build_where_to_look, covers, is_shared, is_test_file, parse_handoff,
     render_markdown, replace_block,
 )
-from mifal.schemas import RunRecord, WhereToLook
+from mifal.schemas import AnswerReviewRequest, RunRecord, WhereToLook
 from mifal.schemas.runs import RoundNotes
 from mifal.vcs.git import GitCli
 
@@ -175,6 +175,11 @@ def make(tmp_path, responses, **kw: Any) -> tuple[Harness, Spy, int]:
     return h, spy, h.issue()
 
 
+async def merge_anyway(h, n):
+    await h.rt.answer_review(n, AnswerReviewRequest(answers=["merge"]))
+    await h.run_to_idle()
+
+
 def test_a_run_lists_what_is_outside_the_plan_and_the_handover(tmp_path):
     async def main():
         text = block(json.dumps({"deviations": ["Put it in b.py, not a.py"], "unsure": ["the CI change"]}))
@@ -183,6 +188,7 @@ def test_a_run_lists_what_is_outside_the_plan_and_the_handover(tmp_path):
         ])
         await h.rt.start()
         await h.run_to_idle()
+        await merge_anyway(h, n)  # the handoff lists deviations: the not-done gate (#710) parks the run first
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         w = rec.where_to_look
@@ -252,6 +258,7 @@ def test_a_fix_round_rebuilds_the_block_and_keeps_each_rounds_notes(tmp_path):
         ])
         await h.rt.start()
         await h.run_to_idle()
+        await merge_anyway(h, n)
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         w = rec.where_to_look

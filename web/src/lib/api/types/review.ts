@@ -6,7 +6,7 @@ import type { Effort } from './workflow'
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type PlannerNext = 'code' | 'research' | 'ask' | 'deep'
 /** environment: phase 6 (docs/repo-knowledge.md §6); ticket_changed: the issue's acceptance criteria changed during the run (#205) */
-export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap' | 'studio' | 'net'
+export type ReviewKind = 'questions' | 'verify' | 'approval' | 'environment' | 'ticket_changed' | 'overlap' | 'studio' | 'net' | 'not_done'
 export const MAX_PLANNER_QUESTIONS = 10
 export interface Risk { level: RiskLevel; note: string }
 /** the stricter of the Planner's level and the level from the diff, with the reason ("High: touches … The Planner said medium.") */
@@ -76,6 +76,8 @@ export interface StepReview {
   change_md?: string
   /** kind overlap (#206): the tickets in flight that already do part of this one; the answer is one of OVERLAP_CHOICES */
   overlaps?: Overlap[]
+  /** kind not_done (#710): why the run looks unfinished; the answer is one of NOT_DONE_CHOICES */
+  reasons?: string[]
 }
 export interface AnswerReviewRequest { answers: string[]; note: string }
 export interface CloseReviewRequest { note: string }

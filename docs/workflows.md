@@ -373,6 +373,41 @@ Existing workflows are not rewritten. Seed agents are written only if absent, so
 earlier keeps its old `agent-coder.md`, `agent-docs.md` and `agent-release.md` (old Coder still edits docs, old
 Release writer only edits `CHANGELOG.md`). Update those files in `.mifal/agents/` by hand to pick up this change. Reviewers that read too little are retried, see `docs/phase2.md` §6.
 
+## Not done gate (issue #710)
+
+A run can end with every reviewer happy and nothing fixed: the Coder takes a "there is nothing to fix" branch, changes
+a test file and says two acceptance criteria "don't apply". Merging it would close the ticket as done. So before an End
+node that delivers, a deterministic gate (`runtime/not_done.py`, no agent) checks four signals, in **every** workflow,
+with or without a Spec review. Where a Spec review exists it blocks unmet criteria anyway; this gate is the floor
+for workflows that do not have one. It runs for `issue` runs only (not feedback, review or explore runs) and only when
+the run has a Coder step. If any signal fires, the run **parks for the person**: a User review, kind `not_done`, named
+"Not done?", in the Review column.
+
+| # | Signal |
+|---|---|
+| 1 | The latest Coder handoff has `deviations` or `unsure` items. An empty or missing handoff does not park. Every item parks: the gate cannot tell which ones are about the core ask. |
+| 2 | The Coder's output, or the PR description (without its `## Plan` section), says an acceptance criterion is "not applicable", "doesn't apply" or "not met". |
+| 3 | The ticket asks for a fix (title or labels: fix, bug, broken, regression) and the diff touches only tests and docs. A ticket without those words ("Add tests for X") never trips this. Tests are `tests/` and `test_*` / `*_test.*` / `*.test.*` files; docs are `docs/` and README / CHANGELOG style files, not every `.md`. |
+| 4 | The plan had a "nothing to fix" branch and the Coder took it (said so, or changed only tests and docs). |
+
+The reasons are shown on the board card (the first one under the Review badge), in the review form on the run page, in
+the review comment on GitHub and in the status comment ("it looks like nothing was fixed").
+
+The person chooses in the mifal UI. A GitHub reply (anyone can write one) never merges or closes: whatever it says, it
+sends the run back to the Coder with the text as the note. Only an exact `coder` or `planner` picks that node:
+
+- **Merge anyway** (`merge`): the run goes on to the End node. The gate does not ask again for this run.
+- **Send back with a note** (`coder` or `planner`): that node runs again with the note and the reasons, and the gate
+  looks at the new round.
+- **Close as won't fix** (`wontfix`): the PR is closed, and the issue is closed as `not_planned` with the note as the
+  comment. The run ends as succeeded.
+- **Return to backlog** (`backlog`): the PR is closed with a comment, the issue stays open and goes back to its
+  workflow's Backlog. The run ends as cancelled.
+
+While the run is parked the PR body says `Refs #N`, not `Closes #N` (`run.json` `not_done: "hold"`), so nothing closes
+the issue by accident. Merge anyway and a send-back put `Closes #N` back. The manager never answers this review by
+itself (it is a product question).
+
 ## Spec review (issue #606)
 
 The `dev` template has a seventh reviewer, **Spec review** (`agent-spec.md`, node `n_rev_spec`, Sonnet, about $1.50 a

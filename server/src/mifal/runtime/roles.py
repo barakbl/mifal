@@ -543,6 +543,14 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "Choose: **drop** it from this ticket (the planner narrows the plan), **wait** for it (this ticket is "
             "marked as blocked by it and goes back to Ready), or **go** ahead anyway. Reply with one of these words."
         )
+    elif review.kind == "not_done":
+        parts.append("The run is done, but it looks like nothing was fixed:")
+        parts.append("\n".join(f"- {x}" for x in review.reasons) or "- _No reason recorded._")
+        parts.append(
+            "Choose: **merge** anyway, **coder** (send it back to the Coder with a note), **planner** (send it back "
+            "to the Planner with a note), **wontfix** (close the PR and the issue, the note is the reason) or "
+            "**backlog** (close the PR, the issue stays open). Reply with one of these words."
+        )
     elif review.kind == "questions":
         parts.append(_questions_md(review))
     elif source_output and source_output.strip():

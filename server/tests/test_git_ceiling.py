@@ -7,7 +7,7 @@ import asyncio
 from engine_stubs import Harness
 
 # Measured with the default workflow (planner, coder, lint, tests, seven reviewers, deliver) on 3 Dec 2026, plus margin.
-MAX_GIT_PROCESSES = 42
+MAX_GIT_PROCESSES = 44  # +2: the not-done gate lists the changed files of a "Fix ..." ticket (#710)
 
 
 def test_a_fake_run_stays_under_the_git_ceiling(tmp_path):

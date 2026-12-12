@@ -35,6 +35,7 @@ class CardReview(BaseModel):
     questions: int = 0
     answered: bool = False  # answered, waiting for the run to continue ("Resuming…")
     comment_url: str | None = None  # the GitHub review comment ("Reply on GitHub instead")
+    reasons: list[str] = Field(default_factory=list)  # kind not_done (#710): why the run looks unfinished
 
 
 class CardRun(BaseModel):

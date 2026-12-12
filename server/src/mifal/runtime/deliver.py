@@ -386,7 +386,7 @@ def _base_failures_section(record: RunRecord, checks: list[StepRecord]) -> list[
 
 def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
-    out = [f"Closes #{n}", ""]
+    out = [f"{'Refs' if record.not_done == 'hold' else 'Closes'} #{n}", ""]  # #710: a parked run closes nothing
     if stacked_on_pr is not None:
         out += [f"Stacked on #{stacked_on_pr}", ""]
     if record.where_to_look is not None:

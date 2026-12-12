@@ -12,6 +12,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   overlap: 'Overlap',
   studio: 'Design studio',
   net: 'Safety net',
+  not_done: 'Not done?',
 }
 
 /** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */
@@ -27,6 +28,19 @@ export const OVERLAP_CHOICES = [
   { value: 'wait', label: 'Wait', hint: 'Mark this ticket as blocked by the other one and put it back in Ready.' },
   { value: 'go', label: 'Go ahead', hint: 'Build it anyway.' },
 ] as const
+
+/** The answers of a "not done" review (#710; the server also maps a GitHub reply to one of these). */
+export const NOT_DONE_CHOICES = [
+  { value: 'merge', label: 'Merge anyway', hint: 'Deliver the change as it is. The PR closes the ticket.' },
+  { value: 'coder', label: 'Send back to the Coder', hint: 'The Coder runs again with your note.' },
+  { value: 'planner', label: 'Send back to the Planner', hint: 'The Planner plans again with your note.' },
+  { value: 'wontfix', label: "Close as won't fix", hint: 'Close the PR and the ticket. Your note is the reason.' },
+  { value: 'backlog', label: 'Return to backlog', hint: 'Close the PR. The ticket stays open in the Backlog.' },
+] as const
+
+export function notDoneLabel(value: string | undefined): string | null {
+  return NOT_DONE_CHOICES.find((c) => c.value === value)?.label ?? null
+}
 
 export function overlapLabel(value: string | undefined): string | null {
   return OVERLAP_CHOICES.find((c) => c.value === value)?.label ?? null
@@ -98,7 +112,7 @@ export function clearDraft(key: string): void {
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
   if (kind === 'environment') return true // an empty answer means "retry"
-  if (kind === 'ticket_changed' || kind === 'overlap') return !!draft.answers[0]?.trim() // one of the three choices
+  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 
