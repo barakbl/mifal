@@ -84,7 +84,7 @@ export default function SurfaceMapPage() {
                       const m = META[i.status]
                       return (
                         <button
-                          key={i.id} type="button" data-testid={`surface-cell-${i.id}`} data-status={i.status} title={`${i.name} · ${m.label}`} aria-label={`${i.name}, ${m.label}`}
+                          key={i.id} type="button" data-testid={`surface-cell-${i.id}`} data-status={i.status} aria-label={`${i.name}, ${m.label}`}
                           onClick={() => setOpen(i.id)}
                           className={cn('grid aspect-square min-h-11 place-items-center rounded-lg ring-1 ring-inset hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring', m.cell)}
                         ><m.icon className="size-4" aria-hidden /></button>
