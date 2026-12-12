@@ -1,0 +1,88 @@
+"""Safety net routes: start, 409 while running, survey states, approval, config written, harness child."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from api_helpers import R, StubRuntime, app_client, stub_factory
+
+from mifal import yamlio
+from mifal.config import Project
+
+
+@pytest.fixture
+def stub() -> list[StubRuntime]:
+    return []
+
+
+@pytest.fixture
+def api(project: Project, web_dist, stub):
+    (project.root / "app").mkdir(exist_ok=True)
+    (project.root / "app" / "api.py").write_text('@r.get("/items")\ndef items(): ...\n', encoding="utf-8")
+    with app_client(project, web_dist, runtime_factory=stub_factory(stub)) as c:
+        yield c
+
+
+def test_start_survey_and_one_net_at_a_time(api, stub) -> None:
+    r = api.post(f"{R}/net", json={"scope": "repo"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["state"] == "ready" and body["scope"] == "repo"
+    assert body["survey"]["counts"] == {"http_route": 1}
+    assert any(c.startswith("create_issue") and "safety-net" in c for c in stub[0].ports.github.state.calls)
+    again = api.post(f"{R}/net", json={"scope": "repo"})
+    assert again.status_code == 409 and again.json()["detail"] == "net_running" and again.json()["issue"] == body["issue"]
+    assert api.get(f"{R}/net/{body['issue']}").json()["state"] == "ready"
+    assert [n["issue"] for n in api.get(f"{R}/net").json()] == [body["issue"]]
+
+
+def test_scope_needs_paths_or_area(api) -> None:
+    assert api.post(f"{R}/net", json={"scope": "paths"}).status_code == 422
+    assert api.post(f"{R}/net", json={"scope": "area", "area": " "}).status_code == 422
+
+
+def test_failed_survey_can_retry(api, project: Project) -> None:
+    r = api.post(f"{R}/net", json={"scope": "paths", "paths": ["nowhere"]})
+    assert r.json()["state"] == "failed" and r.json()["survey"]["reason"]
+    issue = r.json()["issue"]
+    assert api.post(f"{R}/net/{issue}/approve", json={}).status_code == 409
+    # a failed net is not running: a new one may start
+    assert api.post(f"{R}/net", json={"scope": "repo"}).status_code == 200
+
+
+def test_approve_writes_config_and_opens_harness(api, project: Project, stub) -> None:
+    cfg_path = project.config_path
+    cfg_path.parent.mkdir(exist_ok=True)
+    cfg_path.write_text("keep: me\n", encoding="utf-8")
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    r = api.post(f"{R}/net/{issue}/approve", json={"targets": {"surface": 95, "reach": 80, "mutation": 60}, "plateau_rounds": 3, "budget_usd": 25})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["state"] == "approved" and body["harness_issue"] and body["harness_issue"] != issue
+    cfg = yamlio.load(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["keep"] == "me"
+    assert cfg["net"]["targets"] == {"surface": 95, "reach": 80, "mutation": 60}
+    assert cfg["net"]["plateau_rounds"] == 3 and cfg["net"]["budget_usd"] == 25
+    again = api.post(f"{R}/net/{issue}/approve", json={})
+    assert again.status_code == 409 and again.json()["reason"] == "already_approved"
+    assert again.json()["harness_issue"] == body["harness_issue"]
+
+
+def test_approve_reuses_an_existing_harness(api, project: Project) -> None:
+    h = Path(project.root) / "e2e" / "net" / "harness"
+    h.mkdir(parents=True)
+    (h / "harness.json").write_text("{}", encoding="utf-8")
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    body = api.post(f"{R}/net/{issue}/approve", json={}).json()
+    assert body["state"] == "approved" and body["harness_issue"] is None
+
+
+def test_bad_targets_are_refused(api) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.post(f"{R}/net/{issue}/approve", json={"targets": {"reach": 120}}).status_code == 422
+    assert api.post(f"{R}/net/{issue}/approve", json={"budget_usd": 0}).status_code == 422
+
+
+def test_unknown_net_is_404(api) -> None:
+    assert api.get(f"{R}/net/999").status_code == 404

@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info: {title: Safety net core, version: 1.0.0}
+paths:
+  /api/repos/{repo}/net:
+    post:
+      summary: Start a safety net
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope: {type: string, enum: [repo, paths, area]}
+                paths: {type: array, items: {type: string}}
+                area: {type: string}
+            example: {scope: repo}
+      responses:
+        '200':
+          description: Net started
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetView'}
+              example: {issue: 700, state: surveying, scope: repo}
+        '409':
+          description: A net is already running
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: net_running}
+  /api/repos/{repo}/net/{issue}:
+    get:
+      summary: Net and survey state
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}, {name: issue, in: path, required: true, schema: {type: integer}}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetView'}
+              example: {issue: 700, state: ready, scope: repo}
+  /api/repos/{repo}/net/{issue}/approve:
+    post:
+      summary: Approve the survey
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}, {name: issue, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targets: {type: object, properties: {surface: {type: number}, reach: {type: number}, mutation: {type: number}}}
+                plateau_rounds: {type: integer}
+                budget_usd: {type: number}
+            example: {targets: {surface: 100, reach: 90, mutation: 80}, plateau_rounds: 2, budget_usd: 50}
+      responses:
+        '200':
+          description: Approved; harness child opened if needed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetView'}
+              example: {issue: 700, state: approved, scope: repo}
+components:
+  schemas:
+    NetView:
+      type: object
+      properties:
+        issue: {type: integer}
+        state: {type: string, enum: [surveying, ready, failed, approved]}
+        scope: {type: string}

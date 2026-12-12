@@ -10,6 +10,10 @@ from .agents import (
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
 from .spec_review import SpecRow, SpecVerdict
+from .net import (
+    ApproveNetRequest, HarnessPlan, LanguageGauges, NetConfig, NetScope, NetState, NetTargets, NetView, OutsideService,
+    ServiceStrategy, StartNetRequest, SurfaceItem, SurfaceKind, SurfaceStatus, Survey,
+)
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
@@ -252,6 +256,8 @@ __all__ = [
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
     "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
     "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobPhase", "StudioJobStatus", "JobStep", "JobStepKind", "JobTraceCounts", "JobTracePage", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "BulkDecisionRequest", "BulkDecisionResult", "DecisionRequest", "FinishGate", "AnswerItem", "SaveAnswersRequest", "Requirement", "RequirementKind", "Verify", "MissingShot", "ShotOverrideRequest", "ScreenRequest", "ScreenStateShots", "ScreenStatus", "ScreenStatusName", "ScreensState", "FinishRequest", "FinishResult", "FinishTicket", "Flow", "FlowElement", "FlowEnd", "FlowFrom", "FlowKind", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatElement", "ChatMessage", "ChatState", "ChatSuggestion", "SuggestionRef", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
+    "ApproveNetRequest", "HarnessPlan", "LanguageGauges", "NetConfig", "NetScope", "NetState", "NetTargets", "NetView", "OutsideService",
+    "ServiceStrategy", "StartNetRequest", "SurfaceItem", "SurfaceKind", "SurfaceStatus", "Survey",
     "SpecRow", "SpecVerdict", "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",
     "TogglesSetupTicket", "TogglesSetupView", "TokenUsage", "TraceEntry", "TraceKind", "TracePage",

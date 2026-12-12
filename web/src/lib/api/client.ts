@@ -18,6 +18,7 @@ import type {
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
+  NetView, StartNetRequest, ApproveNetRequest,
 } from './types'
 
 export class HttpError extends Error {
@@ -307,6 +308,12 @@ export const api = {
   closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
   /** Feature design: the studio's stage, budget, jobs and demo options (404 not_a_design_run) */
+  /** Safety net (docs/safety-net.md): start (409 net_running with the running issue), read, retry the survey, approve. */
+  listNets: (repo: string) => req<NetView[]>('GET', r(repo, '/net')),
+  startNet: (repo: string, body: StartNetRequest) => req<NetView>('POST', r(repo, '/net'), body),
+  getNet: (repo: string, issue: number) => req<NetView>('GET', r(repo, `/net/${issue}`)),
+  retryNetSurvey: (repo: string, issue: number) => req<NetView>('POST', r(repo, `/net/${issue}/survey/retry`)),
+  approveNet: (repo: string, issue: number, body: ApproveNetRequest) => req<NetView>('POST', r(repo, `/net/${issue}/approve`), body),
   getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
   /** The repo's design profile: made once, shown in repo settings (docs/design-studio.md) */
   getDesignProfile: (repo: string) => req<DesignProfileState>('GET', r(repo, '/design/profile')),
@@ -575,6 +582,8 @@ export const shotUrl = (repo: string, n: number, option: string, version: string
   r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots/${enc(viewport)}/${enc(theme)}/${enc(file)}`)
 
 export const qk = {
+  nets: (repo: string) => ['repo', repo, 'nets'] as const,
+  net: (repo: string, issue: number) => ['repo', repo, 'net', issue] as const,
   dailies: (repo: string) => ['repo', repo, 'dailies'] as const,
   dailyPreview: (repo: string) => ['repo', repo, 'daily', 'preview'] as const,
   daily: (repo: string, id: number) => ['repo', repo, 'daily', id] as const,

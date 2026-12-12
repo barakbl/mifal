@@ -1,0 +1,143 @@
+"""Start, survey and approve a safety net (docs/safety-net.md).
+
+A net is an umbrella issue plus a record at `<repo>/.mifal/net/<issue>.json` (state, scope, survey). At most one net
+runs per repo. Approval writes the `net:` block of `.mifal/config.yaml` and opens the harness child ticket."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from . import yamlio
+from .config import Project
+from .net_config import NetConfigError, load_net_config
+from .net_survey import run_survey
+from .schemas import ApproveNetRequest, NetConfig, NetTargets, NetView, StartNetRequest, Survey
+
+log = logging.getLogger("mifal.net")
+
+UMBRELLA_LABEL = "safety-net"
+HARNESS_LABEL = "safety-net-harness"
+
+
+class NetError(Exception):
+    """A net request that cannot be served: `status` and `reason` are what the API answers."""
+
+    def __init__(self, status: int, detail: str, reason: str, **extra: object) -> None:
+        super().__init__(detail)
+        self.status, self.detail, self.reason, self.extra = status, detail, reason, extra
+
+
+class NetService:
+    def __init__(self, project: Project, github: Any) -> None:
+        self.project = project
+        self.github = github
+
+    @property
+    def _dir(self) -> Path:
+        return self.project.mifal_dir / "net"
+
+    # -- store -----------------------------------------------------------------------------
+    def _save(self, view: NetView) -> NetView:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        tmp = self._dir / f"{view.issue}.json.tmp"
+        tmp.write_text(view.model_dump_json(indent=1), encoding="utf-8")
+        tmp.replace(self._dir / f"{view.issue}.json")
+        return view
+
+    def get(self, issue: int) -> NetView:
+        path = self._dir / f"{issue}.json"
+        if not path.is_file():
+            raise NetError(404, f"no safety net on #{issue}", "not_a_net")
+        try:
+            return NetView.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        except ValueError as exc:
+            raise NetError(500, f"the net record of #{issue} is unreadable: {exc}", "bad_record") from exc
+
+    def list(self) -> list[NetView]:
+        if not self._dir.is_dir():
+            return []
+        stems = sorted(int(p.stem) for p in self._dir.glob("*.json") if p.stem.isdigit())
+        return [self.get(n) for n in stems]
+
+    def running(self) -> NetView | None:
+        return next((n for n in self.list() if n.state != "failed"), None)
+
+    def _fresh_config(self) -> dict[str, Any]:
+        path = self.project.config_path
+        loaded = yamlio.load(path.read_text(encoding="utf-8")) if path.is_file() else None
+        return loaded if isinstance(loaded, dict) else dict(self.project.config)
+
+    def _config(self) -> NetConfig:
+        try:
+            return load_net_config(self._fresh_config())
+        except NetConfigError as exc:
+            raise NetError(422, str(exc), "bad_net_config") from exc
+
+    # -- actions ---------------------------------------------------------------------------
+    def start(self, req: StartNetRequest) -> NetView:
+        """Open the umbrella, survey, and park at `ready` (or `failed`). The dialog, the `safety-net` label and the
+        board move all come through here."""
+        if req.scope == "paths" and not req.paths:
+            raise NetError(422, "choose at least one path", "no_paths")
+        if req.scope == "area" and not req.area.strip():
+            raise NetError(422, "choose an area", "no_area")
+        cfg = self._config()
+        current = self.running()
+        if current is not None:
+            raise NetError(409, "net_running", "net_running", issue=current.issue)
+        what = {"repo": "the whole repo", "paths": ", ".join(req.paths), "area": req.area}[req.scope]
+        issue = self.github.create_issue(f"Safety net: {what}", f"Umbrella of the safety net for {what}.", [UMBRELLA_LABEL])
+        view = NetView(issue=issue.number, state="surveying", scope=req.scope, paths=req.paths, area=req.area.strip())
+        self._save(view)
+        return self._survey(view, cfg)
+
+    def retry(self, issue: int) -> NetView:
+        view = self.get(issue)
+        if view.state != "failed":
+            raise NetError(409, "the survey did not fail", "not_failed")
+        return self._survey(view.model_copy(update={"state": "surveying"}), self._config())
+
+    def _survey(self, view: NetView, cfg: NetConfig) -> NetView:
+        only = view.paths if view.scope == "paths" else ([view.area] if view.scope == "area" else [])
+        try:
+            survey = run_survey(self.project.root, cfg, only)
+        except OSError as exc:
+            log.warning("survey of #%s failed", view.issue, exc_info=True)
+            survey = Survey(reason=f"The survey could not read the repo: {exc}")
+        state = "ready" if not survey.reason else "failed"
+        return self._save(view.model_copy(update={"state": state, "survey": survey}))
+
+    def approve(self, issue: int, req: ApproveNetRequest) -> NetView:
+        view = self.get(issue)
+        if view.state == "approved":
+            raise NetError(409, "already approved", "already_approved", issue=issue, harness_issue=view.harness_issue)
+        if view.state != "ready" or view.survey is None:
+            raise NetError(409, "the survey is not ready", "not_ready")
+        survey = view.survey
+        targets = req.targets or survey.targets
+        plateau = req.plateau_rounds or survey.plateau_rounds
+        budget = req.budget_usd or survey.budget_usd
+        diffs = survey.allowed_differences if req.allowed_differences is None else [d.strip() for d in req.allowed_differences if d.strip()]
+        self._write_config(targets, plateau, budget, diffs)
+        harness_issue = None
+        if survey.harness is not None and survey.harness.action == "build":
+            harness_issue = self.github.create_issue(
+                f"Safety net harness (umbrella #{issue})",
+                f"Build the Playwright harness under `{survey.harness.folder}/` (a `harness.json` manifest, fixtures, "
+                f"the runner command) for the safety net #{issue}. One harness per repo; later nets reuse it.",
+                [HARNESS_LABEL],
+            ).number
+        survey = survey.model_copy(update={"targets": targets, "plateau_rounds": plateau, "budget_usd": budget, "allowed_differences": diffs})
+        return self._save(view.model_copy(update={"state": "approved", "survey": survey, "harness_issue": harness_issue}))
+
+    def _write_config(self, targets: NetTargets, plateau: int, budget: float, diffs: list[str]) -> None:
+        cfg = self._fresh_config()
+        net = cfg.get("net") if isinstance(cfg.get("net"), dict) else {}
+        net.update({"targets": targets.model_dump(), "plateau_rounds": plateau, "budget_usd": budget, "allowed_differences": diffs})
+        cfg["net"] = net
+        path = self.project.config_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yamlio.dump(cfg), encoding="utf-8")
