@@ -12,6 +12,7 @@ import type { NetTargets, NetView, ServiceStrategy, SurfaceKind, Survey } from '
 import { repoPath, useRepoId } from '@/lib/repo'
 import { useApproveNet, useCloseNet, useNet, useRetrySurvey } from './hooks'
 import { NetNav } from './NetNav'
+import { NetProgram } from './NetProgram'
 
 const KIND_LABEL: Record<SurfaceKind, string> = {
   http_route: 'HTTP routes', cli_command: 'CLI commands', web_page: 'Web pages', web_action: 'Web actions',
@@ -29,17 +30,33 @@ export default function SurveyPage() {
   const issue = Number(useParams().issue)
   const { data, error, refetch, isFetching } = useNet(issue)
   usePageTitle([`Safety net #${issue}`, repo])
+  const running = data?.state === 'approved' || data?.state === 'closed'
   return (
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
         <NetNav issue={issue} />
-        <PageHeader title={`Survey · safety net #${issue}`} description="What the net would cover, and what it needs. Check it and approve." />
+        <PageHeader
+          title={running ? `Safety net #${issue}` : `Survey · safety net #${issue}`}
+          description={running ? 'How the net is growing: gauges, rounds and tickets.' : 'What the net would cover, and what it needs. Check it and approve.'}
+        >
+          {data?.state === 'approved' && <CloseNetButton issue={issue} />}
+        </PageHeader>
         {error ? <LoadError title="Could not load the net" error={error} onRetry={() => void refetch()} retrying={isFetching} testId="net-error" />
           : !data ? <Skeleton className="h-64 w-full rounded-2xl" />
+          : running ? <NetProgram net={data} />
           : <SurveyBody net={data} />}
       </main>
     </div>
+  )
+}
+
+function CloseNetButton({ issue }: { issue: number }) {
+  const close = useCloseNet(issue)
+  return (
+    <Button size="sm" variant="outline" className="max-md:h-11" data-testid="survey-close" onClick={() => close.mutate()} disabled={close.isPending}>
+      {close.isPending ? 'Closing…' : 'Close net'}
+    </Button>
   )
 }
 

@@ -18,7 +18,7 @@ import type {
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
-  NetView, StartNetRequest, ApproveNetRequest, NetLoopState,
+  NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
 export class HttpError extends Error {
@@ -316,6 +316,8 @@ export const api = {
   closeNet: (repo: string, issue: number) => req<NetView>('POST', r(repo, `/net/${issue}/close`)),
   approveNet: (repo: string, issue: number, body: ApproveNetRequest) => req<NetView>('POST', r(repo, `/net/${issue}/approve`), body),
   getNetLoop: (repo: string, issue: number) => req<NetLoopState>('GET', r(repo, `/net/${issue}/loop`)),
+  getNetSurface: (repo: string, issue: number) => req<SurfaceMap>('GET', r(repo, `/net/${issue}/surface`)),
+  addNetCheck: (repo: string, issue: number) => req<NetLoopState>('POST', r(repo, `/net/${issue}/loop/add-check`)),
   fileNetBugTicket: (repo: string, issue: number, id: string) =>
     req<NetLoopState>('POST', r(repo, `/net/${issue}/loop/bugs/${encodeURIComponent(id)}/ticket`)),
   decideNetDeadCode: (repo: string, issue: number, id: string, action: 'confirm' | 'reject') =>
@@ -591,6 +593,7 @@ export const qk = {
   nets: (repo: string) => ['repo', repo, 'nets'] as const,
   net: (repo: string, issue: number) => ['repo', repo, 'net', issue] as const,
   netLoop: (repo: string, issue: number) => ['repo', repo, 'net', issue, 'loop'] as const,
+  netSurface: (repo: string, issue: number) => ['repo', repo, 'net', issue, 'surface'] as const,
   dailies: (repo: string) => ['repo', repo, 'dailies'] as const,
   dailyPreview: (repo: string) => ['repo', repo, 'daily', 'preview'] as const,
   daily: (repo: string, id: number) => ['repo', repo, 'daily', id] as const,

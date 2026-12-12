@@ -18,9 +18,10 @@ from pydantic import BaseModel
 from . import net_gauges, net_mutate, net_stop
 from .config import Project
 from .net_service import NetError, NetService
+from .net_surface_map import build_surface_map
 from .net_surface import adapter_for, scan_surfaces, source_files
 from .schemas import (
-    ChildTicket, DeadCode, Gauges, Mutant, NetConfig, NetLoopState, NetView, Round, StopStatus, SuspectedBug, SurfaceItem,
+    ChildTicket, DeadCode, Gauges, Mutant, NetConfig, NetLoopState, NetView, Round, StopStatus, SuspectedBug, SurfaceItem, SurfaceMap,
 )
 
 log = logging.getLogger("mifal.net")
@@ -318,6 +319,31 @@ class NetLoop:
                                                f"Found by scenario `{bug.scenario}`.\n\nObserved: {bug.observed}\n\nWhy it looks wrong: {bug.why}",
                                                [BUG_LABEL])
             bug.ticket = created.number
+            self._save(state)
+            self.service._link(issue, created.number)
+            return state
+
+    # -- the surface map and the final report's action (R14 to R16) --------------------------
+    def surface_map(self, issue: int) -> SurfaceMap:
+        view = self.service.get(issue)
+        if view.state not in ("approved", "closed"):
+            raise NetError(409, "the net is not approved", "not_approved")
+        return build_surface_map(self.project.root, self._cfg().folder, self._items(view, self._cfg(), self.get(issue)), self.get(issue).survivors)
+
+    def add_check_ticket(self, issue: int) -> NetLoopState:
+        """File one ticket that adds the Safety net check to the dev workflow; a second call returns the same state."""
+        with _lock:
+            view = self.service.get(issue)
+            if view.state not in ("approved", "closed"):
+                raise NetError(409, "the net is not approved", "not_approved")
+            state = self.get(issue)
+            if state.check_ticket is not None:
+                return state
+            created = self.github.create_issue(
+                f"Add the Safety net check to the dev workflow (net #{issue})",
+                f"The safety net of #{issue} is done. Add its scenarios as a check step to the dev workflow, so a change that "
+                f"breaks one is stopped before it merges.", [])
+            state.check_ticket = created.number
             self._save(state)
             self.service._link(issue, created.number)
             return state
