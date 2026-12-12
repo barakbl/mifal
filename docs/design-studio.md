@@ -663,3 +663,8 @@ ends, and only the selected tab is in the Tab order. Dialogs close with Escape; 
 
 The e2e test `web/e2e/design-studio.spec.ts` walks the happy path with the fake agent (brief, two options, versions, pin, chat,
 apply, review, finish) and then repeats the layout checks at 360 px.
+
+## Applied, unverified; the ticket in the feature grill (#687)
+
+- When the designer reports a change `applied` but the self-check names no after-shot that matches (screen and state by slug, viewport `360` or `"360"`, theme in any case), the change becomes **applied, unverified** with a reason, not `approved`. Apply does not send it again and the Finish gate does not count it. **Verify / Apply again** on the changes list sets it back to `approved`. The pass's own answer and the settled outcome of each item are saved in `jobs/<id>/selfcheck/output.json` and on the job.
+- The feature grill gets the issue body as its own section, "The ticket as written", and "What should it do?" starts from it (cut to 20,000 characters, and the box says so). Decisions written in the ticket are constraints: they go in the brief's Constraints / Out of scope.

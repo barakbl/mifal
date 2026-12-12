@@ -34,6 +34,9 @@ from .schemas import AnswerItem, ApproveBriefRequest, BriefState, RunRecord, Sav
 from .settings import load_settings
 
 log = logging.getLogger("mifal.studio")
+#: the most of the issue body that reaches the studio page (and the feature grill)
+ISSUE_BODY_MAX = 60_000
+ISSUE_BODY_TTL = 60.0  # seconds a read issue body is reused
 
 #: a budget below this is used up (float dust)
 _EPS = 0.0005
@@ -115,6 +118,7 @@ class Studio:
         self.agents = agents
         self.bus = bus
         self.github = github
+        self._bodies: dict[int, tuple[float, str]] = {}
 
     # -- reads ---------------------------------------------------------------------------------
 
@@ -125,7 +129,33 @@ class Studio:
         return record
 
     def state(self, number: int) -> StudioState:
-        return state_of(self.latest(number), self.paths)
+        state = state_of(self.latest(number), self.paths)
+        state.body = self._issue_body(number)
+        return state
+
+    def _issue_body(self, number: int) -> str:
+        """The design issue's body (the feature grill's starting text); empty when GitHub cannot be reached."""
+        if self.github is None:
+            return ""
+        # The page polls this route and each read costs several GitHub calls: keep the body for a short while.
+        cached = self._bodies.get(number)
+        if cached is not None and time.monotonic() - cached[0] < ISSUE_BODY_TTL:
+            return cached[1]
+        try:
+            body = str(self.github.get_issue(number).body or "")[:ISSUE_BODY_MAX]
+        except Exception:  # noqa: BLE001 - the studio page works without the body
+            log.warning("studio: the body of issue #%s could not be read", number, exc_info=True)
+            return cached[1] if cached is not None else ""
+        self._bodies[number] = (time.monotonic(), body)
+        return body
+
+    def set_selfcheck(self, number: int, seq: int, job_id: str, settled: list[dict[str, Any]]) -> None:
+        """Save the settled outcome of each item the self-check looked at, on the job."""
+        record = self.index.load(str(number), seq)
+        job = next((j for j in record.studio_jobs if j.id == job_id), None)
+        if job is not None:
+            job.selfcheck = settled
+            self._save(record, f"Studio job {job.id} self-check settled {len(settled)} items", "studio.job.phase", job=job.id)
 
     def _meta(self, design: Path) -> dict[str, Any]:
         try:

@@ -148,6 +148,16 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, on
           <ul className="mt-1 list-disc space-y-1 break-words pl-5">{pin.notes?.map((n, i) => <li key={i}>{n}</li>)}</ul>
         </details>
       )}
+      {pin.status === 'applied' && pin.unverified && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span data-testid={`pin-unverified-${pin.id}`} className="rounded-full bg-status-warn/10 px-2 py-0.5 text-xs font-medium text-status-warn-text">Applied, unverified</span>
+          {editable && (
+            <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`verify-${pin.id}`} disabled={busy} onClick={() => onHold('approved')}>
+              <RepeatIcon /> Verify / Apply again
+            </Button>
+          )}
+        </div>
+      )}
       {pin.reason && <p className="text-xs text-muted-foreground" data-testid={`pin-reason-${pin.id}`}>{pin.status === 'rejected' ? 'Why: ' : ''}{pin.reason}</p>}
       {pin.bring_from && <p className="text-xs text-muted-foreground" data-testid={`pin-bring-${pin.id}`}>Bring an idea over from Option {pin.bring_from.option.toUpperCase()}</p>}
       {pin.screen && (

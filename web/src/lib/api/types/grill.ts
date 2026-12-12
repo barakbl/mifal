@@ -7,7 +7,7 @@ export type GrillContext =
   | { kind: 'ticket'; draft: DraftChatRequest; graph?: undefined; feature?: undefined }
   | { kind: 'workflow'; graph: WorkflowGraph; draft?: undefined; feature?: undefined }
   | { kind: 'feature'; feature: FeatureGrillInput; draft?: undefined; graph?: undefined }
-export interface FeatureGrillInput { title: string; description: string }
+export interface FeatureGrillInput { title: string; description: string; ticket?: string }
 export interface BriefScreen { name: string; purpose: string; states: string[] }
 /** What a feature grill produces (mirrors schemas/chat.py DesignBrief) */
 export interface DesignBrief {

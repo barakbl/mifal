@@ -37,7 +37,9 @@ function withHasUi(md: string, hasUi: boolean): string {
 
 const titleOf = (md: string) => /^#\s+(.+)$/m.exec(md)?.[1].trim() ?? ''
 
-export function BriefPanel({ number, title }: { number: number; title: string }) {
+const DESCRIPTION_MAX = 20000
+
+export function BriefPanel({ number, title, body = '' }: { number: number; title: string; body?: string }) {
   const brief = useBrief(number)
   const save = useSaveBrief(number)
   const approve = useApproveBrief(number)
@@ -47,6 +49,7 @@ export function BriefPanel({ number, title }: { number: number; title: string })
   const [grilling, setGrilling] = useState(false)
   const [featureTitle, setFeatureTitle] = useState(title)
   const [description, setDescription] = useState('')
+  const descriptionTouched = useRef(false)
   const [configuring, setConfiguring] = useState(false)
   useEffect(() => {
     if (brief.data && !loaded) {
@@ -69,6 +72,14 @@ export function BriefPanel({ number, title }: { number: number; title: string })
   useEffect(() => {
     if (title && !featureTitle) setFeatureTitle(title)
   }, [title, featureTitle])
+  // the box starts from the issue's body, once, and only while nobody has typed in it
+  useEffect(() => {
+    if (body && !descriptionTouched.current && !description) setDescription(body)
+  }, [body, description])
+  const edit = (text: string) => {
+    descriptionTouched.current = true
+    setDescription(text)
+  }
   if (brief.isPending) return <Skeleton className="h-40 rounded-xl" aria-busy="true" data-testid="brief-loading" />
   if (!brief.data) {
     return (
@@ -85,7 +96,7 @@ export function BriefPanel({ number, title }: { number: number; title: string })
   const mutationError = approve.error ?? save.error
   const regrill = () => {
     setFeatureTitle(titleOf(markdown) || title)
-    setDescription(markdown)
+    edit(markdown)
     setConfiguring(true)
   }
 
@@ -104,7 +115,7 @@ export function BriefPanel({ number, title }: { number: number; title: string })
 
       {grilling ? (
         <GrillFlow
-          getContext={() => ({ kind: 'feature', feature: { title: featureTitle.trim(), description: description.trim() } })}
+          getContext={() => ({ kind: 'feature', feature: { title: featureTitle.trim(), description: description.trim().slice(0, DESCRIPTION_MAX), ticket: body } })}
           text={description}
           canApply={(r) => !!r.brief}
           preview={(r) => <pre className="max-h-64 overflow-auto text-xs break-words whitespace-pre-wrap">{r.brief ? briefMarkdown(r.brief) : ''}</pre>}
@@ -125,7 +136,10 @@ export function BriefPanel({ number, title }: { number: number; title: string })
               <label htmlFor="brief-title" className="text-sm font-medium">Feature</label>
               <Input id="brief-title" data-testid="brief-title" value={featureTitle} maxLength={300} onChange={(e) => setFeatureTitle(e.target.value)} className="max-md:h-11" />
               <label htmlFor="brief-description" className="text-sm font-medium">What should it do?</label>
-              <Textarea id="brief-description" data-testid="brief-description" rows={3} value={description} maxLength={20000} onChange={(e) => setDescription(e.target.value)} />
+              <Textarea id="brief-description" data-testid="brief-description" rows={3} value={description} onChange={(e) => edit(e.target.value)} />
+              {description.trim().length > DESCRIPTION_MAX && (
+                <p className="text-xs text-status-warn-text" data-testid="brief-cut">Cut to the first {DESCRIPTION_MAX.toLocaleString('en-US')} characters of {description.trim().length.toLocaleString('en-US')}.</p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" disabled={!featureTitle.trim()} onClick={() => { setConfiguring(false); setGrilling(true) }} data-testid="brief-grill" className="max-md:min-h-11">
                   <FlameIcon /> Grill me

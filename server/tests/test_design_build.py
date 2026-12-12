@@ -729,3 +729,26 @@ def test_without_a_profile_the_build_works_with_the_neutral_look_and_no_types(tm
         await h.rt.stop()
 
     run(main())
+
+
+def test_the_studio_state_carries_the_issue_body_cut_at_60k_and_survives_a_github_error(tmp_path):
+    from types import SimpleNamespace
+
+    async def main():
+        h, studio, n = await parked(tmp_path)
+        studio.github = SimpleNamespace(get_issue=lambda number: SimpleNamespace(body="Out of scope: X\n" + "y" * 70_000))
+        body = studio.state(n).body
+        assert body.startswith("Out of scope: X") and len(body) == 60_000
+
+        def boom(number):
+            raise RuntimeError("offline")
+
+        # read again within the TTL: served from the cache, GitHub is not asked
+        studio.github = SimpleNamespace(get_issue=boom)
+        assert studio.state(n).body == body
+
+        studio._bodies.clear()
+        assert studio.state(n).body == ""
+        await h.rt.stop()
+
+    run(main())

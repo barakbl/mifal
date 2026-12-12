@@ -257,3 +257,22 @@ describe('the changes list on a phone', () => {
     expect(screen.getByTestId('review-cost')).toHaveTextContent('$0.75 so far')
   })
 })
+
+describe('an applied change the self-check could not verify', () => {
+  it('shows the badge and the reason, and Verify / Apply again sends it back to approved', async () => {
+    const { ChangesPanel } = await import('./ChangesPanel')
+    const noop = () => undefined
+    const onHold = vi.fn()
+    const item = { ...pin('p1'), status: 'applied' as const, unverified: true, reason: 'no after-shot shows it' }
+    render(
+      <ChangesPanel
+        pins={[item]} loading={false} error={null} editable draft={null} saving={false} focused={null} deciding={false}
+        onFocus={noop} onJump={noop} onSaveDraft={noop} onCancelDraft={noop} onHold={onHold} onDecide={noop} onBulk={noop}
+      />,
+    )
+    expect(screen.getByTestId('pin-unverified-p1')).toHaveTextContent('Applied, unverified')
+    expect(screen.getByTestId('pin-reason-p1')).toHaveTextContent('no after-shot shows it')
+    await userEvent.click(screen.getByTestId('verify-p1'))
+    expect(onHold).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }), 'approved')
+  })
+})

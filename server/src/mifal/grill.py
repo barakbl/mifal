@@ -89,7 +89,8 @@ FEATURE_QUESTIONS_PROMPT = (
     "the screens, the states of each (empty, loading, error, many items), the data shown, permissions, mobile, and what "
     "is out of scope. Each question has 2 to 5 concrete, mutually exclusive options the person can pick (no 'other' "
     "option: the UI adds one) and a one-line `why` it matters. Ground every question in the context; do not ask what "
-    "it already answers."
+    "it already answers. Decisions written in the ticket (\"The ticket as written\") are constraints: do not ask them "
+    "again and do not contradict them."
 )
 FEATURE_FINISH_PROMPT = (
     _STYLE + "\n\nThe person answered your questions about a FEATURE to design. Write `summary` (a few lines on what was "
@@ -97,7 +98,10 @@ FEATURE_FINISH_PROMPT = (
     "`users`, `screens` (each with `name`, `purpose` and its `states`: empty, loading, error, many items where they "
     "apply), `data_shown`, `constraints` (permissions, mobile, ...), `out_of_scope` and `open_questions` (what is still "
     "undecided). Only what the person decided or what follows from it. Set `has_ui` to whether the feature has a user "
-    "interface at all. Set `proposal_draft` and `proposal_graph` to null."
+    "interface at all. Set `proposal_draft` and `proposal_graph` to null. "
+    "Decisions written in the ticket (\"The ticket as written\") are constraints: put them in `constraints` and "
+    "`out_of_scope` (an \"Out of scope\" list of the ticket goes to `out_of_scope`), do not list them as "
+    "`open_questions`, and do not contradict them."
 )
 
 
@@ -154,10 +158,13 @@ def context_prompt(ctx: GrillContext, agent_names: list[str] | None = None, chec
     """The ticket draft or workflow YAML as a prompt section (the chat-opening line of the chats is dropped)."""
     if ctx.kind == "feature":
         assert ctx.feature is not None
-        return (
+        text = (
             "# Feature to design\n"
             f"Title: {ctx.feature.title.strip() or '(empty)'}\n\nDescription:\n{ctx.feature.description.strip() or '(empty)'}"
         )
+        if ctx.feature.ticket.strip():
+            text += f"\n\n# The ticket as written\n{ctx.feature.ticket.strip()}"
+        return text
     if ctx.kind == "ticket":
         assert ctx.draft is not None
         text = build_draft_prompt(ctx.draft.model_copy(update={"messages": []}))
