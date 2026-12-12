@@ -176,6 +176,7 @@ from .ports import (
 )
 from . import in_flight
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
+from .not_done import detect as detect_not_done, not_done_choice, set_issue_link
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write, utc_now_iso
 from .roles import (
@@ -912,6 +913,9 @@ class RunExecutor:
             if review.kind == "overlap":  # the held Coder goes on, the planner narrows the plan, or the run waits
                 self._answer_overlap(step, review)
                 continue
+            if review.kind == "not_done":  # merge anyway, or back to the Coder / the Planner with the note
+                await self._answer_not_done(step, review)
+                continue
             if review.kind == "environment":  # run the target again; never traverse an edge
                 if review.target == SETUP_TARGET:
                     self._force_setup = True
@@ -1091,6 +1095,7 @@ class RunExecutor:
         acts, r.frontier = list(r.frontier), []
         held = await self._held_for_criteria(acts, change)
         held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
+        held += await self._held_for_not_done([a for a in acts if not any(a is h for h in held)])
         if held:
             acts = [a for a in acts if not any(a is h for h in held)]
         reviewer_steps: list[tuple[int, str]] = []
@@ -1206,6 +1211,112 @@ class RunExecutor:
             await self._wait_for_answer(step, review, render_review_md(review, None))
             held += group
         return held
+
+    # ---- a run that fixed nothing (issue #710) -----------------------------------------------
+
+    async def _held_for_not_done(self, acts: list[Activation]) -> list[Activation]:
+        """The run reaches an End that delivers, but it looks like nothing was done (`runtime/not_done.py`): hold the
+        End and ask (User review). The PR says `Refs #N` while it waits, so nothing closes the issue by accident."""
+        r = self.record
+        if r.kind != "issue" or r.not_done == "waived" or self.graph is None or r.issue is None:
+            return []
+        held = [
+            a for a in acts
+            if isinstance(end := self.graph.nodes.get(a.node_id), EndNode) and end.deliver
+        ]
+        coders = [s for s in r.steps if s.role == "coder" and s.node_type == "agent" and s.status == "succeeded"]
+        if not held or not coders:
+            return []
+        coder = max(coders, key=lambda s: s.index)
+        reasons = await self._not_done_reasons(coder)
+        if not reasons:
+            return []
+        step = self._new_step(
+            Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Not done?", None, None)
+        )
+        review = StepReview(
+            kind="not_done", reasons=reasons, source_step=coder.id, held=[a.model_copy() for a in held],
+        )
+        r.not_done = "hold"
+        self._event("info", "The run looks unfinished: " + "; ".join(reasons), step=step.id)
+        await self._not_done_link(closes=False)
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+        return held
+
+    async def _not_done_reasons(self, coder: StepRecord) -> list[str]:
+        r, env = self.record, self.env
+        assert r.issue is not None
+        issue = self._issue
+        try:
+            output = (self.paths.step_dir(r.ticket, r.seq, coder.id) / (coder.files.output or OUTPUT_MD)).read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            output = ""
+        files: list[str] | None = None
+        if env.ports.git is not None and r.base_sha:
+            try:
+                files = list(await asyncio.to_thread(env.ports.git.worktree_changes, self.worktree, r.base_sha))
+            except Exception as exc:  # noqa: BLE001 - an unknown diff skips the rules that read it
+                log.info("changed files of %s unavailable for the not-done gate: %s", r.ticket, exc)
+        pr = await self._open_pr()
+        return detect_not_done(
+            title=issue.title if issue is not None else r.issue.title,
+            labels=issue.labels if issue is not None else [],
+            plan_md=self._latest_plan_md(), coder_output=output, handoff=coder.handoff,
+            pr_body=pr.body if pr is not None else "", files=files,
+        )
+
+    async def _open_pr(self) -> Any:
+        """The run's open PR (the draft the `ci` step opened, say); None when there is none or GitHub cannot say."""
+        r, hub = self.record, self.env.ports.github
+        if hub is None or r.issue is None:
+            return None
+        try:
+            pr = await asyncio.to_thread(hub.find_pr, r.branch or issue_branch(r.issue.number))
+        except GitHubError as exc:
+            log.info("could not look for the PR of #%s: %s", r.issue.number, exc)
+            return None
+        return pr if pr is not None and pr.state == "open" else None
+
+    async def _not_done_link(self, closes: bool) -> None:
+        """Set the PR's link line to `Closes #N` / `Refs #N`. Never fails the run."""
+        r, hub = self.record, self.env.ports.github
+        pr = await self._open_pr()
+        if pr is None or hub is None or r.issue is None:
+            return
+        body = set_issue_link(pr.body, r.issue.number, closes)
+        if body == pr.body:
+            return
+        try:
+            await asyncio.to_thread(hub.update_pr_body, pr.number, body)
+        except GitHubError as exc:
+            self._event("error", f"Could not set the link in the body of PR #{pr.number}: {exc}")
+
+    async def _answer_not_done(self, step: StepRecord, review: StepReview) -> None:
+        """merge: the held End goes on (the gate does not ask again); coder / planner: that node runs again with the
+        person's note, and the gate looks again at the new round. wontfix / backlog end the run in the engine."""
+        r = self.record
+        answer = not_done_choice(review.answers[0] if review.answers else "", review.note)
+        if answer in ("wontfix", "backlog"):
+            raise RunFailure("cancelled", f"The person chose {answer}")
+        r.not_done = "waived" if answer == "merge" else ""
+        await self._not_done_link(closes=True)
+        role = "planner" if answer == "planner" else "coder"
+        target = None if answer == "merge" else next(
+            (s for s in sorted(r.steps, key=lambda s: s.index, reverse=True) if s.role == role and s.node_type == "agent"),
+            None,
+        )
+        if target is None:  # merge, or the workflow has no such node: the End goes on
+            r.not_done = "waived"
+            r.frontier.extend(review.held)
+        else:
+            note = review.note.strip()
+            self._node_change[target.node_id] = (
+                "A person sent this run back instead of delivering it" + (f" with this note:\n\n{note}" if note else ".")
+                + "\n\nThe run looked unfinished because: " + "; ".join(review.reasons)
+            )
+            r.frontier.append(Activation(node_id=target.node_id, parents=[step.id]))
+        self._save()
 
     def _answer_overlap(self, step: StepRecord, review: StepReview) -> None:
         """drop: the planner starts again and narrows the plan; wait: add `Blocked by` and end the run so the ticket

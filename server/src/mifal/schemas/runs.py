@@ -155,6 +155,7 @@ class StepReview(BaseModel):
     change_md: str = ""
     #: kind overlap (issue #206): the same_change overlaps asked about; `held` is what the planner's edge would start
     overlaps: list[Overlap] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)  # kind not_done (#710): why the run looks unfinished; `held` = the End
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
 
@@ -473,6 +474,7 @@ class RunRecord(BaseModel):
     #: issue #206: the planner's overlaps (the board badge), and the tickets whose same_change review is answered
     overlaps: list[Overlap] = Field(default_factory=list)
     overlap_answered: list[int] = Field(default_factory=list)
+    not_done: str = ""  # #710: "hold" while the not-done review waits (the PR says Refs), "waived" after Merge anyway
     #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
     #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
     replaced: ReplacedPr | None = None

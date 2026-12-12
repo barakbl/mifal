@@ -124,6 +124,7 @@ from .requests import (
     write_request,
 )
 from .issue_watch import overlap_choice, ticket_changed_choice
+from .not_done import not_done_choice
 from .runindex import (
     _iso_dt,
     RunIndex,
@@ -2694,10 +2695,16 @@ class Runtime:
                 self.paths, "answer", number=number, payload=req.model_dump(), source=source, author=author
             )
             return summarize(record.model_copy(update={"status": "queued"}))
+        if step.review.kind == "not_done":
+            choice = not_done_choice(answers[0] if answers else "", note)
+            if choice in ("wontfix", "backlog"):  # these end the run: no executor goes on
+                return await self._end_not_done(number, choice, note)
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
             review = step.review
-            if review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
+            if review.kind == "not_done":  # a GitHub reply is free text: map it to one of the choices
+                answers = [not_done_choice(answers[0] if answers else "", note)]
+            elif review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
                 answers = [ticket_changed_choice(answers[0] if answers else "", note)]
             elif review.kind == "overlap":  # drop / wait / go, the same way
                 answers = [overlap_choice(answers[0] if answers else "", note)]
@@ -2730,6 +2737,39 @@ class Runtime:
             return summarize(record.model_copy(update={"status": "succeeded"}))
         return await self._end_waiting_run(number, req.note.strip() or "Closed from mifal: nothing to do", None)
 
+    async def _end_not_done(self, number: int, choice: str, note: str) -> RunSummary:
+        """The person answered a "not done" review with `wontfix` (close the PR, close the issue as not planned with the
+        note as the comment) or `backlog` (close the PR, the issue stays open and goes to its workflow's Backlog)."""
+        hub = self.ports.github
+        if hub is None:
+            raise GitHubNotConfigured()
+        async with self.issue_guard(number):
+            record, step = self._waiting_run(number)
+            if step.review.kind != "not_done":
+                raise NotWaiting(number)
+            what = "Won't fix" if choice == "wontfix" else "Returned to the backlog"
+            why = f"{what} from mifal." + (f" {note}" if note else "")
+            pr = await asyncio.to_thread(hub.find_pr, record.branch or issue_branch(number))
+            if pr is not None and pr.state == "open":  # first: a failure leaves the run waiting
+                await asyncio.to_thread(hub.close_pr, pr.number, why)
+            step.review.answers, step.review.note = [choice], note
+            if choice == "wontfix":
+                return await self._end_waiting_run(
+                    number, note or "Closed from mifal: won't fix", None, reason="not_planned", summary="Closed: won't fix",
+                )
+            step.review.answered_at, step.review.answer_source = now_iso(), "ui"
+            self._write_review(record, step)
+            await asyncio.to_thread(hub.create_comment, number, why)
+            workflow_id = record.workflow_id
+            try:
+                if workflow_id:
+                    await self.claim_issue(number, workflow_id)  # cancels the waiting run, then moves the card
+                else:
+                    await self.cancel_issue(number)
+            except (WorkflowNotFound, WorkflowInactive):
+                await self.cancel_issue(number)
+            return summarize(self.index.load(record.ticket, record.seq))
+
     async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary:
         """"Finish design" (docs/design-studio.md): end the parked design run as succeeded. With a docs PR the issue
         stays open (the PR's `Closes #N` closes it on merge, and the merge stage merges it like any finished run);
@@ -2743,6 +2783,7 @@ class Runtime:
 
     async def _end_waiting_run(
         self, number: int, note: str, pr: PrRef | None, design: FinishDesignRequest | None = None,
+        reason: str = "completed", summary: str = "Closed: nothing to do",
     ) -> RunSummary:
         gh = self.ports.github
         if gh is None:
@@ -2750,7 +2791,7 @@ class Runtime:
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)
             if pr is None:
-                await asyncio.to_thread(gh.close_issue, number, note)  # first: a failure leaves the run waiting
+                await asyncio.to_thread(gh.close_issue, number, note, reason)  # first: a failure leaves the run waiting
             elif design is not None:
                 record.pr = pr
                 record.branch = design.branch or record.branch
@@ -2760,7 +2801,7 @@ class Runtime:
             now = now_iso()
             step.review.closed = True
             step.status, step.outcome, step.finished_at = "succeeded", None, now
-            step.summary = "Closed: nothing to do" if pr is None else "Design finished"
+            step.summary = summary if pr is None else "Design finished"
             started = datetime.fromisoformat(step.started_at) if step.started_at else None
             if started is not None:
                 step.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
@@ -2807,7 +2848,7 @@ class Runtime:
                         s.commit()
             save_record(self.paths, record)
             append_event(self.paths, record.ticket, record.seq, "step.finished", f"Finished {step.id}: {step.summary}", step=step.id, status="succeeded")
-            done = "closed, nothing to do" if pr is None else f"design finished, docs PR #{pr.number}"
+            done = ("closed, won't fix" if reason == "not_planned" else "closed, nothing to do") if pr is None else f"design finished, docs PR #{pr.number}"
             append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} succeeded: {done}", status="succeeded")
             self.index.upsert(record)
             self.bus.run(record.ticket, record.seq)

@@ -246,3 +246,30 @@ describe('overlap review', () => {
     expect(await screen.findByTestId('review-overlap-answer')).toHaveTextContent('Choice: Drop it')
   })
 })
+
+describe('not done review', () => {
+  const notDone = (over: Partial<StepReview> = {}) => review({
+    kind: 'not_done', questions: [], reasons: ['Criterion 2 doesn\'t apply', 'The Coder\'s handoff lists a deviation: skipped the probe'], ...over,
+  })
+
+  it('lists the reasons, offers the five choices and sends the chosen one with the note', async () => {
+    m.answerReview.mockResolvedValue({})
+    const { onOpenChange } = open(notDone())
+    expect(await screen.findByTestId('review-reasons')).toHaveTextContent("Criterion 2 doesn't apply")
+    const send = screen.getByTestId('review-send')
+    expect(send).toBeDisabled()
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual(['merge', 'coder', 'planner', 'wontfix', 'backlog'])
+    await userEvent.click(screen.getByTestId('choice-wontfix'))
+    await userEvent.type(screen.getByTestId('review-note'), 'The site is gone')
+    await userEvent.click(send)
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['wontfix'], note: 'The site is gone' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('shows the reasons and the chosen option once answered', async () => {
+    open(notDone({ answers: ['merge'], answered_at: '2026-11-30T10:00:00Z' }))
+    const answer = await screen.findByTestId('review-not-done-answer')
+    expect(answer).toHaveTextContent('Choice: Merge anyway')
+    expect(answer).toHaveTextContent("Criterion 2 doesn't apply")
+  })
+})

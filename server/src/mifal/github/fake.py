@@ -473,8 +473,8 @@ class FakeGitHub:
         with self._mutate() as s:
             s.pr_files[str(number)] = list(files)
 
-    def _set_pr_state(self, number: int, state: str) -> None:
-        with self._mutate() as s:
+    def _set_pr_state(self, number: int, state: str, call: str | None = None) -> None:
+        with self._mutate(call) as s:
             for p in s.prs:
                 if p.number == number:
                     p.state = state  # type: ignore[assignment]
@@ -598,8 +598,11 @@ class FakeGitHub:
             pr.merged_at = _now()
             pr.merge_commit_sha = hashlib.sha1(f"merge:{number}:{pr.head_sha}".encode()).hexdigest()  # noqa: S324
 
-    def close_pr(self, number: int) -> None:
-        self._set_pr_state(number, "closed")
+    def close_pr(self, number: int, comment: str | None = None) -> None:
+        """GitHub port (#710, logged as a call) and test helper."""
+        if comment:
+            self.create_comment(number, comment)
+        self._set_pr_state(number, "closed", f"close_pr {number}")
 
     def labels_of(self, number: int) -> list[str]:
         with self._locked():

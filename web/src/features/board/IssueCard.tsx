@@ -378,6 +378,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             )}
           </span>
         )}
+        {run && review?.kind === 'not_done' && review.reasons?.[0] && !review.answered && (
+          <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`review-reason-${card.number}`}>
+            {review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
+          </p>
+        )}
         {run && run.status === 'queued' && !review?.answered && (
           card.blocked_waiting ? (
             <span data-testid={`waiting-blockers-${card.number}`} className="flex items-center gap-2 text-xs text-muted-foreground">
