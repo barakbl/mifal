@@ -36,6 +36,7 @@ from .settings import load_settings
 log = logging.getLogger("mifal.studio")
 #: the most of the issue body that reaches the studio page (and the feature grill)
 ISSUE_BODY_MAX = 60_000
+ISSUE_BODY_TTL = 60.0  # seconds a read issue body is reused
 
 #: a budget below this is used up (float dust)
 _EPS = 0.0005
@@ -117,6 +118,7 @@ class Studio:
         self.agents = agents
         self.bus = bus
         self.github = github
+        self._bodies: dict[int, tuple[float, str]] = {}
 
     # -- reads ---------------------------------------------------------------------------------
 
@@ -135,11 +137,17 @@ class Studio:
         """The design issue's body (the feature grill's starting text); empty when GitHub cannot be reached."""
         if self.github is None:
             return ""
+        # The page polls this route and each read costs several GitHub calls: keep the body for a short while.
+        cached = self._bodies.get(number)
+        if cached is not None and time.monotonic() - cached[0] < ISSUE_BODY_TTL:
+            return cached[1]
         try:
-            return str(self.github.get_issue(number).body or "")[:ISSUE_BODY_MAX]
+            body = str(self.github.get_issue(number).body or "")[:ISSUE_BODY_MAX]
         except Exception:  # noqa: BLE001 - the studio page works without the body
             log.warning("studio: the body of issue #%s could not be read", number, exc_info=True)
-            return ""
+            return cached[1] if cached is not None else ""
+        self._bodies[number] = (time.monotonic(), body)
+        return body
 
     def set_selfcheck(self, number: int, seq: int, job_id: str, settled: list[dict[str, Any]]) -> None:
         """Save the settled outcome of each item the self-check looked at, on the job."""

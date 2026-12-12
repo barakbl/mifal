@@ -743,7 +743,11 @@ def test_the_studio_state_carries_the_issue_body_cut_at_60k_and_survives_a_githu
         def boom(number):
             raise RuntimeError("offline")
 
+        # read again within the TTL: served from the cache, GitHub is not asked
         studio.github = SimpleNamespace(get_issue=boom)
+        assert studio.state(n).body == body
+
+        studio._bodies.clear()
         assert studio.state(n).body == ""
         await h.rt.stop()
 
