@@ -195,6 +195,14 @@ export interface RepoSettings {
   shared_files?: string[]
   /** issue #255: globs of files whose change makes the test map select every test; empty = the defaults */
   test_map_global_files?: string[]
+  /** issue #709: hosts the planner and coder may read (GET only); stored as `web_access:` in config.yaml; absent = untouched */
+  web_access?: WebAccessSettings
+}
+
+export interface WebAccessSettings {
+  /** exact hosts or `*.suffix`; empty = no web access */
+  domains: string[]
+  roles: Array<'planner' | 'coder'>
 }
 
 export interface RepoSettingsView {

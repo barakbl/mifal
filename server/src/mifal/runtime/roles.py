@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
 from ..agents import AgentMeta
+from .web_access import WebAccess
 from ..schemas import (
     ContractFragment,
     Decision,
@@ -52,6 +53,9 @@ DENIED_TOOLS: list[str] = [
     "Bash(git push:*)", "Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
 ]
 
+#: #709: what `web_access` grants (the hook still holds every call to the allowlist)
+WEB_TOOLS: list[str] = ["Bash(curl:*)", "Bash(wget:*)", "WebFetch"]
+
 _MD_MARKER_RE = re.compile(r"^(?:(?:#{1,6}|[-*+>]|\d+\.)\s+)+")
 _SEVERITY_ORDER: dict[str, int] = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
 _SEVERITY_TITLE: dict[str, str] = {
@@ -90,14 +94,19 @@ def can_search(tools: list[str]) -> bool:
     return "Bash" in tools or brain_search_tool() in tools
 
 
-def tools_for(role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False, brain: bool = False) -> list[str]:
+def tools_for(
+    role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False, brain: bool = False, web: WebAccess | None = None,
+) -> list[str]:
     """The role's tools. `allow_curl` is honoured only for the reviewer: it adds `Bash(curl:*)` and `WebFetch`.
-    `brain` adds the search command for the read-only roles (planner, reviewer, researcher)."""
+    `brain` adds the search command for the read-only roles (planner, reviewer, researcher). `web` (#709) adds curl,
+    wget and `WebFetch` for the planner and coder when `web_access` covers the role."""
     tools = _base_tools_for(role, meta)
     if brain and role in ("planner", "reviewer", "researcher") and brain_search_tool() not in tools:
         tools.append(brain_search_tool())
     if role == "reviewer" and allow_curl:
         tools += [t for t in (CURL_TOOL, "WebFetch") if t not in tools]
+    if web is not None and web.for_role(role):
+        tools += [t for t in WEB_TOOLS if t not in tools]
     if role == "planner":
         tools += [t for t in PLANNER_PLAN_TOOLS if t not in tools]
     return tools
@@ -480,9 +489,11 @@ def research_tools(allow_curl: bool, brain: bool = False) -> list[str]:
     ]
 
 
-def denied_tools_for(role: AgentRole, *, allow_curl: bool = False) -> list[str]:
+def denied_tools_for(role: AgentRole, *, allow_curl: bool = False, web: WebAccess | None = None) -> list[str]:
     """DENIED_TOOLS minus what the role is granted (researcher: web tools, and curl when allowed; reviewer: curl and
-    WebFetch when allowed)."""
+    WebFetch when allowed; planner and coder: curl, wget and WebFetch when `web_access` covers them)."""
+    if web is not None and web.for_role(role):
+        return [t for t in DENIED_TOOLS if t not in WEB_TOOLS]
     if role == "reviewer" and allow_curl:
         return [t for t in DENIED_TOOLS if t not in (CURL_TOOL, "WebFetch")]
     if role != "researcher":

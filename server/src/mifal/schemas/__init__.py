@@ -138,7 +138,7 @@ from .sandbox_setup import (
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL,
-    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, Weekday,
+    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -239,7 +239,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "ReviewDepth", "ReviewKind", "ReviewNode", "NetNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",

@@ -623,6 +623,8 @@ class AgentRequest:
     #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)
     effort: str | None = None
     disallowed_tools: list[str] | None = None
+    #: #709: hosts the guard lets this step fetch (`web_access.domains`; None = no web access)
+    web_hosts: list[str] | None = None
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1

@@ -122,6 +122,7 @@ from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_bas
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
 from . import spec_review
+from . import web_access as web_access_mod
 from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -2386,6 +2387,7 @@ class RunExecutor:
             model, effort, node_name = step.model, step.effort, step.node_name
             on_line = lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n)  # noqa: E731
         writer = TraceWriter(step_dir, self.redactor, on_line)
+        web = self._web_access(role)
 
         async def once(note: str) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
@@ -2405,6 +2407,7 @@ class RunExecutor:
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(role, step), read_dirs=self._read_dirs(),
+                web_hosts=list(web.domains) if web is not None else None,
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -2451,6 +2454,12 @@ class RunExecutor:
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
+        if web is not None:  # #709: a fetch the guard refused for its host is a stop for the person, never a silent skip
+            refused = web_access_mod.read_refusals(step_dir)
+            if refused:
+                step.summary = web_access_mod.refusal_message(refused)
+                self._event("warning", step.summary, step=step.id)
+                raise RunFailure("web_refused", step.summary, step.id)
         if brain_shown is not None:
             self._record_brain(step, step_dir, brain_shown, _final_text(result, parsed), agent)
         if result.status == "cancelled":
@@ -2730,7 +2739,8 @@ class RunExecutor:
             else self._brain_context(self._relevance_text(stat_names))
         )
         curl = role == "reviewer" and node.allow_curl  # read-only web access, honoured only for reviewers
-        tools = tools_for(role, meta, allow_curl=curl, brain=bool(brain_ctx["brain_vault"]))
+        web = self._web_access(role)  # #709: read-only web access for the repo's allowed hosts (planner and coder)
+        tools = tools_for(role, meta, allow_curl=curl, brain=bool(brain_ctx["brain_vault"]), web=web)
         brain_ctx["brain_search"] = bool(brain_ctx["brain_vault"]) and can_search(tools)
         failure_notes = self._failed_check_notes(parent) if after_failed_check and parent is not None and not pack_on else []
         plan_ctx = self._plan_context(role)
@@ -2754,6 +2764,7 @@ class RunExecutor:
                 stubs_mod.open_for_run(self.env.engine, r.ticket, r.seq),
                 stubs_mod.orphaned_for_run(self.env.engine, r.ticket, r.seq),
             ) if role == "reviewer" else "",
+            web_section=web_access_mod.brief_section(role, web, self.paths.step_dir(r.ticket, r.seq, step.id)),
             **plan_ctx, **brain_ctx,
         ))
         reviewer = role == "reviewer"
@@ -2777,7 +2788,7 @@ class RunExecutor:
         head_before = await self._head_before(role)
         result, parsed = await self._call_agent(
             step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
-            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl),
+            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl, web=web),
             brain_shown=self._brain_shown(brain_ctx, failure_notes), **extra,
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
@@ -3019,6 +3030,13 @@ class RunExecutor:
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
         }
+
+    def _web_access(self, role: str) -> web_access_mod.WebAccess | None:
+        """#709: the repo's `web_access` policy when it covers `role` (planner, coder), else None. A bad block is none."""
+        try:
+            return web_access_mod.load_web_access(self.env.project.config).for_role(role)
+        except web_access_mod.WebAccessError:
+            return None
 
     def _net_section(self, role: str) -> str:
         """#693: the safety net rules for the Coder and the behavior-change notes for the reviewers ("" without a net)."""
