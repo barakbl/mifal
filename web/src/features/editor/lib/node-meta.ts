@@ -62,6 +62,12 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
+  net: {
+    label: 'Safety net', icon: ShieldCheck,
+    description: 'Parks the umbrella at the safety net until the net is closed.',
+    stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
+    selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
+  },
   prod_verify: {
     label: 'Prod verify', icon: Rocket,
     description: 'After the merge: deploys the merged commit and smoke-tests prod, then the task is Done.',

@@ -140,7 +140,8 @@ from .slots import RunSlots
 from .usage_limit import UsageLimit, clock_text
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
-from . import leftovers, replace_facts
+from . import leftovers, net_intake, replace_facts
+from ..net_service import NetError
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -2459,10 +2460,15 @@ class Runtime:
             if not req.workflow:
                 raise ValueError("Moving an issue to Ready needs a workflow")
             workflow_id = req.workflow
-            _, version = self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
+            meta, version = self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
             owner = self._owner_of(number)
             if owner is not None and owner != workflow_id:
                 raise IssueClaimedElsewhere(owner)
+            if meta.type == net_intake.NET_WORKFLOW_TYPE:  # a move onto the Safety net board starts the net (#697)
+                try:
+                    await net_intake.start_for_issue(self, gh, number)
+                except NetError as exc:
+                    raise ValueError(f"A safety net is already running (#{exc.extra.get('issue')}), so #{number} cannot start another") from exc
             trigger = trigger_label(version.graph)
             detail = await asyncio.to_thread(gh.get_issue, number)
             if not umbrella_mod.is_umbrella_issue(self, number):

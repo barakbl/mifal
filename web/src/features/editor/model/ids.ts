@@ -40,6 +40,7 @@ export const NODE_LABEL: Record<NodeType, string> = {
   research: 'Research',
   review: 'User review',
   studio: 'Design studio',
+  net: 'Safety net',
   prod_verify: 'Prod verify',
 }
 
@@ -80,6 +81,7 @@ export function newNode(type: NodeType, graph: WorkflowGraph, position: Position
       }
     case 'review':
       return { id: nodeId, type, name, position, instructions: null }
+    case 'net':
     case 'studio':
       return { id: nodeId, type, name, position, instructions: null }
     case 'prod_verify':
