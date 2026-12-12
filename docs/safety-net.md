@@ -95,3 +95,21 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 - Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
   available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.
+
+## Following a net (#691)
+
+- **Program page** `/r/<repo>/net/<issue>` for an `approved` or `closed` net (a `surveying`, `ready` or `failed` net keeps the survey). It
+  reads `GET /net/{issue}/loop` and polls it every 5 s while the net is `building_harness`, `running` or `paused`. A banner names the
+  state (building the harness, round running with the tickets in flight, paused with its reason: normal tickets queued or the Claude
+  usage limit, targets met, stopped on a plateau, stopped on the budget). Below it: three gauges with the target tick and the change of
+  the last round (a gauge that cannot be measured says why, from `unavailable`), the rounds with the spend against the budget, the
+  child tickets (harness first), and a link to the surface map. A stopped net adds the **final report**: why it stopped, what is
+  still uncovered, and the "Add the Safety net check to the dev workflow" action.
+- **Surface map** `/r/<repo>/net/<issue>/surface` (`GET /net/{issue}/surface`): every surface item grouped by area, one cell per item
+  (covered, weak or missing, always icon plus word), with a status and a kind filter. An item opens a sheet with the scenario files
+  that tag it, the code its surviving mutants sit in and the mutants themselves (a weak item). Items come from the same rescan the
+  loop uses; `reach` lists only files named by surviving mutants, because the loop does not store per-surface reach.
+- **Add check** `POST /net/{issue}/loop/add-check`: files one ordinary ticket and stores it as `check_ticket` on the loop record; a
+  second call returns the same record. The check step itself is a later ticket.
+- **Board card**: an approved or closed net's umbrella card shows the state, the three gauges, the round and the ticket count, and
+  links to the program page. The board reads `GET /net` once and each card polls its own loop record.

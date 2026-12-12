@@ -270,3 +270,39 @@ def test_ticks_never_duplicate_a_ticket_when_the_link_fails(project, env) -> Non
     loop.tick(1)
     loop.tick(1)
     assert len(gh.issues) == 1
+
+
+def test_the_surface_map_lists_scenarios_and_surviving_mutants_of_a_weak_item(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", ""), ("b", "")])
+    _tag(project, ["http_route:/a"])
+    (project.root / "app" / "api.py").write_text('@r.get("/a")\ndef a(x):\n    if x == 1:\n        return 2\n@r.get("/b")\ndef b(): ...\n', encoding="utf-8")
+    env.report = {"files": {"app/api.py": {"executed_lines": [1, 2, 3, 4], "missing_lines": [5, 6]}}}
+    env.mutants_survive = True
+    loop = _loop(project, gh, env)
+    loop.tick(1)
+    by_id = {i.id: i for i in loop.surface_map(1).items}
+    assert by_id["http_route:/a"].status == "weak" and by_id["http_route:/b"].status == "missing"
+    assert by_id["http_route:/a"].scenarios == ["e2e/net/s.spec.ts"] and by_id["http_route:/b"].scenarios == []
+    assert by_id["http_route:/a"].reach == ["app/api.py"] and by_id["http_route:/a"].survivors
+    assert by_id["http_route:/b"].survivors == []
+
+
+def test_the_surface_map_needs_an_approved_net(project, gh, env) -> None:
+    d = project.mifal_dir / "net"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "1.json").write_text(NetView(issue=1, state="ready", scope="repo").model_dump_json(), encoding="utf-8")
+    with pytest.raises(NetError) as err:
+        _loop(project, gh, env).surface_map(1)
+    assert err.value.status == 409
+
+
+def test_add_check_files_one_ticket_and_a_repeat_returns_it(project, gh, env) -> None:
+    _approve(project)
+    loop = _loop(project, gh, env)
+    first = loop.add_check_ticket(1)
+    assert first.check_ticket is not None
+    again = loop.add_check_ticket(1)
+    assert again.check_ticket == first.check_ticket
+    assert len(gh.issues) == 1 and gh.issues[0][1] == "Add the Safety net check to the dev workflow (net #1)"
+    assert loop.get(1).check_ticket == first.check_ticket

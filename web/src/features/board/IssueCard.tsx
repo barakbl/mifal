@@ -10,6 +10,7 @@ import { useRunProgress } from '@/lib/api/stepProgress'
 import type { BoardCard, BoardColumn, BranchStatus } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, formatRelative, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
+import { NetCardBody } from '@/features/net/NetCardBody'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { formatWaiting, reviewBadgeText } from '@/features/review/lib'
 import { CardMenu } from './CardMenu'
@@ -450,6 +451,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       {!overlay && ctx.managerNotes?.get(card.number) && (
         <ManagerNote ticket={card.number} note={ctx.managerNotes.get(card.number)!} onUndo={ctx.managerUndo} undoing={ctx.managerUndoing ?? null} />
       )}
+      {!overlay && ctx.nets?.get(card.number) && <NetCardBody net={ctx.nets.get(card.number)!} />}
       {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
       {card.umbrella && (card.sub_tickets?.length ?? 0) > 0 && !overlay && (
         <StackSection

@@ -10,7 +10,7 @@ from fastapi import Path as PathParam
 from ..net_loop import NetLoop
 from ..net_loop_env import HubLoopEnv
 from ..net_service import NetError, NetService
-from ..schemas import ApproveNetRequest, NetLoopState, NetView, StartNetRequest
+from ..schemas import ApproveNetRequest, NetLoopState, NetView, StartNetRequest, SurfaceMap
 from .deps import ApiError, ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
@@ -120,5 +120,21 @@ def decide_dead_code(issue: IssueParam, ident: str, action: Literal["confirm", "
 def file_bug(issue: IssueParam, ident: str, request: Request) -> NetLoopState:
     try:
         return _loop(request).file_bug_ticket(issue, ident)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/net/{issue}/surface")
+def get_surface_map(issue: IssueParam, request: Request) -> SurfaceMap:
+    try:
+        return _loop(request).surface_map(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/loop/add-check")
+def add_check(issue: IssueParam, request: Request) -> NetLoopState:
+    try:
+        return _loop(request).add_check_ticket(issue)
     except NetError as exc:
         raise _error(exc) from exc

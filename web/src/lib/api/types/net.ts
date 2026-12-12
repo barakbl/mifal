@@ -37,3 +37,36 @@ export interface NetView {
 
 export interface StartNetRequest { scope: NetScope; paths?: string[]; area?: string }
 export interface ApproveNetRequest { targets?: NetTargets; plateau_rounds?: number; budget_usd?: number; allowed_differences?: string[] }
+
+// The gauge loop (server/src/mifal/schemas/net_loop.py) and the surface map (net_surface_map.py)
+export type ChildKind = 'harness' | 'scenario' | 'gap'
+export type ChildStatus = 'open' | 'in_progress' | 'merged' | 'closed'
+export type LoopStatus = 'building_harness' | 'running' | 'paused' | 'targets_met' | 'plateau' | 'budget'
+export type PauseReason = 'queued' | 'usage_limit'
+export type GaugeName = 'surface' | 'reach' | 'mutation'
+
+export interface Gauges { surface: number | null; reach: number | null; mutation: number | null }
+export interface NetRound { n: number; scenarios_added: number; gauges: Gauges; delta: Gauges; cost_usd: number; at: string }
+export interface ChildTicket { issue: number; kind: ChildKind; targets: string[]; status: ChildStatus; pr: number | null; cost_usd: number; round: number }
+export interface Mutant {
+  file: string; line: number; kind: 'flip_condition' | 'drop_call' | 'change_constant'
+  before: string; after: string; reached_by: string[]; killed: boolean | null
+}
+export interface NetLoopState {
+  issue: number
+  stop: { state: LoopStatus; reason: string }
+  gauges: Gauges
+  rounds: NetRound[]
+  children: ChildTicket[]
+  spent_usd: number
+  paused_reason: PauseReason | null
+  survivors: Mutant[]
+  weak: string[]
+  uncovered: string[]
+  unavailable: Partial<Record<GaugeName, string>>
+  round_open: boolean
+  check_ticket: number | null
+}
+
+export interface SurfaceDetail extends SurfaceItem { scenarios: string[]; reach: string[]; survivors: Mutant[] }
+export interface SurfaceMap { items: SurfaceDetail[] }

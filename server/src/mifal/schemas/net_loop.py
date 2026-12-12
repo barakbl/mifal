@@ -88,3 +88,4 @@ class NetLoopState(BaseModel):
     uncovered: list[str] = Field(default_factory=list)  # the final report: what is still not covered
     unavailable: dict[str, str] = Field(default_factory=dict)  # gauge -> why it is blank (shown by the UI)
     round_open: bool = False  # children of the current round are still in flight
+    check_ticket: int | None = None  # the ticket that adds the Safety net check to the dev workflow (the final report's action)
