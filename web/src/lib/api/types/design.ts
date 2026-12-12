@@ -71,8 +71,7 @@ export interface StudioState {
   options: DemoOption[]
   /** the design issue's title */
   title?: string
-  /** the design issue's body (the feature grill's starting text) */
-  body?: string
+  body?: string // the design issue's body (the feature grill's starting text)
 }
 
 export interface RaiseBudgetRequest { budget_usd: number }
@@ -180,8 +179,7 @@ export interface Pin {
   /** the version it was raised on, and the one that applied it */
   version?: string
   applied_in?: string | null
-  /** applied by the designer but not verified in an after-shot (`reason` says why) */
-  unverified?: boolean
+  unverified?: boolean // applied by the designer, not verified in an after-shot (`reason` says why)
   /** how many later reviews raised the same thing again (the merge step), and their wording */
   bumps?: number
   notes?: string[]
