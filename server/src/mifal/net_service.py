@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,10 @@ log = logging.getLogger("mifal.net")
 
 UMBRELLA_LABEL = "safety-net"
 HARNESS_LABEL = "safety-net-harness"
+
+
+_live: set[tuple[str, int]] = set()  # (repo root, issue) with a survey running in this process
+_lock = threading.RLock()  # start / retry / approve / close: one at a time
 
 
 class NetError(Exception):
@@ -52,9 +57,13 @@ class NetService:
         if not path.is_file():
             raise NetError(404, f"no safety net on #{issue}", "not_a_net")
         try:
-            return NetView.model_validate(json.loads(path.read_text(encoding="utf-8")))
+            view = NetView.model_validate(json.loads(path.read_text(encoding="utf-8")))
         except ValueError as exc:
             raise NetError(500, f"the net record of #{issue} is unreadable: {exc}", "bad_record") from exc
+        if view.state == "surveying" and (str(self.project.root), issue) not in _live:
+            # the server stopped mid-survey: no job is running it any more, so it failed (and can be retried)
+            view = self._save(view.model_copy(update={"state": "failed", "survey": Survey(reason="The survey was interrupted (the server stopped). Retry it.")}))
+        return view
 
     def list(self) -> list[NetView]:
         if not self._dir.is_dir():
@@ -63,7 +72,7 @@ class NetService:
         return [self.get(n) for n in stems]
 
     def running(self) -> NetView | None:
-        return next((n for n in self.list() if n.state != "failed"), None)
+        return next((n for n in self.list() if n.state not in ("failed", "closed")), None)
 
     def _fresh_config(self) -> dict[str, Any]:
         path = self.project.config_path
@@ -78,6 +87,10 @@ class NetService:
 
     # -- actions ---------------------------------------------------------------------------
     def start(self, req: StartNetRequest) -> NetView:
+        with _lock:
+            return self._start(req)
+
+    def _start(self, req: StartNetRequest) -> NetView:
         """Open the umbrella, survey, and park at `ready` (or `failed`). The dialog, the `safety-net` label and the
         board move all come through here."""
         if req.scope == "paths" and not req.paths:
@@ -95,22 +108,40 @@ class NetService:
         return self._survey(view, cfg)
 
     def retry(self, issue: int) -> NetView:
-        view = self.get(issue)
-        if view.state != "failed":
-            raise NetError(409, "the survey did not fail", "not_failed")
-        return self._survey(view.model_copy(update={"state": "surveying"}), self._config())
+        with _lock:
+            view = self.get(issue)
+            if view.state != "failed":
+                raise NetError(409, "the survey did not fail", "not_failed")
+            return self._survey(view.model_copy(update={"state": "surveying"}), self._config())
+
+    def close(self, issue: int) -> NetView:
+        """Finish a net (or give it up): it no longer blocks a new one. Its suite and config stay."""
+        with _lock:
+            view = self.get(issue)
+            if view.state == "closed":
+                raise NetError(409, "the net is already closed", "already_closed")
+            return self._save(view.model_copy(update={"state": "closed"}))
 
     def _survey(self, view: NetView, cfg: NetConfig) -> NetView:
         only = view.paths if view.scope == "paths" else ([view.area] if view.scope == "area" else [])
+        key = (str(self.project.root), view.issue)
+        _live.add(key)
         try:
+            self._save(view)
             survey = run_survey(self.project.root, cfg, only)
         except OSError as exc:
             log.warning("survey of #%s failed", view.issue, exc_info=True)
             survey = Survey(reason=f"The survey could not read the repo: {exc}")
+        finally:
+            _live.discard(key)
         state = "ready" if not survey.reason else "failed"
         return self._save(view.model_copy(update={"state": state, "survey": survey}))
 
     def approve(self, issue: int, req: ApproveNetRequest) -> NetView:
+        with _lock:
+            return self._approve(issue, req)
+
+    def _approve(self, issue: int, req: ApproveNetRequest) -> NetView:
         view = self.get(issue)
         if view.state == "approved":
             raise NetError(409, "already approved", "already_approved", issue=issue, harness_issue=view.harness_issue)
@@ -122,16 +153,26 @@ class NetService:
         budget = req.budget_usd or survey.budget_usd
         diffs = survey.allowed_differences if req.allowed_differences is None else [d.strip() for d in req.allowed_differences if d.strip()]
         self._write_config(targets, plateau, budget, diffs)
-        harness_issue = None
-        if survey.harness is not None and survey.harness.action == "build":
+        harness_issue = view.harness_issue
+        if harness_issue is None and survey.harness is not None and survey.harness.action == "build":
             harness_issue = self.github.create_issue(
                 f"Safety net harness (umbrella #{issue})",
                 f"Build the Playwright harness under `{survey.harness.folder}/` (a `harness.json` manifest, fixtures, "
                 f"the runner command) for the safety net #{issue}. One harness per repo; later nets reuse it.",
                 [HARNESS_LABEL],
             ).number
+            # save the number first: if linking fails, a retry reuses this ticket instead of opening a second one
+            self._save(view.model_copy(update={"harness_issue": harness_issue}))
+            self._link(issue, harness_issue)
         survey = survey.model_copy(update={"targets": targets, "plateau_rounds": plateau, "budget_usd": budget, "allowed_differences": diffs})
         return self._save(view.model_copy(update={"state": "approved", "survey": survey, "harness_issue": harness_issue}))
+
+    def _link(self, umbrella: int, child: int) -> None:
+        """Make the child a sub-issue of the umbrella, as other umbrellas do; a failure is logged, the net goes on."""
+        try:
+            self.github.add_sub_issue(umbrella, child)
+        except Exception:  # the GitHub adapters raise their own error types
+            log.warning("could not link #%s under the umbrella #%s", child, umbrella, exc_info=True)
 
     def _write_config(self, targets: NetTargets, plateau: int, budget: float, diffs: list[str]) -> None:
         cfg = self._fresh_config()

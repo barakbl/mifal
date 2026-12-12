@@ -26,7 +26,7 @@ export function NetDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const [paths, setPaths] = useState('')
   const [area, setArea] = useState('')
   const start = useStartNet((net: NetView) => navigate(repoPath(repo, `/net/${net.issue}`)))
-  const running = nets?.find((n) => n.state !== 'failed')?.issue ?? runningIssue(start.error)
+  const running = nets?.find((n) => n.state !== 'failed' && n.state !== 'closed')?.issue ?? runningIssue(start.error)
   const list = splitPaths(paths)
   const missing = (scope === 'paths' && list.length === 0) || (scope === 'area' && !area.trim())
 
@@ -42,7 +42,7 @@ export function NetDialog({ open, onClose }: { open: boolean; onClose: () => voi
         {running != null ? (
           <div role="status" data-testid="net-running" className="rounded-xl border bg-muted/40 p-4 text-sm">
             A safety net is already running: <Link className="font-medium text-primary underline-offset-4 hover:underline" to={repoPath(repo, `/net/${running}`)} onClick={onClose}>#{running}</Link>.
-            <p className="mt-1 text-muted-foreground">One net runs per repo at a time. Open it to follow it.</p>
+            <p className="mt-1 text-muted-foreground">One net runs per repo at a time, until it is closed. Open it to follow it.</p>
           </div>
         ) : (
           <div className="grid gap-4">

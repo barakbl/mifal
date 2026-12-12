@@ -15,7 +15,7 @@ export function NetNav() {
         data-action="nav"
         className="inline-flex min-h-11 items-center rounded-md px-2 text-primary underline-offset-4 hover:underline md:min-h-8"
       >
-        default
+        Coverage gauges
       </Link>
     </nav>
   )

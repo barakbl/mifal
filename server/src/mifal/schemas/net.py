@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 SurfaceKind = Literal["http_route", "cli_command", "web_page", "web_action", "tui_key", "file_or_db_write", "outside_call"]
 SurfaceStatus = Literal["covered", "weak", "missing"]
 NetScope = Literal["repo", "paths", "area"]
-NetState = Literal["surveying", "ready", "failed", "approved"]
+NetState = Literal["surveying", "ready", "failed", "approved", "closed"]
 ServiceStrategy = Literal["repo_fake_mode", "record_replay_proxy", "hand_written_fake"]
 
 

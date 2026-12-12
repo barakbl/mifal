@@ -50,3 +50,11 @@ net:
 ```
 
 Unknown keys are ignored; a bad value is an error naming the key.
+
+## Endpoints, screens and what is not built yet
+
+- `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`.
+- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until #691).
+- A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
+- The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
+- Not yet: the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.

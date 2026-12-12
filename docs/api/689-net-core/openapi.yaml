@@ -2,6 +2,16 @@ openapi: 3.1.0
 info: {title: Safety net core, version: 1.0.0}
 paths:
   /api/repos/{repo}/net:
+    get:
+      summary: The nets of the repo, oldest first
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/NetView'}}
+              example: [{issue: 700, state: ready, scope: repo}]
     post:
       summary: Start a safety net
       parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
@@ -25,11 +35,14 @@ paths:
               schema: {$ref: '#/components/schemas/NetView'}
               example: {issue: 700, state: surveying, scope: repo}
         '409':
-          description: A net is already running
+          description: A net is already running (reason net_running, issue = the running net)
           content:
             application/json:
-              schema: {type: object, properties: {detail: {type: string}}}
-              example: {detail: net_running}
+              schema: {type: object, properties: {detail: {type: string}, reason: {type: string}, issue: {type: integer}}}
+              example: {detail: net_running, reason: net_running, issue: 700}
+        '422':
+          description: No paths or no area chosen, or an invalid net block
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/repos/{repo}/net/{issue}:
     get:
       summary: Net and survey state
@@ -55,6 +68,7 @@ paths:
                 targets: {type: object, properties: {surface: {type: number}, reach: {type: number}, mutation: {type: number}}}
                 plateau_rounds: {type: integer}
                 budget_usd: {type: number}
+                allowed_differences: {type: array, items: {type: string}}
             example: {targets: {surface: 100, reach: 90, mutation: 80}, plateau_rounds: 2, budget_usd: 50}
       responses:
         '200':
@@ -63,11 +77,54 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/NetView'}
               example: {issue: 700, state: approved, scope: repo}
+        '409':
+          description: Not ready (reason not_ready) or already approved (reason already_approved)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: already approved, reason: already_approved}
+        '404': {description: No net on that issue (reason not_a_net), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: The net block of config.yaml is invalid (reason bad_net_config), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/repos/{repo}/net/{issue}/survey/retry:
+    post:
+      summary: Retry a failed (or interrupted) survey
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}, {name: issue, in: path, required: true, schema: {type: integer}}]
+      responses:
+        '200':
+          description: Surveyed again
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetView'}
+              example: {issue: 700, state: ready, scope: repo}
+        '409':
+          description: The survey did not fail (reason not_failed)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/repos/{repo}/net/{issue}/close:
+    post:
+      summary: Close a net so a new one may start
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}, {name: issue, in: path, required: true, schema: {type: integer}}]
+      responses:
+        '200':
+          description: Closed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetView'}
+              example: {issue: 700, state: closed, scope: repo}
+        '409':
+          description: Already closed (reason already_closed)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
 components:
   schemas:
+    Error:
+      type: object
+      properties: {detail: {type: string}, reason: {type: string}}
     NetView:
       type: object
       properties:
         issue: {type: integer}
-        state: {type: string, enum: [surveying, ready, failed, approved]}
+        state: {type: string, enum: [surveying, ready, failed, approved, closed]}
         scope: {type: string}
+        paths: {type: array, items: {type: string}}
+        area: {type: string}
+        harness_issue: {type: [integer, 'null']}
+        survey: {type: [object, 'null']}

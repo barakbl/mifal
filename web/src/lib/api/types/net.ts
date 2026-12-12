@@ -1,6 +1,6 @@
 // Safety net (mirrors server/src/mifal/schemas/net.py; docs/safety-net.md)
 export type NetScope = 'repo' | 'paths' | 'area'
-export type NetState = 'surveying' | 'ready' | 'failed' | 'approved'
+export type NetState = 'surveying' | 'ready' | 'failed' | 'approved' | 'closed'
 export type SurfaceKind = 'http_route' | 'cli_command' | 'web_page' | 'web_action' | 'tui_key' | 'file_or_db_write' | 'outside_call'
 export type SurfaceStatus = 'covered' | 'weak' | 'missing'
 export type ServiceStrategy = 'repo_fake_mode' | 'record_replay_proxy' | 'hand_written_fake'

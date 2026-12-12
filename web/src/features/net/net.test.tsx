@@ -125,7 +125,7 @@ describe('SurveyPage', () => {
   it('links every screen to the coverage gauges (f1)', async () => {
     m.getNet.mockResolvedValue(net())
     renderSurvey()
-    const link = await screen.findByRole('link', { name: 'default' })
+    const link = await screen.findByRole('link', { name: 'Coverage gauges' })
     expect(link).toHaveAttribute('data-action', 'nav')
     expect(link).toHaveAttribute('href', '/r/widgets/net/gauges')
   })

@@ -86,3 +86,34 @@ def test_bad_targets_are_refused(api) -> None:
 
 def test_unknown_net_is_404(api) -> None:
     assert api.get(f"{R}/net/999").status_code == 404
+
+
+def test_interrupted_survey_fails_and_retries(api, project: Project) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    path = project.mifal_dir / "net" / f"{issue}.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"state": "ready"', '"state": "surveying"'), encoding="utf-8")
+    got = api.get(f"{R}/net/{issue}").json()  # no live job: it is failed, not running forever
+    assert got["state"] == "failed" and "interrupted" in got["survey"]["reason"]
+    assert api.post(f"{R}/net/{issue}/survey/retry").json()["state"] == "ready"
+    assert api.post(f"{R}/net/{issue}/survey/retry").status_code == 409
+
+
+def test_close_frees_the_repo_for_a_new_net(api) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.post(f"{R}/net", json={"scope": "repo"}).status_code == 409
+    assert api.post(f"{R}/net/{issue}/close").json()["state"] == "closed"
+    assert api.post(f"{R}/net/{issue}/close").status_code == 409
+    assert api.post(f"{R}/net", json={"scope": "repo"}).status_code == 200
+
+
+def test_harness_ticket_is_a_sub_issue_and_approve_is_not_repeated(api, stub) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    harness = api.post(f"{R}/net/{issue}/approve", json={}).json()["harness_issue"]
+    assert f"add_sub_issue {issue} {harness}" in stub[0].ports.github.state.calls
+    assert api.post(f"{R}/net/{issue}/approve", json={}).status_code == 409
+
+
+def test_unreadable_record(api, project: Project) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    (project.mifal_dir / "net" / f"{issue}.json").write_text("{nope", encoding="utf-8")
+    assert api.get(f"{R}/net/{issue}").status_code == 500

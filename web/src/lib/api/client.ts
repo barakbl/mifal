@@ -313,6 +313,7 @@ export const api = {
   startNet: (repo: string, body: StartNetRequest) => req<NetView>('POST', r(repo, '/net'), body),
   getNet: (repo: string, issue: number) => req<NetView>('GET', r(repo, `/net/${issue}`)),
   retryNetSurvey: (repo: string, issue: number) => req<NetView>('POST', r(repo, `/net/${issue}/survey/retry`)),
+  closeNet: (repo: string, issue: number) => req<NetView>('POST', r(repo, `/net/${issue}/close`)),
   approveNet: (repo: string, issue: number, body: ApproveNetRequest) => req<NetView>('POST', r(repo, `/net/${issue}/approve`), body),
   getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
   /** The repo's design profile: made once, shown in repo settings (docs/design-studio.md) */

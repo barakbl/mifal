@@ -10,7 +10,7 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { NetTargets, NetView, ServiceStrategy, SurfaceKind, Survey } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
-import { useApproveNet, useNet, useRetrySurvey } from './hooks'
+import { useApproveNet, useCloseNet, useNet, useRetrySurvey } from './hooks'
 import { NetNav } from './NetNav'
 
 const KIND_LABEL: Record<SurfaceKind, string> = {
@@ -70,7 +70,7 @@ function SurveyBody({ net }: { net: NetView }) {
         <p className="mt-1 text-sm text-muted-foreground">{net.survey?.reason || 'The survey did not finish.'}</p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button className="max-md:h-11" data-testid="survey-retry" onClick={() => retry.mutate()} disabled={retry.isPending}>{retry.isPending ? 'Retrying…' : 'Retry the survey'}</Button>
-          <Button variant="outline" className="max-md:h-11" render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
+          <Button variant="outline" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
         </div>
       </div>
     )
@@ -87,7 +87,8 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
   const [plateau, setPlateau] = useState(String(survey.plateau_rounds))
   const [budget, setBudget] = useState(String(survey.budget_usd))
   const [diffs, setDiffs] = useState(survey.allowed_differences.join('\n'))
-  const done = net.state === 'approved'
+  const close = useCloseNet(net.issue)
+  const done = net.state === 'approved' || net.state === 'closed'
   const unsupported = survey.languages.filter((l) => !l.reach_available || !l.mutation_available)
   const bad = (['surface', 'reach', 'mutation'] as const).some((k) => num(targets[k], -1) < 0 || num(targets[k], -1) > 100) || num(budget, 0) <= 0 || num(plateau, 0) < 1
   const kinds = Object.entries(survey.counts) as [SurfaceKind, number][]
@@ -97,7 +98,16 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
       {done && (
         <div role="status" data-testid="survey-approved" className="flex items-start gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/5 p-4 text-sm">
           <CheckCircle2Icon className="mt-0.5 size-4 text-emerald-600" aria-hidden />
-          <span>Approved. {net.harness_issue ? `The harness ticket is #${net.harness_issue}.` : 'The repo already has a harness; it is reused.'}</span>
+          <span className="flex-1">
+            {net.state === 'closed' ? 'Closed. ' : 'Approved. '}
+            {net.harness_issue ? `The harness ticket is #${net.harness_issue}.` : 'The repo already has a harness; it is reused.'}
+            {net.state === 'approved' && ' The net stays open until you close it; only one net runs per repo.'}
+          </span>
+          {net.state === 'approved' && (
+            <Button size="sm" variant="outline" className="max-md:h-11" data-testid="survey-close" onClick={() => close.mutate()} disabled={close.isPending}>
+              {close.isPending ? 'Closing…' : 'Close net'}
+            </Button>
+          )}
         </div>
       )}
       <Section title="Project" testId="survey-project">
@@ -166,7 +176,7 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
               allowed_differences: diffs.split('\n').map((d) => d.trim()).filter(Boolean),
             })}
           >{approve.isPending ? 'Approving…' : 'Approve'}</Button>
-          <Button variant="outline" className="max-md:h-11" render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
+          <Button variant="outline" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
         </div>
       )}
     </div>

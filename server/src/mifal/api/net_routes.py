@@ -68,3 +68,11 @@ def approve_net(issue: IssueParam, body: ApproveNetRequest, request: Request) ->
         return _service(request).approve(issue, body)
     except NetError as exc:
         raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/close")
+def close_net(issue: IssueParam, request: Request) -> NetView:
+    try:
+        return _service(request).close(issue)
+    except NetError as exc:
+        raise _error(exc) from exc

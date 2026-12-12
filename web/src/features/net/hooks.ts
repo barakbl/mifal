@@ -68,3 +68,17 @@ export function useApproveNet(issue: number) {
     onError: (e) => toast.error('Could not approve the survey', { description: e instanceof Error ? e.message : undefined }),
   })
 }
+
+export function useCloseNet(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.closeNet(repo, issue),
+    onSuccess: (net) => {
+      qc.setQueryData(qk.net(repo, issue), net)
+      void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+      toast.success('Safety net closed')
+    },
+    onError: (e) => toast.error('Could not close the net', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
