@@ -2,7 +2,7 @@ import { Hint } from '@/components/hint'
 import { memo, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Link } from 'react-router'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
-import { Loader2Icon, BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Loader2Icon, BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, ShieldCheckIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -504,7 +504,15 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               <PaletteIcon /> Open studio
             </Link>
           )}
-          {isReview && review && !review.answered && !(review.kind === 'studio' && repo) && (
+          {isReview && review && !review.answered && review.kind === 'net' && repo && (
+            <Link
+              to={repoPath(repo, `/net/${card.number}`)} data-testid={`net-${card.number}`}
+              className={cn(buttonVariants({ size: 'sm' }), 'max-md:h-11 max-md:flex-1')}
+            >
+              <ShieldCheckIcon /> Open safety net
+            </Link>
+          )}
+          {isReview && review && !review.answered && !((review.kind === 'studio' || review.kind === 'net') && repo) && (
             <Button size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`answer-${card.number}`} onClick={() => ctx.openReview(card.number)}>
               {review.kind === 'environment' ? <><RotateCcwIcon /> Retry check…</> : <><MessageSquareReplyIcon /> Answer</>}
             </Button>

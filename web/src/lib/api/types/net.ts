@@ -52,21 +52,5 @@ export interface Mutant {
   file: string; line: number; kind: 'flip_condition' | 'drop_call' | 'change_constant'
   before: string; after: string; reached_by: string[]; killed: boolean | null
 }
-export interface NetLoopState {
-  issue: number
-  stop: { state: LoopStatus; reason: string }
-  gauges: Gauges
-  rounds: NetRound[]
-  children: ChildTicket[]
-  spent_usd: number
-  paused_reason: PauseReason | null
-  survivors: Mutant[]
-  weak: string[]
-  uncovered: string[]
-  unavailable: Partial<Record<GaugeName, string>>
-  round_open: boolean
-  check_ticket: number | null
-}
-
 export interface SurfaceDetail extends SurfaceItem { scenarios: string[]; reach: string[]; survivors: Mutant[] }
 export interface SurfaceMap { items: SurfaceDetail[] }

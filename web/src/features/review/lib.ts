@@ -11,6 +11,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   ticket_changed: 'Ticket changed',
   overlap: 'Overlap',
   studio: 'Design studio',
+  net: 'Safety net',
 }
 
 /** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */

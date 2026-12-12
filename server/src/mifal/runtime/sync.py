@@ -20,6 +20,7 @@ from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .finding_outcomes import sync_follow_up_outcomes
+from . import net_intake
 from .label_requests import ClaimRequest, LabelReconciler, claim_ids
 from .labels import required_labels, trigger_label
 from .nodes import claim_issue, may_auto_take, node_claim_state
@@ -129,6 +130,7 @@ class Syncer:
         self._triage_intake()
         await self._refresh_blockers(gh, issues)
         await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
+        await net_intake.sync_pass(rt, gh, issues, self._may_touch)
         closed = await self._confirm_closed(gh, issues)
         await self._cancel_closed_waiting(closed, len(issues))
         await self._cancel_closed_queued(gh, closed, len(issues))

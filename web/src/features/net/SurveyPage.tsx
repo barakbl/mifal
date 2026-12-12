@@ -35,7 +35,7 @@ export default function SurveyPage() {
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
-        <NetNav />
+        <NetNav issue={issue} />
         <PageHeader
           title={running ? `Safety net #${issue}` : `Survey · safety net #${issue}`}
           description={running ? 'How the net is growing: gauges, rounds and tickets.' : 'What the net would cover, and what it needs. Check it and approve.'}

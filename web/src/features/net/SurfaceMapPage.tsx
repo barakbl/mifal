@@ -60,7 +60,7 @@ export default function SurfaceMapPage() {
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
-        <NetNav />
+        <NetNav issue={issue} />
         <PageHeader title={`Surface map · safety net #${issue}`} description="Every surface of the repo and how well the scenarios cover it.">
           <Button variant="outline" className="max-md:h-11" nativeButton={false} data-testid="surface-back" render={<Link to={repoPath(repo, `/net/${issue}`)} />}><ArrowLeftIcon /> Back to the net</Button>
         </PageHeader>

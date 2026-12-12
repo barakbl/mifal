@@ -318,6 +318,10 @@ export const api = {
   getNetLoop: (repo: string, issue: number) => req<NetLoopState>('GET', r(repo, `/net/${issue}/loop`)),
   getNetSurface: (repo: string, issue: number) => req<SurfaceMap>('GET', r(repo, `/net/${issue}/surface`)),
   addNetCheck: (repo: string, issue: number) => req<NetLoopState>('POST', r(repo, `/net/${issue}/loop/add-check`)),
+  fileNetBugTicket: (repo: string, issue: number, id: string) =>
+    req<NetLoopState>('POST', r(repo, `/net/${issue}/loop/bugs/${encodeURIComponent(id)}/ticket`)),
+  decideNetDeadCode: (repo: string, issue: number, id: string, action: 'confirm' | 'reject') =>
+    req<NetLoopState>('POST', r(repo, `/net/${issue}/loop/dead-code/${encodeURIComponent(id)}/${action}`)),
   getDesign: (repo: string, n: number) => req<StudioState>('GET', r(repo, `/issues/${n}/design`)),
   /** The repo's design profile: made once, shown in repo settings (docs/design-studio.md) */
   getDesignProfile: (repo: string) => req<DesignProfileState>('GET', r(repo, '/design/profile')),

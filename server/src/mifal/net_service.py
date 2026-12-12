@@ -15,12 +15,15 @@ from . import yamlio
 from .config import Project
 from .net_config import NetConfigError, load_net_config
 from .net_survey import run_survey
+from .workflows import WorkflowStore, claim_label
 from .schemas import ApproveNetRequest, NetConfig, NetTargets, NetView, StartNetRequest, Survey
 
 log = logging.getLogger("mifal.net")
 
 UMBRELLA_LABEL = "safety-net"
 HARNESS_LABEL = "safety-net-harness"
+#: the workflow the harness child ticket runs on (`seeds/templates/dev/lean.yaml`); without it the repo's default one runs it
+LEAN_WORKFLOW_ID = "lean"
 
 
 _live: set[tuple[str, int]] = set()  # (repo root, issue) with a survey running in this process
@@ -98,14 +101,40 @@ class NetService:
         if req.scope == "area" and not req.area.strip():
             raise NetError(422, "choose an area", "no_area")
         cfg = self._config()
+        if req.issue is not None and (self._dir / f"{req.issue}.json").is_file():
+            return self.get(req.issue)  # a label or a board move seen twice: the net is already there
         current = self.running()
         if current is not None:
             raise NetError(409, "net_running", "net_running", issue=current.issue)
+        if req.issue is not None:
+            return self._survey(self._adopt(req), cfg)
         what = {"repo": "the whole repo", "paths": ", ".join(req.paths), "area": req.area}[req.scope]
         issue = self.github.create_issue(f"Safety net: {what}", f"Umbrella of the safety net for {what}.", [UMBRELLA_LABEL])
         view = NetView(issue=issue.number, state="surveying", scope=req.scope, paths=req.paths, area=req.area.strip())
         self._save(view)
         return self._survey(view, cfg)
+
+    def _adopt(self, req: StartNetRequest) -> NetView:
+        """An existing issue (the `safety-net` label, a board move) becomes the umbrella: no second one is opened."""
+        assert req.issue is not None
+        try:
+            if UMBRELLA_LABEL not in self.github.get_issue(req.issue).labels:
+                self.github.add_labels(req.issue, [UMBRELLA_LABEL])  # the label is what marks it as a net's umbrella
+        except Exception as exc:  # the GitHub adapters raise their own error types
+            raise NetError(502, f"could not read #{req.issue}: {exc}", "github") from exc
+        view = NetView(issue=req.issue, state="surveying", scope=req.scope, paths=req.paths, area=req.area.strip())
+        return self._save(view)
+
+    def _harness_labels(self) -> list[str]:
+        """The harness child's labels: the lean workflow's claim (so `claim_issue` routes it there) when that workflow is
+        installed and active, else just the harness label (the repo's default workflow picks it up)."""
+        store = WorkflowStore(self.project)
+        try:
+            lean = store.exists(LEAN_WORKFLOW_ID) and store.active(LEAN_WORKFLOW_ID) is not None
+        except Exception:  # an unreadable workflow must not stop the approval
+            log.warning("could not read the lean workflow", exc_info=True)
+            lean = False
+        return [HARNESS_LABEL, claim_label(LEAN_WORKFLOW_ID)] if lean else [HARNESS_LABEL]
 
     def retry(self, issue: int) -> NetView:
         with _lock:
@@ -159,7 +188,7 @@ class NetService:
                 f"Safety net harness (umbrella #{issue})",
                 f"Build the Playwright harness under `{survey.harness.folder}/` (a `harness.json` manifest, fixtures, "
                 f"the runner command) for the safety net #{issue}. One harness per repo; later nets reuse it.",
-                [HARNESS_LABEL],
+                self._harness_labels(),
             ).number
             # save the number first: if linking fails, a retry reuses this ticket instead of opening a second one
             self._save(view.model_copy(update={"harness_issue": harness_issue}))

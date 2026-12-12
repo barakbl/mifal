@@ -120,3 +120,30 @@ export function useAddNetCheck(issue: number) {
     onError: (e) => toast.error('Could not add the check', { description: e instanceof Error ? e.message : undefined }),
   })
 }
+
+export function useFileBugTicket(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.fileNetBugTicket(repo, issue, id),
+    onSuccess: (state, id) => {
+      qc.setQueryData(qk.netLoop(repo, issue), state)
+      const n = state.bugs.find((b) => b.id === id)?.ticket
+      toast.success(n ? `Ticket #${n} filed` : 'Ticket filed')
+    },
+    onError: (e) => toast.error('Could not file the ticket', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+export function useDecideDeadCode(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: string; action: 'confirm' | 'reject' }) => api.decideNetDeadCode(repo, issue, v.id, v.action),
+    onSuccess: (state, v) => {
+      qc.setQueryData(qk.netLoop(repo, issue), state)
+      toast.success(v.action === 'confirm' ? 'Dead code confirmed' : 'Reopened as a gap')
+    },
+    onError: (e) => toast.error('Could not save the decision', { description: e instanceof Error ? e.message : undefined }),
+  })
+}

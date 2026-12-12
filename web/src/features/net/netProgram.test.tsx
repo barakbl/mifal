@@ -27,7 +27,7 @@ const none = { surface: null, reach: null, mutation: null }
 const child = (over: Partial<ChildTicket> = {}): ChildTicket => ({ issue: 9, kind: 'scenario', targets: ['a'], status: 'open', pr: null, cost_usd: 0.5, round: 1, ...over })
 const loop = (over: Partial<NetLoopState> = {}): NetLoopState => ({
   issue: 7, stop: { state: 'running', reason: '' }, gauges: none, rounds: [], children: [], spent_usd: 0, paused_reason: null,
-  survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_ticket: null, ...over,
+  bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_ticket: null, ...over,
 })
 const rounds = [
   { n: 1, scenarios_added: 4, gauges: { surface: 40, reach: 55, mutation: null }, delta: { surface: 40, reach: 55, mutation: null }, cost_usd: 2, at: '' },

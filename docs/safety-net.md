@@ -7,8 +7,8 @@ model. The gauge rounds, mutation, dead-code and suspected-bug lists and the dev
 ## Start
 
 A net starts from the **Build safety net** dialog (`/r/<repo>/net`, also in the command palette), with scope `repo`,
-`paths` or `area`. The label `safety-net` and a move to a safety-net board column are meant to reach the same entry point
-(`NetService.start`); they are not wired yet. One net runs per repo: a second start answers `409 net_running` with the
+`paths` or `area`. The label `safety-net` and a move to the Safety net board column reach the same entry point
+(`NetService.start`, see "Intake"). One net runs per repo: a second start answers `409 net_running` with the
 running issue.
 
 Starting opens an umbrella issue (label `safety-net`) and runs the survey. The record of a net is
@@ -57,7 +57,6 @@ Unknown keys are ignored; a bad value is an error naming the key.
 - Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until the gauges ticket of #684).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
-- Not yet (to be owned by a follow-up ticket of the #684 umbrella): the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.
 
 ## Gauge loop (#690)
 
@@ -92,24 +91,28 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   a gap ticket. `POST .../loop/bugs/{id}/ticket` opens a ticket for a suspected bug (once).
 - Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
   `POST /net/{issue}/loop/bugs/{id}/ticket`.
-- Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
-  available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
+- Reach (#701): `HubLoopEnv.run_reach` runs the `reach.<language>` recipe of `<folder>/harness/harness.json`:
+  `{"reach": {"python": {"command": "coverage run -m pytest e2e/net && coverage json -o {report}", "report": "reach.json"}}}`.
+  The command runs in the repo root (`{report}` is the report path, which must stay inside the repo); the JSON report is
+  read by the reach adapter. No recipe, a failing or timed-out command or a bad report leaves the gauge blank with the reason in `unavailable`.
+- Not yet: running the mutation tool in a real repo (`HubLoopEnv.run_mutants` reports "not
+  available" until wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.
 
-## Following a net (#691)
+## Intake, the stage and the harness child (#697)
 
-- **Program page** `/r/<repo>/net/<issue>` for an `approved` or `closed` net (a `surveying`, `ready` or `failed` net keeps the survey). It
-  reads `GET /net/{issue}/loop` and polls it every 5 s while the net is `building_harness`, `running` or `paused`. A banner names the
-  state (building the harness, round running with the tickets in flight, paused with its reason: normal tickets queued or the Claude
-  usage limit, targets met, stopped on a plateau, stopped on the budget). Below it: three gauges with the target tick and the change of
-  the last round (a gauge that cannot be measured says why, from `unavailable`), the rounds with the spend against the budget, the
-  child tickets (harness first), and a link to the surface map. A stopped net adds the **final report**: why it stopped, what is
-  still uncovered, and the "Add the Safety net check to the dev workflow" action.
-- **Surface map** `/r/<repo>/net/<issue>/surface` (`GET /net/{issue}/surface`): every surface item grouped by area, one cell per item
-  (covered, weak or missing, always icon plus word), with a status and a kind filter. An item opens a sheet with the scenario files
-  that tag it, the code its surviving mutants sit in and the mutants themselves (a weak item). Items come from the same rescan the
-  loop uses; `reach` lists only files named by surviving mutants, because the loop does not store per-surface reach.
-- **Add check** `POST /net/{issue}/loop/add-check`: files one ordinary ticket and stores it as `check_ticket` on the loop record; a
-  second call returns the same record. The check step itself is a later ticket.
-- **Board card**: an approved or closed net's umbrella card shows the state, the three gauges, the round and the ticket count, and
-  links to the program page. The board reads `GET /net` once and each card polls its own loop record.
+- **Label.** Each sync pass starts a whole-repo net on every open issue labelled `safety-net` that has no record in
+  `.mifal/net/<n>.json`. The issue becomes the umbrella (`StartNetRequest.issue`): no second umbrella is opened. The same
+  call twice returns the existing net, and while a net runs another label waits (`409 net_running` is logged, not an error).
+- **Board.** The built-in workflow type `net` ("Safety net", template `net/stage`) has one node of type `net`: Start, Safety
+  net, Done (`deliver: false`, no PR). Moving a card to Ready on that board starts the net first; a refused start
+  (`net_running`) refuses the move. A net started any other way (the dialog, the label) is queued on the board by the next
+  sync, if a workflow of this type is active. The umbrella run parks at the Safety net node (a User review of kind `net`, in the
+  Review column); its card links to `/r/<repo>/net/<issue>`. Closing the net ends the parked run on the next sync and
+  closes the umbrella issue, so the card leaves the Review column.
+- **Harness child.** The child ticket gets the label `safety-net-harness` and the claim of the workflow with id `lean`
+  (template `dev/lean`: Coder, Lint, Typecheck, Run tests, one Code review; no Planner, no specialist reviews), so it
+  skips planning. If `lean` is not installed and active, the label alone is set and the repo's default workflow runs it.
+- **Findings screen**: `/r/:repo/net/:issue/findings` (linked from the net nav on the survey page) lists the suspected bugs
+  with a File ticket button and the dead code with Confirm / Reject; a rejection reopens the item as a gap. It shows
+  "Nothing to review" when there are no findings.
