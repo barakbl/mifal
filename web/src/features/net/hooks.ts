@@ -1,0 +1,84 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { api, HttpError, qk } from '@/lib/api/client'
+import type { ApproveNetRequest, NetView, StartNetRequest } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
+
+/** The nets of the repo (a running one blocks a new one: R3). */
+export function useNets() {
+  const repo = useRepoId()
+  return useQuery<NetView[]>({ queryKey: qk.nets(repo), queryFn: () => api.listNets(repo) })
+}
+
+/** One net; polled while it is surveying. */
+export function useNet(issue: number) {
+  const repo = useRepoId()
+  return useQuery<NetView>({
+    queryKey: qk.net(repo, issue),
+    queryFn: () => api.getNet(repo, issue),
+    enabled: Number.isInteger(issue) && issue > 0,
+    refetchInterval: (q) => (q.state.data?.state === 'surveying' ? 3_000 : false),
+    retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+}
+
+/** The issue number of a 409 `net_running` answer, or null. */
+export function runningIssue(err: unknown): number | null {
+  if (!(err instanceof HttpError) || err.status !== 409) return null
+  const n = (err.body as { issue?: unknown } | undefined)?.issue
+  return typeof n === 'number' ? n : null
+}
+
+export function useStartNet(onStarted: (net: NetView) => void) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: StartNetRequest) => api.startNet(repo, body),
+    onSuccess: (net) => {
+      qc.setQueryData(qk.net(repo, net.issue), net)
+      void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+      onStarted(net)
+    },
+    onError: (e) => {
+      if (runningIssue(e) != null) void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+    },
+  })
+}
+
+export function useRetrySurvey(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.retryNetSurvey(repo, issue),
+    onSuccess: (net) => qc.setQueryData(qk.net(repo, issue), net),
+    onError: (e) => toast.error('Could not retry the survey', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+export function useApproveNet(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: ApproveNetRequest) => api.approveNet(repo, issue, body),
+    onSuccess: (net) => {
+      qc.setQueryData(qk.net(repo, issue), net)
+      void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+      toast.success(net.harness_issue ? `Approved: harness ticket #${net.harness_issue} opened` : 'Approved: the existing harness is reused')
+    },
+    onError: (e) => toast.error('Could not approve the survey', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+export function useCloseNet(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.closeNet(repo, issue),
+    onSuccess: (net) => {
+      qc.setQueryData(qk.net(repo, issue), net)
+      void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+      toast.success('Safety net closed')
+    },
+    onError: (e) => toast.error('Could not close the net', { description: e instanceof Error ? e.message : undefined }),
+  })
+}

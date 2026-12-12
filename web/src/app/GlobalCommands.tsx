@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRightIcon, CircleDotIcon, FolderGit2Icon, KanbanSquareIcon, LayoutGridIcon, MoonIcon, PauseIcon, PencilIcon, PlayIcon,
-  PlusIcon, PowerIcon, PowerOffIcon, RefreshCwIcon,
+  PlusIcon, PowerIcon, PowerOffIcon, RefreshCwIcon, ShieldCheckIcon,
 } from 'lucide-react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useTheme } from '@/app/theme'
@@ -130,6 +130,7 @@ function RepoCommands({ repo }: { repo: string }) {
         run: () => togglePause(!paused),
       },
       { id: 'workflow.new', title: 'New workflow', group: 'Workflow', icon: PlusIcon, keywords: ['create', 'add'], run: () => openNewWorkflow() },
+      { id: 'net.build', title: 'Build safety net', group: 'Safety net', icon: ShieldCheckIcon, keywords: ['tests', 'e2e', 'coverage', 'survey'], run: () => navigate(repoPath(repo, '/net')) },
     ]
     for (const w of data ?? []) {
       const { id, name } = w.meta
