@@ -139,5 +139,5 @@ def test_surface_and_add_check_routes(api) -> None:
     api.post(f"{R}/net/{issue}/approve", json={})
     items = api.get(f"{R}/net/{issue}/surface").json()["items"]
     assert [i["id"] for i in items] == ["http_route:/items"] and items[0]["status"] == "missing"
-    first = api.post(f"{R}/net/{issue}/loop/add-check").json()["check_ticket"]
-    assert first and api.post(f"{R}/net/{issue}/loop/add-check").json()["check_ticket"] == first
+    first = api.post(f"{R}/net/{issue}/loop/add-check").json()["check_step"]
+    assert first is not None and api.post(f"{R}/net/{issue}/loop/add-check").json()["check_step"] == first

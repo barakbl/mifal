@@ -22,5 +22,5 @@ export interface NetLoopState {
   uncovered: string[]
   unavailable: Partial<Record<GaugeName, string>>
   round_open: boolean
-  check_ticket: number | null
+  check_step: string[] | null
 }

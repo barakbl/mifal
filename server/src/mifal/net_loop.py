@@ -330,23 +330,20 @@ class NetLoop:
             raise NetError(409, "the net is not approved", "not_approved")
         return build_surface_map(self.project.root, self._cfg().folder, self._items(view, self._cfg(), self.get(issue)), self.get(issue).survivors)
 
-    def add_check_ticket(self, issue: int) -> NetLoopState:
-        """File one ticket that adds the Safety net check to the dev workflow; a second call returns the same state."""
+    def add_check_step(self, issue: int) -> NetLoopState:
+        """Add the Safety net check (and Net first) steps to the dev workflow; a second call changes nothing."""
+        from . import profile
+        from .workflows import WorkflowStore
+
         with _lock:
             view = self.service.get(issue)
             if view.state not in ("approved", "closed"):
                 raise NetError(409, "the net is not approved", "not_approved")
             state = self.get(issue)
-            if state.check_ticket is not None:
+            if state.check_step is not None:
                 return state
-            created = self.github.create_issue(
-                f"Add the Safety net check to the dev workflow (net #{issue})",
-                f"The safety net of #{issue} is done. Add its scenarios as a check step to the dev workflow, so a change that "
-                f"breaks one is stopped before it merges.", [])
-            state.check_ticket = created.number
-            self._save(state)
-            self.service._link(issue, created.number)
-            return state
+            state.check_step = profile.add_net_nodes_to_workflows(self.project, WorkflowStore(self.project))
+            return self._save(state)
 
 
 def _chunks(items: list, n: int) -> list[list]:

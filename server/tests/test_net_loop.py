@@ -299,15 +299,57 @@ def test_the_surface_map_needs_an_approved_net(project, gh, env) -> None:
     assert err.value.status == 409
 
 
-def test_add_check_files_one_ticket_and_a_repeat_returns_it(project, gh, env) -> None:
+def _kinds(version) -> set[str]:
+    return {n.check_kind for n in version.graph.nodes if getattr(n, "check_kind", None)} & {"net", "net_first"}
+
+
+def test_add_check_step_publishes_the_steps_once_and_files_no_ticket(project, gh, env) -> None:
+    from contract_helpers import without_net
+    from mifal.workflows import WorkflowStore
+
+    _approve(project)
+    store = WorkflowStore(project)
+    store.publish("default", without_net(store.latest("default").graph), "old shape")
+    store.set_active("default", 2)
+    loop = _loop(project, gh, env)
+    first = loop.add_check_step(1)
+    assert first.check_step is not None and len(first.check_step) == 1 and "(active)" in first.check_step[0]
+    assert store.meta("default").active_version == 3 and _kinds(store.active("default")) == {"net", "net_first"}
+    again = loop.add_check_step(1)
+    assert again.check_step == first.check_step and store.latest("default").version == 3
+    assert gh.issues == [] and loop.get(1).check_step == first.check_step
+
+
+def test_add_check_step_with_the_steps_already_there_changes_nothing(project, gh, env) -> None:
+    from mifal.workflows import WorkflowStore
+
+    _approve(project)
+    store = WorkflowStore(project)
+    before = store.latest("default").version
+    assert _loop(project, gh, env).add_check_step(1).check_step == []
+    assert store.latest("default").version == before
+
+
+def test_add_check_step_needs_an_approved_net(project, gh, env) -> None:
+    d = project.mifal_dir / "net"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "1.json").write_text(NetView(issue=1, state="ready", scope="repo").model_dump_json(), encoding="utf-8")
+    with pytest.raises(NetError) as err:
+        _loop(project, gh, env).add_check_step(1)
+    assert err.value.status == 409
+
+
+def test_a_saved_loop_record_with_the_old_check_ticket_key_loads(project, gh, env) -> None:
     _approve(project)
     loop = _loop(project, gh, env)
-    first = loop.add_check_ticket(1)
-    assert first.check_ticket is not None
-    again = loop.add_check_ticket(1)
-    assert again.check_ticket == first.check_ticket
-    assert len(gh.issues) == 1 and gh.issues[0][1] == "Add the Safety net check to the dev workflow (net #1)"
-    assert loop.get(1).check_ticket == first.check_ticket
+    state = loop.get(1)
+    path = next(project.mifal_dir.rglob("1.loop.json"), None) or loop._save(state) and next(project.mifal_dir.rglob("1.loop.json"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["check_ticket"] = 55
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    assert loop.get(1).check_step is None
+
+
 def test_a_blank_reach_gauge_carries_the_env_reason(project, gh, env) -> None:
     _approve(project)
     _routes(project, [("a", "")])

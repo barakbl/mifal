@@ -518,14 +518,10 @@ def migrate_contract_node(project: Project, store: WorkflowStore) -> list[str]:
     return notes
 
 
-def migrate_net_nodes(project: Project, store: WorkflowStore) -> list[str]:
-    """Dev workflows get the "Net first" and "Safety net check" steps as a new version (#693), as `migrate_contract_node`
-    does: only a graph with the dev template's shape changes (`templates.add_net_nodes`); drafts and old versions stay.
-    Runs until a workflow was changed, then never again (a person who removes the steps keeps them removed). The steps
-    skip themselves in a repo with no safety net, so the change is harmless there."""
-    marker = project.mifal_dir / ".migrations" / NET_NODES_MARKER
-    if marker.exists():
-        return []
+def add_net_nodes_to_workflows(project: Project, store: WorkflowStore) -> list[str]:
+    """Publish the "Net first" and "Safety net check" steps into every dev-shaped workflow that lacks them (a new version;
+    the editor draft stays; the version is re-activated only if its base was active). Returns one note per changed
+    workflow. No marker: `migrate_net_nodes` guards the one-time run, the final report's action calls this directly."""
     from .templates import add_net_nodes
 
     notes: list[str] = []
@@ -549,6 +545,18 @@ def migrate_net_nodes(project: Project, store: WorkflowStore) -> list[str]:
             notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks the safety net")
         except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
             log.warning("net nodes migration: could not change %s: %s", wf_id, exc)
+    return notes
+
+
+def migrate_net_nodes(project: Project, store: WorkflowStore) -> list[str]:
+    """Dev workflows get the "Net first" and "Safety net check" steps as a new version (#693), as `migrate_contract_node`
+    does: only a graph with the dev template's shape changes (`templates.add_net_nodes`); drafts and old versions stay.
+    Runs until a workflow was changed, then never again (a person who removes the steps keeps them removed). The steps
+    skip themselves in a repo with no safety net, so the change is harmless there."""
+    marker = project.mifal_dir / ".migrations" / NET_NODES_MARKER
+    if marker.exists():
+        return []
+    notes = add_net_nodes_to_workflows(project, store)
     if notes:
         marker.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(marker.parent / ".gitignore", "*\n")

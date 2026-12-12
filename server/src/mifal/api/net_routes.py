@@ -135,6 +135,6 @@ def get_surface_map(issue: IssueParam, request: Request) -> SurfaceMap:
 @router.post("/net/{issue}/loop/add-check")
 def add_check(issue: IssueParam, request: Request) -> NetLoopState:
     try:
-        return _loop(request).add_check_ticket(issue)
+        return _loop(request).add_check_step(issue)
     except NetError as exc:
         raise _error(exc) from exc

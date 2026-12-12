@@ -27,7 +27,7 @@ const none = { surface: null, reach: null, mutation: null }
 const child = (over: Partial<ChildTicket> = {}): ChildTicket => ({ issue: 9, kind: 'scenario', targets: ['a'], status: 'open', pr: null, cost_usd: 0.5, round: 1, ...over })
 const loop = (over: Partial<NetLoopState> = {}): NetLoopState => ({
   issue: 7, stop: { state: 'running', reason: '' }, gauges: none, rounds: [], children: [], spent_usd: 0, paused_reason: null,
-  bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_ticket: null, ...over,
+  bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, ...over,
 })
 const rounds = [
   { n: 1, scenarios_added: 4, gauges: { surface: 40, reach: 55, mutation: null }, delta: { surface: 40, reach: 55, mutation: null }, cost_usd: 2, at: '' },
@@ -93,19 +93,19 @@ describe('the net program page', () => {
     expect(screen.getByTestId('net-uncovered')).toHaveTextContent('http_route:/x (missing)')
   })
 
-  it('adds the check once and then shows the ticket (final report)', async () => {
+  it('adds the check once and then shows what changed (final report)', async () => {
     m.getNetLoop.mockResolvedValue(loop({ stop: { state: 'targets_met', reason: '' } }))
-    m.addNetCheck.mockResolvedValue(loop({ stop: { state: 'targets_met', reason: '' }, check_ticket: 55 }))
+    m.addNetCheck.mockResolvedValue(loop({ stop: { state: 'targets_met', reason: '' }, check_step: ['Dev: v2 (active) checks the safety net'] }))
     renderPage()
     await userEvent.click(await screen.findByTestId('net-add-check'))
     expect(m.addNetCheck).toHaveBeenCalledTimes(1)
     expect(m.addNetCheck).toHaveBeenCalledWith('widgets', 7)
-    expect(await screen.findByTestId('net-check-ticket')).toHaveTextContent('#55')
+    expect(await screen.findByTestId('net-check-ticket')).toHaveTextContent('Safety net check added to the dev workflow (Dev v2)')
     expect(screen.queryByTestId('net-add-check')).toBeNull()
   })
 
-  it('shows a ticket already added without the button', async () => {
-    m.getNetLoop.mockResolvedValue(loop({ stop: { state: 'plateau', reason: '' }, check_ticket: 55 }))
+  it('shows a check already added without the button', async () => {
+    m.getNetLoop.mockResolvedValue(loop({ stop: { state: 'plateau', reason: '' }, check_step: ['Dev: v2 (active) checks the safety net'] }))
     renderPage()
     expect(await screen.findByTestId('net-check-ticket')).toBeInTheDocument()
   })
