@@ -33,7 +33,7 @@ export default function SurveyPage() {
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
-        <NetNav />
+        <NetNav issue={issue} />
         <PageHeader title={`Survey · safety net #${issue}`} description="What the net would cover, and what it needs. Check it and approve." />
         {error ? <LoadError title="Could not load the net" error={error} onRetry={() => void refetch()} retrying={isFetching} testId="net-error" />
           : !data ? <Skeleton className="h-64 w-full rounded-2xl" />
