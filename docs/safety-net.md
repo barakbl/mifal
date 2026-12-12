@@ -71,6 +71,10 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   left out) and *mutation* (a seeded sample of 50 small mutations on reached lines: flip a condition, drop a call, change
   a constant; the score is killed / judged; survivors mark the surfaces of the scenarios that reach them `weak`). A
   language without an adapter shows the gauge as `null` (not available) and the stop rule skips it.
+- **Judging mutants** (`net_mutant_run.py`, #702): `HubLoopEnv.run_mutants` runs `net.harness_command` once on a throwaway
+  copy of the repo (the baseline; if it fails no mutant is judged), then on one copy per mutant. A non-zero exit or a timeout
+  means *killed*, exit 0 means *survived*, a launch error leaves it unjudged. The working tree is never written. `reached_by`
+  is not filled yet, so survivors do not mark surfaces `weak`; the score and the survivor list do work.
 - **Stop rule**: targets met (every available gauge) > budget spent > plateau (the last `plateau_rounds` rounds each gained
   under `plateau_gain` points; the first round is the baseline and does not count) > running. A round that files nothing with
   nothing in flight also ends as `plateau`. `stop.state` is one of `building_harness`, `running`, `paused`, `targets_met`,

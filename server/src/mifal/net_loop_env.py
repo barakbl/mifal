@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from . import net_gate
+from . import net_gate, net_mutant_run
 from .config import Project
 from .net_loop import ChildInfo
+from .net_service import NetService
 from .runtime.runindex import RunIndex, now_iso
 from .schemas import Mutant
 
@@ -56,5 +57,8 @@ class HubLoopEnv:
         return None
 
     def run_mutants(self, mutants: list[Mutant]) -> list[Mutant]:
-        log.info("mutant runner is not wired to a repo launch recipe yet")
-        return []
+        """Judge each mutant by running the net's `harness_command` on a throwaway copy of the repo."""
+        return net_mutant_run.judge(self.project.root, self._harness_command(), mutants)
+
+    def _harness_command(self) -> str:
+        return NetService(self.project, self.github)._config().harness_command

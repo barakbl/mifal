@@ -235,7 +235,7 @@ class NetLoop:
                 if adapter_for(language).mutation_available:
                     mutation = self._mutation(state, language, report, len(state.rounds) + 1)
                     if mutation is None:
-                        state.unavailable["mutation"] = "no mutant could be judged (the mutant runner is not wired yet or no reached line to mutate)"
+                        state.unavailable["mutation"] = "no mutant could be judged (the harness failed on the unmutated tree, or no reached line to mutate)"
                 else:
                     state.unavailable["mutation"] = f"no mutation adapter for {language}"
         items = self._items(view, cfg, state)  # the weak set may have changed
