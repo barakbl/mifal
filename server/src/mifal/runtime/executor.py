@@ -27,7 +27,7 @@ from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
 from .. import autonomy as autonomy_mod
-from .. import api_inventory, contract_diff
+from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from .. import triage as triage_mod
@@ -2890,13 +2890,25 @@ class RunExecutor:
             return {"toggle_mode": toggle_mode(self._issue_labels()), "decisions": plan.decisions if plan else []}
         if role not in ("coder", "reviewer"):
             return {}
+        net = {"net_section": self._net_section(role)}
         if plan is None:
-            return {}
+            return net
         return {
-            "decisions": plan.decisions, "contracts": plan.contracts,
+            **net, "decisions": plan.decisions, "contracts": plan.contracts,
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
         }
+
+    def _net_section(self, role: str) -> str:
+        """#693: the safety net rules for the Coder and the behavior-change notes for the reviewers ("" without a net)."""
+        from ..net_config import NetConfigError, load_net_config
+
+        try:
+            folder = load_net_config(self.env.project.config).folder
+        except NetConfigError:
+            return ""
+        number = self.record.issue.number if self.record.issue else int(self.record.ticket)
+        return net_check.brief_section(role, self.worktree / folder, folder, number, self.record.net_frozen)
 
     def _latest_plan_md(self) -> str:
         """The latest successful plan's Markdown ("" when there is none)."""
@@ -3144,6 +3156,14 @@ class RunExecutor:
             from . import contract_node
 
             return await contract_node.run(self, step)
+        if kind == "net":  # #693: the net's scenarios the change can reach, new surfaces, behavior-change notes
+            from . import net_node
+
+            return await net_node.run(self, step)
+        if kind == "net_first":  # #693: a refactor ticket gets its area net before the Coder starts
+            from . import net_first_node
+
+            return await net_first_node.run(self, step)
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id

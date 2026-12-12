@@ -95,3 +95,37 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 - Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
   available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.
+
+## Check step and net first (#693)
+
+Two steps of the dev workflow (`standard.yaml`) use the net. Both skip themselves (the step is marked skipped, with the
+reason) in a repo that has no approved net, so adding them changes nothing there. A one-time migration
+(`profile.migrate_net_nodes`, marker `.mifal/.migrations/net-nodes`) adds them to existing dev workflows as a new version;
+drafts and old versions stay, and hand-made graphs are left alone.
+
+- **Safety net check** (`check_kind: net`, `runtime/net_node.py`, pure logic in `net_check.py`) sits after Contract tests and
+  before the reviewers. It runs the scenarios the change can reach through the net's `harness_command`: the recorded reach of
+  each scenario (`<folder>/reach.json`, `{scenario: {"files": [...], "surfaces": [...]}}`), else the scenarios that tag a
+  surface found in the changed files, else the whole suite (it never silently runs nothing). It goes back to the Coder (`fail`,
+  label `mifal:fixing`, 3 retries) when
+  - an affected scenario broke ("A scenario broke: ..."),
+  - the change adds a surface that no scenario tags ("A new surface has no scenario: ..."; the surface is in the changed files
+    now and was not at the base), or
+  - a scenario was changed or deleted without a note ("A scenario changed without a behavior-change note: ...").
+- **Behavior change note.** The Coder may change a scenario only with `<folder>/behavior-changes/<issue>.md`, one bullet per
+  scenario: `- <scenario file>: <why>`. The step passes ("behavior change noted"), the PR gets a **Net changes** section (scenarios
+  run, each changed scenario with its reason), and the reviewers' briefs list the notes; the Spec review marks one whose reason
+  does not follow from the ticket as blocking. The Coder's brief carries these rules when the repo has scenarios.
+- **Net first** (`check_kind: net_first`, `runtime/net_first_node.py`) sits between the Planner and the Coder. A refactor ticket
+  (label `refactor`, or a title or risk note that starts with "refactor") needs an approved net that covers the plan's files and
+  has `targets_met` before the Coder starts; the step then records `net_frozen` on the run (a "Net frozen" chip on the run page)
+  and the Safety net check fails any change under the net folder, notes or not. When no such net is ready the step starts an area
+  net (`scope: area`, or `paths` when the files share no folder) if none runs, and goes to the person (`fail` leads to Planner
+  questions) with "Building the area net (#n)". They answer when the net is ready and the Planner plans again. A refactor plan that
+  names no files stops the same way. Other tickets pass with a note.
+- Not yet: recording `reach.json` (the reach runner is not wired, see above, so the check falls back to the surface tags), approving
+  the area net automatically (a person approves its survey), and fake-mode agent rules for each state.
+
+The two steps show on the run page: Net first as "Building the area net" or "Net ready · Coder started · net frozen", the check
+as Passed (with the scenarios it ran), "A scenario broke · back to the Coder", "A new surface has no scenario · back to the
+Coder" and a "Behavior change noted · for the reviewers" callout.

@@ -9,6 +9,7 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
 import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
+import { NetFrozenChip } from './NetStepInfo'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_STYLE } from '@/features/review/lib'
@@ -222,7 +223,7 @@ export function RunHeader({
         </div>
       </div>
 
-      {issueNo != null && <div className="flex"><AutonomyChip number={issueNo} /></div>}
+      {issueNo != null && <div className="flex flex-wrap items-center gap-2"><AutonomyChip number={issueNo} />{r.net_frozen && <NetFrozenChip />}</div>}
 
       {r.risk && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="run-risk">

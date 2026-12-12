@@ -426,6 +426,7 @@ class RunRecord(BaseModel):
     verified_sha: str | None = None
     #: risk from the diff (docs/merge-stage.md): scored on delivery and again after a merge-stage push with Coder changes
     risk_diff: DiffRisk | None = None
+    net_frozen: bool = False  # #693: a refactor ticket whose area net is ready: the net folder may not change
     migration: bool = False  # the Planner's migration flag, kept for the diff risk
     status_comment_id: int | None = None
     resume_of: RunRef | None = None

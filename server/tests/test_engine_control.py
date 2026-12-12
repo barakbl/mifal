@@ -43,7 +43,7 @@ def test_cancel_mid_step(tmp_path):
         summary = await h.rt.cancel_issue(n)
         assert summary.status == "cancelled" and summary.error.reason == "cancelled"
         rec = h.record(n)
-        assert rec.status == "cancelled" and rec.error.reason == "cancelled" and rec.error.step == "03-coder"
+        assert rec.status == "cancelled" and rec.error.reason == "cancelled" and rec.error.step == "04-coder"
         assert rec.steps[-1].status == "cancelled" and rec.active == []
         assert set(h.labels(n)) == {"mifal:failed"}
         assert "cancelled" in h.gh.comment_bodies(n)[0]
@@ -88,7 +88,7 @@ def test_pause_blocks_start_and_parks_at_step_boundary(tmp_path):
             rec = safe_record(h, n)
             if rec is None or rec.status != "running" or len(rec.steps) != 2:
                 return None
-            return rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_code"
+            return rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_net_first"
 
         def describe():
             rec = safe_record(h, n)
@@ -97,7 +97,7 @@ def test_pause_blocks_start_and_parks_at_step_boundary(tmp_path):
         await wait_for(parked, describe=describe)
         rec = h.record(n)
         assert rec.status == "running" and [s.node_name for s in rec.steps] == ["Start", "Planner"]
-        assert rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_code"
+        assert rec.steps[1].status == "succeeded" and rec.frontier and rec.frontier[0].node_id == "n_net_first"
         await h.rt.resume()
         await h.rt.run_until_idle(20)
         assert h.record(n).status == "succeeded"
@@ -257,8 +257,8 @@ def test_retry_resume_copies_finished_steps(tmp_path):
         new = h.record(n)
         assert new.status == "succeeded", new.error
         assert new.resume_of.seq == 1 and new.resume_of.from_step == failed_id
-        assert [s.node_name for s in new.steps[:5]] == ["Start", "Planner", "Coder", "Lint", "Typecheck"]
-        assert [s.commit for s in new.steps[:3]] == [s.commit for s in old.steps[:3]]
+        assert [s.node_name for s in new.steps[:6]] == ["Start", "Planner", "Net first", "Coder", "Lint", "Typecheck"]
+        assert [s.commit for s in new.steps[:4]] == [s.commit for s in old.steps[:4]]
         assert (h.paths.step_dir(str(n), 2, new.steps[1].id) / "output.md").is_file()
         assert len([s for s in new.steps if s.node_name == "Planner"]) == 1  # not re-run
         assert len([s for s in new.steps if s.node_type == "join"]) == 1

@@ -60,7 +60,8 @@ def test_the_dev_template_runs_contract_tests_between_run_tests_and_the_reviewer
     assert isinstance(node, CheckNode) and node.check_kind == "contract" and node.name == "Contract tests"
     edges = {(e.source, e.target, e.outcome) for e in g.edges}
     assert ("n_tests", "n_contract", "pass") in edges and ("n_contract", "n_code", "fail") in edges
-    assert {t for s, t, o in edges if s == "n_contract" and o == "pass"} == {
+    assert {t for s, t, o in edges if s == "n_contract" and o == "pass"} == {"n_net"}  # #693: the net check sits in between
+    assert {t for s, t, o in edges if s == "n_net" and o == "pass"} == {
         "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig", "n_rev_spec"}
     assert not any(s == "n_tests" and t.startswith("n_rev") for s, t, _ in edges)
     assert add_contract_node(g) is None  # idempotent

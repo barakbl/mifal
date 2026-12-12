@@ -54,6 +54,8 @@ CI_NODE_MARKER = "ci-node"  # .mifal/.migrations/ci-node (#393): the GitHub CI s
 CI_NODE_NOTE = "Added the GitHub CI step"
 CONTRACT_NODE_MARKER = "contract-node"  # .mifal/.migrations/contract-node (#624): the Contract tests step was added once
 CONTRACT_NODE_NOTE = "Added the Contract tests step"
+NET_NODES_MARKER = "net-nodes"  # .mifal/.migrations/net-nodes (#693): the Net first and Safety net check steps were added once
+NET_NODES_NOTE = "Added the Net first and Safety net check steps"
 
 log = logging.getLogger("mifal.profile")
 
@@ -509,6 +511,44 @@ def migrate_contract_node(project: Project, store: WorkflowStore) -> list[str]:
             notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks the API contract before the reviewers")
         except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
             log.warning("contract node migration: could not change %s: %s", wf_id, exc)
+    if notes:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(marker.parent / ".gitignore", "*\n")
+        atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+def migrate_net_nodes(project: Project, store: WorkflowStore) -> list[str]:
+    """Dev workflows get the "Net first" and "Safety net check" steps as a new version (#693), as `migrate_contract_node`
+    does: only a graph with the dev template's shape changes (`templates.add_net_nodes`); drafts and old versions stay.
+    Runs until a workflow was changed, then never again (a person who removes the steps keeps them removed). The steps
+    skip themselves in a repo with no safety net, so the change is harmless there."""
+    marker = project.mifal_dir / ".migrations" / NET_NODES_MARKER
+    if marker.exists():
+        return []
+    from .templates import add_net_nodes
+
+    notes: list[str] = []
+    for wf_id in store.ids():
+        try:
+            meta = store.meta(wf_id)
+            base = store.active(wf_id) if meta.active_version else None
+            base = base or store.latest(wf_id)
+            if base is None:
+                continue
+            graph = add_net_nodes(base.graph)
+            if graph is None:
+                continue
+            draft = store.draft(wf_id)
+            new = store.publish(wf_id, graph, note=NET_NODES_NOTE)  # publishing clears the editor draft: keep it
+            if draft is not None:
+                store.put_draft(wf_id, draft[0])
+            was_active = meta.active_version == base.version
+            if was_active:
+                store.set_active(wf_id, new.version)
+            notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks the safety net")
+        except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
+            log.warning("net nodes migration: could not change %s: %s", wf_id, exc)
     if notes:
         marker.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(marker.parent / ".gitignore", "*\n")

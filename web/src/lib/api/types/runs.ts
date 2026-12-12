@@ -180,6 +180,8 @@ export interface RunRecord {
   risk_effective?: EffectiveRisk | null
   waiting_step?: string | null
   /** #398: `usage_limit` = paused for the Claude usage limit, resumes at `wait_until` */
+  /** #693: a refactor ticket whose area net is ready: the net folder may not change for this run */
+  net_frozen?: boolean
   wait_reason?: 'usage_limit' | null
   wait_until?: string | null
   /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */

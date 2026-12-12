@@ -14,6 +14,7 @@ from .net import (
     ApproveNetRequest, HarnessPlan, LanguageGauges, NetConfig, NetScope, NetState, NetTargets, NetView, OutsideService,
     ServiceStrategy, StartNetRequest, SurfaceItem, SurfaceKind, SurfaceStatus, Survey,
 )
+from .net_check import BehaviorChange, NetCheckReport, NetCheckStatus
 from .net_loop import (
     ChildKind, ChildStatus, ChildTicket, DeadCode, DeadCodeStatus, Gauges, LoopStatus, Mutant, NetLoopState, PauseReason, Round,
     StopStatus, SuspectedBug,
@@ -262,7 +263,7 @@ __all__ = [
     "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobPhase", "StudioJobStatus", "JobStep", "JobStepKind", "JobTraceCounts", "JobTracePage", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "BulkDecisionRequest", "BulkDecisionResult", "DecisionRequest", "FinishGate", "AnswerItem", "SaveAnswersRequest", "Requirement", "RequirementKind", "Verify", "MissingShot", "ShotOverrideRequest", "ScreenRequest", "ScreenStateShots", "ScreenStatus", "ScreenStatusName", "ScreensState", "FinishRequest", "FinishResult", "FinishTicket", "Flow", "FlowElement", "FlowEnd", "FlowFrom", "FlowKind", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatElement", "ChatMessage", "ChatState", "ChatSuggestion", "SuggestionRef", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
     "ChildKind", "ChildStatus", "ChildTicket", "DeadCode", "DeadCodeStatus", "Gauges", "LoopStatus", "Mutant", "NetLoopState", "PauseReason", "Round",
     "StopStatus", "SuspectedBug",
-    "ApproveNetRequest", "HarnessPlan", "LanguageGauges", "NetConfig", "NetScope", "NetState", "NetTargets", "NetView", "OutsideService",
+    "ApproveNetRequest", "BehaviorChange", "NetCheckReport", "NetCheckStatus", "HarnessPlan", "LanguageGauges", "NetConfig", "NetScope", "NetState", "NetTargets", "NetView", "OutsideService",
     "ServiceStrategy", "StartNetRequest", "SurfaceItem", "SurfaceKind", "SurfaceStatus", "Survey",
     "SpecRow", "SpecVerdict", "SubTicket", "TICKET_PATTERN", "TYPE_ID_PATTERN", "ToggleDecision", "ToggleMode",
     "TogglesSetupReveal", "TogglesSetupRevealRequest", "TogglesSetupStateName",

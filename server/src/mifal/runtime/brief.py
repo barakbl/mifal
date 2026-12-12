@@ -126,6 +126,8 @@ class BriefContext:
     #: (`ContractFragment`s) for the Coder and the reviewers
     api_inventory: str = ""
     contracts: list[Any] = field(default_factory=list)
+    #: issue #693: the safety net rules (Coder) or the behavior-change notes (reviewers); "" when the repo has no net
+    net_section: str = ""
 
 
 @dataclass
@@ -1280,14 +1282,14 @@ def build_brief(ctx: BriefContext) -> Brief:
             CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
             requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.where_to_look.strip(), ctx.stubs.strip(),
+            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), ctx.where_to_look.strip(), ctx.stubs.strip(),
             _design_section(ctx), _step_section(ctx),
         ) if x]
         shared_end = [change] if change else []
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 
