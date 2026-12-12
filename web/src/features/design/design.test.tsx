@@ -223,6 +223,24 @@ describe('BriefPanel', () => {
     expect(screen.getByTestId('brief-grill')).toBeDisabled()
   })
 
+  it('prefills "What should it do?" from the issue body and keeps an emptied box empty', async () => {
+    m.getDesign.mockResolvedValue(state({ title: 'Safety net', body: 'Out of scope: coverage pages' }))
+    m.getBrief.mockResolvedValue(brief({ markdown: '' }))
+    renderPage()
+    const box = (await screen.findByTestId('brief-description')) as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe('Out of scope: coverage pages'))
+    expect(screen.queryByTestId('brief-cut')).not.toBeInTheDocument()
+    await userEvent.clear(box)
+    expect(box.value).toBe('') // the server still gets the ticket as its own section
+  })
+
+  it('says that a body over 20,000 characters is cut', async () => {
+    m.getDesign.mockResolvedValue(state({ title: 'Safety net', body: 'x'.repeat(25000) }))
+    m.getBrief.mockResolvedValue(brief({ markdown: '' }))
+    renderPage()
+    expect(await screen.findByTestId('brief-cut')).toHaveTextContent('Cut to the first 20,000 characters of 25,000')
+  })
+
   it('shows a failed approve in an alert and keeps Approve available for a retry', async () => {
     m.getDesign.mockResolvedValue(state())
     m.getBrief.mockResolvedValue(brief())

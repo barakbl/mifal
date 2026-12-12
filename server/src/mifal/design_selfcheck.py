@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,6 +20,7 @@ from . import design_approvals as da
 from .design_brief import parse_brief_markdown
 from .design_shots import read_index, take_shots
 from .runtime import design_state as ds
+from .runtime.redact import project_redactor
 
 if TYPE_CHECKING:
     from .design_build import DesignBuilder
@@ -31,7 +34,7 @@ SELFCHECK_LIMITS = (12, 420)
 MIN_LEFT_USD = 0.1
 #: the shots attached as images (the rest are listed by path)
 MAX_IMAGES = 8
-NO_SHOT_REASON = "no after-shot named: the designer did not show the change in a screenshot"
+NO_SHOT_REASON = "the designer said it applied this, but no after-shot shows it (not verified)"
 
 SHOT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -59,16 +62,46 @@ def label(screen: str, state: str, viewport: str, theme: str) -> str:
     return f"{screen} · {state or 'default'} · {viewport} · {theme}"
 
 
-def names_shot(shot: Any, shots: list[dict[str, Any]]) -> bool:
-    """Whether `shot` (screen, state, viewport, theme) is one of the taken shots (screen and state compare loosely)."""
+def _slug(x: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(x or "").lower()).strip("-")
+
+
+def _viewport(x: Any) -> str:
+    text = str(x or "").lower().strip().removesuffix("px").strip()
+    try:
+        return str(int(float(text)))
+    except ValueError:
+        return text
+
+
+def _theme(x: Any) -> str:
+    return str(x or "").lower().strip()
+
+
+_FIELDS = (("screen", _slug), ("state", _slug), ("viewport", _viewport), ("theme", _theme))
+
+
+def shot_mismatch(shot: Any, shots: list[dict[str, Any]]) -> str:
+    """Why `shot` names none of the taken shots: "" when it matches, else the field that fits no shot (compared loosely)."""
     if not isinstance(shot, dict):
-        return False
-    norm = lambda x: " ".join(str(x or "").lower().split())  # noqa: E731
-    return any(
-        norm(s.get("screen")) == norm(shot.get("screen")) and norm(s.get("state")) == norm(shot.get("state"))
-        and str(s.get("viewport")) == str(shot.get("viewport")) and str(s.get("theme")) == str(shot.get("theme"))
-        for s in shots
-    )
+        return "no shot named"
+    if not shots:
+        return "no shots taken"
+    best, missing = -1, ""
+    for s in shots:
+        for fits, (name, norm) in enumerate(_FIELDS):
+            if norm(s.get(name)) != norm(shot.get(name)):
+                if fits > best:  # the shot that agrees on the most fields says which one failed
+                    best, missing = fits, name
+                break
+        else:
+            return ""
+    return f"{missing} {shot.get(missing)!r} matches no shot"
+
+
+def names_shot(shot: Any, shots: list[dict[str, Any]]) -> bool:
+    """Whether `shot` (screen, state, viewport, theme) is one of the taken shots (slugs, `360` or `"360px"`, any case)."""
+    return shot_mismatch(shot, shots) == ""
 
 
 def touched_screens(
@@ -164,8 +197,10 @@ async def run(
         )
         second_pins = second.structured if second is not None and isinstance(second.structured, dict) else None
         if second is None or second.status != "ok" or second_pins is None:
-            return result  # the pass itself failed: keep what the designer reported
-        return _settle(result, reported, shots, [o for o in second_pins.get("pins", []) if isinstance(o, dict)])
+            return result  # the pass itself failed: keep what the designer reported (not a downgrade)
+        settled = _settle(result, reported, shots, [o for o in second_pins.get("pins", []) if isinstance(o, dict)])
+        _save(builder, number, record.seq, job, jdir, second_pins, settled)
+        return settled
     except Exception:  # noqa: BLE001 - a failed self-check never fails the job
         log.exception("design: the self-check of job %s failed", job.id)
         return result
@@ -175,8 +210,25 @@ async def run(
             check.parent.rmdir()  # the `shots-check` folder itself, when it is empty
 
 
+def _save(builder: DesignBuilder, number: int, seq: int, job: StudioJob, jdir: Path, answer: dict[str, Any], settled: Any) -> None:
+    """`jobs/<id>/selfcheck/output.json`: the pass's own answer and what mifal settled; the settled items go on the job."""
+    pins = [o for o in (settled.structured or {}).get("pins", []) if isinstance(o, dict)] if settled is not None else []
+    items = [
+        {"id": str(o.get("id")), "outcome": o.get("outcome"), "unverified": bool(o.get("unverified")), "reason": str(o.get("reason") or "")}
+        for o in pins
+    ]
+    try:
+        out = jdir / "selfcheck" / "output.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(project_redactor(builder.project).text(json.dumps({"answer": answer, "settled": items}, indent=1)), encoding="utf-8")
+        builder.studio.set_selfcheck(number, seq, job.id, items)
+    except Exception:  # noqa: BLE001 - saving the record never fails the job
+        log.exception("design: the self-check record of job %s could not be saved", job.id)
+
+
 def _settle(result: Any, reported: list[dict[str, Any]], shots: list[dict[str, Any]], second: list[dict[str, Any]] | None) -> Any:
-    """Rewrite `result.structured["pins"]`: an item stays `applied` only when the correction pass names an after-shot for it."""
+    """Rewrite `result.structured["pins"]`: an item the designer reported `applied` stays verified only when the correction
+    pass names an after-shot for it; otherwise it is `applied` + `unverified` with a reason (never silently re-sent)."""
     if result is None or not reported:
         return result
     said = {str(o.get("id")): o for o in second or []}
@@ -189,6 +241,9 @@ def _settle(result: Any, reported: list[dict[str, Any]], shots: list[dict[str, A
         if again.get("outcome") == "applied" and names_shot(again.get("shot"), shots):
             pins.append({**o, "reason": str(again.get("reason") or o.get("reason") or "")[:300], "shot": again["shot"]})
         else:
-            pins.append({**o, "outcome": "skipped", "reason": NO_SHOT_REASON if again.get("outcome") != "skipped" else str(again.get("reason") or NO_SHOT_REASON)})
+            why = shot_mismatch(again.get("shot"), shots) if again.get("outcome") == "applied" else "the pass did not say applied"
+            log.info("design: no after-shot verifies change %s: %s", o.get("id"), why)
+            reason = str(again.get("reason") or "")[:300] if again.get("outcome") == "skipped" else ""
+            pins.append({**o, "outcome": "applied", "unverified": True, "reason": reason or NO_SHOT_REASON})
     result.structured = {**(result.structured or {}), "pins": pins}
     return result

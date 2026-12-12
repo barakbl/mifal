@@ -13,8 +13,10 @@ from test_design_run import run
 from mifal import design_approvals as da
 from mifal import design_build as db
 from mifal import design_review as dr
+from mifal import design_selfcheck as sc
 from mifal import design_shots as shots
-from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, ScreenRequest
+from mifal.design_build import PinClosed
+from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, PatchPinRequest, ScreenRequest
 
 
 def _wide(path, width: int, bad: set[int] = frozenset(), delta: int = 100):
@@ -259,16 +261,64 @@ def test_the_designer_names_the_after_shot_for_every_applied_item(tmp_path):
     run(main())
 
 
-def test_an_item_the_designer_shows_in_no_shot_is_reported_as_not_applied_and_stays_approved(tmp_path):
+def test_an_item_the_designer_shows_in_no_shot_is_applied_unverified_with_a_reason(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         pin, job = _apply_with_pin(b, n, "Make the heading bigger [fake:selfcheck-noshot]")
         await db.drain()
         item = next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id)
-        assert item.status == "approved" and item.applied_in is None  # not applied: it waits for the next Apply
+        assert item.status == "applied" and item.unverified and item.applied_in == "v2" and item.reason  # never approved + empty reason
+        assert b._approved(design_of(h, n), "a") == []  # the next Apply does not send it again
+        run_job = next(j for j in h.record(n).studio_jobs if j.id == job.id)
+        assert [(x["id"], x["unverified"]) for x in run_job.selfcheck] == [(pin.id, True)] and run_job.selfcheck[0]["reason"]
+        assert (design_of(h, n) / "jobs" / job.id / "selfcheck" / "output.json").is_file()
+        # "Verify / Apply again": back to approved, flag cleared; a verified applied pin stays closed
+        back = b.patch_pin(n, "a", "v2", pin.id, PatchPinRequest(status="approved"))
+        assert back.status == "approved" and not back.unverified and back.applied_in is None and back.reason == ""
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_verified_applied_pin_cannot_be_patched(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin, _job = _apply_with_pin(b, n, "Make the heading bigger")
+        await db.drain()
+        assert next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id).unverified is False
+        with pytest.raises(PinClosed):
+            b.patch_pin(n, "a", "v2", pin.id, PatchPinRequest(status="approved"))
+        await h.rt.stop()
+
+    run(main())
+
+
+SHOTS = [{"screen": "Main screen", "state": "Regression flagged", "viewport": "360", "theme": "light"}]
+
+
+def test_names_shot_is_tolerant_and_says_which_field_failed():
+    ok = {"screen": "main-screen", "state": "regression-flagged", "viewport": 360, "theme": "Light"}
+    assert sc.names_shot(ok, SHOTS) and sc.shot_mismatch(ok, SHOTS) == ""
+    assert sc.names_shot({**ok, "viewport": "360px"}, SHOTS)
+    assert "viewport" in sc.shot_mismatch({**ok, "viewport": "desktop"}, SHOTS)
+    assert "state" in sc.shot_mismatch({**ok, "state": "loading"}, SHOTS)
+    assert not sc.names_shot(None, SHOTS) and sc.shot_mismatch(ok, []) == "no shots taken"
+
+
+def test_settle_keeps_a_named_shot_applied_and_downgrades_the_rest_to_unverified():
+    class R:
+        structured = None
+
+    reported = [{"id": "p1", "outcome": "applied"}, {"id": "p2", "outcome": "applied"}, {"id": "p3", "outcome": "skipped", "reason": "x"}]
+    second = [
+        {"id": "p1", "outcome": "applied", "shot": {"screen": "main-screen", "state": "regression-flagged", "viewport": 360, "theme": "LIGHT"}},
+        {"id": "p2", "outcome": "applied"},
+    ]
+    res = sc._settle(R(), reported, SHOTS, second)
+    p1, p2, p3 = res.structured["pins"]
+    assert p1["outcome"] == "applied" and not p1.get("unverified")
+    assert p2["outcome"] == "applied" and p2["unverified"] is True and p2["reason"] == sc.NO_SHOT_REASON
+    assert p3["outcome"] == "skipped"
 
 
 def test_the_self_check_is_skipped_without_a_browser_and_nothing_is_penalised(tmp_path, monkeypatch):

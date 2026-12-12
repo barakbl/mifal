@@ -186,6 +186,8 @@ class FeatureGrillInput(BaseModel):
 
     title: str = Field(max_length=300)
     description: str = Field("", max_length=20_000)
+    #: the design issue's body as written, sent as its own section so an emptied box does not lose it
+    ticket: str = Field("", max_length=60_000)
 
 
 class BriefScreen(BaseModel):

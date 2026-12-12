@@ -219,3 +219,21 @@ def test_feature_finish_without_a_brief_is_502(live):
 def test_ticket_finish_has_no_brief(live):
     res = live.post(f"{R}/grill/finish", json={"context": _ticket(), "answers": []})
     assert res.status_code == 200 and res.json()["brief"] is None
+
+
+def test_the_feature_grill_sees_the_ticket_as_written_and_treats_its_decisions_as_constraints(live):
+    seen = _spy(live)
+    ctx = {"kind": "feature", "feature": {"title": "Safety net", "description": "", "ticket": "Decision 1: x.\nOut of scope: coverage pages"}}
+    assert live.post(f"{R}/grill/questions", json={"context": ctx, "level": "quick"}).status_code == 200
+    assert "# The ticket as written\nDecision 1: x.\nOut of scope: coverage pages" in seen[0].prompt
+    assert "constraints" in seen[0].system_prompt
+    res = live.post(f"{R}/grill/finish", json={"context": ctx, "answers": []})
+    assert res.status_code == 200, res.text
+    assert "Out of scope: coverage pages" in seen[-1].prompt
+    assert "put them in `constraints`" in seen[-1].system_prompt and "`out_of_scope`" in seen[-1].system_prompt
+
+
+def test_a_feature_without_a_ticket_has_no_ticket_section(live):
+    seen = _spy(live)
+    assert live.post(f"{R}/grill/questions", json={"context": _feature(), "level": "quick"}).status_code == 200
+    assert "The ticket as written" not in seen[0].prompt

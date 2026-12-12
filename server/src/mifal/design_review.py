@@ -190,6 +190,8 @@ def _outcome(pin: dict[str, Any]) -> str:
     if status == "rejected":
         return f"rejected: {reason}"
     if status == "applied":
+        if pin.get("unverified"):
+            return "applied, unverified" + (f": {reason}" if reason else "")
         return "approved and applied" + (f" ({reason})" if reason else "")
     if status == "approved":
         return "approved, not applied yet"

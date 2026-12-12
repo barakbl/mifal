@@ -46,6 +46,8 @@ class StudioJob(BaseModel):
     last_activity_at: str | None = None
     #: apply: how many changes were sent
     applying: int | None = None
+    #: the self-check's settled outcome of each item it looked at: `{id, outcome, unverified, reason}`
+    selfcheck: list[dict[str, object]] = Field(default_factory=list)
     #: usual duration of this kind of job in seconds, `[low, high]`; None without history (read time: not stored)
     typical_s: list[int] | None = None
 
@@ -66,6 +68,8 @@ class StudioState(BaseModel):
     options: list[dict[str, object]] = Field(default_factory=list)
     #: the design issue's title (the feature grill's starting name)
     title: str = ""
+    #: the design issue's body (the feature grill's starting text), cut at 60,000 characters
+    body: str = ""
 
 
 class RaiseBudgetRequest(BaseModel):
@@ -246,6 +250,8 @@ class Pin(BaseModel):
     #: the version it was raised on, and the one that applied it
     version: str = ""
     applied_in: str | None = None
+    #: the designer said it applied the change but mifal could not verify it in an after-shot (`reason` says why)
+    unverified: bool = False
     #: how many times a later review raised the same thing again (the merge step), and their wording
     bumps: int = 0
     notes: list[str] = Field(default_factory=list)

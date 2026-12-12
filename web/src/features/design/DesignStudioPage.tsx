@@ -277,7 +277,7 @@ export default function DesignStudioPage() {
           </section>
         )}
 
-        {parked && <BriefPanel number={number} title={s?.title ?? ''} />}
+        {parked && <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />}
         {parked && <OpenQuestions number={number} />}
 
         {!s && design.isError ? (

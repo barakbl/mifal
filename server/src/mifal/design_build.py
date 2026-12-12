@@ -821,7 +821,7 @@ class DesignBuilder:
         def finish(done: StudioJob, result: Any) -> None:
             structured = result.structured if result is not None and isinstance(result.structured, dict) else {}
             outcomes = {
-                str(o.get("id")): (str(o.get("outcome")), str(o.get("reason") or ""))
+                str(o.get("id")): (str(o.get("outcome")), str(o.get("reason") or ""), bool(o.get("unverified")))
                 for o in structured.get("pins", []) if isinstance(o, dict)
             }
             summary = str(structured.get("summary") or _first_line(result.text if result else ""))
@@ -882,7 +882,7 @@ class DesignBuilder:
 
     def _finalize(
         self, number: int, option: str, version: str, stage: Path, job: StudioJob, *, kind: str, from_version: str | None,
-        brief_text: str, summary: str, outcomes: dict[str, tuple[str, str]] | None = None,
+        brief_text: str, summary: str, outcomes: dict[str, tuple[str, str, bool]] | None = None,
         pin_ids: list[str] | None = None, profile: str = "",
     ) -> None:
         record = self._record(number)
@@ -936,7 +936,7 @@ class DesignBuilder:
             snap.write_text(text, encoding="utf-8")
 
     def _settle_changes(
-        self, design: Path, option: str, new: str, target: Path, outcomes: dict[str, tuple[str, str]], sent: set[str],
+        self, design: Path, option: str, new: str, target: Path, outcomes: dict[str, tuple[str, str, bool]], sent: set[str],
     ) -> None:
         """The changes that were sent: done by the agent → `applied` (in the new version); skipped and the target is still
         there → stay `approved` for the next apply; the target is gone → `rejected` with the reason. The list is the
@@ -946,9 +946,10 @@ class DesignBuilder:
         for c in data.get(option, []):
             if c.get("status") != "approved" or c.get("id") not in sent:
                 continue
-            outcome, reason = outcomes.get(c["id"], ("skipped", ""))
+            outcome, reason, unverified = outcomes.get(c["id"], ("skipped", "", False))
             if outcome == "applied":
-                c["status"], c["applied_in"], c["reason"] = "applied", new, reason or f"applied in {new}"
+                c["status"], c["applied_in"], c["unverified"] = "applied", new, unverified
+                c["reason"] = reason or (f"applied in {new}, not verified in a screenshot" if unverified else f"applied in {new}")
             elif c.get("source") != "chat" and not any(selector_matches(h, str(c.get("selector", "body"))) for h in htmls):
                 c["status"], c["reason"] = "rejected", f"the target no longer exists in {new}"
         dc.write(design, data)
@@ -1041,12 +1042,15 @@ class DesignBuilder:
         pin = next((p for p in data.get(option, []) if p.get("id") == pin_id), None)
         if pin is None:
             raise NotFound("no such pin")
-        if pin["status"] in ("applied", "rejected"):
+        reopen = pin["status"] == "applied" and pin.get("unverified") and req.status == "approved"  # "Verify / Apply again"
+        if pin["status"] in ("applied", "rejected") and not reopen:
             raise PinClosed(f"a change that is {pin['status']} cannot be changed")
         if req.status is not None and pin.get("source", "you") not in ("you", "chat"):
             raise BadPin("a review finding is decided with approve, reject or carry")
         if req.status is not None:
             pin["status"] = req.status
+        if reopen:
+            pin["unverified"], pin["applied_in"], pin["reason"] = False, None, ""
         if req.text is not None:
             pin["text"] = project_redactor(self.project).text(req.text.strip())
         dc.write(design, data)
