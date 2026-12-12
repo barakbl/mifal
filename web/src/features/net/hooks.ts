@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { ApproveNetRequest, NetLoopState, NetView, StartNetRequest } from '@/lib/api/types'
+import type { ApproveNetRequest, NetLoopState, NetView, StartNetRequest, SurfaceMap } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** The nets of the repo (a running one blocks a new one: R3). */
@@ -83,14 +83,41 @@ export function useCloseNet(issue: number) {
   })
 }
 
-/** The loop state of a net: the suspected bugs and the dead code waiting for a decision. */
-export function useNetLoop(issue: number) {
+const LIVE = ['building_harness', 'running', 'paused']
+
+/** The gauge loop of a net; polled while it is live, quiet once it has stopped. */
+export function useNetLoop(issue: number, enabled = true) {
   const repo = useRepoId()
   return useQuery<NetLoopState>({
     queryKey: qk.netLoop(repo, issue),
     queryFn: () => api.getNetLoop(repo, issue),
+    enabled: enabled && Number.isInteger(issue) && issue > 0,
+    refetchInterval: (q) => (q.state.data && !LIVE.includes(q.state.data.stop.state) ? false : 5_000),
+    retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+}
+
+export function useNetSurface(issue: number) {
+  const repo = useRepoId()
+  return useQuery<SurfaceMap>({
+    queryKey: qk.netSurface(repo, issue),
+    queryFn: () => api.getNetSurface(repo, issue),
     enabled: Number.isInteger(issue) && issue > 0,
     retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+}
+
+/** The final report's action: one ticket that adds the Safety net check to the dev workflow. */
+export function useAddNetCheck(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.addNetCheck(repo, issue),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.netLoop(repo, issue), state)
+      toast.success(`Ticket #${state.check_ticket} opened`)
+    },
+    onError: (e) => toast.error('Could not add the check', { description: e instanceof Error ? e.message : undefined }),
   })
 }
 

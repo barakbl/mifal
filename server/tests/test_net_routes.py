@@ -129,3 +129,15 @@ def test_loop_routes_tick_files_children_and_decides_findings(api, project: Proj
     assert api.post(f"{R}/net/{issue}/loop/bugs/nope/ticket").status_code == 404
     assert api.post(f"{R}/net/{issue}/loop/dead-code/nope/confirm").status_code == 404
     assert api.post(f"{R}/net/{issue}/loop/dead-code/nope/maybe").status_code == 422
+
+
+def test_surface_and_add_check_routes(api) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.get(f"{R}/net/{issue}/surface").json()["reason"] == "not_approved"
+    assert api.post(f"{R}/net/{issue}/loop/add-check").json()["reason"] == "not_approved"
+    assert api.get(f"{R}/net/999/surface").status_code == 404
+    api.post(f"{R}/net/{issue}/approve", json={})
+    items = api.get(f"{R}/net/{issue}/surface").json()["items"]
+    assert [i["id"] for i in items] == ["http_route:/items"] and items[0]["status"] == "missing"
+    first = api.post(f"{R}/net/{issue}/loop/add-check").json()["check_ticket"]
+    assert first and api.post(f"{R}/net/{issue}/loop/add-check").json()["check_ticket"] == first
