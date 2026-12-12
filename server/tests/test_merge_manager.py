@@ -1265,3 +1265,17 @@ def test_check_names_are_empty_when_github_fails(live, monkeypatch):
     r = live.get(f"{R}/workflows/default/merge-rules/check-names")
     assert r.status_code == 200
     assert r.json() == {"names": []}
+
+
+def test_a_safety_net_pr_never_auto_merges_when_the_net_gate_refuses(live):
+    """R43: an `auto` risk level does not merge a net scenario PR that fails the gate (here: 2 passes on the base)."""
+    from mifal.schemas import ChildTicket, NetLoopState
+
+    net, ordinary = seed(live, 20, "low"), seed(live, 21, "low")
+    fake(live).add_labels(20, ["safety-net-scenario"])
+    d = ctx_of(live).project.mifal_dir / "net"
+    d.mkdir(parents=True, exist_ok=True)
+    state = NetLoopState(issue=1, children=[ChildTicket(issue=20, kind="scenario", passes_on_base=2, approvals=1)])
+    (d / "1.loop.json").write_text(state.model_dump_json(), encoding="utf-8")
+    assert merge(live) == {20: "needs_review", 21: "merged"}
+    assert state_of(live, net) == "open" and state_of(live, ordinary) == "merged"

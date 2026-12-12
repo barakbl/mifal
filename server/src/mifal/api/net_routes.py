@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import Path as PathParam
 
+from ..net_loop import NetLoop
+from ..net_loop_env import HubLoopEnv
 from ..net_service import NetError, NetService
-from ..schemas import ApproveNetRequest, NetView, StartNetRequest
+from ..schemas import ApproveNetRequest, NetLoopState, NetView, StartNetRequest
 from .deps import ApiError, ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
@@ -74,5 +76,49 @@ def approve_net(issue: IssueParam, body: ApproveNetRequest, request: Request) ->
 def close_net(issue: IssueParam, request: Request) -> NetView:
     try:
         return _service(request).close(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+def _loop(request: Request) -> NetLoop:
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    github = runtime.ports.github
+    if github is None:
+        raise HTTPException(503, "no GitHub repo is resolved")
+    project = ctx_of(request).project
+    return NetLoop(project, github, HubLoopEnv(project, github, runtime, ctx_of(request).engine))
+
+
+@router.get("/net/{issue}/loop")
+def get_loop(issue: IssueParam, request: Request) -> NetLoopState:
+    try:
+        return _loop(request).get(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/loop/tick")
+def tick_loop(issue: IssueParam, request: Request) -> NetLoopState:
+    try:
+        return _loop(request).tick(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/loop/dead-code/{ident}/{action}")
+def decide_dead_code(issue: IssueParam, ident: str, action: Literal["confirm", "reject"], request: Request) -> NetLoopState:
+    try:
+        loop = _loop(request)
+        return loop.confirm_dead_code(issue, ident) if action == "confirm" else loop.reject_dead_code(issue, ident)
+    except NetError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/loop/bugs/{ident}/ticket")
+def file_bug(issue: IssueParam, ident: str, request: Request) -> NetLoopState:
+    try:
+        return _loop(request).file_bug_ticket(issue, ident)
     except NetError as exc:
         raise _error(exc) from exc

@@ -58,3 +58,36 @@ Unknown keys are ignored; a bad value is an error naming the key.
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
 - Not yet (to be owned by a follow-up ticket of the #684 umbrella): the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.
+
+## Gauge loop (#690)
+
+After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no timer: the route
+`POST /net/{issue}/loop/tick` (and, later, the engine wiring) calls it, and a tick is idempotent.
+
+- **State** is `<repo>/.mifal/net/<issue>.loop.json` (`NetLoopState`): rounds with the three gauges and their change
+  since the last round, child tickets (kind `harness`/`scenario`/`gap`, status, PR, cost), spent USD, suspected bugs, dead
+  code, surviving mutants and the stop status. `NetView` is unchanged.
+- **Round**: when no scenario/gap child is in flight, the loop measures *surface* (covered / all, a weak item does not
+  count), *reach* (the language adapter reads `coverage json` or istanbul `coverage-final.json`; lines of dead code are
+  left out) and *mutation* (a seeded sample of 50 small mutations on reached lines: flip a condition, drop a call, change
+  a constant; the score is killed / judged; survivors mark the surfaces of the scenarios that reach them `weak`). A
+  language without an adapter shows the gauge as `null` (not available) and the stop rule skips it.
+- **Stop rule**: targets met (every available gauge) > budget spent > plateau (the last `plateau_rounds` rounds each gained
+  under `plateau_gain` points) > running. The loop then files nothing more and keeps a final list of what is uncovered.
+- **Children**: missing surfaces are grouped by area into scenario tickets (label `safety-net-scenario`); weak surfaces
+  and rejected dead code become gap tickets (`safety-net-gap`). At most `net.cap` are in flight: the net has its own cap.
+- **Pausing**: while this repo waits for a run slot (queued tickets) or the Claude usage limit is active, a tick files
+  nothing and closes no round (`stop.state` is `paused`, `paused_reason` says why); the next free tick resumes.
+- **Merge guard (R43)**: a PR of a scenario/gap ticket is auto-merge-eligible only when every changed file is under the net
+  folder, the scenario passed 3 times against the base, the black-box lint is clean (no import of app code) and exactly one
+  reviewer approved. Otherwise it never auto-merges and the board's review rule applies. Other PRs are untouched
+  (`net_gate.merge_gate`, called from `merge_manager._decide`).
+- **Findings (R46, R47)**: agents write `<folder>/findings.json`:
+  `{"suspected_bugs": [{"id", "scenario", "observed", "why"}], "dead_code": [{"id", "file", "lines": [n], "reason"}]}`.
+  Dead code is out of the reach denominator at once (`waiting`); `confirm` keeps it out, `reject` counts it again and files
+  a gap ticket. `POST .../loop/bugs/{id}/ticket` opens a ticket for a suspected bug (once).
+- Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
+  `POST /net/{issue}/loop/bugs/{id}/ticket`.
+- Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
+  available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count), and calling `tick` from the
+  engine/board.
