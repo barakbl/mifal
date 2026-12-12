@@ -170,6 +170,7 @@ class GhReview(BaseModel):
     state: str  # APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
     body: str = ""
     submitted_at: str = ""
+    commit_id: str = ""  # the head commit the review was made on
 
 
 class GhReviewComment(BaseModel):

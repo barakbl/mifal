@@ -17,6 +17,10 @@ class FakeGh:
         self.issues: list[tuple[int, str, list[str]]] = []
         self.links: list[tuple[int, int]] = []
         self.next = 100
+        self.labels: list[str] = []
+
+    def ensure_labels(self, labels: list) -> None:
+        self.labels += [name for name, _, _ in labels]
 
     def create_issue(self, title: str, body: str, labels: list[str]):
         self.next += 1
@@ -172,6 +176,25 @@ def test_plateau_and_budget_stop_the_loop(project, gh, env) -> None:
     env.info[s.children[0].issue] = ChildInfo(status="closed")
     env.costs[s.children[0].issue] = 2.5
     assert loop.tick(1).stop.state == "budget"
+
+
+def test_a_net_with_nothing_left_to_file_settles_instead_of_stalling(project, gh, env) -> None:
+    """Surface at 100%, reach under target: nothing to file, nothing in flight: the loop ends (plateau), it does not run forever."""
+    _approve(project)
+    _routes(project, [("a", "")])
+    _tag(project, ["http_route:/a"])
+    (project.root / "app" / "api.py").write_text('@r.get("/a")\ndef a(x):\n    return x\n', encoding="utf-8")
+    env.report = {"files": {"app/api.py": {"executed_lines": [1, 2], "missing_lines": [3, 4]}}}
+    s = _loop(project, gh, env).tick(1)
+    assert s.stop.state == "plateau" and not gh.issues and not s.round_open and s.gauges.reach == 50.0
+
+
+def test_a_blank_gauge_says_why_and_the_labels_exist_before_filing(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    s = _loop(project, gh, env).tick(1)  # the fake env has no coverage report: the reach tool "could not run"
+    assert s.gauges.reach is None and "reach tool" in s.unavailable["reach"] and "mutation" in s.unavailable
+    assert gh.issues and "safety-net-scenario" in gh.labels
 
 
 def test_pausing_on_queued_tickets_or_the_usage_limit_then_resuming(project, gh, env) -> None:

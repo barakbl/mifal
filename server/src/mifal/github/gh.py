@@ -483,6 +483,7 @@ class GhCliGitHub:
                 state=d.get("state") or "",
                 body=d.get("body") or "",
                 submitted_at=d.get("submitted_at") or "",
+                commit_id=d.get("commit_id") or "",
             )
             for d in raw
             if _trusted(d)

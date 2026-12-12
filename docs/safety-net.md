@@ -73,14 +73,18 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   a constant; the score is killed / judged; survivors mark the surfaces of the scenarios that reach them `weak`). A
   language without an adapter shows the gauge as `null` (not available) and the stop rule skips it.
 - **Stop rule**: targets met (every available gauge) > budget spent > plateau (the last `plateau_rounds` rounds each gained
-  under `plateau_gain` points) > running. The loop then files nothing more and keeps a final list of what is uncovered.
+  under `plateau_gain` points; the first round is the baseline and does not count) > running. A round that files nothing with
+  nothing in flight also ends as `plateau`. `stop.state` is one of `building_harness`, `running`, `paused`, `targets_met`,
+  `plateau`, `budget`. A blank gauge carries its reason in `unavailable` (e.g. reach: "the reach tool could not run"). The loop then files nothing more and keeps a final list of what is uncovered.
 - **Children**: missing surfaces are grouped by area into scenario tickets (label `safety-net-scenario`); weak surfaces
   and rejected dead code become gap tickets (`safety-net-gap`). At most `net.cap` are in flight: the net has its own cap.
 - **Pausing**: while this repo waits for a run slot (queued tickets) or the Claude usage limit is active, a tick files
   nothing and closes no round (`stop.state` is `paused`, `paused_reason` says why); the next free tick resumes.
 - **Merge guard (R43)**: a PR of a scenario/gap ticket is auto-merge-eligible only when every changed file is under the net
   folder, the scenario passed 3 times against the base, the black-box lint is clean (no import of app code) and exactly one
-  reviewer approved. Otherwise it never auto-merges and the board's review rule applies. Other PRs are untouched
+  reviewer approved. The gate reads the PR live at merge time: approvals count only on the PR's current head, the passes
+  file `<n>.passes` (`{"passes": n, "sha": "<head>"}`) counts only for that head, the lint reads the files as they are at the
+  head (`git show`), and any read failure refuses. A child is recognised by the loop record, not by its labels. Otherwise it never auto-merges and the board's review rule applies. Other PRs are untouched
   (`net_gate.merge_gate`, called from `merge_manager._decide`).
 - **Findings (R46, R47)**: agents write `<folder>/findings.json`:
   `{"suspected_bugs": [{"id", "scenario", "observed", "why"}], "dead_code": [{"id", "file", "lines": [n], "reason"}]}`.
@@ -89,5 +93,5 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 - Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
   `POST /net/{issue}/loop/bugs/{id}/ticket`.
 - Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
-  available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count), and calling `tick` from the
+  available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.

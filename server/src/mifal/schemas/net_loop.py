@@ -86,4 +86,5 @@ class NetLoopState(BaseModel):
     survivors: list[Mutant] = []
     weak: list[str] = Field(default_factory=list)  # surface ids whose scenarios let a mutant live
     uncovered: list[str] = Field(default_factory=list)  # the final report: what is still not covered
+    unavailable: dict[str, str] = Field(default_factory=dict)  # gauge -> why it is blank (shown by the UI)
     round_open: bool = False  # children of the current round are still in flight

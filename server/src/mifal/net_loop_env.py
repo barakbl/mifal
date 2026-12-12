@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Literal
 
+from . import net_gate
 from .config import Project
 from .net_loop import ChildInfo
 from .runtime.runindex import RunIndex, now_iso
@@ -41,22 +41,10 @@ class HubLoopEnv:
             status = "closed"
         elif pr is not None:
             status = "in_progress"
-        approvals = 0
-        if pr is not None and pr.state == "open":
-            latest: dict[str, str] = {}
-            for r in self.github.list_reviews(pr.number):  # a reviewer's last decisive review counts
-                if r.state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-                    latest[r.author or ""] = r.state
-            approvals = sum(1 for s in latest.values() if s == "APPROVED")
-        return ChildInfo(status=status, pr=pr.number if pr else None, passes_on_base=self._passes(issue), approvals=approvals)  # type: ignore[arg-type]
-
-    def _passes(self, issue: int) -> int:
-        """Passes against the base commit, written by the step that repeats the scenario: `<mifal dir>/net/<n>.passes`."""
-        path = self.project.mifal_dir / "net" / f"{issue}.passes"
-        try:
-            return max(0, int(json.loads(path.read_text(encoding="utf-8"))))
-        except (OSError, ValueError):
-            return 0
+        head = pr.head_sha if pr is not None else ""
+        approvals = net_gate.live_approvals(self.github, pr.number, head) if pr is not None and pr.state == "open" else 0
+        return ChildInfo(status=status, pr=pr.number if pr else None, passes_on_base=net_gate.read_passes(self.project, issue, head),  # type: ignore[arg-type]
+                         approvals=approvals)
 
     def cost_of(self, issue: int) -> float:
         return sum(r.cost_usd for r in RunIndex(self.project, self.engine).list(str(issue)))

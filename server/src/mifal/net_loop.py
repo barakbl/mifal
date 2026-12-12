@@ -128,6 +128,9 @@ class NetLoop:
         if items is None:
             items = self._items(view, cfg, state)
         self._file_children(state, view, cfg, items, in_flight)
+        if not state.round_open and not in_flight:  # nothing filed and nothing in flight: no later tick can change anything
+            state.stop = StopStatus(state="plateau", reason="Nothing is left to file: no surface is missing or weak and nothing is in flight.")
+            state.uncovered = [f"{i.id} ({i.status})" for i in items if i.status != "covered"]
         return self._save(state)
 
     # -- config the approval may have overridden --------------------------------------------
@@ -156,7 +159,12 @@ class NetLoop:
         state.spent_usd = round(sum(c.cost_usd for c in state.children), 4)
         return state
 
+    def _ensure_labels(self) -> None:
+        self.github.ensure_labels([(SCENARIO_LABEL, "0e8a16", "Safety net scenario ticket"), (GAP_LABEL, "fbca04", "Safety net gap ticket"),
+                                   (BUG_LABEL, "d73a4a", "Suspected bug found by the safety net")])
+
     def _file(self, state: NetLoopState, view: NetView, kind: str, title: str, body: str, targets: list[str], label: str) -> None:
+        self._ensure_labels()
         issue = self.github.create_issue(title, body, [label])
         state.children.append(ChildTicket(issue=issue.number, kind=kind, targets=targets, round=len(state.rounds)))  # type: ignore[arg-type]
         self._save(state)  # saved before linking: a retry never opens a second ticket for the same gap
@@ -214,12 +222,22 @@ class NetLoop:
                          if adapter_for(lang.language).reach_available), None)
         reach: float | None = None
         mutation: float | None = None
-        if language is not None:
+        state.unavailable = {}
+        if language is None:
+            state.unavailable = {"reach": "no reach adapter for the repo's languages", "mutation": "no reach adapter for the repo's languages"}
+        else:
             report = self.env.run_reach(language)
-            if report is not None:
+            if report is None:
+                state.unavailable = {"reach": "the reach tool could not run (not wired to the repo's launch recipe yet)",
+                                     "mutation": "mutation needs the reach report, which is not available"}
+            else:
                 reach = net_gauges.reach_pct(language, report, self._excluded(state))
                 if adapter_for(language).mutation_available:
                     mutation = self._mutation(state, language, report, len(state.rounds) + 1)
+                    if mutation is None:
+                        state.unavailable["mutation"] = "no mutant could be judged (the mutant runner is not wired yet or no reached line to mutate)"
+                else:
+                    state.unavailable["mutation"] = f"no mutation adapter for {language}"
         items = self._items(view, cfg, state)  # the weak set may have changed
         gauges = Gauges(surface=net_gauges.surface_pct(items), reach=reach, mutation=mutation)
         prev = state.rounds[-1].gauges if state.rounds else None
@@ -294,6 +312,7 @@ class NetLoop:
             bug = self._find(state, "bug", ident)
             if bug.ticket is not None:
                 return state
+            self._ensure_labels()
             created = self.github.create_issue(f"Suspected bug: {bug.observed[:60] or bug.id}",
                                                f"Found by scenario `{bug.scenario}`.\n\nObserved: {bug.observed}\n\nWhy it looks wrong: {bug.why}",
                                                [BUG_LABEL])

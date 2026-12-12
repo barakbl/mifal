@@ -10,6 +10,8 @@ from mifal import net_gate
 from mifal.schemas import ChildTicket, NetLoopState
 
 FOLDER = "e2e/net"
+SHA = "abc123"
+OK_SPEC = "import { test } from '@playwright/test';\n"
 
 
 def test_a_clean_pr_passes_and_each_rule_refuses() -> None:
@@ -35,31 +37,65 @@ def test_blackbox_lint_flags_app_imports_only(tmp_path: Path) -> None:
 
 
 class _Gh:
-    def __init__(self, labels: list[str], files: list[str]) -> None:
-        self.labels, self.files = labels, files
+    def __init__(self, files: list[str], reviews: list | None = None, head: str = SHA, fail: bool = False) -> None:
+        self.files, self.head, self.fail = files, head, fail
+        self.reviews = reviews if reviews is not None else [_review("a", "APPROVED")]
 
-    def get_issue(self, n: int):
-        return SimpleNamespace(labels=self.labels)
+    def get_pr(self, n: int):
+        if self.fail:
+            raise RuntimeError("github is down")
+        return SimpleNamespace(head_sha=self.head)
 
     def list_pr_files(self, n: int) -> list[str]:
         return self.files
 
+    def list_reviews(self, n: int):
+        return self.reviews
 
-def _record(project, passes: int, approvals: int) -> None:
+
+def _review(author: str, state: str, sha: str = SHA):
+    return SimpleNamespace(author=author, state=state, commit_id=sha)
+
+
+def _reader(texts: dict[str, str]):
+    return lambda root, sha, n: (lambda path: texts.get(path))
+
+
+def _record(project, passes: int | None = 3, sha: str = SHA) -> None:
     d = project.mifal_dir / "net"
     d.mkdir(parents=True, exist_ok=True)
-    state = NetLoopState(issue=1, children=[ChildTicket(issue=7, kind="scenario", passes_on_base=passes, approvals=approvals)])
+    state = NetLoopState(issue=1, children=[ChildTicket(issue=7, kind="scenario")])
     (d / "1.loop.json").write_text(state.model_dump_json(), encoding="utf-8")
+    if passes is not None:
+        (d / "7.passes").write_text(json.dumps({"passes": passes, "sha": sha}), encoding="utf-8")
 
 
-def test_merge_gate_only_judges_net_children(project) -> None:
-    assert net_gate.merge_gate(project, _Gh(["safety-net-scenario"], []), 7, 70) is None  # no loop record: untouched
-    _record(project, 3, 1)
-    assert net_gate.merge_gate(project, _Gh(["bug"], []), 7, 70) is None  # an ordinary ticket
-    good = net_gate.merge_gate(project, _Gh(["safety-net-scenario"], [f"{FOLDER}/a.spec.ts"]), 7, 70)
+def _gate(project, gh, texts=None):
+    return net_gate.merge_gate(project, gh, 7, 70, reader=_reader({f"{FOLDER}/a.spec.ts": OK_SPEC} if texts is None else texts))
+
+
+def test_merge_gate_only_judges_children_in_the_loop_record(project) -> None:
+    assert _gate(project, _Gh([f"{FOLDER}/a.spec.ts"])) is None  # no loop record: untouched
+    _record(project)
+    assert net_gate.merge_gate(project, _Gh([]), 8, 80) is None  # an ordinary ticket
+    good = _gate(project, _Gh([f"{FOLDER}/a.spec.ts"]))
     assert good is not None and good.ok
-    bad = net_gate.merge_gate(project, _Gh(["safety-net-gap"], [f"{FOLDER}/a.spec.ts", "README.md"]), 7, 70)
+    bad = _gate(project, _Gh([f"{FOLDER}/a.spec.ts", "README.md"]))
     assert bad is not None and not bad.ok
-    _record(project, 2, 1)
-    assert not net_gate.merge_gate(project, _Gh(["safety-net-scenario"], [f"{FOLDER}/a.spec.ts"]), 7, 70).ok
-    assert json.loads((project.mifal_dir / "net" / "1.loop.json").read_text())["children"][0]["passes_on_base"] == 2
+
+
+def test_the_gate_reads_the_pr_live_and_fails_closed(project) -> None:
+    files = [f"{FOLDER}/a.spec.ts"]
+    _record(project, passes=2)
+    assert not _gate(project, _Gh(files)).ok  # 2 passes
+    _record(project, passes=3, sha="old")
+    assert not _gate(project, _Gh(files)).ok  # the passes were run on another head
+    _record(project)
+    assert not _gate(project, _Gh(files, [_review("a", "APPROVED", "old")])).ok  # approval of a stale head
+    assert not _gate(project, _Gh(files, [_review("a", "APPROVED"), _review("b", "APPROVED")])).ok  # two reviewers
+    assert _gate(project, _Gh(files, [_review("a", "APPROVED", "old"), _review("a", "APPROVED")])).ok
+    assert not _gate(project, _Gh(files, [_review("a", "APPROVED"), _review("a", "CHANGES_REQUESTED")])).ok
+    assert not _gate(project, _Gh(files, fail=True)).ok  # a read error never falls back to the ordinary rules
+    assert not _gate(project, _Gh(files), texts={}).ok  # the file at the head cannot be read
+    bad = _gate(project, _Gh(files), texts={files[0]: "import { x } from '../../src/x';\n"})
+    assert not bad.ok and "imports app code" in bad.reasons[0]  # linted at the PR head, not the checkout
