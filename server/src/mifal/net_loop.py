@@ -342,7 +342,11 @@ class NetLoop:
             state = self.get(issue)
             if state.check_step is not None:
                 return state
-            state.check_step = profile.add_net_nodes_to_workflows(self.project, WorkflowStore(self.project))
+            errors: list[str] = []
+            notes = profile.add_net_nodes_to_workflows(self.project, WorkflowStore(self.project), errors)
+            if errors:  # not saved: the button stays, so the person can retry
+                raise NetError(500, "could not add the Safety net check: " + "; ".join(errors), "check_step_failed")
+            state.check_step = notes
             return self._save(state)
 
 

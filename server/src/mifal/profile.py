@@ -518,10 +518,11 @@ def migrate_contract_node(project: Project, store: WorkflowStore) -> list[str]:
     return notes
 
 
-def add_net_nodes_to_workflows(project: Project, store: WorkflowStore) -> list[str]:
+def add_net_nodes_to_workflows(project: Project, store: WorkflowStore, errors: list[str] | None = None) -> list[str]:
     """Publish the "Net first" and "Safety net check" steps into every dev-shaped workflow that lacks them (a new version;
     the editor draft stays; the version is re-activated only if its base was active). Returns one note per changed
-    workflow. No marker: `migrate_net_nodes` guards the one-time run, the final report's action calls this directly."""
+    workflow. No marker: `migrate_net_nodes` guards the one-time run, the final report's action calls this directly.
+    A workflow that fails is logged and skipped; with `errors` given, its id and message are appended there too."""
     from .templates import add_net_nodes
 
     notes: list[str] = []
@@ -545,6 +546,8 @@ def add_net_nodes_to_workflows(project: Project, store: WorkflowStore) -> list[s
             notes.append(f"{meta.name}: v{new.version} {'(active) ' if was_active else ''}checks the safety net")
         except Exception as exc:  # noqa: BLE001 - one broken workflow must not block the others
             log.warning("net nodes migration: could not change %s: %s", wf_id, exc)
+            if errors is not None:
+                errors.append(f"{wf_id}: {exc}")
     return notes
 
 

@@ -330,6 +330,25 @@ def test_add_check_step_with_the_steps_already_there_changes_nothing(project, gh
     assert store.latest("default").version == before
 
 
+def test_add_check_step_that_fails_to_publish_errors_and_saves_nothing(project, gh, env, monkeypatch) -> None:
+    from contract_helpers import without_net
+    from mifal.workflows import WorkflowStore
+
+    _approve(project)
+    store = WorkflowStore(project)
+    store.publish("default", without_net(store.latest("default").graph), "old shape")
+
+    def boom(self, *a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(WorkflowStore, "publish", boom)
+    loop = _loop(project, gh, env)
+    with pytest.raises(NetError) as err:
+        loop.add_check_step(1)
+    assert err.value.status == 500 and "disk full" in str(err.value)
+    assert loop.get(1).check_step is None
+
+
 def test_add_check_step_needs_an_approved_net(project, gh, env) -> None:
     d = project.mifal_dir / "net"
     d.mkdir(parents=True, exist_ok=True)
