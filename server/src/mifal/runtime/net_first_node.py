@@ -12,7 +12,8 @@ import logging
 from typing import TYPE_CHECKING
 
 from .. import net_check
-from ..net_service import NetError, NetService
+from ..net_config import NetConfigError, load_net_config
+from ..net_service import HARNESS_LABEL, NetError, NetService
 from ..schemas import CheckRunResult, NetLoopState, StartNetRequest, StepRecord
 from .contract_node import _skip, _write
 
@@ -38,10 +39,10 @@ def find_ready(svc: NetService, files: list[str]) -> int | None:
     return None
 
 
-def _stop(ex: "RunExecutor", step: StepRecord, why: str, details: dict[str, object]) -> str:
+def _stop(ex: "RunExecutor", step: StepRecord, why: str, details: dict[str, object], state: str = "blocked") -> str:
     """The net is not ready: `fail` goes to the person (the Planner questions review), who answers when it is."""
     step.summary = why
-    _write(ex, step, CheckRunResult(status="fail", summary=why, details={"state": "building", **details}))
+    _write(ex, step, CheckRunResult(status="fail", summary=why, details={"state": state, **details}))
     ex._event("error", why, step=step.id)
     return "fail"
 
@@ -56,10 +57,18 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     plan = ex._latest_plan()
     if not net_check.is_refactor(labels, r.issue.title if r.issue else "", "", plan.risk.note if plan else ""):
         return _skip(ex, step, "this is not a refactor ticket")
+    if HARNESS_LABEL in labels:
+        return _skip(ex, step, "this ticket builds the net itself")
+    try:
+        load_net_config(ex.env.project.config)
+    except NetConfigError as exc:
+        return _skip(ex, step, f"the net config cannot be used ({exc})")
+    svc = NetService(ex.env.project, github)
+    if not await asyncio.to_thread(svc.list):
+        return _skip(ex, step, "this repo has no safety net")
     files = list(plan.files or []) if plan else []
     if not files:
         return _stop(ex, step, "A refactor needs its area net first, and the plan names no files: name the files to pin", {})
-    svc = NetService(ex.env.project, github)
     ready = await asyncio.to_thread(find_ready, svc, files)
     if ready is None:
         running = await asyncio.to_thread(svc.running)
@@ -72,7 +81,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
                 return _stop(ex, step, f"Net first: the area net could not be started ({exc.detail})", {})
         return _stop(
             ex, step, f"Building the area net (#{running.issue}): the Coder starts when it has reached its targets: answer when it is ready",
-            {"net": running.issue, "files": files},
+            {"net": running.issue, "files": files}, "building",
         )
     r.net_frozen = True
     step.summary = f"Net ready (#{ready}): the Coder starts, the net is frozen"

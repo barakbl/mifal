@@ -17,7 +17,8 @@ def test_reach_picks_the_scenarios_a_changed_file_touches():
     tags = {"a.spec.ts": {"http_route:get:/a"}, "b.spec.ts": {"http_route:get:/b"}}
     reach = {"a.spec.ts": {"files": ["src/a.py"], "surfaces": []}, "b.spec.ts": {"files": ["src/b.py"], "surfaces": []}}
     assert net_check.affected_scenarios(["src/a.py"], set(), tags, reach) == (["a.spec.ts"], "")
-    assert net_check.affected_scenarios(["src/zzz.py"], set(), tags, reach) == ([], "")  # reach is recorded: nothing is reached
+    scenarios, why = net_check.affected_scenarios(["src/zzz.py"], set(), tags, reach)
+    assert scenarios == ["a.spec.ts", "b.spec.ts"] and "whole suite" in why  # a reach that picks nothing never runs nothing
 
 
 def test_without_reach_the_tags_pick_and_then_the_whole_suite_runs():
@@ -25,6 +26,11 @@ def test_without_reach_the_tags_pick_and_then_the_whole_suite_runs():
     assert net_check.affected_scenarios(["src/a.py"], {"x:b"}, tags, {}) == (["b.spec.ts"], "")
     scenarios, why = net_check.affected_scenarios(["src/a.py"], set(), tags, {})
     assert scenarios == ["a.spec.ts", "b.spec.ts"] and "whole suite" in why  # never silently nothing
+
+
+def test_read_reach_parses_the_text_and_ignores_garbage():
+    assert net_check.read_reach('{"a.spec.ts": {"files": ["x.py"]}}') == {"a.spec.ts": {"files": ["x.py"], "surfaces": []}}
+    assert net_check.read_reach("") == {} and net_check.read_reach("[1]") == {}
 
 
 def test_a_new_surface_is_in_the_head_not_in_the_base_and_not_tagged():

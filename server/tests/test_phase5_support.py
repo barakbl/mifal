@@ -313,7 +313,7 @@ def test_templates_folder_layout(project: Project) -> None:
         ("design", "studio", "Feature design"), ("dev", "standard", "Development"), ("dev", "lean", "Lean development"),
         ("input", "single-agent", "Single agent"),
         ("net", "stage", "Safety net"), ("release", "changelog-release", "Release"), ("research", "deep-research", "Deep research")]
-    assert list_templates("dev")[0].node_count == 20 and list_templates("nope") == []
+    assert list_templates("dev")[0].node_count == 22 and list_templates("nope") == []
     assert all(n.check_id is None for i in infos for n in i.graph.nodes if n.type == "check")
     g = load_template("dev", {"run-tests.sh": 1, "lint.sh": 2}, "standard")
     assert g is not None and g.model_dump() == load_template("dev", {"run-tests.sh": 1, "lint.sh": 2}).model_dump()

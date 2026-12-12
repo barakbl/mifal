@@ -1,11 +1,12 @@
 // #693: what the two safety net steps show on a run: "Net first" (building the area net, or ready and frozen) and the
 // "Safety net check" (passed with the scenarios it ran, a scenario broke, a new surface has no scenario, a behavior change).
-import { CheckCircle2Icon, LockIcon, LoaderIcon, ShieldAlertIcon, ShieldCheckIcon } from 'lucide-react'
+import { CheckCircle2Icon, ClockIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon } from 'lucide-react'
+import { Link } from 'react-router'
 import type { CheckRunResult, StepRecord } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export interface NetStepDetails {
-  state?: 'building' | 'ready'
+  state?: 'building' | 'blocked' | 'ready'
   net?: number
   files?: string[]
   affected?: string[]
@@ -53,12 +54,21 @@ function NetFirstInfo({ step, d }: { step: StepRecord; d: NetStepDetails }) {
       </Banner>
     )
   }
-  if (d.state === 'building' || step.status === 'failed') {
+  if (d.state === 'building' && d.net) {
     return (
-      <Banner tone="warn" testId="net-first-building" icon={<LoaderIcon />} title="Building the area net">
-        <p>{d.net ? `Net #${d.net} is being built for these files.` : 'The area net is not ready.'}</p>
+      <Banner tone="warn" testId="net-first-building" icon={<ClockIcon />} title="Building the area net">
+        <p>
+          <Link to="/net" className="font-medium underline underline-offset-2" data-testid="net-first-link">Net #{d.net}</Link> is being built for these files.
+        </p>
         {d.files && d.files.length > 0 && <Names items={d.files} testId="net-first-files" />}
-        <p>The Coder starts when the net has reached its targets. A refactor never runs unprotected.</p>
+        <p>Answer the Planner questions once the net is ready; the Planner then plans again and the Coder starts. A refactor never runs unprotected.</p>
+      </Banner>
+    )
+  }
+  if (step.status === 'failed') {
+    return (
+      <Banner tone="fail" testId="net-first-blocked" icon={<ShieldAlertIcon />} title="Net first stopped">
+        <p>{step.summary ?? 'The area net is not ready.'}</p>
       </Banner>
     )
   }
@@ -120,6 +130,9 @@ function NetCheckInfo({ step, d }: { step: StepRecord; d: NetStepDetails }) {
         </ul>
       </Banner>,
     )
+  }
+  if (failed && blocks.length === 0) {
+    blocks.push(<Banner key="failed" tone="fail" testId="net-failed" icon={<ShieldAlertIcon />} title="The check failed · back to the Coder"><p>{step.summary}</p></Banner>)
   }
   const affected = d.affected ?? []
   return (

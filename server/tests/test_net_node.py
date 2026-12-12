@@ -191,6 +191,8 @@ def refactor_plan() -> dict:
 def test_net_first_starts_the_area_net_and_asks_the_person_when_it_is_not_ready(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[refactor_plan(), coder(edit("src/a.py", "a\n"))])
+        with_net(h, approved=False)
+        write_net(h, 900, scope="paths")  # an approved net that does not cover src/app.py and has not met its targets
         n = h.issue("Tidy the app", labels=("mifal:ready", "refactor"))
         rec = await finished(h, n)
         step = step_of(h, n, "net_first")
@@ -198,7 +200,23 @@ def test_net_first_starts_the_area_net_and_asks_the_person_when_it_is_not_ready(
         assert details(h, n, step)["state"] == "building"
         assert not any(s.node_name == "Coder" for s in rec.steps) and not rec.net_frozen  # the Coder never started
         assert rec.status == "waiting"
-        assert h.gh.get_issue(2).title.startswith("Safety net")  # the area net was started
+        assert details(h, n, step)["net"] == 900  # it waits for the net the repo already has
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_net_first_skips_a_refactor_in_a_repo_with_no_net_and_starts_no_survey(tmp_path, monkeypatch):
+    fake_harness(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[refactor_plan(), coder(edit("src/a.py", "a\n"))])
+        n = h.issue("Tidy the app", labels=("mifal:ready", "refactor"))
+        rec = await finished(h, n)
+        step = step_of(h, n, "net_first")
+        assert step.summary == "Skipped: this repo has no safety net" and not rec.net_frozen
+        assert any(s.node_name == "Coder" for s in rec.steps)
+        assert not any(i.title.startswith("Safety net") for i in h.gh.list_open_issues())
         await h.rt.stop()
 
     run(main())

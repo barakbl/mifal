@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from .. import net_check
 from ..net_config import NetConfigError, load_net_config
-from ..net_service import NetService
+from ..net_service import HARNESS_LABEL, NetService
 from ..net_surface import scan_surfaces, scenario_tags
 from ..schemas import CheckRunResult, NetCheckReport, StepRecord
 from .contract_node import _skip, _write
@@ -54,10 +55,18 @@ def base_surface_ids(worktree: Path, base_sha: str, files: list[str], folder: st
         return {i.id for i in scan_surfaces(Path(tmp), written, folder)}
 
 
+def base_reach_text(worktree: Path, base_sha: str, folder: str) -> str:
+    """`reach.json` as the base commit has it ("" when it has none): the Coder cannot narrow the check by editing it."""
+    shown = subprocess.run(
+        ["git", "show", f"{base_sha}:{folder.rstrip('/')}/{net_check.REACH_FILE}"], cwd=worktree, capture_output=True, text=True, check=False,
+    )
+    return shown.stdout if shown.returncode == 0 else ""
+
+
 async def run_harness(command: str, worktree: Path, files: list[str]) -> tuple[int, str]:
     """Run the harness command on the scenario files: (exit code, output). Replaced in tests."""
     proc = await asyncio.create_subprocess_shell(
-        f"{command} {' '.join(files)}", cwd=worktree, stdin=asyncio.subprocess.DEVNULL,
+        f"{command} {' '.join(shlex.quote(f) for f in files)}", cwd=worktree, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     try:
@@ -85,6 +94,11 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         cfg = load_net_config(project.config)
     except NetConfigError as exc:
         return _skip(ex, step, f"the net config cannot be used ({exc})")
+    github = ex.env.ports.github
+    if github is not None and r.issue is not None:
+        labels = (await asyncio.to_thread(github.get_issue, r.issue.number)).labels
+        if HARNESS_LABEL in labels:
+            return _skip(ex, step, "this ticket builds the net itself")
     approved = [n for n in await asyncio.to_thread(NetService(project, ex.env.ports.github).list) if n.state == "approved"]
     folder_path = worktree / cfg.folder
     if not approved:
@@ -99,7 +113,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     head = {i.id for i in await asyncio.to_thread(scan_surfaces, worktree, [worktree / p for p in code], cfg.folder)}
     base = await asyncio.to_thread(base_surface_ids, worktree, r.base_sha, code, cfg.folder)
     tagged = await asyncio.to_thread(scenario_tags, folder_path)
-    reach = await asyncio.to_thread(net_check.read_reach, folder_path)
+    reach = net_check.read_reach(await asyncio.to_thread(base_reach_text, worktree, r.base_sha, cfg.folder))
     affected, fallback = net_check.affected_scenarios(code, head, tags, reach)
     failed: list[str] = []
     if affected:

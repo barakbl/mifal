@@ -43,13 +43,12 @@ def scenario_surfaces(folder: Path) -> dict[str, set[str]]:
     return out
 
 
-def read_reach(folder: Path) -> dict[str, dict[str, list[str]]]:
-    """The recorded reach per scenario; `{}` when none was recorded or the file is not readable (the check then falls
-    back to the surface tags)."""
-    path = folder / REACH_FILE
+def read_reach(text: str) -> dict[str, dict[str, list[str]]]:
+    """The recorded reach per scenario, parsed from the file's text as of the base commit (the Coder's worktree copy is not
+    trusted); `{}` when none was recorded or it is not readable (the check then falls back to the surface tags)."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(text)
+    except ValueError:
         return {}
     if not isinstance(raw, dict):
         return {}
@@ -72,9 +71,9 @@ def affected_scenarios(
         if (r := reach.get(s)) is not None and (changed & set(r["files"]) or changed_surfaces & set(r["surfaces"]))
         or changed_surfaces & tags[s]
     }
-    if hit or reach:
+    if hit:
         return sorted(hit), ""
-    return sorted(tags), "no reach is recorded and no scenario tags a changed surface: the whole suite ran"
+    return sorted(tags), "no recorded reach or surface tag matches the change: the whole suite ran"
 
 
 def new_surfaces(head: set[str], base: set[str], tagged: set[str]) -> list[str]:
