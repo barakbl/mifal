@@ -2,7 +2,7 @@
 
 A safety net is a suite of black-box end-to-end tests (Playwright Test, TypeScript) that lives in the repo under
 `e2e/net/` and pins what the repo does today. This page covers the core of #689: config, survey, harness and surface
-model. The gauge rounds, mutation, dead-code and suspected-bug lists and the dev-workflow check come with #690 to #693.
+model. The gauge rounds, mutation, dead-code and suspected-bug lists and the dev-workflow check come with the later tickets of the design umbrella #684 (the gauges page, the gauge loop, and the dev-workflow check); the exact ticket numbers are not fixed here.
 
 ## Start
 
@@ -54,7 +54,7 @@ Unknown keys are ignored; a bad value is an error naming the key.
 ## Endpoints, screens and what is not built yet
 
 - `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`.
-- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until #691).
+- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until the gauges ticket of #684).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
-- Not yet: the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.
+- Not yet (to be owned by a follow-up ticket of the #684 umbrella): the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.

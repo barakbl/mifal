@@ -3,7 +3,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { PageHeader } from '@/features/settings/layout'
 import { NetNav } from './NetNav'
 
-/** `coverage-gauges-page`: only the landmark for now; the gauges themselves come with the gauge loop (#691). */
+/** `coverage-gauges-page`: only the landmark for now; the gauges themselves come with the gauges ticket of the design umbrella #684. */
 export default function GaugesPage() {
   usePageTitle(['Safety net'])
   return (
