@@ -1118,6 +1118,11 @@ class RunExecutor:
 
     # ---- issue changes during the run (issue #205) -----------------------------------------
 
+    def _is_code_entry(self, act: Activation) -> bool:
+        """The planner's `done` edge starts an agent, or the Net first check that sits in front of the Coder (#693)."""
+        node = self.graph.nodes.get(act.node_id) if self.graph is not None else None
+        return isinstance(node, AgentNode) or (isinstance(node, CheckNode) and node.check_kind == "net_first")
+
     def _agent_node(self, act: Activation) -> AgentNode | None:
         node = self.graph.nodes.get(act.node_id) if self.graph is not None else None
         return node if isinstance(node, AgentNode) else None
@@ -1183,7 +1188,7 @@ class RunExecutor:
         groups: dict[str, list[Activation]] = {}
         for act in acts:
             parent = by_id.get(act.parents[0]) if len(act.parents) == 1 else None
-            if parent is None or parent.role != "planner" or parent.outcome != "done" or self._agent_node(act) is None:
+            if parent is None or parent.role != "planner" or parent.outcome != "done" or not self._is_code_entry(act):
                 continue
             groups.setdefault(parent.id, []).append(act)
         held: list[Activation] = []

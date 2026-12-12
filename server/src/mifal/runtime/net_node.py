@@ -94,11 +94,8 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         cfg = load_net_config(project.config)
     except NetConfigError as exc:
         return _skip(ex, step, f"the net config cannot be used ({exc})")
-    github = ex.env.ports.github
-    if github is not None and r.issue is not None:
-        labels = (await asyncio.to_thread(github.get_issue, r.issue.number)).labels
-        if HARNESS_LABEL in labels:
-            return _skip(ex, step, "this ticket builds the net itself")
+    if ex._issue is not None and HARNESS_LABEL in ex._issue.labels:  # the run's snapshot: no extra read of GitHub
+        return _skip(ex, step, "this ticket builds the net itself")
     approved = [n for n in await asyncio.to_thread(NetService(project, ex.env.ports.github).list) if n.state == "approved"]
     folder_path = worktree / cfg.folder
     if not approved:

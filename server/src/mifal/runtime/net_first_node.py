@@ -50,10 +50,8 @@ def _stop(ex: "RunExecutor", step: StepRecord, why: str, details: dict[str, obje
 async def run(ex: "RunExecutor", step: StepRecord) -> str:
     step.check_kind = "net_first"
     r = ex.record
-    labels: list[str] = []
     github = ex.env.ports.github
-    if github is not None and r.issue is not None:
-        labels = list((await asyncio.to_thread(github.get_issue, r.issue.number)).labels)
+    labels = list(ex._issue.labels) if ex._issue is not None else []  # the run's snapshot: no extra read of GitHub
     plan = ex._latest_plan()
     if not net_check.is_refactor(labels, r.issue.title if r.issue else "", "", plan.risk.note if plan else ""):
         return _skip(ex, step, "this is not a refactor ticket")
