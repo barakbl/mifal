@@ -45,6 +45,7 @@ const SECTIONS = [
   { id: 'umbrellas', label: 'Umbrellas' },
   { id: 'follow-ups', label: 'Follow-ups' },
   { id: 'labels', label: 'Labels' },
+  { id: 'web-access', label: 'Web access' },
   { id: 'tests', label: 'Tests' },
   { id: 'brain', label: 'Brain' },
   { id: 'manager', label: 'Board manager' },

@@ -64,7 +64,14 @@ def test_host_allowed_exact_and_suffix() -> None:
     "curl -s -H 'Accept: text/html' https://EXAMPLE.org:8443/x?a=1",
     "curl -I https://example.org/x",
     "curl -X GET --url https://example.org/x",
-    "curl -s https://example.org/x | head -20",
+    "curl -s https://example.org/x 2>&1",
+    "env LC_ALL=C curl -s https://example.org/x",
+    "grep -rn curl .",
+    "which curl",
+    "command -v wget",
+    "git log --grep=wget",
+    "pip show curl",
+    "ls {dl}/curl.html",
     "curl -s -o {dl}/a.html https://example.org/x",
     "curl -s https://example.org/x > {dl}/a.html",
     "curl -s example.org/x",
@@ -107,9 +114,19 @@ def test_guard_allows(cmd: str, step_dir: Path, tmp_path: Path) -> None:
     ("curl --max-filesize 999999999999 https://example.org/x", "not allowed"),
     ("curl --next https://other.org", "not allowed"),
     ("/usr/bin/curl https://example.org/x", "plain `curl`"),
-    ("bash -c 'curl https://other.org/x'", "not in web_access.domains"),
-    ("echo hi; curl https://other.org/x", "not in web_access.domains"),
-    ("wget https://example.org/x", "stdout"),
+    ("bash -c 'curl https://other.org/x'", "directly"),
+    ("echo hi; curl https://other.org/x", "one simple command"),
+    ("curl -s https://example.org/x | head", "one simple command"),
+    ("curl https://example.org/x -o {dl}/f; id", "one simple command"),
+    ("curl https://example.org/x && id", "one simple command"),
+    ("curl https://example.org/x &", "one simple command"),
+    ("curl -A \"$(id)\" https://example.org/x", "shell expansions"),
+    ("curl -A `id` https://example.org/x", "one simple command"),
+    ("curl -m 9999 https://example.org/x", "not allowed"),
+    ("curl --retry 99 https://example.org/x", "not allowed"),
+    ("wget --timeout=999 -O - https://example.org/x", "not allowed"),
+    ("wget -t 99 -O - https://example.org/x", "not allowed"),
+    ("wget https://example.org/x", "downloads"),
     ("wget -O - https://other.org/x", "not in web_access.domains"),
     ("wget -O /tmp/x https://example.org/x", "step folder"),
     ("wget --post-data=a=1 -O - https://example.org/x", "read-only"),
@@ -120,7 +137,7 @@ def test_guard_allows(cmd: str, step_dir: Path, tmp_path: Path) -> None:
     ("wget --user=a --password=b -O - https://example.org/x", "credentials"),
 ])
 def test_guard_refuses_and_names_the_rule(cmd: str, rule: str, step_dir: Path, tmp_path: Path) -> None:
-    reason = bash_denial(cmd.replace("{step}", str(step_dir)), tmp_path, step_dir, WEB)
+    reason = bash_denial(cmd.replace("{step}", str(step_dir)).replace("{dl}", str(step_dir / "downloads")), tmp_path, step_dir, WEB)
     assert reason and rule in reason, reason
 
 
@@ -139,10 +156,10 @@ def test_webfetch_is_held_to_the_allowlist(step_dir: Path, tmp_path: Path) -> No
 
 
 def test_cap_adds_size_and_time_limits() -> None:
-    capped = cap_web_command("curl -s https://example.org/x | head; wget -qO- https://example.org/y")
-    assert "curl --max-filesize 5000000 --max-time 60 --proto =http,https -s" in capped
-    assert "wget --quota=5000000 --timeout=60 -qO-" in capped
-    assert cap_web_command("echo curling") == "echo curling"
+    capped = cap_web_command("curl -s https://example.org/x -o /s/downloads/curl.html")
+    assert capped.endswith("-o /s/downloads/curl.html --max-filesize 5000000 --max-time 60 --proto =http,https)")  # after the agent's options
+    assert capped.startswith("(ulimit -f ")
+    assert "--quota=5000000 --timeout=60" in cap_web_command("wget -qO- https://example.org/y")
 
 
 def _call(hook: Any, tool: str, **inp: Any) -> dict[str, Any]:
@@ -153,10 +170,13 @@ def test_hook_caps_allowed_fetches_and_records_refused_hosts(step_dir: Path, tmp
     hook = make_pre_tool_use_hook(tmp_path, curl_dir=step_dir, web=WEB)
     ok = _call(hook, "Bash", command="curl -s https://example.org/x", description="d")["hookSpecificOutput"]
     assert ok["permissionDecision"] == "allow"
-    assert ok["updatedInput"]["command"].startswith("curl --max-filesize 5000000")
+    assert ok["updatedInput"]["command"].endswith("--max-filesize 5000000 --max-time 60 --proto =http,https)")
     assert ok["updatedInput"]["description"] == "d"
     assert (step_dir / "downloads").is_dir()
     assert _call(hook, "Bash", command="ls") == {}
+    for harmless in ("grep -rn curl .", "which curl", "git log --grep=wget"):  # the word, not a call: no rewrite, no refusal
+        assert _call(hook, "Bash", command=harmless) == {}
+    assert wa.read_refusals(step_dir) == []
 
     assert wa.read_refusals(step_dir) == []
     post = _call(hook, "Bash", command="curl -X POST https://example.org/x")["hookSpecificOutput"]

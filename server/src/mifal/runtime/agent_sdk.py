@@ -224,27 +224,37 @@ def _curl_args_denial(args: list[str], step_dir: Path | None, cwd: Path | None) 
     return None
 
 
-def _curl_segments(command: str) -> list[tuple[list[str], list[str]]]:
-    """(words, redirect targets) per simple command; `;`, `&`, `|`, `(`, `)`, newlines and backticks separate them.
-    Raises ValueError when the command cannot be tokenised (an unterminated quote)."""
+def _curl_split(command: str, commenters: str = "#") -> tuple[list[tuple[list[str], list[str]]], int]:
+    """(segments, separator count): words and redirect targets per simple command; `;`, `&`, `|`, `(`, `)`, newlines and
+    backticks separate them. Raises ValueError when the command cannot be tokenised (an unterminated quote)."""
     lexer = shlex.shlex(command.replace("\n", " ; ").replace("`", " ( "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = commenters
     segments: list[tuple[list[str], list[str]]] = [([], [])]
+    separators = 0
     tokens = list(lexer)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         i += 1
         if tok and set(tok) <= _CURL_PUNCT:
+            separators += 1
             if segments[-1] != ([], []):
                 segments.append(([], []))
         elif ">" in tok and set(tok) <= set("<>&"):  # `>`, `>>`, `&>`, `>&`, `2>&1`'s `>&`
+            words = segments[-1][0]
+            if words and words[-1].isdigit():  # the `2` of `2>&1` is a file descriptor, not an argument
+                words.pop()
             if i < len(tokens) and not tokens[i].isdigit() and not tokens[i].startswith("&"):
                 segments[-1][1].append(tokens[i])
             i += 1 if i < len(tokens) else 0
         else:
             segments[-1][0].append(tok)
-    return segments
+    return segments, separators
+
+
+def _curl_segments(command: str) -> list[tuple[list[str], list[str]]]:
+    return _curl_split(command)[0]
 
 
 def curl_denial(
@@ -258,28 +268,22 @@ def curl_denial(
 
     With `web` (#709, `web_access:` in config.yaml) `curl` and `wget` are held to the allowlist too: http(s) URLs on
     allowed hosts only, no credentials or cookies, writes only to stdout or `<step_dir>/downloads/`."""
-    if not (_NET_WORD_RE if web is not None else _CURL_WORD_RE).search(command):
+    if web is not None:
+        return _web_command_denial(command, step_dir, cwd, web)
+    if not _CURL_WORD_RE.search(command):
         return None
     try:
         segments = _curl_segments(command)
     except ValueError:
         return "curl command could not be parsed; write it as a plain GET."
-    out_dir = _web.downloads_dir(step_dir) if web is not None and step_dir is not None else step_dir
     for words, redirects in segments:
         for idx, word in enumerate(words):
-            tool = word.rsplit("/", 1)[-1]
-            if " " in word and (_NET_WORD_RE if web is not None else _CURL_WORD_RE).search(word):
-                reason = curl_denial(word, step_dir, cwd, web)  # `bash -c "curl ..."`: look inside the string
-            elif tool in ("curl", "wget") if web is not None else tool == "curl":
-                if web is not None and word != tool:
-                    return f"{tool} must be run as plain `{tool}` (no path) so its size cap applies."
-                args = words[idx + 1:]
-                if tool == "wget":
-                    reason = _wget_args_denial(args, out_dir, cwd, web) if web is not None else None
-                else:
-                    reason = _curl_args_denial(args, out_dir, cwd) or (_web_curl_denial(args, web) if web is not None else None)
+            if " " in word and _CURL_WORD_RE.search(word):
+                reason = curl_denial(word, step_dir, cwd)  # `bash -c "curl ..."`: look inside the string
+            elif word.rsplit("/", 1)[-1] == "curl":
+                reason = _curl_args_denial(words[idx + 1:], step_dir, cwd)
                 for target in redirects:
-                    reason = reason or _curl_write_denial(target, out_dir, cwd)
+                    reason = reason or _curl_write_denial(target, step_dir, cwd)
             else:
                 continue
             if reason:
@@ -290,21 +294,24 @@ def curl_denial(
 # -- web access (#709) --------------------------------------------------------------------------
 
 _NET_WORD_RE = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
+#: words that may sit before the real command (`env curl ...`, `time wget ...`)
+_COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "time", "xargs", "nice", "nohup"})
+_SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "eval", "source", "."})
 _WEB_CURL_FLAGS = frozenset("sSLfIiv")
-_WEB_CURL_VALUE = frozenset("AHemorX")
+_WEB_CURL_VALUE = frozenset("AHeorX")  # no -m: the runtime sets the time cap
 _WEB_CURL_LONG_FLAGS = frozenset({
     "--silent", "--show-error", "--location", "--fail", "--fail-with-body", "--head", "--include", "--compressed",
     "--verbose", "--no-progress-meter",
 })
 _WEB_CURL_LONG_VALUE = frozenset({
-    "--user-agent", "--header", "--referer", "--connect-timeout", "--retry", "--output", "--url", "--request",
+    "--user-agent", "--header", "--referer", "--output", "--url", "--request",
     "--range", "--max-redirs",
 })
 _WEB_WGET_FLAGS = frozenset("qS46")
-_WEB_WGET_VALUE = frozenset("OUTt")
+_WEB_WGET_VALUE = frozenset("OU")
 _WEB_WGET_LONG_FLAGS = frozenset({"--quiet", "--no-verbose", "--spider", "--server-response"})
 _WEB_WGET_LONG_VALUE = frozenset({
-    "--output-document", "--user-agent", "--header", "--timeout", "--tries", "--referer", "--max-redirect", "--method",
+    "--output-document", "--user-agent", "--header", "--referer", "--max-redirect", "--method",
 })
 _CREDENTIAL_HEADERS = ("authorization", "cookie", "proxy-authorization")
 _CREDENTIAL_HINT = (
@@ -431,7 +438,8 @@ def _wget_args_denial(args: list[str], out_dir: Path | None, cwd: Path | None, w
         else:
             urls.append(arg)
     if output is None:
-        return "wget must write to stdout (`-O -`) or to the step folder's downloads/ (`-O downloads/<file>`)."
+        where = f"{out_dir}/<file>" if out_dir is not None else "the step folder's downloads/"
+        return f"wget must write to stdout (`-O -`) or to the step's downloads folder (`-O {where}`, absolute path)."
     reason = _curl_write_denial(output, out_dir, cwd)
     if reason:
         return reason.replace("curl may", "wget may", 1)
@@ -442,11 +450,82 @@ def _wget_args_denial(args: list[str], out_dir: Path | None, cwd: Path | None, w
     return None
 
 
+def _command_word(words: list[str]) -> tuple[int, str] | None:
+    """(index, basename) of the command a simple command runs, after `env X=1`, `sudo`, `time` ... prefixes."""
+    for idx, word in enumerate(words):
+        if word == "command" and words[idx + 1:idx + 2] in (["-v"], ["-V"]):  # a lookup, runs nothing
+            return idx, word
+        if word in _COMMAND_PREFIXES or word.startswith("-") or ("=" in word and not word.startswith(("=", "/"))):
+            continue
+        return idx, word.rsplit("/", 1)[-1]
+    return None
+
+
+def _web_invocations(command: str) -> bool:
+    """True when `command` really runs curl or wget (as a command, not as a word like in `grep curl src/`)."""
+    if not _NET_WORD_RE.search(command):
+        return False
+    try:
+        segments, _ = _curl_split(command, commenters="")
+    except ValueError:
+        return False
+    for words, _ in segments:
+        found = _command_word(words)
+        if found is not None and found[1] in ("curl", "wget"):
+            return True
+    return False
+
+
+def _web_command_denial(command: str, step_dir: Path | None, cwd: Path | None, web: WebAccess) -> str | None:
+    """The web-access rules (#709) for a shell command. `curl` / `wget` count only where they are the command being run;
+    such a command must be one simple command, so the guard sees everything that runs with it."""
+    if not _NET_WORD_RE.search(command):
+        return None
+    try:
+        segments, separators = _curl_split(command, commenters="")
+    except ValueError:
+        return "curl command could not be parsed; write it as a plain GET."
+    out_dir = _web.downloads_dir(step_dir) if step_dir is not None else None
+    calls = []
+    for words, redirects in segments:
+        found = _command_word(words)
+        if found is None:
+            continue
+        idx, tool = found
+        if tool in _SHELL_WRAPPERS and any(_NET_WORD_RE.search(w) for w in words[idx + 1:]):
+            return f"curl and wget must be run directly with web access, not inside `{tool}`/eval."
+        if tool in ("curl", "wget"):
+            if words[idx] != tool:
+                return f"{tool} must be run as plain `{tool}` (no path) so its size cap applies."
+            calls.append((tool, words[idx + 1:], redirects))
+    if not calls:
+        return None
+    if separators or len(segments) > 1:
+        return "With web access, curl and wget must be one simple command: no `;`, `&&`, `||`, `|`, `&`, subshells or newlines."
+    if "$" in command or "`" in command or "<(" in command or command.rstrip().endswith("\\"):
+        return "With web access, curl and wget may not use shell expansions (`$`, backticks, `<(`); write the plain value."
+    for tool, args, redirects in calls:
+        if tool == "wget":
+            reason = _wget_args_denial(args, out_dir, cwd, web)
+        else:
+            reason = _curl_args_denial(args, out_dir, cwd) or _web_curl_denial(args, web)
+        for target in redirects:
+            reason = reason or _curl_write_denial(target, out_dir, cwd)
+        if reason:
+            return reason
+    return None
+
+
 def cap_web_command(command: str) -> str:
-    """The command with a per-response size cap and timeout added to every `curl` / `wget` (the guard checked it)."""
-    cap = f"--max-filesize {_web.MAX_BYTES} --max-time {_web.MAX_SECONDS} --proto =http,https"
-    wcap = f"--quota={_web.MAX_BYTES} --timeout={_web.MAX_SECONDS}"
-    return _NET_WORD_RE.sub(lambda m: f"curl {cap}" if m.group(0) == "curl" else f"wget {wcap}", command)
+    """The checked command (one simple `curl` / `wget`) with its size cap and timeout appended after the agent's own
+    options, so those win, run in a subshell with a file-size limit (the cap for a response of unknown length)."""
+    tool = (_command_word(_curl_split(command, commenters="")[0][0][0]) or (0, "curl"))[1]
+    cap = (
+        f"--max-filesize {_web.MAX_BYTES} --max-time {_web.MAX_SECONDS} --proto =http,https"
+        if tool == "curl" else f"--quota={_web.MAX_BYTES} --timeout={_web.MAX_SECONDS} --tries=1"
+    )
+    blocks = _web.MAX_BYTES * 2 // 512
+    return f"(ulimit -f {blocks}; {command.rstrip()} {cap})"
 
 
 def bash_denial(
@@ -497,7 +576,7 @@ def make_pre_tool_use_hook(
             if web is None or name not in _SHELL_TOOLS:
                 return {}
             command = str(tool_input.get("command", ""))
-            if not _NET_WORD_RE.search(command):
+            if not _web_invocations(command):
                 return {}
             if curl_dir is not None:
                 _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
