@@ -1,0 +1,534 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Build safety net dialog: default (whole repo)",
+      "kind": "state",
+      "screen": "Build safety net dialog",
+      "state": "default (whole repo)",
+      "source": "brief: Screens (Build safety net dialog)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Build safety net dialog: paths or area chosen",
+      "kind": "state",
+      "screen": "Build safety net dialog",
+      "state": "paths or area chosen",
+      "source": "brief: Screens (Build safety net dialog)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Build safety net dialog: a net already running (link to it)",
+      "kind": "state",
+      "screen": "Build safety net dialog",
+      "state": "a net already running (link to it)",
+      "source": "brief: Screens (Build safety net dialog)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Survey approval: surveying (in progress)",
+      "kind": "state",
+      "screen": "Survey approval",
+      "state": "surveying (in progress)",
+      "source": "brief: Screens (Survey approval)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Survey approval: ready to approve",
+      "kind": "state",
+      "screen": "Survey approval",
+      "state": "ready to approve",
+      "source": "brief: Screens (Survey approval)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Survey approval: language without a coverage adapter (reach and mutation shown as not available)",
+      "kind": "state",
+      "screen": "Survey approval",
+      "state": "language without a coverage adapter (reach and mutation shown as not available)",
+      "source": "brief: Screens (Survey approval)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Survey approval: survey failed",
+      "kind": "state",
+      "screen": "Survey approval",
+      "state": "survey failed",
+      "source": "brief: Screens (Survey approval)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Safety net page: building the harness",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "building the harness",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Safety net page: round running (tickets in flight)",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "round running (tickets in flight)",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Safety net page: paused (normal tickets queued or the Claude usage limit)",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "paused (normal tickets queued or the Claude usage limit)",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Safety net page: targets met",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "targets met",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Safety net page: stopped on a plateau",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "stopped on a plateau",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Safety net page: stopped on the budget",
+      "kind": "state",
+      "screen": "Safety net page",
+      "state": "stopped on the budget",
+      "source": "brief: Screens (Safety net page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Surface map: many items",
+      "kind": "state",
+      "screen": "Surface map",
+      "state": "many items",
+      "source": "brief: Screens (Surface map)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Surface map: item detail",
+      "kind": "state",
+      "screen": "Surface map",
+      "state": "item detail",
+      "source": "brief: Screens (Surface map)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Surface map: weak item (mutants survived)",
+      "kind": "state",
+      "screen": "Surface map",
+      "state": "weak item (mutants survived)",
+      "source": "brief: Screens (Surface map)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "Suspected bugs and dead code: nothing to review",
+      "kind": "state",
+      "screen": "Suspected bugs and dead code",
+      "state": "nothing to review",
+      "source": "brief: Screens (Suspected bugs and dead code)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "Suspected bugs and dead code: suspected bugs listed",
+      "kind": "state",
+      "screen": "Suspected bugs and dead code",
+      "state": "suspected bugs listed",
+      "source": "brief: Screens (Suspected bugs and dead code)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "Suspected bugs and dead code: dead code waiting for confirmation",
+      "kind": "state",
+      "screen": "Suspected bugs and dead code",
+      "state": "dead code waiting for confirmation",
+      "source": "brief: Screens (Suspected bugs and dead code)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "Safety net card on the board: running",
+      "kind": "state",
+      "screen": "Safety net card on the board",
+      "state": "running",
+      "source": "brief: Screens (Safety net card on the board)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "Safety net card on the board: paused",
+      "kind": "state",
+      "screen": "Safety net card on the board",
+      "state": "paused",
+      "source": "brief: Screens (Safety net card on the board)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Safety net card on the board: done",
+      "kind": "state",
+      "screen": "Safety net card on the board",
+      "state": "done",
+      "source": "brief: Screens (Safety net card on the board)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "Net first on a refactor ticket: building the area net",
+      "kind": "state",
+      "screen": "Net first on a refactor ticket",
+      "state": "building the area net",
+      "source": "brief: Screens (Net first on a refactor ticket)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "Net first on a refactor ticket: net ready (Coder started, net frozen)",
+      "kind": "state",
+      "screen": "Net first on a refactor ticket",
+      "state": "net ready (Coder started, net frozen)",
+      "source": "brief: Screens (Net first on a refactor ticket)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "Safety net check step in a dev run: passed (affected scenarios listed)",
+      "kind": "state",
+      "screen": "Safety net check step in a dev run",
+      "state": "passed (affected scenarios listed)",
+      "source": "brief: Screens (Safety net check step in a dev run)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R26",
+      "text": "Safety net check step in a dev run: a scenario broke (back to the Coder)",
+      "kind": "state",
+      "screen": "Safety net check step in a dev run",
+      "state": "a scenario broke (back to the Coder)",
+      "source": "brief: Screens (Safety net check step in a dev run)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R27",
+      "text": "Safety net check step in a dev run: a new surface without a scenario (back to the Coder)",
+      "kind": "state",
+      "screen": "Safety net check step in a dev run",
+      "state": "a new surface without a scenario (back to the Coder)",
+      "source": "brief: Screens (Safety net check step in a dev run)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R28",
+      "text": "Safety net check step in a dev run: behavior change noted (scenario updated, for the reviewers)",
+      "kind": "state",
+      "screen": "Safety net check step in a dev run",
+      "state": "behavior change noted (scenario updated, for the reviewers)",
+      "source": "brief: Screens (Safety net check step in a dev run)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R29",
+      "text": "Gauges: surface coverage %, code reach %, mutation score %, each against its target (defaults 100 / 90 / 80), and the change in the last round",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R30",
+      "text": "Surface items by kind (HTTP route, CLI command, web page and action, TUI key, file or DB table written, outside call) with covered / weak / missing",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R31",
+      "text": "Rounds: number, scenarios added, gauge gain, cost; the stop rule (targets, plateau = two rounds under 1% gain, budget, default $50)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R32",
+      "text": "Child tickets: harness, scenario and gap tickets with status, PR and cost",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R33",
+      "text": "Suspected bugs: scenario, observed behavior, why it looks wrong, ticket if filed",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R34",
+      "text": "Dead code: file and lines, reason, confirmed / waiting / rejected",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R35",
+      "text": "Survey: project summary, surfaces, outside services with their fake strategy, harness plan, targets, budget, allowed differences",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R36",
+      "text": "Check step: affected scenarios run, broken scenarios, new surfaces without scenarios, behavior-change notes",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #8",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R37",
+      "text": "Shape: the safety-net run parks at a \"Safety net\" stage (like design studio) and owns an umbrella; harness, scenario and gap work are normal child issues on a lean workflow (PRs, reviews, parallelism, merge); the gauge step re-runs as children merge",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R38",
+      "text": "Runner: Playwright Test (TS) for every surface (UI, HTTP via its request context, CLI and TUI via a child process or pty); scenarios tag the surface ids they cover",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R39",
+      "text": "General: surface coverage for any repo; code reach and mutation through per-language adapters, Python (coverage.py) and TS/JS (istanbul) first; other languages show those gauges as not available",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R40",
+      "text": "The suite lives in the repo, merged by PRs, under e2e/net/ (changeable); settings in a net: block of .mifal/config.yaml (targets, budget, cap, harness command), like contract:",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R41",
+      "text": "One harness per repo, stored with the suite, built by the first net that needs it, reused by every net",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R42",
+      "text": "Outside services: the repo's own fake mode if it has one (mifal: --fake), else a mifal record/replay proxy at the HTTP boundary, a hand-written fake only where an SDK cannot be proxied",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #6",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R43",
+      "text": "Scenario and gap PRs merge without a person only when they touch only the net folder (anything else refused), pass 3 times on base, pass the black-box lint (no app imports) and one reviewer",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #7",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R44",
+      "text": "Mutation: mifal's own sampled mutator (flip a condition, drop a call, change a constant) in reached code, app restarted, only the scenarios that reach the line; about 50 mutants per round",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #8",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R45",
+      "text": "Defaults editable at the survey approval: surface 100%, reach 90%, mutation 80%, plateau after two rounds under 1% gain, $50 budget (the survey proposes a figure from the surface size)",
+      "kind": "constraint",
+      "screen": "Survey approval",
+      "state": null,
+      "source": "brief: Constraints #9",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R46",
+      "text": "Suspected bugs: the scenario records current behavior (the net stays green); the bug goes to the list, one click files a ticket",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #10",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R47",
+      "text": "Dead code: excluded from reach at once with the agent's reason, listed for the person to confirm; the loop never waits; a rejection reopens it as a gap",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #11",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R48",
+      "text": "Slots: its own cap (default 3) on top of the repo's slots, pausing while normal tickets are queued or the shared Claude usage limit is tight",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #12",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R49",
+      "text": "Safety net check in the dev workflow: runs the scenarios whose recorded reach touches the changed files plus new surfaces; the full suite runs in GitHub CI; a broken scenario goes back to the Coder, who may update it only with a \"behavior change\" note shown to the reviewers and the Spec review; a new surface without a scenario goes back to the Coder",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #13",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R50",
+      "text": "Net first: a reduced net for the touched area (its surface 100%, reach on its files 90%, a small mutation sample) must reach its targets before the Coder starts; such a ticket can never edit the net",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #14",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R51",
+      "text": "New tests must not be flaky (docs/flaky-tests.md)",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #15",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R52",
+      "text": "Production-polished on mobile and desktop",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #16",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R53",
+      "text": "Any screen · default → coverage-gauges-page",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f1",
+      "ticket": "T1",
+      "verify": "e2e"
+    }
+  ]
+}
