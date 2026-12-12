@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
+
+import pytest
 
 from mifal import net_mutant_run
 from mifal.config import Project
@@ -71,3 +77,25 @@ def test_run_mutants_uses_the_configured_command(tmp_path: Path) -> None:
     project = Project(root=root, config={"net": {"harness_command": f'python -c "{code}"'}}, home=tmp_path / "home")
     env = HubLoopEnv(project, github=None, runtime=None, engine=None)
     assert [m.killed for m in env.run_mutants([_mutant()])] == [True]
+
+
+def test_default_runner_kills_the_whole_group_on_timeout(tmp_path):
+    pidfile = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess,sys,time;"
+        "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+        f"open({str(pidfile)!r},'w').write(str(p.pid));"
+        "time.sleep(60)"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        net_mutant_run.subprocess_runner([sys.executable, "-c", script], tmp_path, 3)
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail("the grandchild outlived the timeout")

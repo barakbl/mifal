@@ -6,6 +6,7 @@ import logging
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -24,7 +25,25 @@ Runner = Callable[[list[str], Path, float], int]
 
 
 def subprocess_runner(argv: list[str], cwd: Path, timeout: float) -> int:
-    return subprocess.run(argv, cwd=cwd, timeout=timeout, capture_output=True, check=False).returncode
+    """Run in its own session so a timeout kills the whole process group (node, browsers, servers), not only the child."""
+    proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    proc.wait()
 
 
 def prepare_copy(root: Path, dest: Path) -> None:
