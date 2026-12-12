@@ -126,7 +126,9 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 Two steps of the dev workflow (`standard.yaml`) use the net. Both skip themselves (the step is marked skipped, with the
 reason) in a repo that has no approved net, so adding them changes nothing there. A one-time migration
 (`profile.migrate_net_nodes`, marker `.mifal/.migrations/net-nodes`) adds them to existing dev workflows as a new version;
-drafts and old versions stay, and hand-made graphs are left alone.
+drafts and old versions stay, and hand-made graphs are left alone. The final report's "Add the Safety net check to the dev
+workflow" action does the same for a workflow that lacks them (`profile.add_net_nodes_to_workflows`, no marker, no ticket);
+a second click changes nothing.
 
 - **Safety net check** (`check_kind: net`, `runtime/net_node.py`, pure logic in `net_check.py`) sits after Contract tests and
   before the reviewers. It runs the scenarios the change can reach through the net's `harness_command`: the recorded reach of

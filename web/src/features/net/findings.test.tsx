@@ -15,7 +15,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const state = (over: Partial<NetLoopState> = {}): NetLoopState => ({
   issue: 7, stop: { state: 'running', reason: '' }, gauges: { surface: null, reach: null, mutation: null }, spent_usd: 0,
-  rounds: [], children: [], paused_reason: null, survivors: [], weak: [], check_ticket: null,
+  rounds: [], children: [], paused_reason: null, survivors: [], weak: [], check_step: null,
   bugs: [], dead_code: [], uncovered: [], unavailable: {}, round_open: false, ...over,
 })
 const bug = (id: string, ticket: number | null = null) => ({ id, scenario: `scenario ${id}`, observed: `observed ${id}`, why: `why ${id}`, ticket })

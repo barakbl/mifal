@@ -37,7 +37,7 @@ const ROUNDS = [
 ]
 const loop = (over: Record<string, unknown> = {}) => ({
   issue: 700, stop: { state: 'running', reason: '' }, gauges: none, rounds: [], children: [], spent_usd: 0, paused_reason: null, bugs: [], dead_code: [],
-  survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_ticket: null, ...over,
+  survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, ...over,
 })
 const running = () => loop({
   gauges: ROUNDS[1].gauges, rounds: ROUNDS, spent_usd: 4.9, round_open: true,
@@ -190,13 +190,13 @@ test.describe('safety net', () => {
     await stubNets(page, [approved()], approved())
     let calls = 0
     await stubLoop(page, loop({ ...DONE, stop: { state: 'targets_met', reason: '' } }))
-    await page.route(/\/api\/repos\/alpha\/net\/\d+\/loop\/add-check$/, (route) => { calls += 1; return route.fulfill({ json: loop({ ...DONE, stop: { state: 'targets_met', reason: '' }, check_ticket: 720 }) }) })
+    await page.route(/\/api\/repos\/alpha\/net\/\d+\/loop\/add-check$/, (route) => { calls += 1; return route.fulfill({ json: loop({ ...DONE, stop: { state: 'targets_met', reason: '' }, check_step: ['Dev: v2 (active) checks the safety net'] }) }) })
     await page.goto(rp('/net/700'))
     await expect(page.getByTestId('net-state-targets_met')).toBeVisible()
     await expect(page.getByTestId('gauge-reach-value')).toHaveText('93%')
     await shoot(page, 'R11', 'net-page', 'targets-met', async () => { await expect(page.getByTestId('net-report')).toBeVisible() })
     await page.getByTestId('net-add-check').click()
-    await expect(page.getByTestId('net-check-ticket')).toContainText('#720')
+    await expect(page.getByTestId('net-check-ticket')).toContainText('Safety net check added')
     expect(calls).toBe(1)
   })
 

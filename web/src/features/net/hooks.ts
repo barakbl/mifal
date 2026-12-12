@@ -107,7 +107,7 @@ export function useNetSurface(issue: number) {
   })
 }
 
-/** The final report's action: one ticket that adds the Safety net check to the dev workflow. */
+/** The final report's action: adds the Safety net check to the dev workflow. */
 export function useAddNetCheck(issue: number) {
   const repo = useRepoId()
   const qc = useQueryClient()
@@ -115,7 +115,7 @@ export function useAddNetCheck(issue: number) {
     mutationFn: () => api.addNetCheck(repo, issue),
     onSuccess: (state) => {
       qc.setQueryData(qk.netLoop(repo, issue), state)
-      toast.success(`Ticket #${state.check_ticket} opened`)
+      toast.success('Safety net check added to the dev workflow')
     },
     onError: (e) => toast.error('Could not add the check', { description: e instanceof Error ? e.message : undefined }),
   })
