@@ -682,3 +682,8 @@ once every stub is resolved or dropped.
 
 Every ticket has an autonomy level (3 decide for me, 2 ask when it matters, 1 ask me everything), with a default per
 board. See [autonomy.md](autonomy.md).
+
+- **Safety net type and lean template (#697).** The built-in type `net` ("Safety net") has the template `net/stage`: Start, one
+  `net` node that parks the run like a User review (outcome `answered`), Done without a PR; it shares the Review column of the
+  board. The `dev` type also has the template `lean` (Coder, Lint, Typecheck, Run tests, Code review): the workflow for the
+  safety net's harness child. See `docs/safety-net.md`.

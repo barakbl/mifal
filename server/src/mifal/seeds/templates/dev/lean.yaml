@@ -1,0 +1,28 @@
+# Template for workflow type `dev`: "Lean development" (docs/safety-net.md). The Coder works straight from the ticket (no
+# Planner, no research or questions), then Lint, Typecheck and Run tests, and one Code review. No UI / UX / Security / Docs /
+# Migration / Spec reviews. The safety net's harness child ticket runs here (workflow id `lean`).
+name: Lean development
+description: Code, check and review a ticket with no planning and a single code review
+order: 20
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready", feedback_target: n_code}
+  - {id: n_code, type: agent, name: Coder, position: {x: 448, y: 0}, agent: agent-coder.md, model: null}
+  - {id: n_lint, type: check, name: Lint, position: {x: 896, y: 0}, check: lint.sh, check_kind: lint}
+  - {id: n_typecheck, type: check, name: Typecheck, position: {x: 1344, y: 0}, check_kind: typecheck}
+  - {id: n_tests, type: check, name: Run tests, position: {x: 1792, y: 0}, check: run-tests.sh, check_kind: test}
+  - {id: n_rev_code, type: agent, name: Code review, position: {x: 2240, y: 0}, agent: agent-reviewer.md, model: null}
+  - {id: n_join, type: join, name: Review verdict, position: {x: 2688, y: 0}}
+  - {id: n_end, type: end, name: Done, position: {x: 3136, y: 0}, final_label: "mifal:done"}
+edges:
+  - {id: e_start_code, source: n_start, target: n_code, outcome: done, label: "mifal:coding", max_retries: null}
+  - {id: e_code_lint, source: n_code, target: n_lint, outcome: done, label: null, max_retries: null}
+  - {id: e_lint_typecheck, source: n_lint, target: n_typecheck, outcome: pass, label: null, max_retries: null}
+  - {id: e_lint_code, source: n_lint, target: n_code, outcome: fail, label: "mifal:fixing", max_retries: 3}
+  - {id: e_typecheck_tests, source: n_typecheck, target: n_tests, outcome: pass, label: null, max_retries: null}
+  - {id: e_typecheck_code, source: n_typecheck, target: n_code, outcome: fail, label: "mifal:fixing", max_retries: 3}
+  - {id: e_tests_review, source: n_tests, target: n_rev_code, outcome: pass, label: "mifal:reviewing", max_retries: null}
+  - {id: e_tests_code, source: n_tests, target: n_code, outcome: fail, label: "mifal:fixing", max_retries: 3}
+  - {id: e_review_join, source: n_rev_code, target: n_join, outcome: done, label: null, max_retries: null}
+  - {id: e_join_end, source: n_join, target: n_end, outcome: pass, label: null, max_retries: null}
+  - {id: e_join_code, source: n_join, target: n_code, outcome: fail, label: "mifal:changes-requested", max_retries: 3}

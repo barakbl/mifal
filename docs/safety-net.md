@@ -7,8 +7,8 @@ model. The gauge rounds, mutation, dead-code and suspected-bug lists and the dev
 ## Start
 
 A net starts from the **Build safety net** dialog (`/r/<repo>/net`, also in the command palette), with scope `repo`,
-`paths` or `area`. The label `safety-net` and a move to a safety-net board column are meant to reach the same entry point
-(`NetService.start`); they are not wired yet. One net runs per repo: a second start answers `409 net_running` with the
+`paths` or `area`. The label `safety-net` and a move to the Safety net board column reach the same entry point
+(`NetService.start`, see "Intake"). One net runs per repo: a second start answers `409 net_running` with the
 running issue.
 
 Starting opens an umbrella issue (label `safety-net`) and runs the survey. The record of a net is
@@ -57,7 +57,6 @@ Unknown keys are ignored; a bad value is an error naming the key.
 - Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until the gauges ticket of #684).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
-- Not yet (to be owned by a follow-up ticket of the #684 umbrella): the `safety-net` label and board-column intake, the "Safety net" stage the umbrella parks at, and routing the harness ticket (a sub-issue of the umbrella, labelled `safety-net-harness`) to the lean workflow.
 
 ## Gauge loop (#690)
 
@@ -95,3 +94,17 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 - Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
   available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.
+
+## Intake, the stage and the harness child (#697)
+
+- **Label.** Each sync pass starts a whole-repo net on every open issue labelled `safety-net` that has no record in
+  `.mifal/net/<n>.json`. The issue becomes the umbrella (`StartNetRequest.issue`): no second umbrella is opened. The same
+  call twice returns the existing net, and while a net runs another label waits (`409 net_running` is logged, not an error).
+- **Board.** The built-in workflow type `net` ("Safety net", template `net/stage`) has one node of type `net`: Start, Safety
+  net, Done (`deliver: false`, no PR). Moving a card to Ready on that board starts the net first; a refused start
+  (`net_running`) refuses the move. A net started any other way (the dialog, the label) is queued on the board by the next
+  sync, if a workflow of this type is active. The umbrella run parks at the Safety net node (a User review of kind `net`, in the
+  Review column); its card links to `/r/<repo>/net/<issue>`.
+- **Harness child.** The child ticket gets the label `safety-net-harness` and the claim of the workflow with id `lean`
+  (template `dev/lean`: Coder, Lint, Typecheck, Run tests, one Code review; no Planner, no specialist reviews), so it
+  skips planning. If `lean` is not installed and active, the label alone is set and the repo's default workflow runs it.

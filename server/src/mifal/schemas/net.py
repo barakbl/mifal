@@ -88,6 +88,8 @@ class StartNetRequest(BaseModel):
     scope: NetScope
     paths: list[str] = []
     area: str = ""
+    #: an existing issue that becomes the umbrella (the `safety-net` label, a board move); None opens a new one
+    issue: int | None = Field(None, ge=1)
 
 
 class ApproveNetRequest(BaseModel):
