@@ -280,6 +280,12 @@ Existing repos get the node as a **new version** of their default workflow the f
 (`profile.migrate_ci_node`; once, so a node a person removes stays removed; drafts and old versions are not touched).
 
 
+## The Net first and Safety net check nodes (`check_kind: net_first` / `net`, issue #693)
+
+Net first sits between the Planner and the Coder (on a refactor ticket the area net must be ready first; `fail` leads to
+Planner questions); the Safety net check sits after Contract tests (`pass` fans out to the reviewers, `fail` goes back to the
+Coder). Both skip in a repo with no approved safety net. Details: [safety-net.md](safety-net.md#check-step-and-net-first-693).
+
 ## The Contract tests node (`check_kind: contract`, issue #624)
 
 When a ticket adds or changes an endpoint, a stream or a message, the Planner also writes an **API contract**:

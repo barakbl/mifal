@@ -322,7 +322,8 @@ def test_dev_template_uses_check_kinds_and_typecheck():
         fail = out[(src, "fail")]
         assert (fail.target, fail.label, fail.max_retries) == ("n_code", "mifal:fixing", 3)
     assert {e.target for e in g.edges if e.source == "n_tests" and e.outcome == "pass"} == {"n_contract"}  # #624
-    assert {e.target for e in g.edges if e.source == "n_contract" and e.outcome == "pass"} == {
+    assert {e.target for e in g.edges if e.source == "n_contract" and e.outcome == "pass"} == {"n_net"}
+    assert {e.target for e in g.edges if e.source == "n_net" and e.outcome == "pass"} == {
         "n_rev_code", "n_rev_ui", "n_rev_ux", "n_rev_sec", "n_rev_docs", "n_rev_mig", "n_rev_spec"}
     assert (out[("n_contract", "fail")].target, out[("n_contract", "fail")].label) == ("n_code", "mifal:fixing")
     assert by["n_contract"].check_kind == "contract"

@@ -137,8 +137,8 @@ def add_ci_node(graph: WorkflowGraph) -> WorkflowGraph | None:
     if not any(e.source == "n_tests" and e.outcome == "pass" and e.target != "n_join" for e in graph.edges):
         return None  # no reviewers fan out from Run tests: nothing to run next to
     col = tests.position.x + 448  # the reviewers' column: one further right when the Contract tests step sits before it
-    if any(isinstance(n, CheckNode) and n.check_kind == "contract" and n.position.x == col for n in graph.nodes):
-        col += 448
+    while any(isinstance(n, CheckNode) and n.check_kind in ("contract", "net") and n.position.x == col for n in graph.nodes):
+        col += 448  # the Contract tests and Safety net check steps sit before the reviewers
     below = max((n.position.y for n in graph.nodes if n.type == "agent" and n.position.x == col), default=None)
     y = (below + 192) if below is not None else tests.position.y + 880
     out = graph.model_copy(deep=True)
@@ -192,6 +192,65 @@ def add_contract_node(graph: WorkflowGraph) -> WorkflowGraph | None:
     for edge_id, src, dst, outcome, label, retries in (
         ("e_tests_contract", "n_tests", CONTRACT_NODE_ID, "pass", None, None),
         ("e_contract_code", CONTRACT_NODE_ID, "n_code", "fail", "mifal:fixing", 3),
+    ):
+        if edge_id not in taken:
+            out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))
+    return out
+
+
+NET_FIRST_NODE_ID = "n_net_first"
+NET_NODE_ID = "n_net"
+
+
+def add_net_nodes(graph: WorkflowGraph) -> WorkflowGraph | None:
+    """The graph with the two safety net steps of the dev template (#693): "Net first" between the Planner and the Coder
+    (a refactor ticket gets its area net before the Coder starts, else the person is asked), and "Safety net check" after Contract tests (--pass--> the
+    reviewers, --fail--> the Coder). Everything right of the new step moves one layer right. None when nothing changes: the
+    graph has the steps already, or it does not have the dev template's `n_plan` --done--> `n_code` and a Contract tests step
+    in front of the reviewers (a hand-made graph is left alone)."""
+    ids = {n.id: n for n in graph.nodes}
+    if any(isinstance(n, CheckNode) and n.check_kind in ("net", "net_first") for n in graph.nodes):
+        return None
+    if NET_NODE_ID in ids or NET_FIRST_NODE_ID in ids:
+        return None
+    plan, code = ids.get("n_plan"), ids.get("n_code")
+    contract = next((n for n in graph.nodes if isinstance(n, CheckNode) and n.check_kind == "contract"), None)
+    plan_edge = next((e for e in graph.edges if e.source == "n_plan" and e.target == "n_code" and e.outcome == "done"), None)
+    if plan is None or code is None or contract is None or plan_edge is None or "n_ask" not in ids:
+        return None
+
+    def reviewer_edge(e: WorkflowEdge) -> bool:
+        target = ids.get(e.target)
+        return e.source == contract.id and e.outcome == "pass" and target is not None and target.type == "agent"
+
+    if not any(reviewer_edge(e) for e in graph.edges):
+        return None
+    out = graph.model_copy(deep=True)
+    first_x, net_x = code.position.x, contract.position.x
+    for n in out.nodes:
+        if n.position.x >= first_x:
+            n.position = Position(x=n.position.x + 448, y=n.position.y)
+    net_x += 448
+    for n in out.nodes:
+        if n.position.x > net_x:
+            n.position = Position(x=n.position.x + 448, y=n.position.y)
+    out.nodes.append(CheckNode(
+        id=NET_FIRST_NODE_ID, type="check", name="Net first", position=Position(x=first_x, y=code.position.y), check_kind="net_first",
+    ))
+    out.nodes.append(CheckNode(
+        id=NET_NODE_ID, type="check", name="Safety net check", position=Position(x=net_x + 448, y=contract.position.y), check_kind="net",
+    ))
+    for e in out.edges:
+        if e.id == plan_edge.id:
+            e.target = NET_FIRST_NODE_ID
+        elif reviewer_edge(e):
+            e.source = NET_NODE_ID
+    taken = {e.id for e in out.edges}
+    for edge_id, src, dst, outcome, label, retries in (
+        ("e_net_first_code", NET_FIRST_NODE_ID, "n_code", "pass", "mifal:coding", None),
+        ("e_net_first_ask", NET_FIRST_NODE_ID, "n_ask", "fail", None, None),
+        ("e_contract_net", contract.id, NET_NODE_ID, "pass", None, None),
+        ("e_net_code", NET_NODE_ID, "n_code", "fail", "mifal:fixing", 3),
     ):
         if edge_id not in taken:
             out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))

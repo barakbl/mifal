@@ -194,6 +194,31 @@ def _rollback_section(env: DeliverEnv, record: RunRecord) -> list[str]:
     return ["## Rollback plan", "", text, ""]
 
 
+def _net_changes_section(env: DeliverEnv, record: RunRecord, checks: list[StepRecord]) -> list[str]:
+    """`## Net changes` of the PR (issue #693): what the Safety net check ran and every scenario the Coder changed on purpose,
+    with its reason. Only when the step ran (a skipped one has no result)."""
+    step = next((s for s in checks if s.check_kind == "net" and s.status == "succeeded" and s.files.result), None)
+    if step is None:
+        return []
+    try:
+        details = json.loads((env.paths.step_dir(record.ticket, record.seq, step.id) / step.files.result).read_text(encoding="utf-8"))["details"]
+        affected, changes = list(details.get("affected", [])), list(details.get("behavior_changes", []))
+    except (OSError, ValueError, KeyError, AttributeError):
+        return []
+    if not affected and not changes:
+        return []
+    out = ["## Net changes", "", f"{step.node_name}: {_cell(step.summary)}", ""]
+    if affected:
+        out += ["Scenarios run:", ""] + [f"- `{a}`" for a in affected[:_BASE_IDS_CAP]]
+        out += [f"- +{len(affected) - _BASE_IDS_CAP} more"] if len(affected) > _BASE_IDS_CAP else []
+        out.append("")
+    if changes:
+        out += ["Behavior changes (a scenario changed on purpose):", ""]
+        out += [f"- `{c.get('scenario', '')}`: {_cell(str(c.get('reason', '')))}" for c in changes]
+        out.append("")
+    return out
+
+
 _RISK_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -381,6 +406,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
         out += [f"| {_cell(s.node_name)} | {s.outcome or s.status} | {_cell(s.summary)} |" for s in checks]
         out.append("")
     out += _base_failures_section(record, checks)
+    out += _net_changes_section(env, record, checks)
     reviews = [s for s in latest if s.verdict is not None or s.status == "skipped"]
     if reviews:
         out += ["## Reviews", "", "| Reviewer | Verdict | Blocking | Should fix |", "|---|---|---|---|"]

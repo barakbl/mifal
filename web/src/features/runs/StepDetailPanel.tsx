@@ -11,6 +11,7 @@ import { CheckResultView } from './CheckResultView'
 import { CheckStepInfo } from './CheckInfo'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
+import { NetStepInfo } from './NetStepInfo'
 import { useStepDetail, useStepFile } from './hooks'
 import { onDiffFocus, pendingDiffFocus } from './lib/diffFocus'
 import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
@@ -116,6 +117,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
         </p>
       )}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
+      {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
       {d?.findings_check && <FindingsCheckView report={d.findings_check} />}
       {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}

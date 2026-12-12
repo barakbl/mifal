@@ -41,10 +41,10 @@ ROLE_OUTCOMES: dict[str, list[str]] = {
 
 
 #: phase 6 (docs/repo-knowledge.md): what a check node runs, by role
-CheckKind = Literal["test", "lint", "typecheck", "build", "ci", "contract"]
+CheckKind = Literal["test", "lint", "typecheck", "build", "ci", "contract", "net", "net_first"]
 
 
-#: the kinds that run a command of the repo's profile; `ci` waits for GitHub instead (#393), `contract` starts the app (#624)
+#: the kinds that run a command of the repo's profile; `ci` waits for GitHub instead (#393), `contract` starts the app (#624), `net` and `net_first` run the safety net (#693)
 CHECK_KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")
 
 

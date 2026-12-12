@@ -1102,7 +1102,9 @@ def test_resume_after_timed_out_checks_runs_the_check_once(tmp_path):
     h = harness(tmp_path)
     graph = h.rt.store.latest("default").graph
     timeout = RunError(reason="limit:check_timeout", message="timeout after 600s", step="x")
-    coder = _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc")
+    netfirst = _step(2, "n_net_first", "check", outcome="pass", parents=["02-x"])  # #693: the step between the Planner and the Coder
+    netfirst.id = "02n-x"
+    coder = _step(3, "n_code", "agent", outcome="done", parents=["02n-x"], role="coder", commit="abc")
     lint = _step(4, "n_lint", "check", outcome="pass", parents=["03-x"])
     typecheck = _step(5, "n_typecheck", "check", outcome="pass", parents=["04-x"])
     check1 = _step(6, "n_tests", "check", outcome="fail", failure_category="environment", parents=["05-x"], error=timeout)
@@ -1118,7 +1120,7 @@ def test_resume_after_timed_out_checks_runs_the_check_once(tmp_path):
     waiting.status = "cancelled"
     old = RunRecord(
         ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
-        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
+        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]), netfirst,
                coder, lint, typecheck, check1, idle1, repair, answered, check2, idle2, waiting],
         error=RunError(reason="cancelled", message="Cancelled", step="12-x"),
     )
@@ -1130,6 +1132,8 @@ def test_resume_after_timed_out_checks_runs_the_check_once(tmp_path):
 def test_resume_after_an_applied_repair_reruns_the_check_once(tmp_path):
     h = harness(tmp_path)
     graph = h.rt.store.latest("default").graph
+    netfirst = _step(2, "n_net_first", "check", outcome="pass", parents=["02-x"])  # #693: the step between the Planner and the Coder
+    netfirst.id = "02n-x"
     lint = _step(4, "n_lint", "check", outcome="pass", parents=["03-x"])
     typecheck = _step(5, "n_typecheck", "check", outcome="pass", parents=["04-x"])
     check = _step(6, "n_tests", "check", outcome="fail", failure_category="environment", parents=["05-x"])
@@ -1139,8 +1143,8 @@ def test_resume_after_an_applied_repair_reruns_the_check_once(tmp_path):
     rerun.status = "interrupted"
     old = RunRecord(
         ticket="1", seq=1, kind="issue", created_at="2026-01-01T00:00:00+00:00",
-        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]),
-               _step(3, "n_code", "agent", outcome="done", parents=["02-x"], role="coder", commit="abc"),
+        steps=[_step(1, "n_start", "start", outcome="done"), _step(2, "n_plan", "agent", outcome="done", parents=["01-x"]), netfirst,
+               _step(3, "n_code", "agent", outcome="done", parents=["02n-x"], role="coder", commit="abc"),
                lint, typecheck, check, repair, rerun],
     )
     plan = plan_resume(old, graph)

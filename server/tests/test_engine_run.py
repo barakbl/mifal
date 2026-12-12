@@ -22,17 +22,18 @@ def test_happy_path_to_pr(tmp_path):
 
         assert rec.verified_sha and rec.verified_sha == sh("git", "rev-parse", f"mifal/issue-{n}", cwd=h.bare)
         names = h.step_names(rec)
-        assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Coder"
-        assert names[3] == "04-Lint" and names[4] == "05-Typecheck" and rec.steps[4].status == "skipped"  # phase 6: no typecheck command here
-        assert names[5] == "06-Run tests"
-        assert names[6] == "07-Contract tests" and rec.steps[6].status == "skipped"  # #624: this ticket has no API contract
-        assert {s.node_name for s in rec.steps[7:14]} == {"Code review", "UI review", "UX review", "Security review", "Docs review", "Migration review", "Spec review"}
-        assert rec.steps[14].node_name == "All reviews" and rec.steps[14].summary == "7 of 7 approved"
+        assert names[0] == "01-Start" and names[1] == "02-Planner" and names[2] == "03-Net first" and rec.steps[2].status == "skipped" and names[3] == "04-Coder"
+        assert names[4] == "05-Lint" and names[5] == "06-Typecheck" and rec.steps[5].status == "skipped"  # phase 6: no typecheck command here
+        assert names[6] == "07-Run tests"
+        assert names[7] == "08-Contract tests" and rec.steps[7].status == "skipped"  # #624: this ticket has no API contract
+        assert names[8] == "09-Safety net check" and rec.steps[8].status == "skipped"  # #693: this repo has no safety net
+        assert {s.node_name for s in rec.steps[9:16]} == {"Code review", "UI review", "UX review", "Security review", "Docs review", "Migration review", "Spec review"}
+        assert rec.steps[16].node_name == "All reviews" and rec.steps[16].summary == "7 of 7 approved"
         assert rec.steps[-1].node_name == "Done"
-        assert all(s.status == "succeeded" for s in rec.steps if s.node_name not in ("Typecheck", "Contract tests"))
-        coder = rec.steps[2]
+        assert all(s.status == "succeeded" for s in rec.steps if s.node_name not in ("Typecheck", "Contract tests", "Net first", "Safety net check"))
+        coder = rec.steps[3]
         assert coder.commit and coder.files.diff
-        assert rec.steps[1].role == "planner" and rec.steps[7].verdict == "approve"
+        assert rec.steps[1].role == "planner" and rec.steps[9].verdict == "approve"
         # PR
         pr = h.gh.state.prs[0]
         assert pr.head == "mifal/issue-%d" % n and pr.base == "main"
@@ -59,11 +60,11 @@ def test_happy_path_to_pr(tmp_path):
         # files
         d = h.paths.step_dir(str(n), 1, rec.steps[1].id)
         assert (d / "prompt.md").is_file() and (d / "output.md").is_file() and (d / "trace.jsonl").is_file()
-        assert (h.paths.step_dir(str(n), 1, rec.steps[7].id) / "verdict.json").is_file()
-        review_prompt = (h.paths.step_dir(str(n), 1, rec.steps[7].id) / "prompt.md").read_text()
+        assert (h.paths.step_dir(str(n), 1, rec.steps[9].id) / "verdict.json").is_file()
+        review_prompt = (h.paths.step_dir(str(n), 1, rec.steps[9].id) / "prompt.md").read_text()
         assert "## The change" in review_prompt and "```diff\ndiff --git" in review_prompt  # the real worktree diff
         assert "## The change" not in (d / "prompt.md").read_text()  # the planner gets none
-        assert (h.paths.step_dir(str(n), 1, rec.steps[3].id) / "result.json").is_file()
+        assert (h.paths.step_dir(str(n), 1, rec.steps[4].id) / "result.json").is_file()
         assert h.paths.run_workflow(str(n), 1).is_file() and h.paths.issue_json(str(n)).is_file()
         st = h.rt.status()
         assert st.running == 0 and st.queued == 0 and st.last_sync_at
@@ -105,7 +106,7 @@ def test_lint_fail_returns_to_coder_before_tests_run(tmp_path):
         assert rec.status == "succeeded", rec.error
         names = [s.node_name for s in rec.steps]
         assert names.index("Lint") < names.index("Typecheck") < names.index("Run tests")
-        assert names[:4] == ["Start", "Planner", "Coder", "Lint"] and names[4] == "Coder"  # failed lint: no tests yet
+        assert names[:5] == ["Start", "Planner", "Net first", "Coder", "Lint"] and names[5] == "Coder"  # failed lint: no tests yet
         assert [c.script.name for c in checks.calls][:2] == ["lint.sh", "lint.sh"]  # tests only after lint passed
         assert rec.retries == {"e_lint_code": 1}
         await h.rt.stop()
