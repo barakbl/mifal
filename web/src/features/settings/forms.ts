@@ -1,6 +1,6 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
-import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride } from '@/lib/api/types'
+import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type WebAccessSettings } from '@/lib/api/types'
 import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
@@ -65,6 +65,9 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
 /** env_allow lives in the form as one comma-joined string (names never contain commas). */
 export const envToForm = (names: string[] | undefined): string => (names ?? []).join(',')
+/** #709: the web access hosts live in the form as one text (commas, spaces or lines between hosts). */
+export const WEB_HOST_RE = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i
+export const webDomainsFromForm = (s: string | undefined): string[] => [...new Set((s ?? '').split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))]
 export const envFromForm = (s: string | undefined): string[] => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean)
 /** learn_from_runs: tri-state per repo (INHERIT | 'on' | 'off'), 'on' | 'off' globally. */
 export const learnToForm = (v: boolean | null | undefined): string => (v == null ? INHERIT : v ? 'on' : 'off')
@@ -217,6 +220,9 @@ export function toRepoForm(o: RepoSettings): FormValues {
     merge_tests: o.merge_tests ?? INHERIT,
     brain_approval: o.brain_approval ?? INHERIT,
     env_allow: envToForm(o.env_allow),
+    web_domains: (o.web_access?.domains ?? []).join(', '),
+    web_planner: (o.web_access?.roles ?? ['planner', 'coder']).includes('planner') ? 'on' : 'off',
+    web_coder: (o.web_access?.roles ?? ['planner', 'coder']).includes('coder') ? 'on' : 'off',
     ...toManagerForm(o.manager, 'repo'),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -236,6 +242,10 @@ export function validateRepo(v: FormValues): FormErrors {
   const names = envFromForm(v.env_allow)
   if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
   else if (names.some((n) => !ENV_NAME_RE.test(n))) e.env_allow = 'A variable name uses letters, digits and underscores.'
+  const hosts = webDomainsFromForm(v.web_domains)
+  const bad = hosts.find((h) => !WEB_HOST_RE.test(h))
+  if (bad) e.web_domains = `“${bad}” is not a host. Use names such as example.org or *.example.org.`
+  else if (hosts.length > 50) e.web_domains = 'At most 50 hosts.'
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -265,5 +275,13 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     manager: managerFromRepoForm(v),
+    ...(v.web_domains === undefined ? {} : { web_access: webAccessFromForm(v) }), // a form without the row leaves it alone
   }
+}
+
+function webAccessFromForm(v: FormValues): WebAccessSettings {
+  const roles: WebAccessSettings['roles'] = []
+  if (v.web_planner !== 'off') roles.push('planner')
+  if (v.web_coder !== 'off') roles.push('coder')
+  return { domains: webDomainsFromForm(v.web_domains), roles }
 }

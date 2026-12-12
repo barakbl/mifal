@@ -32,7 +32,7 @@ import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
 import { SandboxesSection } from './SandboxesSection'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TextRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TextRow, WebAccessRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -329,6 +329,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <SectionCard id="labels" title="Labels" description="How mifal treats label edits made on GitHub.">
             <LabelsLockedRow values={values} set={set} />
+          </SectionCard>
+
+          <SectionCard id="web-access" title="Web access" description="What the Planner and Coder may read on the web.">
+            <WebAccessRow values={values} set={set} errors={errors} />
           </SectionCard>
 
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">

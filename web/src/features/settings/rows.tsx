@@ -519,6 +519,47 @@ export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: 
   )
 }
 
+const WEB_ACCESS_HELP =
+  'Hosts the Planner and Coder may read, GET only: no login, cookies or POST, 5 MB per response, downloads only into the step folder. Use exact hosts or *.example.org. Empty means no web access. A fetch for any other host stops the run for you.'
+
+/** Per-repo web access allowlist (#709, `web_access:` in config.yaml). */
+export function WebAccessRow({ values, set, errors }: { values: FormValues; set: (k: string, v: string) => void; errors: FormErrors }) {
+  const f = useFieldIds()
+  const err = errors.web_domains
+  return (
+    <SettingRow label="Web access" htmlFor={f.id} descId={f.descId} error={err} testId="row-web-access" help={WEB_ACCESS_HELP}>
+      <div className="flex flex-col gap-2">
+        <Input
+          id={f.id}
+          data-testid="settings-web-domains"
+          value={values.web_domains ?? ''}
+          placeholder="example.org, *.example.org"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={!!err || undefined}
+          aria-describedby={describedBy(f.descId, true, !!err)}
+          onChange={(e) => set('web_domains', e.target.value)}
+          className={cn(controlCls, 'font-mono text-[13px]')}
+        />
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          {(['planner', 'coder'] as const).map((role) => (
+            <label key={role} className="flex h-10 items-center gap-2 md:h-9">
+              <Switch
+                data-testid={`settings-web-${role}`}
+                aria-label={`Web access for the ${role}`}
+                checked={values[`web_${role}`] !== 'off'}
+                onCheckedChange={(next) => set(`web_${role}`, next ? 'on' : 'off')}
+              />
+              <span className="capitalize">{role}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+    </SettingRow>
+  )
+}
+
 const PAUSE_DEPLOYS_HELP =
   'Kill switch for Prod verify: while on, no verify run deploys to production. Runs wait before the deploy (a deploy that is already running finishes) and every board shows a banner. Turn it off to let them go on.'
 

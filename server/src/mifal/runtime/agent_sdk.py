@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -38,6 +39,8 @@ from .childenv import masked_markers
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
+from . import web_access as _web
+from .web_access import WebAccess
 
 _INTERRUPT_WAIT_S = 5.0
 _PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "NotebookEdit"}
@@ -46,7 +49,7 @@ _PATH_KEYS = ("file_path", "path", "notebook_path")
 _READ_ONLY_PATH_TOOLS = {"Read", "Glob", "Grep"}
 #: tools whose `command` input is a shell command (Monitor runs a script and streams its output)
 _SHELL_TOOLS = {"Bash", "Monitor"}
-_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), *sorted(_SHELL_TOOLS)])
+_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), *sorted(_SHELL_TOOLS), "WebFetch"])
 _GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
 _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
@@ -244,26 +247,39 @@ def _curl_segments(command: str) -> list[tuple[list[str], list[str]]]:
     return segments
 
 
-def curl_denial(command: str, step_dir: Path | None = None, cwd: Path | None = None) -> str | None:
+def curl_denial(
+    command: str, step_dir: Path | None = None, cwd: Path | None = None, web: WebAccess | None = None,
+) -> str | None:
     """Reason to deny a shell command that runs `curl` as anything but a GET (or HEAD), else None.
 
     Refuses `-X` other than GET/HEAD, any request body (`-d`, `--data*`, `--json`, `-F`, `--form*`, `-T`,
     `--upload-file`), config files (`-K`), and any file write (`-o`, `-O`, `>`) outside `step_dir`. A command it cannot
-    parse is denied. Only meaningful when curl was granted at all: other roles already have it denied."""
-    if not _CURL_WORD_RE.search(command):
+    parse is denied. Only meaningful when curl was granted at all: other roles already have it denied.
+
+    With `web` (#709, `web_access:` in config.yaml) `curl` and `wget` are held to the allowlist too: http(s) URLs on
+    allowed hosts only, no credentials or cookies, writes only to stdout or `<step_dir>/downloads/`."""
+    if not (_NET_WORD_RE if web is not None else _CURL_WORD_RE).search(command):
         return None
     try:
         segments = _curl_segments(command)
     except ValueError:
         return "curl command could not be parsed; write it as a plain GET."
+    out_dir = _web.downloads_dir(step_dir) if web is not None and step_dir is not None else step_dir
     for words, redirects in segments:
         for idx, word in enumerate(words):
-            if " " in word and _CURL_WORD_RE.search(word):  # `bash -c "curl ..."`: look inside the string
-                reason = curl_denial(word, step_dir, cwd)
-            elif word.rsplit("/", 1)[-1] == "curl":
-                reason = _curl_args_denial(words[idx + 1:], step_dir, cwd)
+            tool = word.rsplit("/", 1)[-1]
+            if " " in word and (_NET_WORD_RE if web is not None else _CURL_WORD_RE).search(word):
+                reason = curl_denial(word, step_dir, cwd, web)  # `bash -c "curl ..."`: look inside the string
+            elif tool in ("curl", "wget") if web is not None else tool == "curl":
+                if web is not None and word != tool:
+                    return f"{tool} must be run as plain `{tool}` (no path) so its size cap applies."
+                args = words[idx + 1:]
+                if tool == "wget":
+                    reason = _wget_args_denial(args, out_dir, cwd, web) if web is not None else None
+                else:
+                    reason = _curl_args_denial(args, out_dir, cwd) or (_web_curl_denial(args, web) if web is not None else None)
                 for target in redirects:
-                    reason = reason or _curl_write_denial(target, step_dir, cwd)
+                    reason = reason or _curl_write_denial(target, out_dir, cwd)
             else:
                 continue
             if reason:
@@ -271,7 +287,171 @@ def curl_denial(command: str, step_dir: Path | None = None, cwd: Path | None = N
     return None
 
 
-def bash_denial(command: str, cwd: Path | None = None, curl_dir: Path | None = None) -> str | None:
+# -- web access (#709) --------------------------------------------------------------------------
+
+_NET_WORD_RE = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
+_WEB_CURL_FLAGS = frozenset("sSLfIiv")
+_WEB_CURL_VALUE = frozenset("AHemorX")
+_WEB_CURL_LONG_FLAGS = frozenset({
+    "--silent", "--show-error", "--location", "--fail", "--fail-with-body", "--head", "--include", "--compressed",
+    "--verbose", "--no-progress-meter",
+})
+_WEB_CURL_LONG_VALUE = frozenset({
+    "--user-agent", "--header", "--referer", "--connect-timeout", "--retry", "--output", "--url", "--request",
+    "--range", "--max-redirs",
+})
+_WEB_WGET_FLAGS = frozenset("qS46")
+_WEB_WGET_VALUE = frozenset("OUTt")
+_WEB_WGET_LONG_FLAGS = frozenset({"--quiet", "--no-verbose", "--spider", "--server-response"})
+_WEB_WGET_LONG_VALUE = frozenset({
+    "--output-document", "--user-agent", "--header", "--timeout", "--tries", "--referer", "--max-redirect", "--method",
+})
+_CREDENTIAL_HEADERS = ("authorization", "cookie", "proxy-authorization")
+_CREDENTIAL_HINT = (
+    "-u/--user", "-b/--cookie", "-c/--cookie-jar", "-n/--netrc", "-E/--cert", "-x/--proxy", "--load-cookies",
+    "--save-cookies", "--password",
+)
+_URL_UNSAFE = frozenset("$`\\{}[]*")
+
+
+def _web_option_denial(tool: str, name: str) -> str:
+    if name in {"-u", "-b", "-c", "-n", "-E", "-x", "-U", "--user", "--cookie", "--cookie-jar", "--netrc", "--netrc-file",
+                "--netrc-optional", "--cert", "--key", "--proxy", "--proxy-user", "--oauth2-bearer", "--load-cookies",
+                "--save-cookies", "--password", "--http-user", "--http-password", "--keep-session-cookies"}:
+        return f"{tool} may not send credentials or cookies from this machine (web access is read-only): {name} is not allowed."
+    if name.startswith(("--post", "--body", "--data", "--form", "--upload")) or name in {"-d", "-F", "-T"}:
+        return f"{tool} is read-only here: {name} is not allowed (GET only)."
+    return f"{tool} option {name} is not allowed with web access (GET/HEAD to allowed hosts, read-only)."
+
+
+def _web_header_denial(tool: str, value: str) -> str | None:
+    name = value.split(":", 1)[0].strip().lower()
+    if name in _CREDENTIAL_HEADERS or value.startswith("@"):
+        return f"{tool} may not send credentials or cookies from this machine: header {value.split(':', 1)[0]!r} is not allowed."
+    return None
+
+
+def _web_url_denial(tool: str, url: str, web: WebAccess) -> str | None:
+    if any(c in url for c in _URL_UNSAFE):
+        return f"{tool} URL {url!r} may not contain shell expansions or globs; write the plain URL."
+    try:
+        parts = urlsplit(url if "://" in url else "http://" + url)
+        host = parts.hostname
+    except ValueError:
+        return f"{tool} URL {url!r} could not be parsed."
+    if parts.scheme not in ("http", "https"):
+        return f"{tool} may fetch only http(s) URLs, not {parts.scheme}://."
+    if "@" in parts.netloc:
+        return f"{tool} may not send credentials: user:password@ in {url!r} is not allowed."
+    if not host:
+        return f"{tool} URL {url!r} has no host."
+    return web.denial(host)
+
+
+def _web_curl_denial(args: list[str], web: WebAccess) -> str | None:
+    """The web-access rules for one `curl` call (after the read-only rules): known options, no credentials, allowed hosts."""
+    urls: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if name in _WEB_CURL_LONG_VALUE:
+                if not eq and i < len(args):
+                    value, i = args[i], i + 1
+                if name == "--header":
+                    reason = _web_header_denial("curl", value)
+                    if reason:
+                        return reason
+                elif name == "--url":
+                    urls.append(value)
+            elif name not in _WEB_CURL_LONG_FLAGS:
+                return _web_option_denial("curl", name)
+        elif arg.startswith("-") and arg != "-":
+            for pos, ch in enumerate(arg[1:], start=1):
+                if ch in _WEB_CURL_FLAGS:
+                    continue
+                if ch not in _WEB_CURL_VALUE:
+                    return _web_option_denial("curl", f"-{ch}")
+                value = arg[pos + 1:]
+                if not value and i < len(args):
+                    value, i = args[i], i + 1
+                if ch == "H":
+                    reason = _web_header_denial("curl", value)
+                    if reason:
+                        return reason
+                break
+        else:
+            urls.append(arg)
+    for url in urls:
+        reason = _web_url_denial("curl", url, web)
+        if reason:
+            return reason
+    return None
+
+
+def _wget_args_denial(args: list[str], out_dir: Path | None, cwd: Path | None, web: WebAccess) -> str | None:
+    """The rules for one `wget` call: GET/HEAD to allowed hosts, output only to stdout (`-O -`) or the downloads folder."""
+    urls: list[str] = []
+    output: str | None = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if name in _WEB_WGET_LONG_VALUE:
+                if not eq and i < len(args):
+                    value, i = args[i], i + 1
+                if name == "--output-document":
+                    output = value
+                elif name == "--header":
+                    reason = _web_header_denial("wget", value)
+                    if reason:
+                        return reason
+                elif name == "--method" and value.upper() not in _CURL_READ_ONLY_METHODS:
+                    return f"wget is read-only here: only GET (or HEAD), not --method {value}."
+            elif name not in _WEB_WGET_LONG_FLAGS:
+                return _web_option_denial("wget", name)
+        elif arg == "-nv":
+            continue
+        elif arg.startswith("-") and arg != "-":
+            for pos, ch in enumerate(arg[1:], start=1):
+                if ch in _WEB_WGET_FLAGS:
+                    continue
+                if ch not in _WEB_WGET_VALUE:
+                    return _web_option_denial("wget", f"-{ch}")
+                value = arg[pos + 1:]
+                if not value and i < len(args):
+                    value, i = args[i], i + 1
+                if ch == "O":
+                    output = value
+                break
+        else:
+            urls.append(arg)
+    if output is None:
+        return "wget must write to stdout (`-O -`) or to the step folder's downloads/ (`-O downloads/<file>`)."
+    reason = _curl_write_denial(output, out_dir, cwd)
+    if reason:
+        return reason.replace("curl may", "wget may", 1)
+    for url in urls:
+        reason = _web_url_denial("wget", url, web)
+        if reason:
+            return reason
+    return None
+
+
+def cap_web_command(command: str) -> str:
+    """The command with a per-response size cap and timeout added to every `curl` / `wget` (the guard checked it)."""
+    cap = f"--max-filesize {_web.MAX_BYTES} --max-time {_web.MAX_SECONDS} --proto =http,https"
+    wcap = f"--quota={_web.MAX_BYTES} --timeout={_web.MAX_SECONDS}"
+    return _NET_WORD_RE.sub(lambda m: f"curl {cap}" if m.group(0) == "curl" else f"wget {wcap}", command)
+
+
+def bash_denial(
+    command: str, cwd: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
+) -> str | None:
     if _GIT_PUSH_RE.search(command):
         return "git push is not allowed; the runtime pushes the branch."
     if _GH_RE.search(command):
@@ -284,32 +464,53 @@ def bash_denial(command: str, cwd: Path | None = None, curl_dir: Path | None = N
         return _PROD_DENIAL
     if _MIFAL_WRITE_RE.search(scrubbed):
         return ".mifal/ is managed by the runtime; do not cd into it or write to it."
-    return curl_denial(command, curl_dir, cwd)
+    return curl_denial(command, curl_dir, cwd, web)
 
 
 def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
-    allow_write: Path | None = None, curl_dir: Path | None = None,
+    allow_write: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
 ) -> str | None:
     if tool_name in _SHELL_TOOLS:
-        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir)
+        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web)
     if tool_name in _PATH_TOOLS:
         return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write)
+    if tool_name == "WebFetch" and web is not None:
+        return _web_url_denial("WebFetch", str(tool_input.get("url", "")), web)
     return None
 
 
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
+    web: WebAccess | None = None,
 ) -> Any:
-    """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`."""
+    """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
+
+    With `web` (#709) it also records a refusal for a host outside the allowlist (the executor stops the run on it),
+    and adds the size cap and timeout to an allowed `curl` / `wget`."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
-        reason = tool_denial(
-            str(input_data.get("tool_name", "")), input_data.get("tool_input") or {}, cwd, read_dirs,
-            allow_write, curl_dir,
-        )
+        name = str(input_data.get("tool_name", ""))
+        tool_input = input_data.get("tool_input") or {}
+        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, web)
         if reason is None:
-            return {}
+            if web is None or name not in _SHELL_TOOLS:
+                return {}
+            command = str(tool_input.get("command", ""))
+            if not _NET_WORD_RE.search(command):
+                return {}
+            if curl_dir is not None:
+                _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "updatedInput": {**tool_input, "command": cap_web_command(command)},
+                }
+            }
+        host = _web.refused_host(reason) if web is not None else None
+        if host is not None and curl_dir is not None:
+            _web.record_refusal(curl_dir, host, name)
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -471,6 +672,8 @@ def exception_message(exc: BaseException) -> str:
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
+    web = WebAccess(tuple(req.web_hosts)) if req.web_hosts else None
+    read_dirs = [*req.read_dirs, *([_web.downloads_dir(req.step_dir)] if web is not None else [])]  # read what it fetched
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
@@ -485,7 +688,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, req.read_dirs, plan_path, req.step_dir)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         **extra,
     )

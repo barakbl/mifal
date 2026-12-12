@@ -128,6 +128,7 @@ class BriefContext:
     contracts: list[Any] = field(default_factory=list)
     #: issue #693: the safety net rules (Coder) or the behavior-change notes (reviewers); "" when the repo has no net
     net_section: str = ""
+    web_section: str = ""  # #709: web_access rules for the planner and coder
 
 
 @dataclass
@@ -1289,7 +1290,7 @@ def build_brief(ctx: BriefContext) -> Brief:
         tail = role_tail
     else:
         shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
+        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), ctx.web_section.strip(), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
     progress = _progress(ctx)
     research = [x for x in (_research_section(ctx),) if x]
 

@@ -304,6 +304,21 @@ class RuntimeLimitsOverride(BaseModel):
     run_max_duration_s: int | None = Field(None, ge=60, le=7 * 86400)
 
 
+_DOMAIN_PATTERN = r"^(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$"
+
+
+class WebAccessSettings(BaseModel):
+    """The top-level `web_access:` key of the repo's config.yaml (#709): hosts the planner and coder may read."""
+
+    domains: list[Annotated[str, Field(pattern=_DOMAIN_PATTERN, max_length=200)]] = Field(default_factory=list, max_length=50)
+    roles: list[Literal["planner", "coder"]] = Field(default_factory=lambda: ["planner", "coder"])
+
+    @field_validator("domains")
+    @classmethod
+    def _lower(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(d.lower() for d in v))
+
+
 class RepoSettings(BaseModel):
     """`runtime:` section of <repo>/.mifal/config.yaml. Every None inherits (global, or the built-in default)."""
 
@@ -353,6 +368,8 @@ class RepoSettings(BaseModel):
     acceptance_max_rounds: int | None = Field(None, ge=1, le=10)
     #: the board manager (docs/manager.md)
     manager: ManagerSettings = Field(default_factory=ManagerSettings)
+    #: #709: stored as the top-level `web_access:` key (not under `runtime:`); empty = no web access
+    web_access: WebAccessSettings = Field(default_factory=WebAccessSettings)
 
 
 class RepoSettingsView(BaseModel):

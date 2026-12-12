@@ -25,6 +25,7 @@ from .schemas import (
     GlobalSettings,
     RepoSettings,
     RepoSettingsView,
+    WebAccessSettings,
     RuntimeSettings,
 )
 from .schemas.settings import DEFAULT_TEST_MAP_GLOBAL_FILES
@@ -45,11 +46,16 @@ def poll_interval_override() -> int | None:
 
 def load_repo_settings(project: Project) -> RepoSettings:
     """Per-repo overrides: `runtime:` of <repo>/.mifal/config.yaml, fresh from disk (invalid → no overrides)."""
-    raw = load_project(project.root, project.home).config.get("runtime") or {}
+    config = load_project(project.root, project.home).config
+    raw = config.get("runtime") or {}
     try:
-        return RepoSettings.model_validate(raw if isinstance(raw, dict) else {})
+        settings = RepoSettings.model_validate(raw if isinstance(raw, dict) else {})
     except Exception:  # invalid config: inherit everything rather than crash the runtime
-        return RepoSettings()
+        settings = RepoSettings()
+    try:  # #709: `web_access:` is a top-level key
+        return settings.model_copy(update={"web_access": WebAccessSettings.model_validate(config.get("web_access") or {})})
+    except Exception:
+        return settings
 
 
 def effective_manager(global_: GlobalSettings, repo: RepoSettings) -> EffectiveManager:
@@ -141,6 +147,12 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         if isinstance(loaded, dict):
             data = loaded
     overrides = settings.model_dump(mode="json", exclude_none=True)
+    web = overrides.pop("web_access", {})  # #709: a top-level key; config.yaml is the one place it is read from
+    if "web_access" in settings.model_fields_set:  # a client that does not send it leaves the key alone
+        if web.get("domains"):
+            data["web_access"] = {"domains": web["domains"], "roles": web.get("roles", ["planner", "coder"])}
+        else:
+            data.pop("web_access", None)
     if not overrides.get("limits"):
         overrides.pop("limits", None)
     if not overrides.get("env_allow"):  # phase 6: [] is the default, not an override

@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+import yaml
 from api_helpers import (
     R,
     StubRuntime,
@@ -307,6 +308,26 @@ def test_settings_roundtrip_and_event(api, rt):
     assert api.get(f"{R}/settings").json()["overrides"]["max_concurrent"] == 2
     assert q.get_nowait() == {"type": "runtime", "repo": "test"}
     assert q.get_nowait() == {"type": "board", "workflow": None, "repo": "test"}
+
+
+def test_web_access_is_written_to_config_yaml_and_kept_by_other_saves(api, project):
+    body = {"web_access": {"domains": ["Example.org", "*.mako.co.il"], "roles": ["coder"]}}
+    r = api.put(f"{R}/settings", json=body)
+    assert r.status_code == 200
+    assert r.json()["overrides"]["web_access"] == {"domains": ["example.org", "*.mako.co.il"], "roles": ["coder"]}
+    config = yaml.safe_load(project.config_path.read_text())
+    assert config["web_access"] == {"domains": ["example.org", "*.mako.co.il"], "roles": ["coder"]}
+    assert "web_access" not in (config.get("runtime") or {})
+    assert api.put(f"{R}/settings", json={"max_concurrent": 2}).status_code == 200  # a client that does not send it
+    assert yaml.safe_load(project.config_path.read_text())["web_access"]["domains"] == ["example.org", "*.mako.co.il"]
+    assert api.put(f"{R}/settings", json={"web_access": {"domains": []}}).status_code == 200
+    assert "web_access" not in yaml.safe_load(project.config_path.read_text())
+
+
+@pytest.mark.parametrize("domains", [["https://example.org"], ["a b.org"], ["example.org/x"], ["-x.org"]])
+def test_web_access_rejects_bad_domains(api, domains):
+    r = api.put(f"{R}/settings", json={"web_access": {"domains": domains}})
+    assert r.status_code == 422 and "web_access" in r.json()["detail"]
 
 
 def test_settings_validation(api):
