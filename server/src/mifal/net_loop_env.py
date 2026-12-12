@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from . import net_gate, net_mutant_run
+from . import net_gate, net_mutant_run, net_reach
 from .config import Project
 from .net_loop import ChildInfo
 from .net_service import NetService
@@ -18,6 +18,7 @@ log = logging.getLogger("mifal.net")
 class HubLoopEnv:
     def __init__(self, project: Project, github: Any, runtime: Any, engine: Any) -> None:
         self.project, self.github, self.runtime, self.engine = project, github, runtime, engine
+        self.last_reach_error: str | None = None
 
     def now(self) -> str:
         return now_iso()
@@ -51,10 +52,21 @@ class HubLoopEnv:
         return sum(r.cost_usd for r in RunIndex(self.project, self.engine).list(str(issue)))
 
     def run_reach(self, language: str) -> dict | None:
-        # Running the harness under the language's coverage tool needs the repo's launch recipe (the harness ticket);
-        # until it is wired the gauge shows as not available.
-        log.info("reach tool for %s is not wired to a repo launch recipe yet", language)
-        return None
+        """The harness under the language's coverage tool (the `reach` recipe of the harness manifest); None with
+        `last_reach_error` set when it cannot run."""
+        from .net_service import NetError, NetService
+        self.last_reach_error = None
+        try:
+            cfg = NetService(self.project, self.github)._config()
+        except NetError as exc:
+            self.last_reach_error = str(exc)
+            log.info("reach for %s: %s", language, exc)
+            return None
+        report, reason = net_reach.run_reach(self.project, cfg, language)
+        if report is None:
+            self.last_reach_error = reason
+            log.info("reach for %s not available: %s", language, reason)
+        return report
 
     def run_mutants(self, mutants: list[Mutant]) -> list[Mutant]:
         """Judge each mutant by running the net's `harness_command` on a throwaway copy of the repo."""

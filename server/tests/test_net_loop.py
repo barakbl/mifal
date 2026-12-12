@@ -39,6 +39,7 @@ class FakeEnv:
         self.costs: dict[int, float] = {}
         self.report: dict | None = None
         self.mutants_survive = False
+        self.last_reach_error: str | None = None
 
     def now(self) -> str:
         self.clock += 1
@@ -194,6 +195,7 @@ def test_a_blank_gauge_says_why_and_the_labels_exist_before_filing(project, gh, 
     _routes(project, [("a", "")])
     s = _loop(project, gh, env).tick(1)  # the fake env has no coverage report: the reach tool "could not run"
     assert s.gauges.reach is None and "reach tool" in s.unavailable["reach"] and "mutation" in s.unavailable
+    assert "not wired" not in s.unavailable["reach"]
     assert gh.issues and "safety-net-scenario" in gh.labels
 
 
@@ -270,3 +272,11 @@ def test_ticks_never_duplicate_a_ticket_when_the_link_fails(project, env) -> Non
     loop.tick(1)
     loop.tick(1)
     assert len(gh.issues) == 1
+
+
+def test_a_blank_reach_gauge_carries_the_env_reason(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    env.last_reach_error = "the reach command failed (exit 3): boom"
+    s = _loop(project, gh, env).tick(1)
+    assert s.unavailable["reach"] == "the reach tool could not run: the reach command failed (exit 3): boom"

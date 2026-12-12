@@ -228,7 +228,8 @@ class NetLoop:
         else:
             report = self.env.run_reach(language)
             if report is None:
-                state.unavailable = {"reach": "the reach tool could not run (not wired to the repo's launch recipe yet)",
+                why = getattr(self.env, "last_reach_error", None) or "the reach tool could not run"
+                state.unavailable = {"reach": f"the reach tool could not run: {why}" if "reach tool" not in why else why,
                                      "mutation": "mutation needs the reach report, which is not available"}
             else:
                 reach = net_gauges.reach_pct(language, report, self._excluded(state))

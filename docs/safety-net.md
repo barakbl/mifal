@@ -95,8 +95,12 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   a gap ticket. `POST .../loop/bugs/{id}/ticket` opens a ticket for a suspected bug (once).
 - Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
   `POST /net/{issue}/loop/bugs/{id}/ticket`.
-- Not yet: running the reach and mutation tools in a real repo (`HubLoopEnv.run_reach` / `run_mutants` report "not
-  available" until the harness launch recipe is wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
+- Reach (#701): `HubLoopEnv.run_reach` runs the `reach.<language>` recipe of `<folder>/harness/harness.json`:
+  `{"reach": {"python": {"command": "coverage run -m pytest e2e/net && coverage json -o {report}", "report": "reach.json"}}}`.
+  The command runs in the repo root (`{report}` is the report path, which must stay inside the repo); the JSON report is
+  read by the reach adapter. No recipe, a failing or timed-out command or a bad report leaves the gauge blank with the reason in `unavailable`.
+- Not yet: running the mutation tool in a real repo (`HubLoopEnv.run_mutants` reports "not
+  available" until wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
   engine/board.
 
 ## Intake, the stage and the harness child (#697)
