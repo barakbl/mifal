@@ -125,8 +125,54 @@ test.describe('safety net', () => {
     })
   }
 
+  const loop = (over: Record<string, unknown> = {}) => ({
+    issue: 700, stop: { state: 'running', reason: '' }, gauges: { surface: null, reach: null, mutation: null }, spent_usd: 0,
+    bugs: [], dead_code: [], uncovered: [], unavailable: {}, round_open: false, ...over,
+  })
+  const bugs = [
+    { id: 'b1', scenario: 'Create an issue with an empty title', observed: 'The API answers 200 and stores a ticket without a title.', why: 'The docs say a title is required; a 422 was expected.', ticket: null },
+    { id: 'b2', scenario: 'Close a ticket twice', observed: 'The second close answers 500 with a stack trace.', why: 'Closing is meant to be idempotent.', ticket: 812 },
+  ]
+  const deadCode = [
+    { id: 'd1', file: 'server/src/mifal/legacy/very/long/path/to/the/old_importer.py', lines: [12, 13, 14], reason: 'No route, command or test reaches this function.', status: 'waiting' },
+    { id: 'd2', file: 'web/src/features/old/OldPanel.tsx', lines: [1, 2], reason: 'Not imported anywhere.', status: 'confirmed' },
+  ]
+  async function stubLoop(page: Page, state: unknown, after?: unknown) {
+    await page.route('**/api/repos/alpha/net/700/loop', (route) => route.fulfill({ json: state }))
+    await page.route(/\/api\/repos\/alpha\/net\/700\/loop\/dead-code\/[^/]+\/(confirm|reject)$/, (route) => route.fulfill({ json: after }))
+  }
+
+  test('R17 Suspected bugs and dead code: nothing to review', async ({ page }) => {
+    await stubLoop(page, loop())
+    await page.goto(rp('/net/700/findings'))
+    await expect(page.getByTestId('findings-empty')).toContainText('Nothing to review')
+    await shoot(page, 'R17', 'findings', 'empty', async () => { await expect(page.getByTestId('findings-empty')).toBeVisible() })
+  })
+
+  test('R18 Suspected bugs and dead code: suspected bugs listed (R33, R46)', async ({ page }) => {
+    await stubLoop(page, loop({ bugs }))
+    await page.goto(rp('/net/700/findings'))
+    await expect(page.getByTestId('bug-ticket-b1')).toBeVisible()
+    await expect(page.getByTestId('bug-ticket-link-b2')).toContainText('#812')
+    for (const r of ['R18', 'R33', 'R46']) {
+      await shoot(page, r, 'findings', 'bugs', async () => { await expect(page.getByTestId('findings-bugs')).toBeVisible() })
+    }
+  })
+
+  test('R19 Suspected bugs and dead code: dead code waiting for confirmation (R34, R47)', async ({ page }) => {
+    await stubLoop(page, loop({ dead_code: deadCode }), loop({ dead_code: [{ ...deadCode[0], status: 'rejected' }, deadCode[1]] }))
+    await page.goto(rp('/net/700/findings'))
+    await expect(page.getByTestId('dead-confirm-d1')).toBeVisible()
+    for (const r of ['R19', 'R34', 'R47']) {
+      await shoot(page, r, 'findings', 'dead-code', async () => { await expect(page.getByTestId('findings-dead')).toBeVisible() })
+    }
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await page.getByTestId('dead-reject-d1').click()
+    await expect(page.getByTestId('dead-status-d1')).toContainText('Reopened as a gap')
+  })
+
   // The gauges, rounds, child tickets, suspected bugs, dead code and the check step are the next tickets (#691 to #693).
-  for (const r of ['R29', 'R31', 'R32', 'R33', 'R34', 'R36']) {
+  for (const r of ['R29', 'R31', 'R32', 'R36']) {
     test.fixme(`Stub: ${r} (built by #691 to #693)`, () => {})
   }
 })

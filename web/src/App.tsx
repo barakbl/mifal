@@ -31,6 +31,7 @@ const DesignStudioPage = lazy(() => import('@/features/design/DesignStudioPage')
 const FocusViewPage = lazy(() => import('@/features/design/FocusViewPage'))
 const NetPage = lazy(() => import('@/features/net/NetPage'))
 const SurveyPage = lazy(() => import('@/features/net/SurveyPage'))
+const FindingsPage = lazy(() => import('@/features/net/FindingsPage'))
 const GaugesPage = lazy(() => import('@/features/net/GaugesPage'))
 const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
@@ -143,6 +144,7 @@ const router = createBrowserRouter([
           },
           { path: 'net', element: <Suspense fallback={<PageFallback label="Loading safety net" />}><NetPage /></Suspense> },
           { path: 'net/gauges', element: <Suspense fallback={<PageFallback label="Loading gauges" />}><GaugesPage /></Suspense> },
+          { path: 'net/:issue/findings', element: <Suspense fallback={<PageFallback label="Loading findings" />}><FindingsPage /></Suspense> },
           { path: 'net/:issue', element: <Suspense fallback={<PageFallback label="Loading survey" />}><SurveyPage /></Suspense> },
           {
             path: 'triage/:number',

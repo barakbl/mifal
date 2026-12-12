@@ -109,3 +109,6 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
 - **Harness child.** The child ticket gets the label `safety-net-harness` and the claim of the workflow with id `lean`
   (template `dev/lean`: Coder, Lint, Typecheck, Run tests, one Code review; no Planner, no specialist reviews), so it
   skips planning. If `lean` is not installed and active, the label alone is set and the repo's default workflow runs it.
+- **Findings screen**: `/r/:repo/net/:issue/findings` (linked from the net nav on the survey page) lists the suspected bugs
+  with a File ticket button and the dead code with Confirm / Reject; a rejection reopens the item as a gap. It shows
+  "Nothing to review" when there are no findings.
