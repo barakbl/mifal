@@ -176,7 +176,7 @@ from .ports import (
 )
 from . import in_flight
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
-from .not_done import detect as detect_not_done, not_done_choice, set_issue_link
+from .not_done import detect as detect_not_done, needs_diff, not_done_choice, set_issue_link
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write, utc_now_iso
 from .roles import (
@@ -1228,7 +1228,8 @@ class RunExecutor:
         if not held or not coders:
             return []
         coder = max(coders, key=lambda s: s.index)
-        reasons = await self._not_done_reasons(coder)
+        pr = await self._open_pr()
+        reasons = await self._not_done_reasons(coder, pr)
         if not reasons:
             return []
         step = self._new_step(
@@ -1239,11 +1240,11 @@ class RunExecutor:
         )
         r.not_done = "hold"
         self._event("info", "The run looks unfinished: " + "; ".join(reasons), step=step.id)
-        await self._not_done_link(closes=False)
+        await self._not_done_link(closes=False, pr=pr)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
 
-    async def _not_done_reasons(self, coder: StepRecord) -> list[str]:
+    async def _not_done_reasons(self, coder: StepRecord, pr: Any) -> list[str]:
         r, env = self.record, self.env
         assert r.issue is not None
         issue = self._issue
@@ -1253,18 +1254,19 @@ class RunExecutor:
         except OSError:
             output = ""
         files: list[str] | None = None
-        if env.ports.git is not None and r.base_sha:
+        title = issue.title if issue is not None else r.issue.title
+        labels = issue.labels if issue is not None else []
+        plan_md = self._latest_plan_md()
+        if env.ports.git is not None and r.base_sha and needs_diff(title, labels, plan_md):
             try:
                 files = list(await asyncio.to_thread(env.ports.git.worktree_changes, self.worktree, r.base_sha))
             except Exception as exc:  # noqa: BLE001 - an unknown diff skips the rules that read it
                 log.info("changed files of %s unavailable for the not-done gate: %s", r.ticket, exc)
-        pr = await self._open_pr()
-        return detect_not_done(
-            title=issue.title if issue is not None else r.issue.title,
-            labels=issue.labels if issue is not None else [],
-            plan_md=self._latest_plan_md(), coder_output=output, handoff=coder.handoff,
+        redact = project_redactor(env.project).text  # the reasons go to GitHub and to the manager
+        return [redact(x) for x in detect_not_done(
+            title=title, labels=labels, plan_md=plan_md, coder_output=output, handoff=coder.handoff,
             pr_body=pr.body if pr is not None else "", files=files,
-        )
+        )]
 
     async def _open_pr(self) -> Any:
         """The run's open PR (the draft the `ci` step opened, say); None when there is none or GitHub cannot say."""
@@ -1278,10 +1280,10 @@ class RunExecutor:
             return None
         return pr if pr is not None and pr.state == "open" else None
 
-    async def _not_done_link(self, closes: bool) -> None:
+    async def _not_done_link(self, closes: bool, pr: Any = None) -> None:
         """Set the PR's link line to `Closes #N` / `Refs #N`. Never fails the run."""
         r, hub = self.record, self.env.ports.github
-        pr = await self._open_pr()
+        pr = pr or await self._open_pr()
         if pr is None or hub is None or r.issue is None:
             return
         body = set_issue_link(pr.body, r.issue.number, closes)
@@ -1296,7 +1298,7 @@ class RunExecutor:
         """merge: the held End goes on (the gate does not ask again); coder / planner: that node runs again with the
         person's note, and the gate looks again at the new round. wontfix / backlog end the run in the engine."""
         r = self.record
-        answer = not_done_choice(review.answers[0] if review.answers else "", review.note)
+        answer = not_done_choice(review.answers[0] if review.answers else "")
         if answer in ("wontfix", "backlog"):
             raise RunFailure("cancelled", f"The person chose {answer}")
         r.not_done = "waived" if answer == "merge" else ""

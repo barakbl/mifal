@@ -68,11 +68,12 @@ def test_the_issue_link_line_switches_between_closes_and_refs():
     assert set_issue_link("Closes #70\n", 7, False).startswith("Refs #7\n\nCloses #70")
 
 
-def test_not_done_choice_maps_a_reply():
-    assert not_done_choice("merge") == "merge"
-    assert not_done_choice("", "Merge anyway") == "merge"
-    assert not_done_choice("wontfix") == "wontfix"
-    assert not_done_choice("", "won't fix") == "wontfix"
-    assert not_done_choice("backlog") == "backlog"
-    assert not_done_choice("planner", "plan again") == "planner"
-    assert not_done_choice("", "please look at the scraper") == "coder"
+def test_not_done_choice_takes_only_an_exact_token():
+    for c in ("merge", "coder", "planner", "wontfix", "backlog"):
+        assert not_done_choice(c) == c
+    assert not_done_choice(" Merge. ") == "merge"
+    # free text never picks a choice, whatever words it holds
+    assert not_done_choice("I will close the loop later, merge it") == "coder"
+    assert not_done_choice("Please don't merge this, close later") == "coder"
+    assert not_done_choice("closing remarks: looks good, ship it") == "coder"
+    assert not_done_choice("", "wontfix") == "coder"  # the note only explains

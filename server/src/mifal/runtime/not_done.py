@@ -61,6 +61,11 @@ def not_applicable_criteria(*texts: str) -> str | None:
     return None
 
 
+def needs_diff(title: str, labels: Iterable[str], plan_md: str) -> bool:
+    """Do rules 3 or 4 read the changed files? When not, the git calls to list them are skipped."""
+    return _FIX_TICKET.search(" ".join([title or "", *labels])) is not None or _NOTHING_TO_FIX.search(plan_md or "") is not None
+
+
 def detect(
     *, title: str, labels: Iterable[str], plan_md: str, coder_output: str, handoff: Handoff | None,
     pr_body: str, files: list[str] | None,
@@ -91,22 +96,9 @@ def set_issue_link(body: str, number: int, closes: bool) -> str:
     return f"{want}\n\n{body or ''}"
 
 
-_WORDS = {
-    "merge": ("merge", "merged", "anyway", "ship", "approve", "approved", "lgtm"),
-    "wontfix": ("wontfix", "close", "closed", "reject"),
-    "backlog": ("backlog", "later", "return"),
-    "planner": ("planner", "plan", "replan", "plans"),
-    "coder": ("coder", "code", "retry", "again"),
-}
-
-
 def not_done_choice(answer: str, note: str = "") -> str:
-    """Map a reply to the "not done" review to one of `NOT_DONE_CHOICES`: the first choice word in the answer (or the
-    note) decides. Anything else means `coder`: the text goes to the Coder as a note, and the gate asks again."""
-    text = (answer.strip() or note.strip()).lower().replace("won't", "wontfix").replace("won’t", "wontfix")
-    text = text.replace("send back", "sendback")
-    for word in re.findall(r"[a-z]+", text):
-        for choice, words in _WORDS.items():
-            if word in words:
-                return choice
-    return "coder"
+    """Map a reply to the "not done" review to one of `NOT_DONE_CHOICES`. Only an exact token counts (the form sends
+    one); free text never picks a choice, it means `coder`: the text goes to the Coder as a note and the gate asks
+    again. The note is not read: it only explains."""
+    token = re.sub(r"[^a-z]", "", answer.strip().lower())
+    return token if token in NOT_DONE_CHOICES else "coder"

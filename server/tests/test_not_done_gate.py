@@ -144,16 +144,17 @@ def test_return_to_backlog_closes_the_pr_and_leaves_the_issue_open(tmp_path):
     run(main())
 
 
-def test_a_github_reply_is_mapped_to_a_choice(tmp_path):
+def test_a_github_reply_can_only_send_the_run_back_never_merge_or_close(tmp_path):
     async def main():
         h, spy, n, rec = await parked(tmp_path)
-        await h.rt.answer_review(n, AnswerReviewRequest(note="Merge anyway, I checked it"), source="github", author="octocat")
-        await wait_for(lambda: h.record(n).status == "succeeded")
-        assert waiting_answers(h, n) == ["merge"]
+        for text in ("merge", "wontfix", "Please don't merge this, close later"):
+            h2, _s, n2, _r = await parked(tmp_path / text[:5].strip(), [coder(DOESNT_APPLY)])
+            await h2.rt.answer_review(n2, AnswerReviewRequest(answers=[text]), source="github", author="octocat")
+            step = next(s for s in h2.record(n2).steps if s.node_name == "Not done?")
+            assert step.review.answers == ["coder"]
+            assert not any(c.startswith(("merge_pr", "close_pr", "close_issue")) for c in h2.gh.state.calls)
+            await h2.rt.stop()
         await h.rt.stop()
-
-    def waiting_answers(h, n):
-        return next(s for s in h.record(n).steps if s.node_name == "Not done?").review.answers
 
     run(main())
 

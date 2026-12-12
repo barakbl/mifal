@@ -393,7 +393,8 @@ the run has a Coder step. If any signal fires, the run **parks for the person**:
 The reasons are shown on the board card (the first one under the Review badge), in the review form on the run page, in
 the review comment on GitHub and in the status comment ("it looks like nothing was fixed").
 
-The person chooses (a GitHub reply is mapped to the first choice word in it):
+The person chooses in the mifal UI. A GitHub reply (anyone can write one) never merges or closes: whatever it says, it
+sends the run back to the Coder with the text as the note. Only an exact `coder` or `planner` picks that node:
 
 - **Merge anyway** (`merge`): the run goes on to the End node. The gate does not ask again for this run.
 - **Send back with a note** (`coder` or `planner`): that node runs again with the note and the reasons, and the gate

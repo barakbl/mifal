@@ -2696,14 +2696,14 @@ class Runtime:
             )
             return summarize(record.model_copy(update={"status": "queued"}))
         if step.review.kind == "not_done":
-            choice = not_done_choice(answers[0] if answers else "", note)
+            choice = self._not_done_pick(answers, source)
             if choice in ("wontfix", "backlog"):  # these end the run: no executor goes on
                 return await self._end_not_done(number, choice, note)
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
             review = step.review
             if review.kind == "not_done":  # a GitHub reply is free text: map it to one of the choices
-                answers = [not_done_choice(answers[0] if answers else "", note)]
+                answers = [self._not_done_pick(answers, source)]
             elif review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
                 answers = [ticket_changed_choice(answers[0] if answers else "", note)]
             elif review.kind == "overlap":  # drop / wait / go, the same way
@@ -2736,6 +2736,13 @@ class Runtime:
             write_request(self.paths, "close_review", number=number, payload=req.model_dump())
             return summarize(record.model_copy(update={"status": "succeeded"}))
         return await self._end_waiting_run(number, req.note.strip() or "Closed from mifal: nothing to do", None)
+
+    @staticmethod
+    def _not_done_pick(answers: list[str], source: str) -> str:
+        """The choice of a "not done" answer. Merging or closing comes only from the mifal UI: a GitHub reply (anyone
+        can write one) or the manager can only send the run back to the Coder, with the text as the note."""
+        choice = not_done_choice(answers[0] if answers else "")
+        return choice if source == "ui" or choice in ("coder", "planner") else "coder"
 
     async def _end_not_done(self, number: int, choice: str, note: str) -> RunSummary:
         """The person answered a "not done" review with `wontfix` (close the PR, close the issue as not planned with the
