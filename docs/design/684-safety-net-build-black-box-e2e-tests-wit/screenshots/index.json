@@ -1,0 +1,185 @@
+{
+ "status": "ok",
+ "shots": [
+  {
+   "screen": "Coverage gauges page",
+   "state": "empty (no e2e run recorded yet)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "coverage-gauges-page--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "coverage-gauges-page--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "error (results unreadable)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "coverage-gauges-page--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "many items (many surfaces and use cases)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "coverage-gauges-page--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "regression flagged",
+   "viewport": "360",
+   "theme": "light",
+   "file": "coverage-gauges-page--regression-flagged.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "empty (no e2e run recorded yet)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "coverage-gauges-page--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "coverage-gauges-page--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "error (results unreadable)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "coverage-gauges-page--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "many items (many surfaces and use cases)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "coverage-gauges-page--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "regression flagged",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "coverage-gauges-page--regression-flagged.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "empty (no e2e run recorded yet)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "coverage-gauges-page--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "coverage-gauges-page--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "error (results unreadable)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "coverage-gauges-page--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "many items (many surfaces and use cases)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "coverage-gauges-page--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "regression flagged",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "coverage-gauges-page--regression-flagged.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "empty (no e2e run recorded yet)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "coverage-gauges-page--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "coverage-gauges-page--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "error (results unreadable)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "coverage-gauges-page--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "many items (many surfaces and use cases)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "coverage-gauges-page--many-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Coverage gauges page",
+   "state": "regression flagged",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "coverage-gauges-page--regression-flagged.png",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}

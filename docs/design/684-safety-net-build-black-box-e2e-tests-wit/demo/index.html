@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safety net · mifal</title>
+  <link rel="stylesheet" href="design-profile.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <a class="brand" id="brand" href="#">mifal</a>
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb">
+      <span>barakbl/mifal</span>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Safety net</span>
+    </nav>
+  </header>
+
+  <main id="page" data-screen="coverage-gauges-page" tabindex="-1">
+    <div class="page-head" id="page-head">
+      <div>
+        <h1 id="page-title">Safety net</h1>
+        <p class="sub">Black-box e2e coverage per use case. CI fails only when coverage drops below the baseline.</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="btn btn-outline" id="btn-copy-cli" title="Copy the command to run the suite locally">
+          <span class="ico" data-icon="terminal"></span><span>Copy CLI</span>
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-run">
+          <span class="ico" data-icon="play"></span><span>Run e2e now</span>
+        </button>
+      </div>
+    </div>
+    <div id="content" aria-live="polite"></div>
+  </main>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden></aside>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <nav class="switcher" id="state-switcher" data-mifal-scaffold aria-label="Demo state switcher">
+    <button type="button" id="switcher-toggle" aria-expanded="false">States</button>
+    <div class="switcher-list" id="switcher-list" hidden>
+      <a href="#screen=coverage-gauges-page">default</a>
+      <a href="#screen=coverage-gauges-page&amp;state=empty">empty</a>
+      <a href="#screen=coverage-gauges-page&amp;state=loading">loading</a>
+      <a href="#screen=coverage-gauges-page&amp;state=error">error</a>
+      <a href="#screen=coverage-gauges-page&amp;state=many-items">many-items</a>
+      <a href="#screen=coverage-gauges-page&amp;state=regression-flagged">regression-flagged</a>
+      <a href="#screen=coverage-gauges-page&amp;state=regression-flagged&amp;surface=api">regression + API drawer</a>
+      <a href="#screen=coverage-gauges-page&amp;state=many-items&amp;surface=api">many + API drawer</a>
+    </div>
+  </nav>
+
+  <script src="/api/design-kit/kit.js"></script>
+  <script src="/api/design-kit/icons.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
