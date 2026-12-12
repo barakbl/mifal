@@ -2,7 +2,7 @@ import type { ValidationIssue } from './agents'
 import type { CheckKind } from './knowledge'
 import type { AgentRole } from './runs'
 
-export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'studio' | 'prod_verify'
+export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'studio' | 'net' | 'prod_verify'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
 export type Outcome = 'done' | 'pass' | 'fail' | 'research' | 'ask' | 'no_changes' | 'answered' | 'deep'
 
@@ -21,6 +21,8 @@ export const NODE_OUTCOMES: Record<NodeType, Outcome[]> = {
   review: ['answered'],
   /** Feature design (docs/design-studio.md): the run parks at the studio like a User review */
   studio: ['answered'],
+  /** Safety net (docs/safety-net.md): the umbrella parks at the net like a User review */
+  net: ['answered'],
   /** the After merge section: settings only, no edges */
   prod_verify: [],
 }
@@ -120,6 +122,11 @@ export interface StudioNode extends BaseNode {
   type: 'studio'
   instructions: string | null
 }
+/** Safety net: the stage the umbrella parks at while the net is built; closing the net continues it along `answered`. */
+export interface NetNode extends BaseNode {
+  type: 'net'
+  instructions: string | null
+}
 /** smoke suites a Prod verify node can run; an empty list runs all of them */
 export type SmokeSuite = 'api' | 'flows' | 'ticket'
 export const SMOKE_SUITES: SmokeSuite[] = ['api', 'flows', 'ticket']
@@ -135,7 +142,7 @@ export interface ProdVerifyNode extends BaseNode {
   /** what to do when the verify fails (reserved: the task goes to Failed) */
   on_failure?: string | null
 }
-export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode | StudioNode | ProdVerifyNode
+export type WorkflowNode = StartNode | AgentNode | CheckNode | JoinNode | EndNode | ResearchNode | ReviewNode | StudioNode | NetNode | ProdVerifyNode
 
 export interface WorkflowEdge {
   id: string

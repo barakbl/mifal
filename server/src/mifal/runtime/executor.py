@@ -65,6 +65,7 @@ from ..schemas import (
     ResearchNode,
     ReviewDepth,
     ReviewNode,
+    NetNode,
     StudioNode,
     RunError,
     ReplacedPr,
@@ -1457,6 +1458,8 @@ class RunExecutor:
             return await self._run_review(step, node)
         if isinstance(node, StudioNode):
             return await self._run_studio(step, node)
+        if isinstance(node, NetNode):
+            return await self._run_net(step, node)
         if isinstance(node, CheckNode):
             return await self._run_check(step)
         if isinstance(node, JoinNode):
@@ -3059,6 +3062,16 @@ class RunExecutor:
         await self._wait_for_answer(step, review, content)
         return "answered"
 
+    async def _run_net(self, step: StepRecord, node: NetNode) -> Outcome:
+        """Safety net (docs/safety-net.md): the umbrella parks here while the net is surveyed and built; the net page
+        (`/r/<repo>/net/<issue>`) acts on it."""
+        review = StepReview(kind="net", instructions=node.instructions)
+        content = "# Safety net\n\nThis umbrella is parked at the safety net.\n"
+        if node.instructions:
+            content += f"\n{node.instructions}\n"
+        await self._wait_for_answer(step, review, content)
+        return "answered"
+
     async def _wait_for_answer(self, step: StepRecord, review: StepReview, content: str) -> None:
         """Park `step` as a waiting User review: output.md, the GitHub comment, review.json, the needs-input label."""
         r, env = self.record, self.env
@@ -3069,7 +3082,7 @@ class RunExecutor:
         step.review = review
         step.summary = "Waiting for your answer"
         gh = env.ports.github
-        if gh is not None and r.issue is not None and r.kind != "explore" and review.kind != "studio":  # no reply thread
+        if gh is not None and r.issue is not None and r.kind != "explore" and review.kind not in ("studio", "net"):  # no reply thread
             posted_at = now_iso()
             try:
                 review.comment_id = await asyncio.to_thread(

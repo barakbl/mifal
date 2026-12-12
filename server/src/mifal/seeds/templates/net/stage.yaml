@@ -1,0 +1,14 @@
+# Template for workflow type `net` ("Safety net", docs/safety-net.md): the net's umbrella issue parks at the Safety net
+# stage while the net is surveyed and built (the page is /r/<repo>/net/<issue>). Like `design`, the run never pushes
+# code or opens a PR (End `deliver: false`); the harness child ticket is a separate issue on the lean workflow.
+name: Safety net
+description: "Parks the safety net umbrella while the net is surveyed, approved and built - no PR"
+order: 10
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready", feedback_target: null}
+  - {id: n_net, type: net, name: Safety net, position: {x: 448, y: 0}, instructions: null}
+  - {id: n_end, type: end, name: Done, position: {x: 896, y: 0}, final_label: "mifal:done", deliver: false}
+edges:
+  - {id: e_start_net, source: n_start, target: n_net, outcome: done, label: null, max_retries: null}
+  - {id: e_net_end, source: n_net, target: n_end, outcome: answered, label: null, max_retries: null}

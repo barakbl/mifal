@@ -307,11 +307,12 @@ def test_fake_researcher_noop_and_match_keys(tmp_path: Path) -> None:
 
 def test_templates_folder_layout(project: Project) -> None:
     assert has_template("dev") and has_template("input") and not has_template("custom")
-    assert template_count("dev") == 1 and template_count("custom") == 0
+    assert template_count("dev") == 2 and template_count("custom") == 0
     infos = list_templates()
     assert [(i.type, i.id, i.name) for i in infos] == [
-        ("design", "studio", "Feature design"), ("dev", "standard", "Development"), ("input", "single-agent", "Single agent"),
-        ("release", "changelog-release", "Release"), ("research", "deep-research", "Deep research")]
+        ("design", "studio", "Feature design"), ("dev", "standard", "Development"), ("dev", "lean", "Lean development"),
+        ("input", "single-agent", "Single agent"),
+        ("net", "stage", "Safety net"), ("release", "changelog-release", "Release"), ("research", "deep-research", "Deep research")]
     assert list_templates("dev")[0].node_count == 20 and list_templates("nope") == []
     assert all(n.check_id is None for i in infos for n in i.graph.nodes if n.type == "check")
     g = load_template("dev", {"run-tests.sh": 1, "lint.sh": 2}, "standard")

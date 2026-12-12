@@ -52,6 +52,8 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
     }
     case 'review':
       return { text: 'Waits for you' }
+    case 'net':
+      return { text: 'Parks the umbrella at the safety net' }
     case 'studio':
       return { text: 'Parks the run in the studio' }
     case 'prod_verify': {

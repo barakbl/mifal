@@ -56,6 +56,7 @@ const FILL: Record<WorkflowNode['type'], string> = {
   research: 'fill-node-research/70 stroke-node-research',
   review: 'fill-node-review/70 stroke-node-review',
   studio: 'fill-node-review/70 stroke-node-review',
+  net: 'fill-node-review/70 stroke-node-review',
   prod_verify: 'fill-node-prod/70 stroke-node-prod',
 }
 
