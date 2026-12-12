@@ -33,7 +33,7 @@ class Table:
         return procs
 
 
-def burners(h: Harness, n: int, step: str = "03-coder", count: int = 6) -> list[Proc]:
+def burners(h: Harness, n: int, step: str = "04-coder", count: int = 6) -> list[Proc]:
     root = str(h.project.root)
     return [Proc(9000 + i, 1, f"{n}/1", step, root, 90.0, 60, "while :; do :; done") for i in range(count)]
 
@@ -53,7 +53,7 @@ def test_a_succeeded_step_stops_what_it_left_and_says_so(tmp_path, monkeypatch):
         assert h.record(n).status == "succeeded"
         found = warnings(h, n)
         assert found and found[0]["message"] == "Stopped 6 processes the Coder left running: `while :; do :; done` ×6"
-        assert found[0]["data"]["step"] == "03-coder" and sorted(found[0]["data"]["pids"]) == [9000 + i for i in range(6)]
+        assert found[0]["data"]["step"] == "04-coder" and sorted(found[0]["data"]["pids"]) == [9000 + i for i in range(6)]
         assert 1234 not in table.stopped[:6]  # not a process of the step that ended
         await h.rt.stop()
 
@@ -121,7 +121,7 @@ def test_the_agent_gets_the_run_step_and_root_markers(tmp_path):
         await h.rt.start()
         await h.run_to_idle()
         await h.rt.stop()
-        assert seen and seen[0]["MIFAL_RUN"] == f"{n}/1" and seen[0]["MIFAL_STEP"] == "03-coder"
+        assert seen and seen[0]["MIFAL_RUN"] == f"{n}/1" and seen[0]["MIFAL_STEP"] == "04-coder"
         assert seen[0]["MIFAL_ROOT"] == str(h.project.root)
 
     run(main())
@@ -131,7 +131,7 @@ def test_the_runtime_start_stops_what_the_last_server_left(tmp_path, monkeypatch
     async def main():
         h = Harness(tmp_path)
         n = h.issue()
-        foreign = [Proc(7777, 1, f"{n}/1", "03-coder", "/some/other/repo", 90.0, 60, "other repo")]
+        foreign = [Proc(7777, 1, f"{n}/1", "04-coder", "/some/other/repo", 90.0, 60, "other repo")]
         table = Table(monkeypatch, burners(h, n, count=2) + foreign)
         h.paths.events(str(n), 1).parent.mkdir(parents=True, exist_ok=True)
         await h.rt.start()
@@ -145,7 +145,7 @@ def test_the_runtime_start_stops_what_the_last_server_left(tmp_path, monkeypatch
 
 def test_the_watcher_tick_logs_a_runaway_once(tmp_path, monkeypatch):
     class Step:
-        id, status = "03-coder", "running"
+        id, status = "04-coder", "running"
 
     class Record:
         seq = 1
