@@ -34,6 +34,7 @@ from . import autonomy
 from . import board as board_mod
 from . import merge_store
 from . import merge_summary
+from . import net_gate
 from . import prod_verify
 from .config import Project
 from .db import RunRow
@@ -588,7 +589,11 @@ def _decide(
     replaced = _replaced_head(project, engine, number, run_seq) if project is not None else None
     if replaced is not None:
         auto = False  # a run replaced the PR's head: a person looks at it, whatever the risk
-    trusted = may_auto_merge(rules, author)
+    if project is not None and (net := net_gate.merge_gate(project, gh, number, pr_number)) is not None:
+        auto = net.ok and replaced is None  # a safety-net PR auto-merges only when the net gate passes (R43), never otherwise
+        trusted = net.ok
+    else:
+        trusted = may_auto_merge(rules, author)
     needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
     if needs_mark:
         mark = review_marks(engine).get(number)

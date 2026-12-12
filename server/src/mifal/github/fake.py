@@ -453,7 +453,8 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 404 for pull request #{pr_number}: Not Found")
             review_id = s.next_id
             s.next_id += 1
-            review = GhReview(id=review_id, author=author, state=state, body=body, submitted_at=_now())
+            head = next((p.head_sha for p in s.prs if p.number == pr_number), "")
+            review = GhReview(id=review_id, author=author, state=state, body=body, submitted_at=_now(), commit_id=head)
             s.reviews.setdefault(str(pr_number), []).append(review)
             self._bump_pr(s, pr_number)
             for c in comments:

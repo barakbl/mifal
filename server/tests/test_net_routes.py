@@ -117,3 +117,15 @@ def test_unreadable_record(api, project: Project) -> None:
     issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
     (project.mifal_dir / "net" / f"{issue}.json").write_text("{nope", encoding="utf-8")
     assert api.get(f"{R}/net/{issue}").status_code == 500
+
+
+def test_loop_routes_tick_files_children_and_decides_findings(api, project: Project, stub) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.post(f"{R}/net/{issue}/loop/tick").json()["reason"] == "not_approved"
+    harness = api.post(f"{R}/net/{issue}/approve", json={}).json()["harness_issue"]
+    body = api.post(f"{R}/net/{issue}/loop/tick").json()
+    assert body["stop"]["state"] == "building_harness" and body["children"][0]["issue"] == harness
+    assert api.get(f"{R}/net/{issue}/loop").json()["children"][0]["kind"] == "harness"
+    assert api.post(f"{R}/net/{issue}/loop/bugs/nope/ticket").status_code == 404
+    assert api.post(f"{R}/net/{issue}/loop/dead-code/nope/confirm").status_code == 404
+    assert api.post(f"{R}/net/{issue}/loop/dead-code/nope/maybe").status_code == 422
