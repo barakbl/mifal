@@ -495,9 +495,16 @@ def _web_command_denial(command: str, step_dir: Path | None, cwd: Path | None, w
         if tool in _SHELL_WRAPPERS and any(_NET_WORD_RE.search(w) for w in words[idx + 1:]):
             return f"curl and wget must be run directly with web access, not inside `{tool}`/eval."
         if tool in ("curl", "wget"):
-            if words[idx] != tool:
-                return f"{tool} must be run as plain `{tool}` (no path) so its size cap applies."
-            calls.append((tool, words[idx + 1:], redirects))
+            if idx != 0 or words[0] != tool:
+                return (
+                    f"With web access {tool} must be the first word of the command, run as plain `{tool}`: "
+                    "no VAR=value, env, sudo, time, nice, nohup, xargs or command prefix and no path, so its guard and size cap apply."
+                )
+            calls.append((tool, words[1:], redirects))
+        elif tool != "command" and (words[0] in _COMMAND_PREFIXES or ("=" in words[0] and not words[0].startswith(("=", "/")))) and any(
+            w.rsplit("/", 1)[-1] in ("curl", "wget") for w in words[1:]
+        ):
+            return "With web access curl and wget must be the first word of the command: no prefix (env, nice, VAR=value ...) before them."
     if not calls:
         return None
     if separators or len(segments) > 1:
