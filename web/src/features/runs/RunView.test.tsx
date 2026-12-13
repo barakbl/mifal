@@ -205,10 +205,46 @@ describe('billing', () => {
   it('shows the subscription, the usage and the API price on hover', async () => {
     setup(buildRun({ billing: 'subscription' }))
     expect(await screen.findByTestId('run-billing')).toHaveTextContent('Subscription')
-    expect(screen.getByLabelText(/^Tokens: 98000 input/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^162k tokens: 98k fresh input · 40k cache read · 9\.0k cache write · 15k output/)).toBeInTheDocument()
     expect(screen.queryByText('$1.37')).not.toBeInTheDocument()
     await userEvent.hover(screen.getByTestId('run-billing-info'))
     expect(await screen.findByText(/Would have cost \$1\.37 on the API usage plan/)).toBeInTheDocument()
+  })
+})
+
+describe('tokens', () => {
+  const RUN = { input: 282, output: 54_104, cache_read: 7_083_451, cache_write: 784_848 }
+
+  it('shows every kind in the header total and the steps plus other calls add up to it', async () => {
+    const run = buildRun()
+    const agents = run.record.steps.filter((s) => s.node_type === 'agent')
+    for (const s of run.record.steps) s.tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+    agents[0].tokens = { input: 200, output: 54_050, cache_read: 7_000_000, cache_write: 773_699 }
+    run.record.tokens = RUN
+    setup(run)
+    const stat = await screen.findByTestId('run-tokens')
+    expect(stat).toHaveTextContent('7.9M tokens')
+    expect(stat).toHaveAccessibleName('7.9M tokens: 282 fresh input · 7.1M cache read · 785k cache write · 54k output')
+    await userEvent.hover(stat)
+    const tip = await screen.findByTestId('run-tokens-tip')
+    expect(tip).toHaveTextContent('7,922,685')
+    const steps = Number(screen.getByTestId('run-tokens-steps').textContent!.replace(/,/g, ''))
+    const other = Number(screen.getByTestId('run-tokens-other').textContent!.replace(/,/g, ''))
+    expect(tip).toHaveTextContent('Merge and other calls')
+    expect(steps + other).toBe(7_922_685)
+    // the step carries the same split
+    expect(screen.getAllByLabelText(/7\.8M tokens: 200 fresh input · 7\.0M cache read · 774k cache write · 54k output/).length).toBeGreaterThan(0)
+  })
+
+  it('has no other-calls line when the steps cover the run', async () => {
+    const run = buildRun()
+    run.record.tokens = run.record.steps.reduce((a, s) => ({
+      input: a.input + s.tokens.input, output: a.output + s.tokens.output, cache_read: a.cache_read + s.tokens.cache_read, cache_write: a.cache_write + s.tokens.cache_write,
+    }), { input: 0, output: 0, cache_read: 0, cache_write: 0 })
+    setup(run)
+    await userEvent.hover(await screen.findByTestId('run-tokens'))
+    await screen.findByTestId('run-tokens-tip')
+    expect(screen.queryByTestId('run-tokens-other')).not.toBeInTheDocument()
   })
 })
 

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api/client'
 import { useStepProgress } from '@/lib/api/stepProgress'
 import type { MergeStageRecord, MergeStageStep, StepProgressData } from '@/lib/api/types'
-import { formatCost, formatDuration, formatTokens, useNow } from '@/lib/format-run'
+import { formatCost, formatDuration, formatTokenSummary, useNow } from '@/lib/format-run'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { StepProgress } from './StepProgress'
@@ -74,7 +74,7 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
         <h3 className={cn('text-sm font-semibold', tone)}>Merge {stage.n} · {STAGE_TITLE[stage.status]}</h3>
         <span className="text-xs text-muted-foreground tabular-nums">PR #{stage.pr} · head {stage.head.slice(0, 7)}</span>
         <span className="text-xs text-muted-foreground tabular-nums">{clock(stage.started_at)} · {span(stage.started_at, stage.finished_at)}</span>
-        <Hint text={`${formatTokens(t.input + t.output + t.cache_read + t.cache_write)} tokens`}><span className="ml-auto text-xs tabular-nums">{formatCost(stage.cost_usd)}</span></Hint>
+        <Hint text={formatTokenSummary(t)}><span className="ml-auto text-xs tabular-nums">{formatCost(stage.cost_usd)}</span></Hint>
       </div>
       {stage.test_time && (
         <p data-testid="merge-test-time" className="mt-1.5 text-xs text-status-warn-text break-words">

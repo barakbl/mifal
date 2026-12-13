@@ -59,6 +59,19 @@ message per block) and a sub-agent's messages are not new turns. A turn is marke
   notes, findings) is easy to see.
 - A run without `context.json` shows "No context data for this run".
 
+## Tokens and context sizes on the run screen (#748)
+
+Two kinds of number sit on the run screen. Do not add them up against each other.
+
+- **Tokens** are usage: fresh input + cache read + cache write + output, added over every turn. The header number, a
+  step's hover and the step detail all use this total with the same four-part split. The steps add up to the header,
+  plus a "Merge and other calls" line for agent calls on the run that no step carries (merge stage, conflict calls).
+  Most agent usage goes through the prompt cache, so cache read and write are most of the total and the cost.
+- **Context size** is how big the prompt was on one turn (input + cache read + cache write of that turn). It is a size,
+  not usage: the Context tab and the run summary's "start → peak per turn" show it, always labelled "context size".
+
+The shared helpers are in `web/src/lib/format-run.ts` (`totalTokens`, `formatTokenSplit`, `otherTokens`).
+
 ## Warnings
 
 A step shows a chip when:

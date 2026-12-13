@@ -39,7 +39,7 @@ function StartingBar({ report, onOpenSection }: { report: ContextReport; onOpenS
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <SectionLabel>Starting context</SectionLabel>
         <p className="text-xs text-muted-foreground tabular-nums" data-testid="context-start-total">
-          {report.first_turn_tokens != null ? <>{formatTokens(report.first_turn_tokens)} tokens on the first turn · </> : null}
+          {report.first_turn_tokens != null ? <>context size {formatTokens(report.first_turn_tokens)} on the first turn · </> : null}
           prompt about {formatTokens(report.prompt_tokens)} (estimate, {report.estimate})
         </p>
       </div>
@@ -89,7 +89,7 @@ function Growth({ report }: { report: ContextReport }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <SectionLabel>Growth</SectionLabel>
         <p className="text-xs text-muted-foreground tabular-nums" data-testid="context-peak">
-          {pts.length} turns · from {formatK(pts[0].context)} to a peak of {formatK(report.peak_tokens)} tokens
+          {pts.length} turns · from {formatK(pts[0].context)} to a peak of {formatK(report.peak_tokens)} (context size per turn)
           {compactions.length > 0 && ` · compacted ${compactions.length}×`}
         </p>
       </div>

@@ -198,7 +198,7 @@ function EntryRow({ e, ctx }: { e: TraceEntry; ctx: Ctx }) {
           <div data-testid="trace-result" className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border bg-card px-3 py-2 text-xs">
             <span className="font-semibold">Finished</span>
             {s.cost != null && <span><span className="text-muted-foreground">cost </span><span className="font-mono">{formatCost(s.cost)}</span></span>}
-            {(s.input != null || s.output != null) && <span><span className="text-muted-foreground">tokens </span><span className="font-mono">{formatTokens(s.input)} in · {formatTokens(s.output)} out</span></span>}
+            {(s.input != null || s.output != null) && <span><span className="text-muted-foreground">tokens </span><span className="font-mono">{formatTokens(s.input)} fresh input · {formatTokens(s.output)} output (cache not counted)</span></span>}
             {s.turns != null && <span><span className="text-muted-foreground">turns </span><span className="font-mono">{s.turns}</span></span>}
             {s.stop && <span><span className="text-muted-foreground">stop </span><span className="font-mono">{s.stop}</span></span>}
           </div>
