@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Hint } from '@/components/hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
@@ -121,11 +122,11 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
       {status.github_calls_1h != null && (
         <Row icon={GaugeIcon} label="GitHub API">
           <span data-testid="runtime-github-api" className="flex flex-wrap gap-x-2.5 gap-y-0.5">
-            <span title="GitHub API calls in the last hour">{status.github_calls_1h} calls/h</span>
+            <Hint text="GitHub API calls in the last hour">{status.github_calls_1h} calls/h</Hint>
             {status.github_calls_1h > 0 && (
-              <span title="Share of calls answered 304 Not Modified (cheap: they do not count against the rate limit)">{status.github_not_modified_pct ?? 0}% not modified</span>
+              <Hint text="Share of calls answered 304 Not Modified (cheap: they do not count against the rate limit)">{status.github_not_modified_pct ?? 0}% not modified</Hint>
             )}
-            {status.github_remaining != null && <span title="Rate limit left in the current window">{status.github_remaining} left</span>}
+            {status.github_remaining != null && <Hint text="Rate limit left in the current window">{status.github_remaining} left</Hint>}
           </span>
         </Row>
       )}
