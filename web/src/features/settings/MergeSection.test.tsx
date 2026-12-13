@@ -117,4 +117,46 @@ describe('MergeSection', () => {
     await user.click(screen.getByTestId('risk-preview-load'))
     await waitFor(() => expect(m.previewRiskRules.mock.calls.at(-1)![2]).toBe(true))
   })
+
+  it('asks the server to refresh once: a later edit does not', async () => {
+    const user = userEvent.setup()
+    m.previewRiskRules.mockResolvedValueOnce({ ...PREVIEW, missing: 3 })
+    renderIt()
+    await screen.findByTestId('risk-preview-missing')
+    await user.click(screen.getByTestId('risk-preview-load'))
+    await waitFor(() => expect(m.previewRiskRules.mock.calls.at(-1)![2]).toBe(true))
+    await waitFor(() => expect(screen.queryByTestId('risk-preview-missing')).toBeNull())
+    await user.click(screen.getByTestId('risk-add'))
+    await user.type(screen.getByTestId('risk-glob-2'), 'src/**')
+    await waitFor(() => expect(m.previewRiskRules.mock.calls.at(-1)![1].paths.at(-1)).toEqual({ glob: 'src/**', level: 'medium' }))
+    expect(m.previewRiskRules.mock.calls.at(-1)![2]).toBe(false)
+  })
+
+  it('shows the first 20 merged PRs and the rest on request, in a scrolling list', async () => {
+    const user = userEvent.setup()
+    const item = (n: number) => ({ ...PREVIEW.items[0], number: n, pr: n + 100 })
+    m.previewRiskRules.mockResolvedValue({ ...PREVIEW, total: 25, items: Array.from({ length: 25 }, (_, i) => item(i + 1)) })
+    renderIt()
+    await screen.findByTestId('risk-preview-item-1')
+    expect(screen.queryByTestId('risk-preview-item-21')).toBeNull()
+    expect(screen.getByTestId('risk-preview-list').className).not.toContain('overflow-y-auto')
+    await user.click(screen.getByTestId('risk-preview-all'))
+    expect(screen.getByTestId('risk-preview-item-25')).toBeInTheDocument()
+    expect(screen.getByTestId('risk-preview-list').className).toContain('max-h-96')
+    expect(screen.queryByTestId('risk-preview-all')).toBeNull()
+  })
+
+  it('shows the first reason, "+N more" and all of them in a details', async () => {
+    const reasons = [
+      { kind: 'rule' as const, level: 'high' as const, text: 'touches ci.yml (rule)' },
+      { kind: 'rule' as const, level: 'medium' as const, text: 'touches package.json (rule)' },
+      { kind: 'rule' as const, level: 'medium' as const, text: '900 lines changed' },
+    ]
+    m.previewRiskRules.mockResolvedValue({ ...PREVIEW, items: [{ ...PREVIEW.items[0], reasons }] })
+    renderIt()
+    const item = await screen.findByTestId('risk-preview-item-12')
+    expect(screen.getByTestId('risk-preview-more-12')).toHaveTextContent('+2 more')
+    expect(item).toHaveTextContent('All 3 reasons')
+    expect(item).toHaveTextContent('900 lines changed')
+  })
 })

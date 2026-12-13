@@ -25,10 +25,10 @@ const GLOBAL_BASE = {
 let latest: FormValues = {}
 
 /** The section with the form state of a settings page. */
-function Harness({ scope, initial, inherited }: { scope: ManagerScope; initial: FormValues; inherited?: ManagerDefaults }) {
+function Harness({ scope, initial, inherited, errors = {} }: { scope: ManagerScope; initial: FormValues; inherited?: ManagerDefaults; errors?: Record<string, string> }) {
   const [values, setValues] = useState<FormValues>(initial)
   latest = values
-  return <ManagerSection scope={scope} values={values} set={(k, v) => setValues((f) => ({ ...f, [k]: v }))} errors={{}} inherited={inherited} />
+  return <ManagerSection scope={scope} values={values} set={(k, v) => setValues((f) => ({ ...f, [k]: v }))} errors={errors} inherited={inherited} />
 }
 
 const globalForm = (manager: Partial<ManagerDefaults> = {}) => toGlobalForm({ ...(GLOBAL_BASE as object), manager: { ...MANAGER_DEFAULTS, ...manager } } as never)
@@ -114,6 +114,7 @@ describe('ManagerSection', () => {
     await pick('mgr-level-resume', 'Off')
     await userEvent.clear(screen.getByTestId('settings-mgr-daily_cap_usd'))
     await userEvent.type(screen.getByTestId('settings-mgr-daily_cap_usd'), '12.5')
+    await pick('settings-mgr-escalation_model-select', 'Custom model id…')
     await userEvent.clear(screen.getByTestId('settings-mgr-escalation_model'))
     await userEvent.type(screen.getByTestId('settings-mgr-escalation_model'), 'claude-fable-5-2')
     const body = fromGlobalForm(latest, { ...(GLOBAL_BASE as object), manager: MANAGER_DEFAULTS } as never)
@@ -157,6 +158,7 @@ describe('ManagerSection', () => {
     await screen.findByTestId('mgr-action-resume')
     await userEvent.clear(screen.getByTestId('settings-mgr-daily_cap_usd'))
     await userEvent.type(screen.getByTestId('settings-mgr-daily_cap_usd'), '-1')
+    await pick('settings-mgr-model-select', 'Custom model id…')
     await userEvent.clear(screen.getByTestId('settings-mgr-model'))
     await userEvent.type(screen.getByTestId('settings-mgr-model'), 'no spaces!')
     const errors = validateGlobal(latest)
@@ -173,8 +175,33 @@ describe('ManagerSection', () => {
       expect(row.className).toContain('md:grid-cols-')
       expect(screen.getByTestId('mgr-level-resume').className).toContain('h-11')
       expect(screen.getByTestId('mgr-level-resume').className).toContain('md:h-9')
-      expect(screen.getByTestId('settings-mgr-model').className).toContain('h-11')
+      expect(screen.getByTestId('settings-mgr-model-select').className).toContain('h-11')
       unmount()
     }
+  })
+
+  it('picks a known model from the list; a typed id needs the custom entry', async () => {
+    renderApp(<Harness scope="repo" initial={repoForm()} inherited={MANAGER_DEFAULTS} />)
+    await screen.findByTestId('mgr-action-resume')
+    expect(screen.queryByTestId('settings-mgr-model')).not.toBeInTheDocument()
+    await pick('settings-mgr-model-select', 'Claude Opus 5.5')
+    expect(latest.mgr_model).toBe('claude-opus-5-5')
+    expect(screen.queryByTestId('settings-mgr-model')).not.toBeInTheDocument()
+    await pick('settings-mgr-model-select', 'Custom model id…')
+    expect(screen.getByTestId('settings-mgr-model')).toBeInTheDocument()
+    await pick('settings-mgr-model-select', `Inherit (${MANAGER_DEFAULTS.model})`)
+    expect(latest.mgr_model).toBe('')
+  })
+
+  it('opens Advanced by itself when a hidden field has an error, and counts them', async () => {
+    const { unmount } = renderApp(<Harness scope="global" initial={globalForm()} />)
+    await screen.findByTestId('mgr-action-resume')
+    expect(screen.getByTestId('mgr-advanced')).not.toHaveAttribute('open')
+    expect(screen.queryByTestId('mgr-advanced-errors')).not.toBeInTheDocument()
+    unmount()
+    renderApp(<Harness scope="global" initial={globalForm()} errors={{ mgr_stuck_factor: 'Between 1 and 20' }} />)
+    await screen.findByTestId('mgr-action-resume')
+    expect(screen.getByTestId('mgr-advanced')).toHaveAttribute('open')
+    expect(screen.getByTestId('mgr-advanced-errors')).toHaveTextContent('1 error')
   })
 })

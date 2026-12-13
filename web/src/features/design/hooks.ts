@@ -411,7 +411,7 @@ export function useUploadProfileScreenshot(repo: string) {
   return useMutation({
     mutationFn: (file: File) => api.uploadProfileScreenshot(repo, file),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.designProfile(repo) }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not upload the screenshot'),
+    // no toast here: the caller uploads one file or several and reports once
   })
 }
 

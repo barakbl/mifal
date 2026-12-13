@@ -69,6 +69,7 @@ export interface ServiceToggles {
   machine_ip: string | null
   ticket_specs?: number[]
   orphan_specs?: OrphanSpec[]
+  cleanup_after_days?: number
 }
 
 export interface TogglesView {

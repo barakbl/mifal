@@ -117,6 +117,32 @@ describe('TogglesSetupCard', () => {
     expect(screen.getByTestId('toggles-copy-smoke').className).toContain('max-md:h-11')
   })
 
+  it('Check again says it checked, also when nothing changed', async () => {
+    const same = view({ state: 'cannot_connect', reason: 'unreachable', checked_at: '2026-12-13T10:00:00Z' })
+    m.getTogglesSetup.mockResolvedValue(same)
+    m.checkTogglesSetup.mockResolvedValue({ ...same, checked_at: '2026-12-13T10:05:00Z' })
+    renderIt()
+    await userEvent.click(await screen.findByTestId('toggles-check'))
+    await waitFor(() => expect(screen.getByTestId('toggles-checked')).toHaveTextContent(/Checked .*, no change/))
+    expect(screen.getByTestId('toggles-checked').className).not.toContain('sr-only')
+    expect(screen.getByTestId('toggles-checked')).toHaveAttribute('role', 'status')
+  })
+
+  it('when the browser refuses the clipboard, the value is shown once in a field until Done', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('NotAllowedError'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    m.getTogglesSetup.mockResolvedValue(view({ state: 'ticket_open', ticket: TICKET }))
+    m.revealTogglesToken.mockResolvedValue({ name: 'MIFAL_TOGGLES_WIDGETS_ADMIN_TOKEN', value: 'secret-token-value-123' })
+    renderIt()
+    await screen.findByTestId('toggles-prod-step')
+    expect(screen.queryByTestId('toggles-fallback-admin')).toBeNull()
+    await userEvent.click(screen.getByTestId('toggles-copy-admin'))
+    expect(await screen.findByTestId('toggles-fallback-admin')).toHaveValue('secret-token-value-123')
+    await userEvent.click(screen.getByTestId('toggles-fallback-done-admin'))
+    expect(screen.queryByTestId('toggles-fallback-admin')).toBeNull()
+    expect(document.body.textContent).not.toContain('secret-token-value-123')
+  })
+
   it('shows an error when the state cannot be loaded', async () => {
     m.getTogglesSetup.mockRejectedValue(new Error('boom'))
     renderIt()

@@ -13,6 +13,11 @@ import { cn } from '@/lib/utils'
 
 const STATE_LABEL: Record<SmokeCardView['state'], string> = { none: 'No suite', suite: 'Suite', invalid: 'Invalid' }
 
+const BLOCKED_TEXT: Record<NonNullable<SmokeCardView['blocked_reason']>, string> = {
+  deploying: 'Prod is deploying: wait for it to finish to run smoke now.',
+  verify_open: 'A verify run is open: wait for it to finish to run smoke now.',
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 function safeUrl(url: string | null | undefined): string | null {
@@ -109,8 +114,10 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
   })
   const view = q.data
   const [runId, setRunId] = useState<string | null>(null)
-  // a run started elsewhere (or before a reload) is picked up from the card
-  const activeId = runId ?? view?.running?.id ?? null
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  // a run started elsewhere (or before a reload) is picked up from the card; a dismissed one stays dismissed
+  const candidate = runId ?? view?.running?.id ?? null
+  const activeId = candidate !== null && candidate !== dismissed ? candidate : null
   const run = useQuery({
     queryKey: qk.smokeRun(repo, activeId ?? ''),
     queryFn: () => api.getSmokeRun(repo, activeId as string),
@@ -137,7 +144,12 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
   const ticket = view?.setup_ticket ?? null
   const ticketLink = safeUrl(ticket?.url)
   const needsUrl = view ? !view.prod_url_set : false
-  const canRun = !!view && view.prod_url_set && view.prod_configured && !running
+  const blocked = view?.blocked_reason ?? null
+  const canRun = !!view && view.prod_url_set && view.prod_configured && !running && !blocked
+  const runReason = !view ? '' : !view.prod_configured ? 'Set up production first to run smoke now.' : needsUrl ? 'Add the production URL to run smoke now.' : blocked ? BLOCKED_TEXT[blocked] : 'Run smoke now is unavailable.'
+  // a newer result (say a verify run that finished later) replaces the one shown here
+  const finishedAt = run.data?.finished_at ?? null
+  const stale = !!finishedAt && !!view?.last_run && view.last_run.id !== run.data?.id && Date.parse(view.last_run.at) > Date.parse(finishedAt)
   return (
     <div data-testid="smoke-card" className="space-y-3 border-t px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -187,7 +199,13 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
             </p>
           ) : null}
           <LastRun repo={repo} view={view} />
-          {activeId && run.data ? <RunResult repo={repo} run={run.data} /> : null}
+          {activeId && run.data && !stale ? <RunResult repo={repo} run={run.data} /> : null}
+          {activeId && run.data && run.data.state !== 'running' && !stale ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {finishedAt ? <span data-testid="smoke-run-finished">Finished {formatRelative(finishedAt)}</span> : null}
+              <Button type="button" variant="ghost" size="sm" data-testid="smoke-run-dismiss" className="max-md:h-11" onClick={() => { setDismissed(activeId); setRunId(null) }}>Dismiss</Button>
+            </div>
+          ) : null}
           {activeId && run.isError && !run.data ? (
             <p role="alert" data-testid="smoke-run-error" className="break-words text-xs text-status-fail-text">Couldn’t read the run’s status: {(run.error as Error | null)?.message ?? 'unknown error'}. Reload to check again.</p>
           ) : null}
@@ -213,7 +231,7 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
               </Button>
             </DisabledReason>
             <DisabledReason
-              reason={!canRun && !running ? (!view.prod_configured ? 'Set up production first to run smoke now.' : !view.prod_url_set ? 'Add the production URL to run smoke now.' : 'Run smoke now is unavailable.') : running ? 'A smoke run is already going.' : null}
+              reason={!canRun && !running ? runReason : running ? 'A smoke run is already going.' : null}
               className="max-md:w-full"
             >
               <Button type="button" variant="outline" data-testid="smoke-run" className="max-md:h-11 max-md:w-full" disabled={!canRun} onClick={() => start.mutate()}>
@@ -223,7 +241,7 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
           </div>
           {!canRun && !running ? (
             <p data-testid="smoke-run-reason" className="text-xs text-muted-foreground">
-              {!view.prod_configured ? 'Set up production first to run smoke now.' : needsUrl ? 'Add the production URL to run smoke now.' : 'Run smoke now is unavailable.'}
+              {runReason}
             </p>
           ) : null}
           <p className="text-xs text-muted-foreground">

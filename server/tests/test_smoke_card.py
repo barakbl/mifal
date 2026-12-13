@@ -331,6 +331,7 @@ def test_run_is_refused_during_a_deploy(live: TestClient, service):
     try:
         r = live.post(f"{URL}/run")
         assert r.status_code == 409 and "deploying" in r.json()["detail"]
+        assert live.get(URL).json()["blocked_reason"] == "deploying"
     finally:
         prod_mod._locks.pop(str(root), None)
     assert service.paths == []
@@ -342,7 +343,12 @@ def test_run_is_refused_while_a_verify_run_is_open(live: TestClient, service, mo
     monkeypatch.setattr(ctx.runtime.index, "active", lambda: [SimpleNamespace(kind="verify")])
     r = live.post(f"{URL}/run")
     assert r.status_code == 409 and "verify run" in r.json()["detail"]
+    assert live.get(URL).json()["blocked_reason"] == "verify_open"
     assert service.paths == []
+
+
+def test_nothing_blocks_the_run_by_default(live: TestClient):
+    assert live.get(URL).json()["blocked_reason"] is None
 
 
 def test_run_state_ids_and_files_are_guarded(live: TestClient):

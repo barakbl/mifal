@@ -12,6 +12,7 @@ from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime.manager import apply, catalog as manager_catalog, digest, store
 from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
+from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -163,7 +164,12 @@ def pause(body: ManagerPauseRequest, request: Request) -> ManagerStatus:
     """Pause (or resume) the manager: while paused it only suggests. Works while it is off. Writes the repo's override."""
     ctx = ctx_of(request)
     settings = load_repo_settings(ctx.project)
-    manager = settings.manager.model_copy(update={"paused": body.paused})
+    # resuming clears the repo override (the settings page's "Inherit"), unless the global switch is paused: then an
+    # explicit False keeps this repo running. Pausing is always an explicit True.
+    paused: bool | None = body.paused
+    if not body.paused and not load_global_settings(ctx.project.home).manager.paused:
+        paused = None
+    manager = settings.manager.model_copy(update={"paused": paused})
     save_repo_settings(ctx.project, settings.model_copy(update={"manager": manager}))
     ctx.bus.board()
     return _status(ctx)

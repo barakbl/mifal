@@ -1,7 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useBlocker } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownIcon, ArrowUpIcon, LoaderCircleIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -12,6 +17,8 @@ import { cn } from '@/lib/utils'
 import { SectionCard } from './layout'
 
 const MAX_RULES = 100
+const PREVIEW_SHOWN = 20
+const MERGE_DESC = 'Tests after a rebase, and risk scored from each PR’s diff. The effective level is the stricter of the Planner’s level and the diff’s.'
 const LEVELS: RiskLevel[] = ['low', 'medium', 'high']
 const MODES: { value: RiskMode; label: string; help: string }[] = [
   { value: 'off', label: 'Off', help: 'The diff is not scored.' },
@@ -49,7 +56,7 @@ function LevelBadge({ level, testId }: { level: RiskLevel | null; testId?: strin
   )
 }
 
-const selectClass = 'h-11 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-9'
+const selectClass = 'h-11 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-9'
 
 function RuleRow({ rule, index, last, error, onChange, onMove, onRemove }: {
   rule: RiskPathRule; index: number; last: boolean; error?: string
@@ -120,16 +127,28 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid: boolean }) {
-  const [refresh, setRefresh] = useState(false)
+  // 'Read from GitHub' asks the server to refresh once; the server caches the result, so later edits don't
+  const refreshOnce = useRef(false)
+  const [reading, setReading] = useState(false)
+  const [showAll, setShowAll] = useState(false)
   const key = JSON.stringify(rules)
   const debounced = useDebounced(key, 350)
   const q = useQuery<RiskPreview>({
-    queryKey: [...qk.riskRules(repo), 'preview', debounced, refresh],
-    queryFn: () => api.previewRiskRules(repo, JSON.parse(debounced) as RiskRules, refresh),
+    queryKey: [...qk.riskRules(repo), 'preview', debounced],
+    queryFn: async () => {
+      const refresh = refreshOnce.current
+      refreshOnce.current = false
+      try {
+        return await api.previewRiskRules(repo, JSON.parse(debounced) as RiskRules, refresh)
+      } finally {
+        setReading(false)
+      }
+    },
     enabled: valid,
     placeholderData: (prev) => prev,
   })
   const data = q.data
+  const items = data ? (showAll ? data.items : data.items.slice(0, PREVIEW_SHOWN)) : []
   return (
     <div data-testid="risk-preview" className="space-y-3 px-4 py-4 sm:px-5">
       <div>
@@ -149,14 +168,14 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
           {data.missing > 0 && (
             <div data-testid="risk-preview-missing" className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 sm:flex-row sm:items-center">
               <p className="min-w-0 flex-1 text-xs text-muted-foreground">{data.missing} PR{data.missing === 1 ? ' was' : 's were'} merged before diffs were stored. Read their file lists from GitHub (at most 100, kept afterwards).</p>
-              <Button type="button" variant="outline" data-testid="risk-preview-load" className="max-md:h-11" disabled={refresh && q.isFetching} onClick={() => setRefresh(true)}>
-                {refresh && q.isFetching && <LoaderCircleIcon className="animate-spin" />} Read from GitHub
+              <Button type="button" variant="outline" data-testid="risk-preview-load" className="max-md:h-11" disabled={reading} onClick={() => { refreshOnce.current = true; setReading(true); void q.refetch() }}>
+                {reading && <LoaderCircleIcon className="animate-spin" />} Read from GitHub
               </Button>
             </div>
           )}
           {data.items.length > 0 && (
-            <ul className="divide-y rounded-lg border">
-              {data.items.map((i) => (
+            <ul data-testid="risk-preview-list" className={cn('divide-y rounded-lg border', showAll && 'max-h-96 overflow-y-auto')}>
+              {items.map((i) => (
                 <li key={`${i.number}-${i.pr}`} data-testid={`risk-preview-item-${i.number}`} className="space-y-1 px-3 py-2.5">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-mono text-xs text-muted-foreground">#{i.number}</span>
@@ -172,11 +191,25 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
                     Planner <LevelBadge level={i.planner_level} /> Diff <LevelBadge level={i.diff_level} testId={`risk-preview-diff-${i.number}`} />
                     {i.source === 'missing'
                       ? <span>no diff stored</span>
-                      : <span className="min-w-0 break-words">{i.reasons[0]?.text ?? 'nothing to flag'}</span>}
+                      : <span className="min-w-0 break-words" title={i.reasons.length > 1 ? i.reasons.map((r) => r.text).join('\n') : undefined}>
+                          {i.reasons[0]?.text ?? 'nothing to flag'}
+                          {i.reasons.length > 1 && <span data-testid={`risk-preview-more-${i.number}`} className="ml-1 text-muted-foreground">+{i.reasons.length - 1} more</span>}
+                        </span>}
                   </div>
+                  {i.source !== 'missing' && i.reasons.length > 1 && (
+                    <details className="text-xs text-muted-foreground">
+                      <summary className="flex min-h-11 cursor-pointer items-center sm:min-h-0">All {i.reasons.length} reasons</summary>
+                      <ul className="list-disc pl-4">{i.reasons.map((r, k) => <li key={k} className="break-words">{r.text}</li>)}</ul>
+                    </details>
+                  )}
                 </li>
               ))}
             </ul>
+          )}
+          {!showAll && data.items.length > PREVIEW_SHOWN && (
+            <Button type="button" variant="outline" data-testid="risk-preview-all" className="max-md:h-11" onClick={() => setShowAll(true)}>
+              Show all {data.items.length}
+            </Button>
           )}
         </>
       )}
@@ -208,9 +241,11 @@ export function MergeSection({ repo, children }: { repo: string; children?: Reac
     return () => window.removeEventListener('beforeunload', warn)
   }, [unsaved])
 
-  if (saved.isPending) return <SectionCard id="merge" title="Merge" description="Risk from the diff.">{children}<div className="p-4"><Skeleton className="h-24 w-full" /></div></SectionCard>
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && currentLocation.pathname !== nextLocation.pathname)
+
+  if (saved.isPending) return <SectionCard id="merge" title="Merge" description={MERGE_DESC}>{children}<div className="p-4"><Skeleton className="h-24 w-full" /></div></SectionCard>
   if (saved.isError || !rules) {
-    return <SectionCard id="merge" title="Merge" description="Risk from the diff.">{children}<p role="alert" className="px-4 py-4 text-sm text-destructive sm:px-5">Could not load the rules: {(saved.error as Error | null)?.message}</p></SectionCard>
+    return <SectionCard id="merge" title="Merge" description={MERGE_DESC}>{children}<p role="alert" className="px-4 py-4 text-sm text-destructive sm:px-5">Could not load the rules: {(saved.error as Error | null)?.message}</p></SectionCard>
   }
 
   const errors = validateRules(rules)
@@ -225,7 +260,7 @@ export function MergeSection({ repo, children }: { repo: string; children?: Reac
   }
 
   return (
-    <SectionCard id="merge" title="Merge" description="Score each PR’s risk from its diff. The effective level is the stricter of the Planner’s level and the diff’s.">
+    <SectionCard id="merge" title="Merge" description={MERGE_DESC}>
       {children}
       <div className="space-y-2 px-4 py-4 sm:px-5">
         <p className="text-sm font-medium" id="risk-mode-label">Mode</p>
@@ -281,6 +316,19 @@ export function MergeSection({ repo, children }: { repo: string; children?: Reac
       </div>
 
       <Preview repo={repo} rules={rules} valid={!invalid} />
+
+      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={(o) => !o && blocker.state === 'blocked' && blocker.reset()}>
+        <AlertDialogContent data-testid="risk-leave-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved risk rules?</AlertDialogTitle>
+            <AlertDialogDescription>The merge risk rules have not been saved. Leaving the page drops them.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="risk-leave-stay">Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" data-testid="risk-leave-confirm" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>Discard and leave</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </SectionCard>
   )
 }

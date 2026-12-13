@@ -126,6 +126,8 @@ class SmokeCardView(BaseModel):
     setup_ticket: TogglesSetupTicket | None = None
     running: SmokeRunning | None = None
     last_run: SmokeLastRun | None = None
+    #: why "Run smoke now" is refused at the moment (a deploy, or an open verify run); None when it is not
+    blocked_reason: Literal["deploying", "verify_open"] | None = None
 
 
 class SmokeRunView(BaseModel):
