@@ -104,9 +104,8 @@ function StageChip({ stage, onSelect }: { stage: StageNode; onSelect: (id: Stage
       data-stage={stage.id}
       data-state={stage.state}
       aria-disabled={canOpen ? undefined : true}
-      title={canOpen ? undefined : `${stage.name} has not started yet`}
       onClick={() => { if (canOpen) onSelect(stage.id) }}
-      aria-label={`${stage.name}: ${stage.stateLabel}`}
+      aria-label={canOpen ? `${stage.name}: ${stage.stateLabel}` : `${stage.name}: ${stage.stateLabel}, not started yet`}
       className={cn('flex h-8 max-w-52 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 max-md:h-9', STATE_STYLE[stage.state], canOpen ? 'hover:bg-muted/60' : 'cursor-not-allowed opacity-60')}
     >
       <Icon className="size-3.5 shrink-0" aria-hidden />

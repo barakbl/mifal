@@ -34,7 +34,7 @@ describe('FlowStrip stages', () => {
     render(<FlowStrip columns={cols as never} status="succeeded" onSelect={() => {}} stages={[stage({ canOpen: false })]} onStage={onStage} />)
     const chip = screen.getByTestId('flow-stage')
     expect(chip).toHaveAttribute('aria-disabled', 'true')
-    expect(chip).toHaveAttribute('title', 'Prod verify has not started yet')
+    expect(chip.getAttribute('aria-label')).toContain('not started yet')
     await userEvent.click(chip)
     expect(onStage).not.toHaveBeenCalled()
   })
