@@ -48,14 +48,14 @@ def test_allowed_from_server_src_mifal(cmd: str, tree: Path) -> None:
 ])
 def test_private_or_out_of_worktree_denied(cmd: str, tree: Path) -> None:
     got = deny(cmd, tree, "server/src/mifal")
-    assert got is not None and "private to the operator" in got, cmd
+    assert got is not None and ("private to the operator" in got or "leaves your worktree" in got or "cannot be resolved" in got), cmd
     assert "absolute path" in got and "Edit" in got, cmd
 
 
 @pytest.mark.parametrize("cmd", ["cat link/x", "cd link && ls", "ls ./link/../link"])
 def test_symlink_into_prod_denied(cmd: str, tree: Path) -> None:
     got = deny(cmd, tree)
-    assert got is not None and "private to the operator" in got, cmd
+    assert got is not None and ("private to the operator" in got or "leaves your worktree" in got), cmd
 
 
 @pytest.mark.parametrize("cmd, word", [
@@ -137,3 +137,8 @@ def test_no_worktree_known_judges_the_text() -> None:
     assert bash_denial("ls ../../x") is not None
     assert bash_denial("git stash push -u") is None
     assert bash_denial("git push") is not None
+
+
+def test_a_climb_out_of_the_worktree_says_so_not_that_prod_is_private(tree: Path) -> None:
+    got = deny("ls ../../../../..", tree, "server/src/mifal")
+    assert got is not None and got.startswith("This path leaves your worktree.") and "private to the operator" not in got

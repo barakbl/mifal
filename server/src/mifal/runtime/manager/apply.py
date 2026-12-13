@@ -89,11 +89,14 @@ def _run_state(ctx: RepoContext, row: ManagerProblemRow) -> str | None:
         return None
 
 
-def _refused(ctx: RepoContext, row: ManagerProblemRow, name: str, exc: ApplyError) -> ApplyError:
+def _refused(ctx: RepoContext, row: ManagerProblemRow, name: str, exc: ApplyError, label: str = "") -> ApplyError:
     """The run's state changed after the options were shown: log why, and ask again (the problem goes back to `open`, so
     the next sweep decides with the state as it is now). Returns the error to raise."""
     state = _run_state(ctx, row)
-    message = f"{exc.message} ({name} no longer applies: the run of #{row.ticket} is {state or 'missing'} now; asking again.)"
+    message = (
+        f"{exc.message} The \"{label or name}\" option no longer applies: the run of #{row.ticket} is "
+        f"{state or 'missing'} now. The board manager decides again at its next sweep."
+    )
     store.add_event(
         ctx.engine, "warning", message, at=_runtime(ctx).manager_clock(), problem_key=row.key, ticket=row.ticket,
         link=row.link, data={"refused": name, "run_state": state, "decision": row.last_decision_id},
@@ -113,7 +116,7 @@ async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: An
         outcome = await execute(ctx, action, row, params, label)
     except ApplyError as exc:
         if exc.status in (404, 409) and row.ticket is not None and not action.available(_run_state(ctx, row)):
-            raise _refused(ctx, row, name, exc) from exc  # the state changed in between
+            raise _refused(ctx, row, name, exc, label) from exc  # the state changed in between
         raise
     undo = undo_data(action, outcome)
     now = _runtime(ctx).manager_clock()

@@ -78,7 +78,7 @@ class Seen:
         """The line for the question and the Repair brief; empty until a ticket exists."""
         if not self.ticket:
             return ""
-        return f"Seen {self.count} times in {WINDOW.days} days · ticket #{self.ticket}"
+        return f"Seen {self.count} times in {WINDOW.days} days · fix ticket #{self.ticket} (in Backlog, not started)"
 
 
 def _counted(s: Session, sig: str, now: datetime) -> list[EnvOccurrence]:

@@ -182,6 +182,8 @@ class Board(BaseModel):
     columns: list[BoardColumn]
     cards: list[BoardCard]
     runtime: RuntimeStatus
+    #: only in the answer to a move: what it did besides moving the card ("Queued 3 of 5 sub-tickets")
+    notice: str | None = None
     synced_at: str | None = None
     #: the merge manager is on (GlobalSettings.merge_manager)
     merge_enabled: bool = False

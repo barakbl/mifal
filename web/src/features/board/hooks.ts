@@ -65,6 +65,7 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
         const res = await call(confirmReplace)
         // the answer is the board of `workflow`, or (return to backlog) of the previous owner: only ours is cached here
         if (res && 'columns' in res && (!res.workflow || res.workflow === workflow)) qc.setQueryData<Board>(key, res)
+        if (res && 'notice' in res && res.notice) toast.info(res.notice)
         if (typeof okMessage === 'string') toast.success(okMessage)
         else if (okMessage) toast.success(okMessage.title, { description: okMessage.description })
       } catch (e) {

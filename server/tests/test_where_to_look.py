@@ -137,6 +137,14 @@ def test_markdown_lists_everything_and_keeps_rounds():
         assert want in md, want
 
 
+def test_markdown_lists_the_declared_stubs_and_a_stub_only_round_is_not_quiet():
+    from mifal.schemas.stubs import Stub
+    stub = Stub(file="web/src/lib/repo.ts", line=12, waits_on=504, what="switch to the list route")
+    md = render_markdown(WhereToLook(outside_plan=[], rounds=[RoundNotes(round=1, step="03", stubs=[stub])]), markers=False)
+    assert "**Declared stubs**" in md and "`web/src/lib/repo.ts:12` waits on #504: switch to the list route" in md
+    assert INSIDE_PLAN not in md
+
+
 def test_replace_block_keeps_the_rest_of_the_body():
     old = f"Closes #3\n\n{render_markdown(WhereToLook(outside_plan=['a.py']))}\n## Plan\n\nMine, edited.\n"
     new = replace_block(old, render_markdown(WhereToLook(outside_plan=[])))

@@ -23,6 +23,8 @@ PATH_HINT = (
     " A relative path that climbs out of the worktree, or one that cannot be resolved, is refused: "
     "use an absolute path under your worktree, or the Edit/Write tool."
 )
+LEAVES_WORKTREE = "This path leaves your worktree."
+UNRESOLVABLE = "This path cannot be resolved."
 PUSH_DENIAL = "git push is not allowed; the runtime pushes the branch."
 GH_DENIAL = "The gh CLI is not allowed; the runtime talks to GitHub."
 
@@ -281,10 +283,10 @@ def command_denial(
                 dotdot = _has_dotdot(piece)
                 if _UNRESOLVABLE_RE.search(piece):
                     if dotdot:
-                        return private + PATH_HINT, None
+                        return UNRESOLVABLE + PATH_HINT, None
                     continue
                 if dotdot and not bases:
-                    return private + PATH_HINT, None
+                    return UNRESOLVABLE + PATH_HINT, None
                 for base in bases or [root]:
                     resolved = _resolve(base, piece)
                     if resolved is None:
@@ -292,7 +294,7 @@ def command_denial(
                     if sdk._is_prod_path(resolved):
                         return private + PATH_HINT, None
                     if dotdot and _inside(base, root) and not _inside(resolved, root):
-                        return private + PATH_HINT, None
+                        return LEAVES_WORKTREE + PATH_HINT, None
 
         if tool in ("cd", "pushd", "popd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)

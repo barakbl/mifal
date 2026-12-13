@@ -78,7 +78,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
             except NetError as exc:
                 return _stop(ex, step, f"Net first: the area net could not be started ({exc.detail})", {})
         return _stop(
-            ex, step, f"Building the area net (#{running.issue}): the Coder starts when it has reached its targets: answer when it is ready",
+            ex, step, f"Building the area net (#{running.issue}): answer the Planner questions once it is ready",
             {"net": running.issue, "files": files}, "building",
         )
     r.net_frozen = True

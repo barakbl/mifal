@@ -89,29 +89,47 @@ def render_change_md(change: IssueChange) -> str:
     return "\n".join(parts).strip()
 
 
-def overlap_choice(answer: str, note: str = "") -> str:
+def overlap_choice_read(answer: str, note: str = "") -> tuple[str, bool]:
     """Map a reply to the "overlap" review to `drop`, `wait` or `go`: the first choice word in the answer (or the
-    note) decides; anything else means `go` (the person was asked and did not hold the run back)."""
+    note) decides; anything else means `go` (the person was asked and did not hold the run back). The flag is True
+    when no choice word was found, so the choice is inferred."""
     text = (answer.strip() or note.strip()).lower()
     for word in re.findall(r"[a-z]+", text):
         if word in ("drop", "dropped", "narrow"):
-            return "drop"
+            return "drop", False
         if word in ("wait", "waiting", "park", "block"):
-            return "wait"
+            return "wait", False
         if word in ("go", "ahead", "continue", "proceed"):
-            return "go"
-    return "go"
+            return "go", False
+    return "go", True
 
 
-def ticket_changed_choice(answer: str, note: str = "") -> str:
+def overlap_choice(answer: str, note: str = "") -> str:
+    return overlap_choice_read(answer, note)[0]
+
+
+def ticket_changed_choice_read(answer: str, note: str = "") -> tuple[str, bool]:
     """Map a reply to the "ticket changed" review to `replan`, `continue` or `ignore`: the first choice word in the
-    answer (or the note) decides; anything else means `continue`, the safe choice: the reviewers see the new text."""
+    answer (or the note) decides; anything else means `continue`, the safe choice: the reviewers see the new text.
+    The flag is True when no choice word was found, so the choice is inferred."""
     text = (answer.strip() or note.strip()).lower().replace("re-plan", "replan").replace("re plan", "replan")
     for word in re.findall(r"[a-z]+", text):
         if word in ("replan", "replanning"):
-            return "replan"
+            return "replan", False
         if word in ("ignore", "ignored", "skip"):
-            return "ignore"
+            return "ignore", False
         if word == "continue":
-            return "continue"
-    return "continue"
+            return "continue", False
+    return "continue", True
+
+
+def ticket_changed_choice(answer: str, note: str = "") -> str:
+    return ticket_changed_choice_read(answer, note)[0]
+
+
+def with_read_as(note: str, choice: str, inferred: bool) -> str:
+    """The note with "Read as: <choice>" added when the choice was inferred from free text."""
+    if not inferred:
+        return note
+    line = f"Read as: {choice}"
+    return f"{note}\n\n{line}" if note else line

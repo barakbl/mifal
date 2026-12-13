@@ -173,3 +173,37 @@ def test_the_watcher_tick_logs_a_runaway_once(tmp_path, monkeypatch):
         assert len(runaway) == 1 and "pid 9000" in runaway[0]["message"] and "while :; do :; done" in runaway[0]["message"]
 
     run(main())
+
+
+def test_the_runaway_warning_says_the_board_manager_will_stop_it_only_at_level_auto(tmp_path, monkeypatch):
+    from mifal.schemas.settings import ManagerSettings, RepoSettings
+    from mifal.settings import save_repo_settings
+
+    class Step:
+        id, status = "04-coder", "running"
+
+    class Record:
+        seq = 1
+        steps = [Step()]
+
+        def __init__(self, ticket: str) -> None:
+            self.ticket = ticket
+
+    class Executor:
+        def __init__(self, ticket: str) -> None:
+            self.record = Record(ticket)
+
+    async def main(level):
+        h = Harness(tmp_path / level)
+        n = h.issue()
+        save_repo_settings(h.rt.project, RepoSettings(manager=ManagerSettings(enabled=True, levels={"stop_processes": level})))
+        monkeypatch.setattr(h.rt, "_executors", {(str(n), 1): Executor(str(n))})
+        Table(monkeypatch, burners(h, n, count=1))
+        h.paths.events(str(n), 1).parent.mkdir(parents=True, exist_ok=True)
+        await h.rt._leftover_tick(0.0)
+        await h.rt._leftover_tick(leftovers.RUNAWAY_MIN_S)
+        await h.rt._leftover_tick(leftovers.RUNAWAY_MIN_S + 30)
+        return [e["message"] for e in h.events(n, 1) if e["type"] == "warning" and "runs on its own" in e["message"]]
+
+    assert run(main("auto"))[0].endswith("The board manager will stop it.")
+    assert "board manager" not in run(main("suggest"))[0]

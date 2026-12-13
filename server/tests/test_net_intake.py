@@ -201,3 +201,46 @@ async def _test_closing_the_net_releases_the_parked_umbrella(h: Harness) -> None
         NetService(h.project, h.gh).close(number)
         await h.run_to_idle()
         assert h.record(number).status == "succeeded"
+
+
+def test_a_second_labelled_issue_is_told_once_that_its_net_waits(h: Harness) -> None:
+    from mifal.runtime import net_intake
+
+    async def main() -> None:
+        first = h.issue("one", labels=(UMBRELLA_LABEL,))
+        second = h.issue("two", labels=(UMBRELLA_LABEL,))
+        NetService(h.project, h.gh).start(StartNetRequest(scope="repo", issue=first))
+        for _ in range(2):
+            await net_intake.sync_pass(h.rt, h.gh, h.gh.list_open_issues(), lambda _n: True)
+        comments = [c for c in h.gh.get_issue(second).comments if net_intake.WAITING_MARKER in c.body]
+        assert len(comments) == 1 and f"Safety net #{first} is running" in comments[0].body
+        assert not [c for c in h.gh.get_issue(first).comments if net_intake.WAITING_MARKER in c.body]
+
+    asyncio.run(main())
+
+
+def test_a_refused_release_is_logged_once_per_net(h: Harness, monkeypatch, caplog) -> None:
+    import logging
+
+    from mifal.runtime import net_intake
+
+    async def main() -> None:
+        _install(h, "net", "net", "stage")
+        number = h.issue("Net", labels=(UMBRELLA_LABEL,))
+        async with _started(h):
+            await h.run_to_idle()
+            assert h.record(number).status == "waiting"
+
+            async def refuse(*_a, **_k):
+                raise RuntimeError("refused")
+
+            monkeypatch.setattr(h.rt, "close_review", refuse)
+            NetService(h.project, h.gh).close(number)
+            service = NetService(h.project, h.gh)
+            with caplog.at_level(logging.DEBUG, logger="mifal.net"):
+                for _ in range(3):
+                    await net_intake.release_closed(h.rt, service)
+            warned = [r for r in caplog.records if r.levelno >= logging.WARNING and "could not release" in r.getMessage()]
+            assert len(warned) == 1
+
+    asyncio.run(main())

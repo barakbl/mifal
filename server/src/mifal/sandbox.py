@@ -370,7 +370,13 @@ def start_and_wait(project: Project, target: Target, sha: str, worktree: Path, l
         )
         why = target.tunnel.open()
         if why:
-            res = SandboxResult(status="failed", summary=why)
+            res = SandboxResult(
+                status="failed", summary=why,
+                logs_hint=(
+                    f"The tunnel could not open: check that the app listens on port {target.port} on the sandbox host "
+                    f"and that local port {target.local_port} is free."
+                ),
+            )
     elif res.status == "ok" and res.url:
         target.url = res.url
     if res.status == "ok":

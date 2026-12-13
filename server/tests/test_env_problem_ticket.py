@@ -51,7 +51,7 @@ def test_the_third_occurrence_opens_one_backlog_ticket_and_a_fourth_comments(tmp
         assert "mifal:needs-input" in h.gh.labels_of(third)
         assert not any(label.startswith("mifal:") for label in t.labels)  # Backlog: no workflow label, no run
         review = steps(h.record(third), "Environment problem")[0].review.diagnosis_md
-        assert f"Seen 3 times in 14 days · ticket #{t.number}" in review
+        assert f"Seen 3 times in 14 days · fix ticket #{t.number}" in review
         assert any(f"Opened #{t.number}" in e.get("message", "") for e in h.events(third))
         assert h.gh.comment_bodies(t.number) == []
 
@@ -75,7 +75,7 @@ def test_the_repair_brief_shows_the_count_and_the_ticket(tmp_path):
         await _one_run(h)
         rec = h.record(h.gh.state.issues[-1].number)
         prompt = (h.paths.step_dir(str(rec.ticket), rec.seq, steps(rec, "Repair Run tests")[0].id) / "prompt.md").read_text()
-        assert f"Seen 3 times in 14 days · ticket #{number}" in prompt
+        assert f"Seen 3 times in 14 days · fix ticket #{number}" in prompt
         await h.rt.stop()
 
     run(main())

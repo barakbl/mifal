@@ -71,7 +71,31 @@ def is_umbrella_issue(rt: Runtime, number: int) -> bool:
 # ------------------------------------------------------------------ Ready on an umbrella
 
 
-async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str) -> list[int]:
+class Started(list):
+    """The queued sub-ticket numbers, with what the owner needs to read back: how many sub-tickets are open, and the
+    ones that could not be queued."""
+
+    open_total: int = 0
+    failed: list[int]
+
+    def __init__(self, queued: list[int] = (), open_total: int = 0, failed: list[int] = ()) -> None:  # type: ignore[assignment]
+        super().__init__(queued)
+        self.open_total, self.failed = open_total, list(failed)
+
+    def notice(self) -> str:
+        """One line for the person who pressed Ready: "Queued 3 of 5 sub-tickets", and why the rest are not."""
+        total, queued = self.open_total, len(self)
+        if total == 0:
+            return "Tracking: this umbrella has no open sub-tickets to queue"
+        text = f"Queued {queued} of {total} sub-ticket{'s' if total != 1 else ''}"
+        if queued == 0 and not self.failed:
+            text += " (the rest are running, done or claimed by another workflow)"
+        if self.failed:
+            text += f". Could not queue {', '.join(f'#{n}' for n in self.failed)}"
+        return text
+
+
+async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str) -> Started:
     """"Ready" on an umbrella: claim it, drop the trigger label, mark it Tracking, and queue its open sub-tickets in
     sub-issue order (skipping the running, done and other workflows' ones). Returns the queued numbers. The umbrella
     itself never gets a run."""
@@ -92,6 +116,8 @@ async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger:
         s.commit()
     subs = await asyncio.to_thread(gh.list_sub_issues, number)
     queued: list[int] = []
+    failed: list[int] = []
+    open_total = sum(1 for sub in subs if sub.state == "open")
     for sub in subs:
         if sub.state != "open" or not _queueable(rt, sub.number, workflow_id):
             continue
@@ -99,8 +125,9 @@ async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger:
             await rt.move_issue(sub.number, MoveIssueRequest(to="ready", workflow=workflow_id))
             queued.append(sub.number)
         except Exception as exc:  # noqa: BLE001 - one sub-ticket must not stop the others
+            failed.append(sub.number)
             log.warning("could not queue #%s of umbrella #%s: %s", sub.number, number, exc)
-    return queued
+    return Started(queued, open_total, failed)
 
 
 def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
@@ -294,13 +321,12 @@ def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) 
         f"**Cost:** ${cost:.2f} across {len(runs)} run(s). **Tokens:** {t_in:,} in, {t_out:,} out, {t_cache:,} cache.",
         "",
     ]
-    page = f"/r/{rt.project.root.name}/follow-ups"
     if follow_ups:
         lines.append(f"**Open follow-ups ({len(follow_ups)}):**")
         lines += [f"- #{f.run_ticket}: {f.summary}" for f in follow_ups[:MAX_SUMMARY_FOLLOW_UPS]]
         if len(follow_ups) > MAX_SUMMARY_FOLLOW_UPS:
             lines.append(f"- … and {len(follow_ups) - MAX_SUMMARY_FOLLOW_UPS} more")
-        lines.append(f"\nSee them on the Follow-ups page of mifal (`{page}`).")
+        lines.append("\nOpen Follow-ups in mifal to see them.")
     else:
-        lines.append(f"No open follow-ups (Follow-ups page of mifal: `{page}`).")
+        lines.append("No open follow-ups (see Follow-ups in mifal).")
     return "\n".join(lines) + "\n"

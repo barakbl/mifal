@@ -429,7 +429,7 @@ def test_all_failures_on_the_base_pass_the_step(tmp_path):
         assert len(only) == 1, "no second round"
         s = only[0]
         assert s.outcome == "pass" and s.failure_category == "preexisting"
-        assert s.summary == f"2 tests fail; all of them also fail on `main` (`{rec.base_sha[:7]}`)"
+        assert s.summary == f"2 tests fail; all of them also fail on main ({rec.base_sha[:7]})"
         assert s.base_failed_tests == ["t.py::a", "t.py::b"] and s.new_failed_tests == []
         assert len(steps(rec, "Coder")) == 1 and rec.repairs == {}
         assert not any(x.node_type == "repair" for x in rec.steps)

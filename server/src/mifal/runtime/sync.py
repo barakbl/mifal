@@ -299,7 +299,7 @@ class Syncer:
                 continue
             reason = ""
             if number in closed:
-                reason = f"Cancelled: issue #{number} was closed on GitHub before the run started"
+                reason = f"issue #{number} was closed on GitHub before the run started"
             elif fb is not None:
                 try:
                     pr = await asyncio.to_thread(gh.get_pr, fb.pr_number)
@@ -307,7 +307,7 @@ class Syncer:
                     log.info("could not read PR #%s for the queued run %s/%s: %s", fb.pr_number, record.ticket, record.seq, exc)
                     continue
                 if pr.state != "open":
-                    reason = f"Cancelled: PR #{fb.pr_number} was {pr.state} before the run started"
+                    reason = f"PR #{fb.pr_number} was {pr.state} before the run started"
             if not reason:
                 continue
             async with self.rt.issue_guard(number):

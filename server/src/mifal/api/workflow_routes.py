@@ -689,8 +689,11 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
     wf = body.workflow or board_wf
     if wf is None:
         raise HTTPException(409, "the issue has no workflow board to show")
+    take = getattr(runtime, "take_move_notice", None)
+    notice = take(number) if callable(take) else None
     try:
-        return await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
+        board = await asyncio.to_thread(board_mod.build_board, ctx.project, ctx.engine, runtime, wf)
+        return board.model_copy(update={"notice": notice}) if notice else board
     except WorkflowInactive as exc:  # returned from a workflow that is draining: the move happened, it has no board
         raise _inactive(exc) from exc
 

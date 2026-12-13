@@ -78,7 +78,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
 
     # ---- push, and open the PR as a draft --------------------------------------------------------
     moved = False
-    async with env.git_lock:
+    async with env.git("pushing a run"):
         sha = await _call(git.commit_all, worktree, f"mifal(#{r.issue.number}): final changes")
         if sha:
             ex._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
@@ -455,7 +455,7 @@ async def _wait(
 
 _PR_LEAD = (
     "**PR #{number} conflicts with `{{base}}` and GitHub starts no CI for it.** Resolve the conflicts so the PR can be "
-    "merged. mifal merged `origin/{{base}}` into the branch and found conflicts in:"
+    "merged. mifal checked a merge of `origin/{{base}}` with the branch and found conflicts in:"
 )
 
 
@@ -465,7 +465,7 @@ async def _pr_conflicts(ex: "RunExecutor", base: str) -> list[str]:
     git = env.ports.git
     assert git is not None and r.worktree is not None
     branch = r.branch or f"mifal/issue-{r.issue.number if r.issue else r.ticket}"
-    async with env.git_lock:
+    async with env.git("checking a PR for conflicts"):
         await _call(git.fetch, base)
         return list(await _call(git.merge_conflicts, f"origin/{base}", f"origin/{branch}", env.project.root / r.worktree))
 
