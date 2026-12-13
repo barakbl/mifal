@@ -18,7 +18,7 @@ case "${1:-}" in
     if [ -d "$MOUNT" ]; then
       echo "$MOUNT already exists"
     else
-      dev="$(hdiutil attach -nomount "ram://$((size_mb * 2048))" | awk '{print $1}')"
+      dev="$(hdiutil attach -nomount "ram://$((size_mb * 2048))" | awk 'NR==1{print $1}')"
       diskutil erasevolume HFS+ "$NAME" "$dev" >/dev/null
       echo "created $MOUNT (${size_mb} MB)"
     fi

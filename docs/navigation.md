@@ -30,8 +30,8 @@ Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area ins
 - In a repo: **Inbox, Triage, Board, Dashboard, More**. The Inbox tab carries the same count as the header, Triage the untriaged count. The current page's tab, or More, is highlighted.
 - **More** opens a bottom sheet: Repos, Daily, Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings, then Toggles, Skills and Global settings (`tabBarNav` in `app-nav.tsx` is the truth). Choosing an item closes
   the sheet; Esc closes it and focus returns to the tab.
-- Outside a repo: Inbox, Repos, Dashboard, Toggles and More, holding "Back to <last repo>" (when there is a last repo),
-  Skills and Global settings.
+- Outside a repo: Inbox, Repos, Triage, Dashboard and More. The sheet holds "Back to <last repo>" (when there is a last repo),
+  Toggles, Skills and Global settings.
 
 ## On-screen keyboard (phones)
 

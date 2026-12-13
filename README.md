@@ -50,7 +50,7 @@ mifal repo add ~/dev/other --no-explore --id other --name "Other"
 mifal repo list                      # id, name, state, github, path
 mifal repo rename other other-app
 mifal repo remove other-app          # unregisters only; files stay
-mifal serve --open                      # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
+mifal serve --open                   # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
 mifal service install                # keep it running in the background (macOS launchd); see docs/service.md
 mifal service status | logs | restart | stop | uninstall
 mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some

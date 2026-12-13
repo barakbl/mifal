@@ -12,7 +12,7 @@ page. The pending diff replaced the phase 6 inbox, which is gone.
 
 `brain_dir` (global setting; `""` = `<mifal home>/brain`). `$MIFAL_BRAIN_DIR` overrides it. The vault is its own git
 repo (branch `main` = merged notes). `.mifal/` is in this repo's `.gitignore`. Tests set `MIFAL_BRAIN_DIR` to a temp
-folder; under pytest `brain.py` refuses any other location (like `claude_memory`) 
+folder; under pytest `brain.py` refuses any other location (like `claude_memory`).
 
 ```
 <brain_dir>/
@@ -86,7 +86,7 @@ With the `mifal-153-brain-evidence` toggle on (Toggles page, "mifal (this server
 a fact needs evidence and has to clear a bar before it becomes a note. Without the toggle the retro's learnings go to
 the digest as before (the schema still asks for the fields).
 
-- **Every retro learning has a `trigger` and 1-3 `evidence` items** (`RetroLearning` in `schemas.py`). `trigger` is
+- **Every retro learning has a `trigger` and 1-3 `evidence` items** (`RetroLearning` in `schemas/agents.py`). `trigger` is
   `failure` (a check or command failed), `repair` (a Repair step fixed something), `answer` (a person answered a
   question or a review) or `observation` (none of these). An evidence item is `path:line` in the repo, a
   `` `command` → result ``, or `tr:<id>`, `ev:<id>` or a step id of the run (the same format as the evidence rule in
