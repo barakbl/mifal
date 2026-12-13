@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { RESEARCH_DEFAULT_MODEL, type Outcome } from '@/lib/api/types'
 import { useEditor, useEditorShallow, useView } from '../lib/context'
 import { useAgents, useChecks } from '../lib/queries'
-import { checkKindSubtitle, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
+import { checkKindSubtitle, CI_META, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
 import { OUTCOME_LABEL, outcomesFor } from '../model/connection'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowNode } from '../model/mapping'
@@ -53,7 +53,7 @@ function useSubtitle(node: FlowNode['data']['node']): { text: string; muted?: bo
     case 'review':
       return { text: 'Waits for you' }
     case 'net':
-      return { text: 'Parks the umbrella at the safety net' }
+      return { text: 'Waits here while the safety net is built' }
     case 'studio':
       return { text: 'Parks the run in the studio' }
     case 'prod_verify': {
@@ -100,7 +100,7 @@ const HANDLE_CLS = cn(
 function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const { node, severity, issues, usedOutcomes, diff } = data
   const meta = NODE_META[node.type]
-  const Icon = meta.icon
+  const Icon = node.type === 'check' && node.check_kind === 'ci' ? CI_META.icon : meta.icon
   const z = useCollapsedZoom()
   const collapsed = z < 1
   // on-screen px -> flow px while collapsed; below 0.42 the icon tile is dropped to leave room for the name

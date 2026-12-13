@@ -1,4 +1,4 @@
-import { Bot, Flag, FlaskConical, Merge, MessageSquareMore, Palette, Play, Rocket, SearchCheck, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Flag, FlaskConical, GitPullRequestArrow, LifeBuoy, Merge, MessageSquareMore, Palette, Play, Rocket, SearchCheck, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react'
 import type { CheckKind, NodeType, Outcome, StepNodeType } from '@/lib/api/types'
 
 export interface NodeMeta {
@@ -63,8 +63,8 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
   net: {
-    label: 'Safety net', icon: ShieldCheck,
-    description: 'Parks the umbrella at the safety net until the net is closed.',
+    label: 'Safety net', icon: LifeBuoy,
+    description: 'Waits here while the safety net is built.',
     stripe: 'bg-node-review', tile: 'bg-node-review/15 text-node-review', text: 'text-node-review',
     selected: 'border-node-review ring-node-review/25', cssVar: 'var(--node-review)',
   },
@@ -91,6 +91,13 @@ export const STEP_META: Record<StepNodeType, NodeMeta> = {
     stripe: 'bg-status-warn', tile: 'bg-status-warn/15 text-status-warn-text', text: 'text-status-warn-text',
     selected: 'border-status-warn ring-status-warn/25', cssVar: 'var(--status-warn)',
   },
+}
+
+/** The GitHub CI entry (a check node of kind `ci`): one label and description for the palette, add sheet and context menu. */
+export const CI_META = {
+  label: 'GitHub CI',
+  icon: GitPullRequestArrow,
+  description: 'Pushes the branch, waits for the GitHub checks, and sends a red run back to the Coder.',
 }
 
 export const CHECK_KIND_LABEL: Record<CheckKind, string> = { test: 'Test', lint: 'Lint', typecheck: 'Typecheck', build: 'Build', ci: 'GitHub CI', contract: 'Contract tests', net: 'Safety net check', net_first: 'Net first' }

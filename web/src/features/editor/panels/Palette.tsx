@@ -1,10 +1,9 @@
-import { GitPullRequestArrow } from 'lucide-react'
 import { Fragment } from 'react'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { PALETTE_MIME } from '../canvas/Canvas'
 import { useEditor } from '../lib/context'
-import { AFTER_MERGE_TYPES, NODE_META, NODE_TYPES, PALETTE_CI, type NodeMeta } from '../lib/node-meta'
+import { AFTER_MERGE_TYPES, CI_META, NODE_META, NODE_TYPES, PALETTE_CI, type NodeMeta } from '../lib/node-meta'
 import type { NodeType } from '@/lib/api/types'
 
 export function Palette() {
@@ -36,7 +35,7 @@ export function Palette() {
                 <li>
                   <PaletteButton
                     testId="palette-item-ci" nodeType="check" drag={PALETTE_CI} disabled={false}
-                    meta={{ ...m, label: 'GitHub CI', icon: GitPullRequestArrow, description: 'Pushes the branch, waits for the GitHub checks, and sends a red run back to the Coder.' }}
+                    meta={{ ...m, ...CI_META }}
                     onAdd={() => actions.addCiNode()}
                   />
                 </li>

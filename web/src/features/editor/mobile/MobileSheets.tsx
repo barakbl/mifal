@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Cable, CopyPlus, GitPullRequestArrow, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Cable, CopyPlus, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
@@ -9,7 +9,7 @@ import { useEditorActions } from '../actions'
 import { InspectorBody } from '../inspector/Inspector'
 import { useEditor, useEditorStoreApi } from '../lib/context'
 import { useIsMobile } from '../lib/hooks'
-import { NODE_META, NODE_TYPES, OUTCOME_COLOR } from '../lib/node-meta'
+import { CI_META, NODE_META, NODE_TYPES, OUTCOME_COLOR } from '../lib/node-meta'
 import { useEditorUi } from '../lib/ui-store'
 import { connectableTargets, freeOutcomes, OUTCOME_LABEL } from '../model/connection'
 import { ResponsiveSheet } from './ResponsiveSheet'
@@ -47,43 +47,43 @@ export function AddNodeSheet() {
           const disabled = (t === 'start' && hasStart) || (t === 'prod_verify' && hasProd)
           return (
             <Fragment key={t}>
-            {t === 'join' && (
               <li>
                 <button
                   type="button"
-                  data-testid="add-node-option-ci"
+                  data-testid={`add-node-option-${t}`}
+                  disabled={disabled}
                   className={rowCls}
                   onClick={() => {
                     set({ addSheetOpen: false })
-                    actions.addCiNode()
+                    actions.addNode(t)
                   }}
                 >
-                  <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', NODE_META.check.tile)}><GitPullRequestArrow className="size-5" /></span>
+                  <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', m.tile)}><m.icon className="size-5" /></span>
                   <span className="min-w-0">
-                    <span className="block font-medium">GitHub CI</span>
-                    <span className="block text-xs text-muted-foreground">Pushes the branch, waits for the GitHub checks, and sends a red run back to the Coder.</span>
+                    <span className="block font-medium">{m.label}</span>
+                    <span className="block text-xs text-muted-foreground">{disabled ? 'Already on the canvas.' : m.description}</span>
                   </span>
                 </button>
               </li>
-            )}
-            <li>
-              <button
-                type="button"
-                data-testid={`add-node-option-${t}`}
-                disabled={disabled}
-                className={rowCls}
-                onClick={() => {
-                  set({ addSheetOpen: false })
-                  actions.addNode(t)
-                }}
-              >
-                <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', m.tile)}><m.icon className="size-5" /></span>
-                <span className="min-w-0">
-                  <span className="block font-medium">{m.label}</span>
-                  <span className="block text-xs text-muted-foreground">{disabled ? 'Already on the canvas.' : m.description}</span>
-                </span>
-              </button>
-            </li>
+              {t === 'check' && (
+                <li>
+                  <button
+                    type="button"
+                    data-testid="add-node-option-ci"
+                    className={rowCls}
+                    onClick={() => {
+                      set({ addSheetOpen: false })
+                      actions.addCiNode()
+                    }}
+                  >
+                    <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', NODE_META.check.tile)}><CI_META.icon className="size-5" /></span>
+                    <span className="min-w-0">
+                      <span className="block font-medium">{CI_META.label}</span>
+                      <span className="block text-xs text-muted-foreground">{CI_META.description}</span>
+                    </span>
+                  </button>
+                </li>
+              )}
             </Fragment>
           )
         })}

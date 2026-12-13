@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ClipboardPaste, Copy, CopyPlus, Cable, GitPullRequestArrow, Trash2, LayoutDashboard, Maximize, MousePointer2,
+  ClipboardPaste, Copy, CopyPlus, Cable, Trash2, LayoutDashboard, Maximize, MousePointer2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditorStoreApi } from '../lib/context'
 import { MOD_LABEL } from '../lib/hooks'
-import { NODE_META, NODE_TYPES } from '../lib/node-meta'
+import { CI_META, NODE_META, NODE_TYPES } from '../lib/node-meta'
 import { useEditorUi } from '../lib/ui-store'
 import { freeOutcomes } from '../model/connection'
 
@@ -94,7 +94,7 @@ export function CanvasContextMenu() {
         separatorBefore: t === 'start' || t === 'prod_verify',
       })
       if (t === 'check') {
-        items.push({ label: 'Add GitHub CI', icon: GitPullRequestArrow, iconClass: m.text, run: () => actions.addCiNode(flow) })
+        items.push({ label: `Add ${CI_META.label}`, icon: CI_META.icon, iconClass: m.text, run: () => actions.addCiNode(flow) })
       }
     }
     items.push(
