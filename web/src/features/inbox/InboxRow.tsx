@@ -42,6 +42,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   fix_deploy: 'Open run',
   fix_setup: 'Open settings',
   rerun_base: 'Open board',
+  check_machine: 'Check the machine',
   wait: 'Open board',
   open_board: 'Open board',
   manager_apply: 'Apply',

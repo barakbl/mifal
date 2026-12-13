@@ -398,6 +398,7 @@ def test_breakdowns_and_attention(client, two):
     assert [(x["ticket"], x["status"]) for x in att] == [
         ("6", "interrupted"), ("5", "waiting"), ("4", "failed"), ("3", "failed"), ("2", "failed")]
     assert att[1]["repo"] == "test" and att[1]["title"] == "Issue 5"
+    assert att[1]["reason"] and "waits" in att[1]["reason"]  # a question row keeps its summary
 
 
 def test_lane_cap_sets_truncated(client, two):

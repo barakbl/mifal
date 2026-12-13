@@ -3,7 +3,7 @@ export type AttentionKind =
   | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'stub' | 'web_access'
 export type AttentionAction =
   | 'answer' | 'fix_environment' | 'retry_merge' | 'retry_run' | 'mark_reviewed' | 'approve_brain' | 'fix_deploy'
-  | 'fix_setup' | 'rerun_base' | 'open_board' | 'wait' | 'manager_apply' | 'stub_orphaned' | 'allow_host'
+  | 'fix_setup' | 'rerun_base' | 'check_machine' | 'open_board' | 'wait' | 'manager_apply' | 'stub_orphaned' | 'allow_host'
 
 /** One button of a `manager` item: a suggestion of the board manager (an index into its decision's options) */
 export interface AttentionOption {

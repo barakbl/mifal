@@ -241,6 +241,19 @@ def _web_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
     )
 
 
+#: What the owner is asked to do at each kind of User review step (never the internal kind name).
+_REVIEW_PHRASE: dict[str, str] = {
+    "questions": "answer the agent's questions",
+    "verify": "check the result",
+    "approval": "approve or reject",
+    "ticket_changed": "the ticket changed; decide how to go on",
+    "overlap": "this ticket overlaps another; decide how to go on",
+    "studio": "review the design",
+    "net": "review the safety net",
+    "not_done": "the agent says it is not done; decide how to go on",
+}
+
+
 def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
     """A run that waits in a User review step: a question, or an environment problem. None for a parked web access
     step: its item is the `web_access` one."""
@@ -264,9 +277,8 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
                 kind = "environment"
                 summary = f"Run {run.seq} cannot run: environment problem"
             else:
-                summary = f"Run {run.seq} waits at {step.node_name}" + (
-                    f" ({review_kind})" if review_kind else ""
-                )
+                phrase = _REVIEW_PHRASE.get(review_kind or "")
+                summary = f'Run {run.seq} waits for you at "{step.node_name}"' + (f": {phrase}" if phrase else "")
     return AttentionItem(
         id=_id(kind, base["repo"], base["issue_number"], run.seq, step_id), kind=kind, since=since, summary=summary,
         action="answer" if kind == "question" else "fix_environment", link=link, **base,
@@ -356,8 +368,9 @@ def _flaky_env_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     if note is None:
         return []
     return [AttentionItem(
-        id=_id("flaky_env", ctx.id, note["id"]), kind="environment", repo=ctx.id, repo_name=name, action="fix_environment",
-        title="Flaky-test guard tripped", summary=str(note.get("text") or ""), link=repo_link(ctx.id, ""),
+        id=_id("flaky_env", ctx.id, note["id"]), kind="environment", repo=ctx.id, repo_name=name, action="check_machine",
+        title="Tests failed in bulk: check the machine", summary=str(note.get("text") or ""),
+        link=repo_link(ctx.id, "/settings"), since=note.get("at"),
     )]
 
 
@@ -370,12 +383,19 @@ def _base_red_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         return []
     sha, ids = red
     n = base_red.ticket_for(ctx.engine, ids)
-    ticket = f" (#{n})" if n else ""
+    tests = f"{len(ids)} test{'s' if len(ids) != 1 else ''}"
+    if n:
+        title = f"Fix ticket #{n} for red main"
+        summary = (f"{tests} fail on main ({sha[:7]}). Ticket #{n} is open and mifal works on it; "
+                   "you don't need to do anything unless it stalls.")
+        link = repo_link(ctx.id, f"?issue={n}")
+    else:
+        title = "Fix for red main"
+        summary = f"{tests} fail on main ({sha[:7]}). mifal opens a ticket for it; you don't need to do anything."
+        link = repo_link(ctx.id)
     return [AttentionItem(
         id=_id("base_red_ticket", ctx.id, sha), kind="base_red", repo=ctx.id, repo_name=name, action="open_board",
-        issue_number=n, title=base_red.title_of(ids),
-        summary=f"The base commit {sha[:7]} fails {len(ids)} test{'s' if len(ids) != 1 else ''}{ticket}; runs go on without a question",
-        link=repo_link(ctx.id),
+        issue_number=n, title=title, summary=summary, link=link,
     )]
 
 
@@ -399,6 +419,18 @@ def _draft_of(option: dict[str, Any]) -> str | None:
     return text if option.get("action") == "answer" and isinstance(text, str) and text.strip() else None
 
 
+def _stub_reason_text(resolution: str) -> str:
+    """The clause after "waited on #N,": "closed without merging" only for a closed ticket (runtime/stubs.py `_orphan` reasons)."""
+    r = (resolution or "").strip()
+    if r.endswith("does not exist"):
+        return "which does not exist"
+    if r.endswith("is the stub's own ticket"):
+        return "which is the ticket that holds the stand-in itself"
+    if "closed" in r:
+        return "which was closed without merging"
+    return f"which will not merge ({r})" if r else "which will not merge"
+
+
 def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """Issue #651: a stub whose ticket was closed without merging waits for the owner: turn it into a ticket, re-point
     it or drop it. One item per stub, listed on the owner ticket."""
@@ -418,8 +450,7 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             id=_id("stub", row.id, row.waits_on), kind="stub", repo=ctx.id, repo_name=name,
             workflow=issue.workflow_id if issue is not None else None, issue_number=owner,
             title=issue.title if issue is not None else "", run_seq=row.run_seq,
-            summary=f"`{where}` waited on #{row.waits_on}, which was closed without merging ({row.resolution}). "
-                    f"The stand-in: {row.what}",
+            summary=f"`{where}` waited on #{row.waits_on}, {_stub_reason_text(row.resolution)}. The stand-in: {row.what}",
             action="stub_orphaned", link=repo_link(ctx.id, f"/runs/{row.run_ticket}/{row.run_seq}"),
             problem_key=f"stub:{row.id}",
             options=[
@@ -567,7 +598,7 @@ def _usage_limit_item(hub: Hub, items: list[AttentionItem], repo: str | None) ->
     return AttentionItem(
         id=_id("usage_limit", limit.since.isoformat()), kind="usage_limit", repo=rows[0].id, repo_name=rows[0].name,
         since=limit.since.isoformat(), summary=f"mifal paused until {clock_text(limit.until)}: Claude usage limit",
-        action="wait", link=repo_link(rows[0].id),
+        action="wait", link="/",
     )
 
 
