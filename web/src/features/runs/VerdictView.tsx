@@ -105,6 +105,12 @@ function FindingCard({ f }: { f: Finding }) {
           {f.fix}
         </div>
       )}
+      {f.check?.status === 'not_confirmed' && (
+        <div data-testid="finding-not-confirmed" className="mt-2 text-xs text-muted-foreground">
+          <p><span className="font-medium text-foreground/80">Not confirmed: </span>{f.check.reason.trim() || 'No reason given.'}</p>
+          {f.check.looked_at.length > 0 && <p className="mt-0.5">Looked at: <span className="font-mono break-all">{f.check.looked_at.join(', ')}</span></p>}
+        </div>
+      )}
       {f.evidence && f.evidence.length > 0 && (
         <p data-testid="finding-evidence" className="mt-2 text-xs text-muted-foreground">
           <span className="font-medium">Evidence · </span>

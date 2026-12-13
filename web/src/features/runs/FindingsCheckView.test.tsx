@@ -18,6 +18,18 @@ describe('FindingsCheckView', () => {
     expect(within(items[1]).getByTestId('findings-check-reason')).toHaveTextContent('Not confirmed: The guard exists')
     expect(within(items[2]).queryByTestId('findings-check-reason')).not.toBeInTheDocument()
   })
+  it('falls back when a finding is not confirmed without a reason, and explains the Confirmed chip', () => {
+    renderWithProviders(<FindingsCheckView report={{ error: null, findings: [group(1, 'not_confirmed', ''), group(2, 'confirmed', 'ok')] }} />)
+    const items = screen.getAllByTestId('findings-check-item')
+    expect(within(items[0]).getByTestId('findings-check-reason')).toHaveTextContent('Not confirmed: No reason given.')
+    const chip = within(items[1]).getByTestId('findings-check-status')
+    expect(chip).toHaveAttribute('title', expect.stringContaining('reviewer was right'))
+    expect(chip).not.toHaveClass('text-status-fail-text')
+  })
+  it('says there is nothing to show instead of an empty panel', () => {
+    renderWithProviders(<FindingsCheckView report={{ error: null, findings: [] }} />)
+    expect(screen.getByTestId('findings-check-empty')).toBeInTheDocument()
+  })
   it('says so when the check step failed', () => {
     renderWithProviders(<FindingsCheckView report={{ error: 'timed out', findings: [] }} />)
     expect(screen.getByText(/The check did not finish \(timed out\)/)).toBeInTheDocument()

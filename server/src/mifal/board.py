@@ -277,6 +277,13 @@ def _review_column(node_ids: list[str]) -> BoardColumn:
     return BoardColumn(id="review", kind="review", title="Review", node_ids=node_ids)
 
 
+def _net_first_reason(record: RunRecord) -> str | None:
+    """The summary of the latest Net first step, when it failed (the run then waits in the Planner's questions)."""
+    steps = [s for s in record.steps if s.check_kind == "net_first"]
+    last = max(steps, key=lambda s: s.index, default=None)
+    return (last.summary or None) if last is not None and last.status == "failed" else None
+
+
 def _card_review(record: RunRecord, project: Project | None = None) -> CardReview | None:
     step = _waiting_step(record)
     if step is None or step.review is None:
@@ -288,6 +295,7 @@ def _card_review(record: RunRecord, project: Project | None = None) -> CardRevie
         questions=len(rev.questions), answered=rev.answered_at is not None, comment_url=url,
         reasons=list(rev.reasons),
         nothing_fixed=rev.nothing_fixed,
+        net_first=_net_first_reason(record) if rev.kind == "questions" else None,
     )
 
 

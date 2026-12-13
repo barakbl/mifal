@@ -1,10 +1,12 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { PhoneShots } from '@/lib/api/types'
-import { isPhoneReviewer, PhoneShotsView } from './PhoneShots'
+import { isPhoneReviewer, PhoneShotsPanel, PhoneShotsView, skipReason } from './PhoneShots'
+import * as hooks from './hooks'
 import { renderWithProviders } from './testUtils'
 
+vi.mock('./hooks', () => ({ usePhoneShots: vi.fn() }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return { ...mod, api: { phoneShotUrl: (_r: string, t: string, s: number, p: string) => `/shots/${t}/${s}/${p}`, getPhoneShots: vi.fn() } }
@@ -30,7 +32,7 @@ describe('PhoneShotsView', () => {
     expect(within(route).getByRole('img', { name: '/r/:repo before, 360 px, light' })).toHaveAttribute('src', '/shots/42/1/before/board/r-repo-360-light.png')
     expect(within(route).getByRole('img', { name: '/r/:repo after, 360 px, light' })).toHaveAttribute('src', '/shots/42/1/after/board/r-repo-360-light.jpg')
     expect(screen.getByText(/touch-target: 30x30 button/)).toBeInTheDocument()
-    expect(screen.getByTestId('phone-skipped')).toHaveTextContent('/r/:repo/settings (over the route limit)')
+    expect(screen.getByTestId('phone-skipped')).toHaveTextContent('/r/:repo/settings: over the route limit')
   })
 
   it('switches width and theme and says when one side is missing', async () => {
@@ -39,6 +41,28 @@ describe('PhoneShotsView', () => {
     await userEvent.click(within(screen.getByTestId('phone-theme')).getByRole('button', { name: 'dark' }))
     expect(screen.getByText('No before shot')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '/r/:repo after, 390 px, dark' })).toBeInTheDocument()
+  })
+
+  it('says a shot can be tapped to open, and shows the placeholder when an image fails to load', () => {
+    renderWithProviders(<PhoneShotsView data={data} ticket="42" seq={1} />)
+    expect(screen.getAllByText('Tap to open full size')).toHaveLength(2)
+    fireEvent.error(screen.getByRole('img', { name: '/r/:repo before, 360 px, light' }))
+    expect(screen.getByText('The before shot could not be loaded')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: '/r/:repo before, 360 px, light' })).not.toBeInTheDocument()
+  })
+
+  it('says how many violations were cut', () => {
+    const many = Array.from({ length: 13 }, (_, i) => `v${i}`)
+    renderWithProviders(<PhoneShotsView data={{ ...data, violations: many }} ticket="42" seq={1} />)
+    expect(screen.getByTestId('phone-violations-more')).toHaveTextContent('...and 3 more')
+  })
+
+  it('writes skip reasons in plain words', () => {
+    expect(skipReason('before: time limit')).toBe('ran out of time for the before shot')
+    expect(skipReason('audit error: boom')).toBe('the audit failed (boom)')
+    expect(skipReason('over the route limit')).toBe('over the route limit')
+    renderWithProviders(<PhoneShotsView data={{ ...data, skipped: [{ pattern: '/a', reason: 'before: time limit' }, { pattern: '/b', reason: 'audit error: x' }] }} ticket="42" seq={1} />)
+    expect(within(screen.getByTestId('phone-skipped')).getAllByRole('listitem')).toHaveLength(2)
   })
 
   it('renders nothing when no shots were made', () => {
@@ -51,5 +75,18 @@ describe('PhoneShotsView', () => {
     expect(isPhoneReviewer({ role: 'reviewer', agent: 'agent-ux.md' })).toBe(true)
     expect(isPhoneReviewer({ role: 'reviewer', agent: 'agent-code.md' })).toBe(false)
     expect(isPhoneReviewer({ role: 'coder', agent: 'agent-ui.md' })).toBe(false)
+  })
+})
+
+describe('PhoneShotsPanel', () => {
+  const use = vi.mocked(hooks.usePhoneShots)
+  it('shows a skeleton while loading and a muted line when the request fails', () => {
+    use.mockReturnValue({ isPending: true, isError: false, data: undefined } as never)
+    const { unmount } = renderWithProviders(<PhoneShotsPanel ticket="42" seq={1} />)
+    expect(screen.getByTestId('phone-shots-loading')).toBeInTheDocument()
+    unmount()
+    use.mockReturnValue({ isPending: false, isError: true, data: undefined } as never)
+    renderWithProviders(<PhoneShotsPanel ticket="42" seq={1} />)
+    expect(screen.getByTestId('phone-shots-error')).toHaveTextContent('could not be loaded')
   })
 })

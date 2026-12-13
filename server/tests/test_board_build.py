@@ -18,7 +18,7 @@ from mifal.db import IssueRow, create_tables, make_engine
 from mifal.runtime.bus import EventBus
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.runindex import save_record
-from mifal.schemas import Overlap, PrRef, RunError
+from mifal.schemas import Overlap, PrRef, RunError, StepReview
 from mifal.workflows import WorkflowNotFound, WorkflowStore
 
 
@@ -395,3 +395,22 @@ def test_overlap_badge_shows_on_both_cards_while_both_are_open(project, engine, 
         s.commit()
     cards = cards_by_number(build_board(project, engine, runtime, "default"))
     assert cards[80].overlaps == []
+
+
+def test_a_card_at_planner_questions_says_why_net_first_failed(project, engine, runtime):
+    factory = save_workflow(project, engine, activate=True)
+    add_issue(engine, 60)
+    steps = [
+        step(1, "n_net_first", "Net first", "check", status="failed", check_kind="net_first", summary="Two surfaces have no test"),
+        step(2, "n_ask", "Planner questions", "review", status="waiting", review=StepReview(kind="questions", questions=["Which?"])),
+    ]
+    write_run(project, engine, "60", 1, status="waiting", workflow=factory, workflow_id="default", workflow_version=1, active=["n_ask"],
+              steps=steps, started_at=iso_ago(5))
+    card = cards_by_number(build_board(project, engine, runtime, "default"))[60]
+    assert card.run.review.kind == "questions"
+    assert card.run.review.net_first == "Two surfaces have no test"
+    steps[0].status = "succeeded"
+    write_run(project, engine, "60", 1, status="waiting", workflow=factory, workflow_id="default", workflow_version=1, active=["n_ask"],
+              steps=steps, started_at=iso_ago(5))
+    card = cards_by_number(build_board(project, engine, runtime, "default"))[60]
+    assert card.run.review.net_first is None

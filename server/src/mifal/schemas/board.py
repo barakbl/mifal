@@ -37,6 +37,7 @@ class CardReview(BaseModel):
     comment_url: str | None = None  # the GitHub review comment ("Reply on GitHub instead")
     reasons: list[str] = Field(default_factory=list)  # kind not_done (#710): why the run looks unfinished
     nothing_fixed: bool = False  # kind not_done (#740): signals 3-4 ("nothing was fixed"), else "may be missing"
+    net_first: str | None = None  # kind questions: the summary of the Net first step that failed before the Planner asked
 
 
 class CardRun(BaseModel):

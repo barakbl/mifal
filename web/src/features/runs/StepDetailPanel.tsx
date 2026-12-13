@@ -95,7 +95,7 @@ function PromptPane({ text, jump }: { text: string; jump: PromptJump | null }) {
   )
 }
 
-export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, decisionChanges }: { ticket: string; seq: number; step: StepRecord; base?: string | null; decisionChanges?: DecisionChange[] }) {
+export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, prUrl = null, decisionChanges }: { ticket: string; seq: number; step: StepRecord; base?: string | null; prUrl?: string | null; decisionChanges?: DecisionChange[] }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
@@ -157,7 +157,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
         </p>
       )}
       {tab !== 'context' && ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
-      {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
+      {step.node_type === 'check' && <CheckStepInfo step={step} base={base} prUrl={prUrl} />}
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
       {d?.findings_check && <FindingsCheckView report={d.findings_check} />}

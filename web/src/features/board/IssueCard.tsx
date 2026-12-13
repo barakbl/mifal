@@ -374,6 +374,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             {review.nothing_fixed ? 'It looks like nothing was fixed: ' : 'Some of the ask may be missing: '}{review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
           </p>
         )}
+        {run && review?.kind === 'questions' && review.net_first && !review.answered && (
+          <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`net-first-${card.number}`}>Net first: {review.net_first}</p>
+        )}
         {run && run.status === 'queued' && !review?.answered && (
           card.blocked_waiting ? (
             <span data-testid={`waiting-blockers-${card.number}`} className="flex items-center gap-2 text-xs text-muted-foreground">
