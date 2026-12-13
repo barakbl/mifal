@@ -116,6 +116,7 @@ from .brief import (
     build_repair_brief,
     build_research_brief,
     runtime_rules_text,
+    wants_api_inventory,
 )
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
@@ -179,7 +180,9 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from . import in_flight
+from . import in_flight, review_panel
+from ..risk_diff import effective as risk_effective
+from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
 from .not_done import (
     MAYBE_MISSING, NOTHING_FIXED, detect as detect_not_done, needs_diff, not_done_choice, nothing_fixed, set_issue_link,
@@ -2485,6 +2488,7 @@ class RunExecutor:
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(role, step), read_dirs=self._read_dirs(),
                 web=web, web_asker=broker, resume_session=resume,
+                prompt_shared=brief.shared_len if not resume and agent is None else 0,
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -2819,6 +2823,17 @@ class RunExecutor:
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "done"
         if role == "reviewer":
+            panel = review_panel.panel_name(node.agent)
+            if panel is not None and (node.run_on or ("panel" if panel in review_panel.PANEL_BY_DEFAULT else "every")) == "panel":
+                verdict = review_panel.decide(
+                    panel, stat=stat, diff=await self._review_diff(), risk=risk_effective(self.record.risk, self.record.risk_diff).level,
+                    labels=self._issue_labels(), run_on=node.run_on,
+                )
+                if not verdict.run:  # #739: a small low-risk change outside the app does not need this reviewer
+                    step.summary = verdict.reason
+                    self._skipped.add(step.id)
+                    self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+                    return "done"
             kept = await self._kept_approval(step, node)
             if kept is not None:
                 rnd = kept.approved_round or kept.attempt
@@ -2862,8 +2877,10 @@ class RunExecutor:
             plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
             flying = await in_flight.collect(self.env, r)
             self._in_flight = {i.ticket for i in flying}
-            plan_ctx["in_flight"] = flying
-            plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
+            issue_text = f"{self._issue.title}\n{self._issue.body}" if self._issue is not None else ""
+            plan_ctx["in_flight"] = in_flight.overlapping(flying, issue_text)  # #739: only the tickets that may overlap
+            if wants_api_inventory(issue_text):  # #739: left out when the issue names neither
+                plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
@@ -4953,17 +4970,6 @@ class RunExecutor:
         self._save()
         if self.comment is not None:
             await self.comment.flush()
-
-
-def overlap_line(o: Overlap) -> str:
-    """One line of the plan (and the PR body) for an overlap."""
-    files = ", ".join(f"`{f}`" for f in o.files[:5])
-    if o.kind == "same_change":
-        text = f"#{o.ticket} already does this" + (f": {o.note.strip()}" if o.note.strip() else "")
-    else:
-        text = f"May conflict with #{o.ticket}" + (f" in {files}" if files else "")
-        text += f": {o.note.strip()}" if o.note.strip() else ""
-    return f"- {text}"
 
 
 def _with_overlaps(plan_md: str, overlaps: list[Overlap]) -> str:

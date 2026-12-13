@@ -75,6 +75,8 @@ export interface AgentNode extends BaseNode {
   allow_curl?: boolean
   /** issue #25: git pathspec globs (e.g. "web/**"); the step is skipped when no changed file matches. null = always */
   paths?: string[] | null
+  /** issue #739: reviewers only. "every" = every change; "panel" = the review panel rule decides. null/absent = the reviewer's default (panel for Code and Security) */
+  run_on?: 'every' | 'panel' | null
 }
 export interface CheckNode extends BaseNode {
   type: 'check'

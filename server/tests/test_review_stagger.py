@@ -165,3 +165,25 @@ def test_join_summary_shows_the_reviewers_cache_tokens(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_followers_share_the_leaders_first_block_byte_for_byte(tmp_path):
+    """#739: every reviewer of a round sends the same cacheable shared block; only the role part differs."""
+
+    async def main():
+        names = reviewer_names(h := Harness(tmp_path, responses=[]))
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        seen = {name: (prompt, cut) for name, prompt, cut in h.agents.prompts_seen if name in names}
+        assert set(seen) == set(names)
+        blocks = {prompt[:cut] for prompt, cut in seen.values()}
+        assert len(blocks) == 1, "the shared block differs between reviewers"
+        (shared,) = blocks
+        assert shared.endswith("\n\n") and "## The change" in shared
+        rests = {prompt[cut:] for prompt, cut in seen.values()}
+        assert len(rests) == len(names) and all(r.startswith("## Your role") for r in rests)
+        await h.rt.stop()
+
+    run(main())

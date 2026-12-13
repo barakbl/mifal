@@ -364,7 +364,23 @@ only when these paths change"). `*` matches across `/`, `dir/**` matches everyth
 at any depth. Before the node runs, the run's diff against its base is checked: if no changed file matches, the step
 ends `skipped` with the summary "No changes under web/**", costs nothing, follows its `done` edge, and a join counts
 it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
-tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only, and `paths` on the migration folders (`**/migrations/**`, `**/alembic/**`, `**/versions/**`) on the Migration reviewer (`agent-migration.md`, see `docs/prod.md`); Code, Security and Docs review always run.
+tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only, and `paths` on the migration folders (`**/migrations/**`, `**/alembic/**`, `**/versions/**`) on the Migration reviewer (`agent-migration.md`, see `docs/prod.md`); Docs review always runs; Code and Security follow the review panel rule below.
+
+**Review panel rule (#739).** Five reviewers on a 150-line change to the public site cost more than three times the
+Coder, so after the Coder the runtime sizes the panel by the change. A change is *small and low risk* when the plan's
+risk (the Planner's, or the diff's if stricter) is `low`, fewer than 300 lines changed, and every file is static site,
+docs, tests or config (`public/**`, `docs/**`, `*.md`, `tests/**`, `test_*.py`, `*.test.*`, `e2e/**`,
+`playwright.config.*`, top-level `*.json|yml|yaml|toml`) and none is sensitive (`server/**`, `auth*`, `*secret*`,
+`.env*`, `.github/**`, the repo's mifal state (workflows, agents), or an added line in a `.js|.ts|.tsx|.jsx|.html` file with `fetch(`,
+`postMessage`, `innerHTML`, `eval(`, `localStorage`, `sessionStorage`, `<form`, `XMLHttpRequest`, `WebSocket`). For
+such a change **UI, UX and Docs** run when a web or site file changed, else **Docs and Code**; the others end `skipped`
+with a reason ("small low-risk site change: security review not needed") like a `paths` skip, and the join counts them
+as approved. Any other change runs the full panel, as before. A node's **Run on** setting (`run_on` in the workflow
+file; the editor's inspector shows it for reviewers) is `every` (every change) or `panel` (the rule decides); unset
+means `panel` for Code and Security and `every` for the rest. To pin a repo's Code or Security review, set `run_on:
+every` on the node. A ticket label `review:<name>` (`ui`, `ux`, `docs`, `code`, `security`) always runs that reviewer.
+The panel name comes from the agent file (`agent-reviewer.md` is Code, `agent-security*`, `agent-docs*`, `agent-ui*`,
+`agent-ux*`); other reviewers always run. The list of non-runtime globs is built in; a repo cannot change it yet.
 
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
 `dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:

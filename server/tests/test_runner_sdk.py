@@ -407,3 +407,24 @@ def test_images_go_into_a_streaming_user_message_and_none_means_plain_text(tmp_p
     assert len(content) == 2
     req.images = [tmp_path / "missing.png"]
     assert _prompt_input(req) == req.prompt
+
+
+def test_a_shared_part_is_its_own_cached_block_and_the_role_part_follows(tmp_path: Path) -> None:
+    """#739: reviewers of a round share the first `prompt_shared` characters; they go in a block with a cache breakpoint."""
+    from mifal.runtime.agent_sdk import _prompt_input
+
+    shared = "# Issue #7\n\n## The change\n\ndiff\n\n"
+    a = agent_request(tmp_path, prompt=shared + "## Your role\n\nCode.", prompt_shared=len(shared))
+    b = agent_request(tmp_path, prompt=shared + "## Your role\n\nSecurity.", prompt_shared=len(shared))
+
+    async def first(req: Any) -> dict[str, Any]:
+        return await anext(_prompt_input(req))
+
+    ca, cb = (asyncio.run(first(r))["message"]["content"] for r in (a, b))
+    assert ca[0] == cb[0] == {"type": "text", "text": shared, "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+    assert ca[1] == {"type": "text", "text": "## Your role\n\nCode."} and cb[1]["text"] == "## Your role\n\nSecurity."
+    assert "".join(c["text"] for c in ca) == a.prompt  # nothing is lost or repeated
+    plain = agent_request(tmp_path)
+    assert _prompt_input(plain) == plain.prompt  # no shared part: still plain text
+    whole = agent_request(tmp_path, prompt_shared=len(plain.prompt))
+    assert _prompt_input(whole) == whole.prompt  # nothing after the shared part: no split

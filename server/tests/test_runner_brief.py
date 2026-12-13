@@ -318,3 +318,99 @@ def test_the_design_section_is_for_the_spec_reviewer_of_marked_tickets_and_never
     assert "## Design" not in ui
     missing = build_brief(make_ctx(project, tmp_path / "missing", role="reviewer", issue=_design_issue(), node=spec_node())).prompt  # docs not merged yet
     assert "## Design" in missing and "not in this worktree" in missing and "`missing`" in missing
+
+
+# ---- #739: the briefs stay small ----
+
+# The reviewer brief of a change like #734 (150 lines in 7 files) must stay under this many characters. It was ~49k.
+REVIEWER_BRIEF_BUDGET = 40_000
+
+
+def _site_change_ctx(project: Project, tmp_path: Path):
+    """A reviewer's brief for a #734-like run: a planner with a long plan, risk and an overlap, a coder report, a check."""
+    from mifal.schemas import Overlap, PlannerOutput, Risk
+
+    run_dir = tmp_path / "run"
+    plan_md = "## Goal\n\n" + "The phone nav, the lightbox and the screenshot size on the public site.\n" * 60
+    steps = [
+        step(1, "Planner", "agent", role="planner", summary="Plan: phone nav, lightbox, screenshot size",
+             risk=Risk(level="low", note="Static site files only."), files={"planner": "planner.json"}),
+        step(2, "Coder", "agent", role="coder", node_id="coder", summary="Changed 7 files"),
+        step(3, "Tests", "check", outcome="pass", summary="12 passed"),
+        step(4, "Code review", "agent", role="reviewer", node_id="rev"),
+    ]
+    out = PlannerOutput(plan_md=plan_md, risk=Risk(level="low", note="Static site files only."), next="code", overlaps=[
+        Overlap(ticket=50, files=["public/site.js"], kind="touches_same_code", note="")])
+    for s in steps[:3]:
+        (run_dir / "steps" / s.id).mkdir(parents=True)
+    (run_dir / "steps" / steps[0].id / "output.md").write_text(plan_md + "\n## Overlaps\n\n- May conflict with #50\n")
+    (run_dir / "steps" / steps[0].id / "planner.json").write_text(out.model_dump_json())
+    (run_dir / "steps" / steps[1].id / "output.md").write_text("Coder report line.\n" * 120)
+    (run_dir / "steps" / steps[2].id / "result.json").write_text(CheckRunResult(
+        status="pass", summary="12 passed", details={"tests": ["t"] * 200}).model_dump_json())
+    run = RunRecord(ticket="7", seq=1, kind="issue", created_at="t", steps=steps, base_sha="abc123")
+    issue = GhIssueDetail(number=7, title="Phone nav", body="Fix the phone nav on the public site. " * 40, comments=[])
+    node = AgentNode.model_validate({"id": "rev", "type": "agent", "name": "Code review", "position": {"x": 0, "y": 0}})
+    patch = "".join(
+        f"diff --git a/public/f{i}.html b/public/f{i}.html\n--- a/public/f{i}.html\n+++ b/public/f{i}.html\n@@ -1,2 +1,22 @@\n"
+        + "".join(f"+<p class=\"row\">line {i}.{k} of the phone navigation</p>\n" for k in range(20))
+        for i in range(7)
+    )
+    RuntimePaths(project).context_repo_md.parent.mkdir(parents=True, exist_ok=True)
+    RuntimePaths(project).context_repo_md.write_text("# Repo\n" + "A static site and a Python tool.\n" * 150)
+    return BriefContext(
+        project=project, run=run, run_dir=run_dir, workflow=None, node=node, step=steps[3], role="reviewer",
+        agent_body="You review code.", issue=issue, worktree=tmp_path / "wt", reason=None, findings=[], feedback=None,
+        review_diff=patch,
+    )
+
+
+def test_the_reviewer_brief_gives_the_plan_once_as_a_risk_line_and_the_overlaps(project: Project, tmp_path: Path) -> None:
+    b = build_brief(_site_change_ctx(project, tmp_path))
+    p = b.prompt
+    assert "Risk: low — Static site files only." in p
+    assert "May conflict with #50 in `public/site.js`" in p
+    assert "The phone nav, the lightbox" not in p  # the plan's prose is a link away, not in the brief
+    assert "Full output: " in p and "steps/01-planner/output.md" in p
+    assert "Coder report line.\nCoder report line." not in p and "steps/02-coder/output.md" in p
+    assert '"tests"' not in p and "Status: **pass** — 12 passed" in p
+
+
+def test_the_reviewer_brief_splits_where_the_role_begins_and_stays_under_budget(project: Project, tmp_path: Path) -> None:
+    ctx = _site_change_ctx(project, tmp_path)
+    b = build_brief(ctx)
+    shared, role = b.prompt[: b.shared_len], b.prompt[b.shared_len:]
+    assert shared.endswith("\n\n") and "## The change" in shared and role.startswith("## Your role")
+    assert len(shared) + len(role) < REVIEWER_BRIEF_BUDGET
+    # the same brief with the full outputs of the earlier steps (what a reviewer got before #739) is at least 25% bigger
+    old_progress = "\n\n".join(e[0] for e in brief_mod._progress(replace(ctx, role="coder")))
+    new_progress = "\n\n".join(e[0] for e in brief_mod._progress(ctx))
+    before = len(b.prompt) - len(new_progress) + len(old_progress)
+    assert len(b.prompt) <= 0.75 * before, (len(b.prompt), before)
+    # two reviewers of one round: the shared block is byte-identical, the role part differs
+    other = build_brief(replace(ctx, agent_body="You review security."))
+    assert other.prompt[: other.shared_len] == shared and other.prompt[other.shared_len:] != role
+
+
+def test_the_planner_brief_lists_only_overlapping_tickets_and_leaves_the_api_out_for_a_site_issue(project: Project, tmp_path: Path) -> None:
+    from mifal.runtime.in_flight import InFlight, overlapping
+
+    flying = [
+        InFlight(60, "Planner brief cache", "pr", ["server/src/mifal/runtime/brief.py"], ["Plan of 60.", "More."]),
+        InFlight(61, "Telegram push", "run", ["server/src/mifal/telegram.py", "web/src/lib/api/telegram.ts"], ["x", "y"]),
+        InFlight(62, "Public site gallery", "pr", ["public/site.js", "public/style.css"], ["z"]),
+    ]
+    issue_text = "Phone nav\nFix the phone nav, lightbox and screenshot size in public/index.html."
+    kept = overlapping(flying, issue_text)
+    assert [i.ticket for i in kept] == [62]
+    assert brief_mod.wants_api_inventory(issue_text) is False
+    assert brief_mod.wants_api_inventory("Change server/src/mifal/api.py") and brief_mod.wants_api_inventory("see web/src/lib/x.ts")
+    assert not brief_mod.wants_api_inventory("a preserver/ thing")
+    inventory = "- `GET /api/repos`\n" * 300
+    ctx = make_ctx(project, tmp_path, role="planner", in_flight=kept, api_inventory="")
+    big = replace(ctx, in_flight=flying, api_inventory=inventory)
+    small_text, big_text = build_brief(ctx).prompt, build_brief(big).prompt
+    assert "- #62 Public site gallery (PR): `public/site.js`, `public/style.css`" in small_text
+    assert "- #60 " not in small_text and "\n## Current API and conventions\n" not in small_text
+    assert "\n## Current API and conventions\n" in big_text
+    assert len(small_text) <= 0.75 * len(big_text)

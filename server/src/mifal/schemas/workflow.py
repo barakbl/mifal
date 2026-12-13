@@ -84,6 +84,9 @@ class AgentNode(_BaseNode):
     allow_curl: bool = False
     #: git pathspec globs (e.g. ["web/**"]): the step runs only when a changed file matches; None = always
     paths: list[str] | None = None
+    #: reviewers (#739): `every` = runs on every change; `panel` = the review panel rule decides (small low-risk changes
+    #: skip it). None = the default of the reviewer: `panel` for Code and Security, `every` for the rest
+    run_on: Literal["every", "panel"] | None = None
 
 
 class CheckNode(_BaseNode):
