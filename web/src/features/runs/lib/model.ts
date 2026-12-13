@@ -58,7 +58,7 @@ export const isRunWaiting = (status: RunRecord['status']) => status === 'waiting
 export const isRunLive = (status: RunRecord['status']) => status === 'running' || status === 'queued'
 
 /** Tabs available for a step, derived from the files it wrote. */
-export type StepTab = 'output' | 'trace' | 'diff' | 'verdict' | 'result' | 'log' | 'prompt' | 'smoke'
+export type StepTab = 'output' | 'trace' | 'diff' | 'verdict' | 'result' | 'log' | 'prompt' | 'smoke' | 'context'
 export function availableTabs(step: StepRecord): StepTab[] {
   const f = step.files
   const tabs: StepTab[] = []
@@ -70,6 +70,8 @@ export function availableTabs(step: StepRecord): StepTab[] {
   if (f.smoke) tabs.push('smoke')
   if (f.diff) tabs.push('diff')
   if (f.stdout || f.stderr) tabs.push('log')
+  // #714: an agent step that sent a prompt has a Context tab (older runs show "No context data for this run")
+  if (f.prompt && step.node_type === 'agent') tabs.push('context')
   if (f.prompt) tabs.push('prompt')
   return tabs
 }

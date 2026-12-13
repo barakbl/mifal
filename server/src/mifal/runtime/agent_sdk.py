@@ -36,6 +36,7 @@ from claude_agent_sdk import (
 
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .childenv import masked_markers
+from .context_report import COMPACTION_DROP, estimate_tokens
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
@@ -678,6 +679,12 @@ class TraceMapper:
     """Turns SDK messages into `TraceEntry`s, remembering tool names by `tool_use_id`."""
 
     tool_names: dict[str, str] = field(default_factory=dict)
+    #: #714: turn counter, the last turn's context size, the message id already counted (one API response can arrive
+    #: as several messages) and whether the CLI announced a compaction since
+    turn: int = 0
+    last_context: int = 0
+    last_message_id: str | None = None
+    compacted: bool = False
 
     def prompt_entry(self, system_prompt: str, prompt: str, model: str, tools: list[str]) -> TraceEntry:
         return TraceEntry(
@@ -693,6 +700,8 @@ class TraceMapper:
         if isinstance(msg, SystemMessage):
             if msg.subtype == "init":
                 return []  # tools, mcp servers, cwd: noise (the prompt entry carries what matters)
+            if "compact" in msg.subtype:
+                self.compacted = True
             return [TraceEntry(seq=0, ts="", kind="system", text=msg.subtype, data=_jsonable(msg.data))]
         if isinstance(msg, ResultMessage):
             return [self.result_entry(msg)]
@@ -712,7 +721,29 @@ class TraceMapper:
                 ))
         if msg.error:
             out.append(TraceEntry(seq=0, ts="", kind="error", text=f"Assistant error: {msg.error}"))
+        if out:
+            self._attach_usage(msg, out[0])
         return out
+
+    def _attach_usage(self, msg: AssistantMessage, entry: TraceEntry) -> None:
+        """#714: the turn's usage on its first entry. A sub-agent's messages and a repeat of the same API response
+        (the SDK splits one response into a message per block) are not new turns."""
+        usage = getattr(msg, "usage", None)
+        if not isinstance(usage, dict) or msg.parent_tool_use_id is not None:
+            return
+        if msg.message_id is not None and msg.message_id == self.last_message_id:
+            return
+        self.last_message_id = msg.message_id
+        t = tokens_from_usage(usage)
+        context = t.input + t.cache_read + t.cache_write
+        self.turn += 1
+        dropped = self.last_context > 0 and context < self.last_context * (1 - COMPACTION_DROP)
+        entry.data = {
+            "usage": {"input": t.input, "cache_read": t.cache_read, "cache_write": t.cache_write, "output": t.output},
+            "context": context, "turn": self.turn, "compaction": self.compacted or dropped,
+        }
+        self.compacted = False
+        self.last_context = context
 
     def _user(self, msg: UserMessage) -> list[TraceEntry]:
         if not isinstance(msg.content, list):
@@ -720,7 +751,8 @@ class TraceMapper:
         return [
             TraceEntry(
                 seq=0, ts="", kind="tool_result", tool=self.tool_names.get(b.tool_use_id),
-                tool_use_id=b.tool_use_id, text=flatten_tool_content(b.content), is_error=bool(b.is_error),
+                tool_use_id=b.tool_use_id, text=(text := flatten_tool_content(b.content)), is_error=bool(b.is_error),
+                data={"tokens": estimate_tokens(len(text))},
             )
             for b in msg.content if isinstance(b, ToolResultBlock)
         ]
@@ -842,6 +874,14 @@ class _State:
     last_text: str = ""
     model: str | None = None
     billing: Literal["api", "subscription"] | None = None
+    #: #714: the init message's payload and every `commands_changed` payload, for the Context tab
+    init: dict[str, Any] | None = None
+    commands_changed: list[Any] = field(default_factory=list)
+
+    def session(self) -> dict[str, Any] | None:
+        if self.init is None and not self.commands_changed:
+            return None
+        return {"init": _jsonable(self.init or {}), "commands_changed": _jsonable(self.commands_changed)}
 
 
 def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
@@ -913,7 +953,10 @@ class SdkAgentRunner:
             await client.connect()
             await client.query(_prompt_input(req))
             async for msg in client.receive_response():
+                if isinstance(msg, SystemMessage) and msg.subtype == "commands_changed":
+                    state.commands_changed.append(msg.data)
                 if isinstance(msg, SystemMessage) and msg.subtype == "init":
+                    state.init = dict(msg.data or {})
                     state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
                 if isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
                     at = msg.rate_limit_info.resets_at
@@ -953,6 +996,7 @@ class SdkAgentRunner:
         )
         base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
         base.billing = state.billing
+        base.session = state.session()
         base.duration_ms = base.duration_ms or int((time.monotonic() - started) * 1000)
         return base
 
@@ -973,6 +1017,7 @@ class SdkAgentRunner:
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
         result.duration_ms = result.duration_ms or int((time.monotonic() - started) * 1000)
         result.billing = state.billing
+        result.session = state.session()
         return result
 
     def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
@@ -980,12 +1025,12 @@ class SdkAgentRunner:
         if usage_limit.is_usage_limit(message):  # the SDK or CLI raised the limit instead of returning a result
             return AgentResult(
                 status="usage_limited", error=message, text=state.last_text, model=state.model,
-                duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
+                duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing, session=state.session(),
                 limit_until=state.reset_at or usage_limit.parse_reset(message, datetime.now(timezone.utc)),
             )
         return AgentResult(
             status="error", error=message, text=state.last_text, model=state.model,
-            duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
+            duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing, session=state.session(),
         )
 
     @staticmethod

@@ -137,3 +137,26 @@ export function useRunChat(ticket: string, seq: number) {
       api.runChat(repo, ticket, seq, { messages: v.messages, ...(v.skill ? { skill: v.skill } : {}) }),
   })
 }
+
+/** #714: what the step was given (null for a run without `context.json`). */
+/** `status` is in the key so the query reloads when the step finishes (it was null while running). */
+export function useStepContext(ticket: string, seq: number, id: string, enabled = true, status?: string) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: [...qk.stepContext(repo, ticket, seq, id), status ?? null],
+    queryFn: () => api.getStepContext(repo, ticket, seq, id),
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** #714: the run page's summary of context per step. */
+export function useRunContext(ticket: string, seq: number, enabled = true) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: qk.runContext(repo, ticket, seq),
+    queryFn: () => api.getRunContext(repo, ticket, seq),
+    enabled,
+    staleTime: 30_000,
+  })
+}

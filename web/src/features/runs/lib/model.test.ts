@@ -98,7 +98,7 @@ describe('defaultExpanded', () => {
 describe('tabs', () => {
   it('lists only tabs whose files exist', () => {
     expect(availableTabs(byId('04-run-tests'))).toEqual(['result', 'log'])
-    expect(availableTabs(byId('08-security-review'))).toEqual(['output', 'verdict', 'trace', 'prompt'])
+    expect(availableTabs(byId('08-security-review'))).toEqual(['output', 'verdict', 'trace', 'context', 'prompt'])
     expect(availableTabs(byId('01-start'))).toEqual([])
   })
   it('picks a sensible default', () => {

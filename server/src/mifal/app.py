@@ -20,6 +20,7 @@ from . import logs as logs_mod
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
 from .api.brain_routes import router as brain_router
+from .api.context_routes import router as context_router
 from .api.global_routes import router as global_router
 from .api.knowledge_routes import router as knowledge_router
 from .api.deploy_routes import router as deploy_router
@@ -273,6 +274,7 @@ def create_app(
     app.include_router(deploy_router)
     app.include_router(sandbox_router)
     app.include_router(brain_router)
+    app.include_router(context_router)
     app.include_router(log_router)
     app.include_router(follow_up_router)
     app.include_router(triage_router)

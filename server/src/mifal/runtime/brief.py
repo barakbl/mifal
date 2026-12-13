@@ -11,6 +11,7 @@ from typing import Any
 
 from .. import autonomy_plan, claude_memory
 from ..config import Project
+from ..schemas.context import PromptSection
 from ..schemas import (
     MAX_PLANNER_QUESTIONS,
     AgentNode,
@@ -27,7 +28,7 @@ from ..schemas import (
 from .in_flight import InFlight, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
-from . import finding_merge
+from . import context_report, finding_merge
 from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
@@ -135,6 +136,9 @@ class BriefContext:
 class Brief:
     system_prompt: str
     prompt: str
+    #: #714: the parts of the prompt, recorded by the builder as it assembled them (system prompt first); the executor
+    #: reconciles them with the final text (`context_report.reconcile`)
+    sections: list[PromptSection] = field(default_factory=list)
 
 
 #: several agents and checks run at once on one machine: a full test suite per agent oversubscribed every core
@@ -804,7 +808,16 @@ CURL_REVIEWER_RULE = (
 _STRUCTURED_ROLES = ("planner", "reviewer", "researcher", "explorer")
 
 
-def _system_prompt(ctx: BriefContext) -> str:
+def _compose_system(secs: list[PromptSection], body: str, rules: list[str], source: str) -> str:
+    """The system prompt (agent file, then `## Runtime rules`), recording both parts as sections."""
+    body = body.strip()
+    section = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules)
+    context_report.section(secs, "agent_file", "Agent file (appended system prompt)", source, body)
+    context_report.section(secs, "runtime_rules", "Runtime rules (appended system prompt)", "runtime", section)
+    return f"{body}\n\n{section}\n" if body else f"{section}\n"
+
+
+def _system_prompt(ctx: BriefContext, secs: list[PromptSection] | None = None) -> str:
     rules = [
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory. "
@@ -817,8 +830,7 @@ def _system_prompt(ctx: BriefContext) -> str:
     # reviewers of one round share one system prompt (one prompt cache): their role text goes in the brief, after the
     # shared part (see `build_brief`)
     body = "" if ctx.role == "reviewer" else ctx.agent_body.strip()
-    section = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules)
-    return f"{body}\n\n{section}\n" if body else f"{section}\n"
+    return _compose_system([] if secs is None else secs, body, rules, getattr(getattr(ctx, "step", None), "agent", None) or "agent file")
 
 
 def _cap(text: str, limit: int, note: str = "") -> str:
@@ -859,6 +871,43 @@ def _issue_changed_section(change: str) -> str:
         "The issue text above is already the new version. This text replaces the earlier version of the issue: "
         "follow it where it differs from the plan or from earlier steps.\n\n" + change.strip()
     )
+
+
+def _move(secs: list[PromptSection], src_id: str, sid: str, title: str, source: str, chars: int) -> None:
+    """Take `chars` out of the section `src_id` and make them their own section (a prompt built from one list of lines)."""
+    for s in secs:
+        if s.id == src_id and chars <= s.chars:
+            s.chars -= chars
+            s.tokens = context_report.estimate_tokens(s.chars)
+            secs.append(PromptSection(
+                id=sid, title=title, source=source, chars=chars, tokens=context_report.estimate_tokens(chars),
+            ))
+            return
+
+
+def _repo_context_source(project: Project) -> str:
+    path = RuntimePaths(project).context_repo_md
+    try:
+        return str(path.relative_to(project.root))
+    except ValueError:
+        return str(path)
+
+
+def _record_brain_parts(
+    secs: list[PromptSection], sid: str, title: str, source: str, text: str, pack: Any = None,
+) -> None:
+    """Record a head section; the brain briefing is recorded as the briefing itself plus one section per inlined note."""
+    if sid != "brain" or pack is None or not pack.notes or not text:
+        context_report.section(secs, sid, title, source, text)
+        return
+    chunks = [(nid, f"### [[{nid}]]\n\n{body}") for nid, body in pack.notes]
+    rest = len(text) - sum(len(c) for _, c in chunks if c in text)
+    secs.append(PromptSection(
+        id=sid, title=title, source=source, chars=rest, tokens=context_report.estimate_tokens(rest),
+    ))
+    for nid, chunk in chunks:
+        if chunk in text:
+            context_report.section(secs, f"brain_note:{nid}", f"Brain note {nid.rsplit('/', 1)[-1]}", nid, chunk)
 
 
 def _repo_context(project: Project) -> str:
@@ -1267,10 +1316,17 @@ def build_brief(ctx: BriefContext) -> Brief:
         role=ctx.role, hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
         search=ctx.brain_search, pack=ctx.brain_pack,
     )
-    head = [x for x in (
-        _issue_section(ctx.issue, ctx.run.discarded), _issue_changed_section(ctx.issue_change), _worktree_section(ctx),
-        _repo_context(ctx.project), brain,
-    ) if x]
+    secs: list[PromptSection] = []
+    system = _system_prompt(ctx, secs)
+    issue_src = f"issue #{ctx.issue.number}" if ctx.issue is not None else "runtime"
+    head_t = [
+        ("issue", "Issue and comments", issue_src, _issue_section(ctx.issue, ctx.run.discarded)),
+        ("issue_changed", "Issue changed during the run", "runtime", _issue_changed_section(ctx.issue_change)),
+        ("worktree", "Worktree and branch", "runtime", _worktree_section(ctx)),
+        ("repo_context", "Repository context", _repo_context_source(ctx.project), _repo_context(ctx.project)),
+        ("brain", "Brain briefing", ctx.brain_vault or "brain", brain),
+    ]
+    head = [t[3] for t in head_t if t[3]]
     change = (
         review_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1") if ctx.role == "reviewer" else ""
     )
@@ -1278,21 +1334,54 @@ def build_brief(ctx: BriefContext) -> Brief:
         # Reviewers of a round share everything up to and including the diff (byte for byte, so the prompt cache can
         # serve the later ones); whatever depends on the role comes after it.
         paths = list(getattr(ctx.node, "paths", None) or [])
-        role_tail = [x for x in (
-            f"## Your role\n\n{ctx.agent_body.strip()}" if ctx.agent_body.strip() else "",
-            CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else "",
-            "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else "",
-            requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback),
-            _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), ctx.where_to_look.strip(), ctx.stubs.strip(),
-            _design_section(ctx), _step_section(ctx),
-        ) if x]
-        shared_end = [change] if change else []
-        tail = role_tail
+        agent_src = ctx.step.agent or "agent file"
+        tail_t = [
+            ("agent_file", "Agent file (reviewer role)", agent_src,
+             f"## Your role\n\n{ctx.agent_body.strip()}" if ctx.agent_body.strip() else ""),
+            ("curl_rule", "Web access rule", "runtime", CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else ""),
+            ("files", "Your files", "runtime",
+             "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else ""),
+            ("findings", "Findings to fix", "findings", requested),
+            ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
+            ("previous_review", "Your previous review", "findings", previous),
+            ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),
+            ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
+            ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
+            ("migration", "Migration", "runtime", _migration_section(ctx)),
+            ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
+            ("contract", "Contract", "runtime", _contract_section(ctx)),
+            ("net", "Safety net", "runtime", ctx.net_section.strip()),
+            ("where_to_look", "Where to look", "runtime", ctx.where_to_look.strip()),
+            ("stubs", "Stubs", "runtime", ctx.stubs.strip()),
+            ("design", "Design", "runtime", _design_section(ctx)),
+            ("step", "Your step", "runtime", _step_section(ctx)),
+        ]
+        shared_t = [("diff", "Diff under review", "git diff", change)]
     else:
-        shared_end = []
-        tail = [x for x in (requested, failure_notes_section(ctx.failure_notes), previous, _feedback_section(ctx.feedback), change, render_in_flight(ctx.in_flight), _toggle_section(ctx), _cleanup_section(ctx), _migration_section(ctx), _decisions_section(ctx), _contract_section(ctx), ctx.net_section.strip(), ctx.web_section.strip(), _flows_rule_section(ctx), _spec_rule_section(ctx), _step_section(ctx)) if x]
+        tail_t = [
+            ("findings", "Findings to fix", "findings", requested),
+            ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
+            ("previous_review", "Your previous review", "findings", previous),
+            ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),
+            ("diff", "Diff under review", "git diff", change),
+            ("in_flight", "Work in flight", "runtime", render_in_flight(ctx.in_flight)),
+            ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
+            ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
+            ("migration", "Migration", "runtime", _migration_section(ctx)),
+            ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
+            ("contract", "Contract", "runtime", _contract_section(ctx)),
+            ("net", "Safety net", "runtime", ctx.net_section.strip()),
+            ("web", "Web access", "config.yaml web_access", ctx.web_section.strip()),
+            ("flows_rule", "Flows rule", "runtime", _flows_rule_section(ctx)),
+            ("spec_rule", "Spec rule", "runtime", _spec_rule_section(ctx)),
+            ("step", "Your step", "runtime", _step_section(ctx)),
+        ]
+        shared_t = []
+    tail = [t[3] for t in tail_t if t[3]]
+    shared_end = [t[3] for t in shared_t if t[3]]
     progress = _progress(ctx)
-    research = [x for x in (_research_section(ctx),) if x]
+    research_text = _research_section(ctx)
+    research = [x for x in (research_text,) if x]
 
     def assemble(entries: list[str]) -> str:
         middle = ["## Progress so far\n\n" + "\n\n".join(entries)] if entries else []
@@ -1309,7 +1398,17 @@ def build_brief(ctx: BriefContext) -> Brief:
         closing = "\n\n".join(tail) + "\n"
         room = max(MAX_PROMPT_BYTES - len(closing.encode("utf-8")), 0)
         prompt = _cap(assemble(full).removesuffix(closing), room, " to fit the prompt limit") + "\n\n" + closing
-    return Brief(system_prompt=_system_prompt(ctx), prompt=prompt)
+    # the sections, in prompt order; `progress` is cut when an older entry was shortened
+    for sid, title, src, text in head_t:
+        _record_brain_parts(secs, sid, title, src, text, ctx.brain_pack)
+    context_report.section(
+        secs, "progress", "Progress so far", "run steps", "## Progress so far\n\n" + "\n\n".join(full) if full else "",
+        cut=shortened > 0,
+    )
+    context_report.section(secs, "research", "Research findings", "research steps", research_text)
+    for sid, title, src, text in (*shared_t, *tail_t):
+        context_report.section(secs, sid, title, src, text)
+    return Brief(system_prompt=system, prompt=prompt, sections=secs)
 
 
 # ---- phase 5: research sub-agents (docs/research-review.md §4) — STUB: S2 implements -----------------
@@ -1363,9 +1462,8 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
             if ctx.allow_curl else "Use WebSearch and WebFetch for the web; shell network tools are not available."
         ),
     ]
-    body = ctx.agent_body.strip()
-    section = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules)
-    system = f"{body}\n\n{section}\n" if body else f"{section}\n"
+    secs: list[PromptSection] = []
+    system = _compose_system(secs, ctx.agent_body, rules, "agent file")
 
     others = "\n".join(
         f"{i}. {q.strip()}" + ("  **(yours)**" if i == ctx.index else "") for i, q in enumerate(ctx.siblings, 1)
@@ -1375,9 +1473,15 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
         role="researcher", hub=ctx.brain_hub, menu=ctx.brain_menu, vault=ctx.brain_vault, repo=ctx.brain_repo,
         search=ctx.brain_search,
     )
-    head = [x for x in (_issue_section(ctx.issue), _repo_context(ctx.project), _cap(brain, 12 * 1024)) if x]
-    if plan:
-        head.append("## Latest plan\n\n" + plan)
+    capped_brain = _cap(brain, 12 * 1024)
+    head_t = [
+        ("issue", "Issue and comments", f"issue #{ctx.issue.number}" if ctx.issue is not None else "runtime",
+         _issue_section(ctx.issue)),
+        ("repo_context", "Repository context", _repo_context_source(ctx.project), _repo_context(ctx.project)),
+        ("brain", "Brain briefing", ctx.brain_vault or "brain", capped_brain),
+        ("plan", "Latest plan", "planner output", "## Latest plan\n\n" + plan if plan else ""),
+    ]
+    head = [t[3] for t in head_t if t[3]]
     tail = [
         f"## All research questions\n\nThe planner asked {len(ctx.siblings)} questions. Other researchers answer the "
         f"others; yours is #{ctx.index}. Stay on your own question.\n\n{others}",
@@ -1392,7 +1496,15 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
     if len(context.encode("utf-8")) > room:
         context = _cap(context, room, " to fit the prompt limit")
     prompt = (context + "\n\n" if context else "") + closing
-    return Brief(system_prompt=system, prompt=prompt)
+    cut = len(context) < len("\n\n".join(head))  # the head was cut to fit the prompt limit
+    for sid, title, src, text in head_t:
+        context_report.section(secs, sid, title, src, text)
+    if cut and secs:
+        secs[-1].cut = True  # the reconcile step takes the characters off the biggest sections
+    for sid, title, text in (("questions", "All research questions", tail[0]), ("question", "Your question", tail[1]),
+                             ("step", "Your step", tail[2])):
+        context_report.section(secs, sid, title, "runtime", text)
+    return Brief(system_prompt=system, prompt=prompt, sections=secs)
 
 
 # ---- phase 6: repair step (docs/repo-knowledge.md §6) ----------------------------------------------------------
@@ -1462,7 +1574,8 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
         STRUCTURED_RULE,
         *memory_rules(ctx.project),
     ]
-    system = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules) + "\n"
+    secs: list[PromptSection] = []
+    system = _compose_system(secs, "", rules, "agent file")
     parts = [f"# Environment problem: {ctx.name}", "", ctx.reason.strip()]
     if ctx.issue is not None:
         parts += ["", f"The run works on issue #{ctx.issue.number}: {ctx.issue.title}", "", _cap(ctx.issue.body, 1024)]
@@ -1513,7 +1626,15 @@ def build_repair_brief(ctx: RepairBriefContext) -> Brief:
     if brain:
         parts += ["", brain]
     parts += ["", "## Your step", "", "- Role: repairer", "", _REPAIR_CONTRACT]
-    return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")
+    prompt = "\n".join(parts) + "\n"
+    # the repair prompt is one block of lines; its sections are measured from the pieces it was joined from
+    context_report.section(secs, "problem", "Environment problem and what failed", "check result", prompt)
+    if brain:
+        _move(secs, "problem", "brain", "Brain briefing", ctx.brain_vault or "brain", len(brain))
+    if matched:
+        _move(secs, "problem", "failure_notes", "Notes that match this failure", "brain", len(matched))
+    _move(secs, "problem", "step", "Your step", "runtime", len("## Your step\n\n- Role: repairer\n\n" + _REPAIR_CONTRACT))
+    return Brief(system_prompt=system, prompt=prompt, sections=secs)
 
 
 _CHECK_RULES = (
@@ -1534,7 +1655,8 @@ def build_findings_check_brief(project: Project, run: RunRecord, issue_title: st
         STRUCTURED_RULE,
         *memory_rules(project),
     ]
-    system = "## Runtime rules\n\n" + "\n".join(f"- {r}" for r in rules) + "\n"
+    secs: list[PromptSection] = []
+    system = _compose_system(secs, "", rules, "agent file")
     lines = []
     for fid, f in findings:
         where = f" `{f.file}:{f.line}`" if f.file and f.line else (f" `{f.file}`" if f.file else "")
@@ -1548,4 +1670,6 @@ def build_findings_check_brief(project: Project, run: RunRecord, issue_title: st
         "", "Return `{\"answers\": [{\"id\": <id>, \"status\": \"confirmed|not_confirmed|unclear\", "
         "\"reason\": \"...\", \"looked_at\": [\"path\"]}]}`.",
     ]
-    return Brief(system_prompt=system, prompt="\n".join(parts) + "\n")
+    prompt = "\n".join(parts) + "\n"
+    context_report.section(secs, "findings", "Findings to check", "findings", prompt)
+    return Brief(system_prompt=system, prompt=prompt, sections=secs)

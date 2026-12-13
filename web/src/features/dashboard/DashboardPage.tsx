@@ -12,6 +12,7 @@ import { useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
 import { ActivityPanel } from './ActivityPanel'
+import { ContextPanel } from './ContextPanel'
 import { FailuresPanel } from './FailuresPanel'
 import { SpendPanel } from './SpendPanel'
 import { KpiRow, KpiSkeleton } from './KpiRow'
@@ -45,6 +46,8 @@ export default function DashboardPage() {
   const reposQ = useRepos()
 
   const repoOptions: RepoOption[] = useMemo(() => (reposQ.data?.repos ?? []).map((r) => ({ id: r.id, name: r.name })), [reposQ.data])
+  // the context panel is per repo: the one filtered on, or the only one there is
+  const contextRepo = filters.repos.length === 1 ? filters.repos[0] : filters.repos.length === 0 && repoOptions.length === 1 ? repoOptions[0].id : null
   const boardOpts: BoardOption[] = useMemo(() => {
     const byId = new Map<string, BoardOption>()
     for (const r of reposQ.data?.repos ?? []) {
@@ -181,6 +184,7 @@ export default function DashboardPage() {
                 />
               </div>
             )}
+            {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
           </>
         )}
