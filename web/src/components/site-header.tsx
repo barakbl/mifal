@@ -36,7 +36,7 @@ export function SiteHeader() {
             data-testid="crumb-repo"
             to={repoPath(repo, '/daily')}
             aria-label={`Daily: ${slug}`}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-offset-2 hover:bg-muted hover:text-foreground max-md:size-11 max-md:justify-center"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-offset-2 hover:bg-muted hover:text-foreground max-md:justify-center"
           >
             <MessagesSquareIcon className="size-4 shrink-0 md:hidden" />
             <span className="max-w-[10rem] truncate max-md:sr-only">{slug}</span>
@@ -62,7 +62,7 @@ export function SiteHeader() {
           size="icon"
           aria-label="Open command palette"
           onClick={() => setOpen(true)}
-          className="shrink-0 max-md:size-11 xl:hidden"
+          className="shrink-0 xl:hidden"
         >
           <SearchIcon className="size-4" />
         </Button>

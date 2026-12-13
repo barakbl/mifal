@@ -97,7 +97,7 @@ function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pendi
   const [ticket, setTicket] = useState('')
   const [note, setNote] = useState('')
   const number = Number(ticket)
-  const field = 'min-w-0 max-md:h-10 sm:w-48'
+  const field = 'min-w-0 sm:w-48'
   return (
     <div data-testid="stub-options" className="flex flex-col gap-2">
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -173,7 +173,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
   const waited = waitingLabel(item.since, now)
   const label = actionLabel(item)
   const pending = state?.status === 'pending'
-  const btn = 'w-full sm:w-auto max-md:min-h-10'
+  const btn = 'w-full sm:w-auto'
   const suggests = item.kind === 'manager'
   const stub = item.kind === 'stub'
   const [localOpen, setLocalOpen] = useState(false)
@@ -190,7 +190,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
           </p>
           <p data-testid="inbox-summary" className="mt-0.5 text-sm text-muted-foreground">{item.summary}</p>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span data-testid="inbox-repo" className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-foreground/80"><span className="truncate">{item.repo_name}</span></span>
+            <span data-testid="inbox-repo" className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span className="truncate">{item.repo_name}</span></span>
             <span data-testid="inbox-kind" className={cn('font-medium', look.cls)}>{KIND_LABEL[item.kind]}</span>
             {waited && (
               <span data-testid="inbox-waiting" className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">

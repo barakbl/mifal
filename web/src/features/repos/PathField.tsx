@@ -276,7 +276,7 @@ export function InspectionCard({ path, state, selfId, onUsePath, onNavigate }: {
         {conflict && i.conflict && (
           <Line tone="fail" icon={TriangleAlertIcon} testId="inspect-conflict">
             {i.conflict.kind === 'path' ? 'This folder is already added as ' : 'This GitHub repository is already added as '}
-            <Link to={repoPath(i.conflict.repo_id)} onClick={onNavigate} className="font-medium underline underline-offset-2">{i.conflict.repo_id}</Link>.
+            <Link to={repoPath(i.conflict.repo_id)} onClick={onNavigate} className="font-medium underline underline-offset-2 touch-target-inline">{i.conflict.repo_id}</Link>.
           </Line>
         )}
         {i.is_git && (i.github ? (

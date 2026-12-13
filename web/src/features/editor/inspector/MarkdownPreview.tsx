@@ -28,10 +28,10 @@ function inline(text: string): ReactNode[] {
     else if (m[6]) {
       const lm = /\[([^\]]+)\]\(([^)]+)\)/.exec(t)!
       const href = lm[2].trim()
-      if (/^https?:\/\//i.test(href)) out.push(<a key={k++} href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">{lm[1]}</a>)
+      if (/^https?:\/\//i.test(href)) out.push(<a key={k++} href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2 touch-target-inline">{lm[1]}</a>)
       else out.push(<Hint key={k++} text={lm[2]}><span className="underline decoration-muted-foreground/50 underline-offset-2">{lm[1]}</span></Hint>)
     } else if (m[7]) {
-      out.push(<a key={k++} href={t} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">{t}</a>)
+      out.push(<a key={k++} href={t} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2 touch-target-inline">{t}</a>)
     }
     last = m.index! + t.length
   }

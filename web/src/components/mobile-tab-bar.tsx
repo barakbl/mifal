@@ -15,7 +15,7 @@ export function hasOwnMobileChrome(pathname: string) {
   return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname) || isFocusView(pathname)
 }
 
-const TAB_CLASS = 'relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10.5px] font-medium text-muted-foreground outline-none transition-colors focus-visible:bg-muted active:bg-muted'
+const TAB_CLASS = 'relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-xs font-medium text-muted-foreground outline-none transition-colors focus-visible:bg-muted active:bg-muted'
 const TAB_ACTIVE = 'text-foreground'
 
 /**
@@ -64,7 +64,7 @@ export function MobileTabBar() {
                   {item.badge ? <NavBadge count={item.badge} className="absolute -top-1.5 left-3" /> : null}
                   {item.id === 'toggles' && <TogglesDot className="absolute -top-0.5 -right-1" />}
                 </span>
-                <Hint focusable={false} text={item.title ?? item.label}><span className="max-w-full truncate">{item.label}</span></Hint>
+                <Hint focusable={false} text={item.title ?? item.label}><span className="line-clamp-2 max-w-full text-center leading-tight break-words">{item.label}</span></Hint>
               </Link>
             </li>
           )

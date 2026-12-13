@@ -58,7 +58,7 @@ function NetFirstInfo({ step, d }: { step: StepRecord; d: NetStepDetails }) {
     return (
       <Banner tone="warn" testId="net-first-building" icon={<ClockIcon />} title="Building the area net">
         <p>
-          <Link to="/net" className="font-medium underline underline-offset-2" data-testid="net-first-link">Net #{d.net}</Link> is being built for these files.
+          <Link to="/net" className="font-medium underline underline-offset-2 touch-target-inline" data-testid="net-first-link">Net #{d.net}</Link> is being built for these files.
         </p>
         {d.files && d.files.length > 0 && <Names items={d.files} testId="net-first-files" />}
         <p>Answer the Planner questions once the net is ready; the Planner then plans again and the Coder starts. A refactor never runs unprotected.</p>

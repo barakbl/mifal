@@ -53,12 +53,12 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
-      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints)?|site)\.spec\.ts/,
+      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints)?|site|touch-targets)\.spec\.ts/,
     },
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /merge-queue\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/, /mobile-keyboard\.spec\.ts/, /mobile-hints\.spec\.ts/, /toggles\.spec\.ts/, /site\.spec\.ts/],
+      testMatch: [/mobile\.spec\.ts/, /theme\.spec\.ts/, /workflows-page\.spec\.ts/, /board\.spec\.ts/, /merge-queue\.spec\.ts/, /onboarding\.spec\.ts/, /mobile-multirepo\.spec\.ts/, /mobile-review\.spec\.ts/, /mobile-phase6\.spec\.ts/, /mobile-keyboard\.spec\.ts/, /mobile-hints\.spec\.ts/, /toggles\.spec\.ts/, /site\.spec\.ts/, /touch-targets\.spec\.ts/],
     },
   ],
 })

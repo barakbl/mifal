@@ -60,7 +60,7 @@ export function WebHostChoices({ hosts, picks, onChange, disabled }: {
             )}
             <div role="radiogroup" aria-label={`Answer for ${h.host}`} className="mt-3 flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:gap-x-4">
               {options.map(([value, label]) => (
-                <label key={value} className={cn('flex min-h-10 items-center gap-2 text-sm md:min-h-8', disabled && 'opacity-60')}>
+                <label key={value} className={cn('flex min-h-8 items-center gap-2 text-sm', disabled && 'opacity-60')}>
                   <input
                     type="radio"
                     name={`${id}-${i}`}

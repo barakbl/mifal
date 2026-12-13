@@ -42,7 +42,7 @@ export function TriageRow({ ticket, repoName, selected, onToggle, onClose, error
               data-testid="triage-issue-link"
               onClick={(e) => e.stopPropagation()}
               aria-label={`Open issue #${ticket.number} on GitHub`}
-              className="relative z-10 inline-flex items-center gap-0.5 rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-6"
+              className="relative z-10 inline-flex items-center gap-0.5 rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring touch-target-inline"
             >
               #{ticket.number}<ExternalLinkIcon className="size-3" aria-hidden />
             </a>

@@ -82,10 +82,10 @@ export function DetailsDialog() {
             value={name}
             maxLength={NAME_MAX}
             autoComplete="off"
-            className="h-10 md:h-8"
+            className="h-8"
             onChange={(e) => setName(e.target.value)}
           />
-          <p className="font-mono text-[11px] text-muted-foreground">id: {p.id} (fixed)</p>
+          <p className="font-mono text-xs text-muted-foreground">id: {p.id} (fixed)</p>
         </div>
         <div className="grid gap-1.5">
           <label htmlFor="wf-desc" className="text-xs font-medium text-muted-foreground">Description</label>
@@ -102,7 +102,7 @@ export function DetailsDialog() {
         <div className="grid gap-1.5">
           <label htmlFor="wf-type" className="text-xs font-medium text-muted-foreground">Type</label>
           <Select value={type} items={allItems} onValueChange={(v) => setType(v as string)}>
-            <SelectTrigger id="wf-type" data-testid="details-type" className="h-10 w-full md:h-8">
+            <SelectTrigger id="wf-type" data-testid="details-type" className="h-8 w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -117,7 +117,7 @@ export function DetailsDialog() {
         <div className="grid gap-1.5">
           <label htmlFor="wf-backlog" className="text-xs font-medium text-muted-foreground">Backlog</label>
           <Select value={backlog} items={BACKLOG_ITEMS} onValueChange={(v) => setBacklog(v as 'labeled' | 'all')}>
-            <SelectTrigger id="wf-backlog" data-testid="details-backlog" className="h-10 w-full md:h-8">
+            <SelectTrigger id="wf-backlog" data-testid="details-backlog" className="h-8 w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -126,7 +126,7 @@ export function DetailsDialog() {
               ))}
             </SelectContent>
           </Select>
-          <p className="text-[11px] text-muted-foreground" data-testid="details-backlog-help">
+          <p className="text-xs text-muted-foreground" data-testid="details-backlog-help">
             Only claimed tickets: the board's Backlog lists just the tickets claimed for this workflow. Also open unclaimed
             issues: it also lists open issues nobody has claimed. The filter labels narrow that list and apply only with
             this option; they can't be edited here yet.

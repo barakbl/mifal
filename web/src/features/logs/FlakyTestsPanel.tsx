@@ -61,7 +61,7 @@ function FailureText({ t }: { t: FlakyTest }) {
   if (!occ) return null
   return (
     <details data-testid="flaky-excerpt" className="mt-1 font-sans">
-      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Failure text</summary>
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Failure text</summary>
       <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 text-xs break-words whitespace-pre-wrap">{occ.excerpt}</pre>
     </details>
   )
@@ -78,7 +78,7 @@ function Occurrences({ t }: { t: FlakyTest }) {
   if (t.occurrences.length === 0) return null
   return (
     <details data-testid="flaky-occurrences" className="mt-1 font-sans">
-      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Occurrences ({t.occurrences.length})</summary>
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Occurrences ({t.occurrences.length})</summary>
       <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
         {t.occurrences.map((o, i) => (
           <li key={`${o.date}-${o.source}-${i}`}>
@@ -102,7 +102,7 @@ function State({ t }: { t: FlakyTest }) {
 function Ticket({ t, repo }: { t: FlakyTest; repo: string }) {
   if (!t.fix_ticket) return <>—</>
   return (
-    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4">#{t.fix_ticket}</Link>
+    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4 touch-target-inline">#{t.fix_ticket}</Link>
   )
 }
 
@@ -141,7 +141,7 @@ export function FlakyTestsPanel() {
         {TABS.map((tab) => (
           <button key={tab.state} type="button" data-testid={`flaky-tab-${tab.state}`} aria-pressed={state === tab.state}
             onClick={() => { setState(tab.state); setAll(false) }}
-            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium transition-colors max-md:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               state === tab.state ? 'border-foreground bg-foreground text-background' : 'bg-card text-muted-foreground hover:text-foreground')}>
             {tab.label} ({counts[tab.state]})
           </button>
@@ -195,7 +195,7 @@ export function FlakyTestsPanel() {
       </ul>}
       {shown.length > VISIBLE && (
         <button type="button" data-testid="flaky-toggle" onClick={() => setAll((v) => !v)}
-          className="mt-2 text-sm font-medium underline underline-offset-4 max-md:min-h-11">
+          className="mt-2 text-sm font-medium underline underline-offset-4">
           {all ? 'Show fewer' : `Show all ${shown.length}`}
         </button>
       )}

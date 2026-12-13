@@ -222,7 +222,7 @@ export default function TriagePage() {
         <section data-testid="empty-recent">
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <h2 className="text-base font-semibold">Recently triaged</h2>
-            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">See all</Link>
+            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2 touch-target-inline">See all</Link>
           </div>
           <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} limit={4} />
         </section>
