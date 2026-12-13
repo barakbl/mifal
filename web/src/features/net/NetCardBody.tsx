@@ -37,7 +37,7 @@ export function NetCardBody({ net }: { net: NetView }) {
         <span>{loop.rounds.length === 0 ? 'No round yet' : `Round ${loop.rounds.length}`}</span>
         <span>·</span>
         <span>{loop.children.length} ticket{loop.children.length === 1 ? '' : 's'}{!done && open > 0 && `, ${open} open`}</span>
-        {repo && <Link to={repoPath(repo, `/net/${net.issue}`)} className="ml-auto inline-flex min-h-8 items-center text-primary underline-offset-4 hover:underline max-md:min-h-11" data-testid={`net-card-link-${net.issue}`}>Open the net</Link>}
+        {repo && <Link to={repoPath(repo, `/net/${net.issue}`)} className="ml-auto inline-flex min-h-8 items-center text-primary underline-offset-4 hover:underline" data-testid={`net-card-link-${net.issue}`}>Open the net</Link>}
       </p>
     </div>
   )

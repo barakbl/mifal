@@ -35,7 +35,7 @@ function Row({ item }: { item: SkillUsageItem }) {
     <li className="rounded-xl border bg-card" data-testid="usage-row" data-skill={item.skill_id}>
       <button
         type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-start gap-3 rounded-xl p-4 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+        className="flex w-full items-start gap-3 rounded-xl p-4 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <span className="min-w-0 flex-1">
           <span className="block font-medium break-words">{item.label}</span>

@@ -89,10 +89,10 @@ function SubRow({ t, depth, onOpen }: { t: SubTicket; depth: number; onOpen: (n:
       data-testid={`sub-ticket-${t.number}`}
       data-depth={depth}
       onClick={() => onOpen(t.number)}
-      className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11"
+      className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       <span className="font-mono text-muted-foreground">#{t.number}</span>
-      <Hint focusable={false} text={t.title}><span className="min-w-0 flex-1 truncate">{t.title}</span></Hint>
+      <Hint focusable={false} text={t.title} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate">{t.title}</span></Hint>
       <StackChip state={t.stack_state} />
     </button>
   )

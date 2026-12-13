@@ -134,7 +134,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <span className="shrink-0 text-xs font-semibold">{use.tool ?? 'tool'}</span>
-          <Hint focusable={false} text={preview}><span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{preview}</span></Hint>
+          <Hint focusable={false} text={preview} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{preview}</span></Hint>
           {pending && <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-status-active-text motion-reduce:animate-none" aria-label="Running" />}
           {isErr && <span className="shrink-0 text-[10.5px] font-medium text-status-fail-text">error</span>}
           <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} />

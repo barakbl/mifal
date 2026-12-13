@@ -46,7 +46,7 @@ export function MergeQueueStrip({ cards, turnSeconds, mobile }: { cards: BoardCa
               type="button"
               data-testid={`merge-queue-item-${c.number}`}
               onClick={() => goToCard(c.number)}
-              className="flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
+              className="flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="font-mono font-medium text-muted-foreground">{c.merge_line_pos}.</span>
               <span className="font-mono font-medium">#{c.number}</span>

@@ -38,7 +38,7 @@ export function QuestionCards({ questions, onSend, disabled }: { questions: Chat
                   key={o.id} type="button" aria-pressed={on} disabled={locked}
                   onClick={() => setPicks((cur) => ({ ...cur, [q.id]: o.id }))}
                   className={cn(
-                    'min-h-9 rounded-lg border px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring py-1.5 text-left transition-colors max-md:min-h-11',
+                    'min-h-9 rounded-lg border px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring py-1.5 text-left transition-colors ',
                     on ? 'border-primary bg-primary/10' : 'hover:bg-muted', locked && 'opacity-70',
                   )}
                 >
@@ -50,7 +50,7 @@ export function QuestionCards({ questions, onSend, disabled }: { questions: Chat
         </fieldset>
       ))}
       <Button
-        type="button" size="sm" disabled={locked || count === 0} data-testid="question-send" className="max-md:min-h-11"
+        type="button" size="sm" disabled={locked || count === 0} data-testid="question-send"
         onClick={() => onSend(answersText(questions, picks))}
       >
         <SendIcon /> Send answers

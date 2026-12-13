@@ -186,7 +186,7 @@ export function GrillFlow({
       {error && (
         <div role="alert" className="mb-2 space-y-2" data-testid="grill-error">
           <p className="break-words text-status-fail-text">Could not get an answer: {error}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void (phase === 'finishing' || result ? finish() : start())} data-testid="grill-retry" className="max-md:min-h-11">
+          <Button type="button" variant="outline" size="sm" onClick={() => void (phase === 'finishing' || result ? finish() : start())} data-testid="grill-retry">
             <RotateCcwIcon /> Retry
           </Button>
         </div>
@@ -208,7 +208,7 @@ export function GrillFlow({
               </label>
             ))}
           </div>
-          <Button type="button" size="sm" onClick={() => void start()} data-testid="grill-start" className="mt-1 max-md:min-h-11">
+          <Button type="button" size="sm" onClick={() => void start()} data-testid="grill-start" className="mt-1">
             <FlameIcon /> Start grilling
           </Button>
         </fieldset>
@@ -268,14 +268,14 @@ export function GrillFlow({
                 onClick={() => void research(q)}
                 data-testid="grill-research"
                 aria-describedby="grill-costly-hint"
-                className="max-md:min-h-11"
+               
               >
                 {researching === q.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <MicroscopeIcon />}
                 {researching === q.id ? 'Researching (up to a few minutes)…' : pick.research ? 'Research again' : 'Deep research'}
                 <span data-testid="grill-costly" className="ml-1 rounded-full bg-status-fail/10 px-1.5 text-[11px] font-medium text-status-fail-text">Costly</span>
               </Button>
               {researching === q.id && (
-                <Button type="button" variant="ghost" size="sm" onClick={cancelResearch} data-testid="grill-research-cancel" className="max-md:min-h-11">
+                <Button type="button" variant="ghost" size="sm" onClick={cancelResearch} data-testid="grill-research-cancel">
                   Cancel
                 </Button>
               )}
@@ -293,7 +293,7 @@ export function GrillFlow({
                   variant={pick.useResearch ? 'secondary' : 'default'}
                   onClick={() => acceptSuggestion(q, pick.research as GrillResearchResponse)}
                   data-testid="grill-use-research"
-                  className="max-md:min-h-11"
+                 
                 >
                   {pick.useResearch ? <CheckIcon /> : null} {pick.useResearch ? 'Using this answer' : 'Use this answer'}
                 </Button>
@@ -302,13 +302,13 @@ export function GrillFlow({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={index === 0} onClick={() => setIndex((i) => i - 1)} data-testid="grill-back" className="max-md:min-h-11">
+            <Button type="button" variant="ghost" size="sm" disabled={index === 0} onClick={() => setIndex((i) => i - 1)} data-testid="grill-back">
               <ArrowLeftIcon /> Back
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={skip} disabled={last && answeredCount === 0 && !answered(pick)} data-testid="grill-skip" className="max-md:min-h-11">
+            <Button type="button" variant="ghost" size="sm" onClick={skip} disabled={last && answeredCount === 0 && !answered(pick)} data-testid="grill-skip">
               {answered(pick) ? 'Skip (clear answer)' : 'Skip'}
             </Button>
-            <Button type="button" size="sm" disabled={!answered(pick)} onClick={next} data-testid="grill-next" className="ml-auto max-md:min-h-11">
+            <Button type="button" size="sm" disabled={!answered(pick)} onClick={next} data-testid="grill-next" className="ml-auto">
               {last ? 'Finish' : 'Next'}
             </Button>
           </div>
@@ -355,10 +355,10 @@ export function GrillFlow({
               )}
               <p className="text-xs text-muted-foreground">Nothing is applied until you approve.</p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => { onApply(result); setPhase('applied') }} data-testid="grill-approve" className="max-md:min-h-11">
+                <Button type="button" size="sm" onClick={() => { onApply(result); setPhase('applied') }} data-testid="grill-approve">
                   <CheckIcon /> {stale ? 'Approve anyway' : applyLabel}
                 </Button>
-                <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard" className="max-md:min-h-11">
+                <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard">
                   Discard
                 </Button>
               </div>
@@ -366,7 +366,7 @@ export function GrillFlow({
           ) : (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground" data-testid="grill-no-proposal">No change was proposed, so there is nothing to apply.</p>
-              <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard" className="max-md:min-h-11">Done</Button>
+              <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard">Done</Button>
             </div>
           )}
         </div>
@@ -375,7 +375,7 @@ export function GrillFlow({
       {phase === 'applied' && (
         <div className="space-y-2" data-testid="grill-applied">
           <p className="inline-flex items-center gap-1.5"><CheckIcon className="size-4" aria-hidden /> Applied.</p>
-          <div><Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-done" className="max-md:min-h-11">Done</Button></div>
+          <div><Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-done">Done</Button></div>
         </div>
       )}
     </div>

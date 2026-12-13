@@ -30,7 +30,7 @@ export function ContextSummary({ ticket, seq, onGotoStep }: { ticket: string; se
               type="button"
               onClick={() => onGotoStep(s.step_id)}
               data-testid="run-context-step"
-              className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+              className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={`${s.node_name}: context size starts at ${s.start_tokens.toLocaleString()} and peaks at ${s.peak_tokens.toLocaleString()} per turn`}
             >
               <span className="font-medium">{s.node_name}</span>

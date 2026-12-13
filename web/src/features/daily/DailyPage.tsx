@@ -86,7 +86,7 @@ function OneDaily({ repo, id }: { repo: string; id: number }) {
     <div className="flex min-h-dvh flex-col lg:h-dvh">
       <SiteHeader />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 sm:px-6">
-        <Link to={repoPath(repo, '/dailies')} className="inline-flex items-center gap-1 text-sm text-primary hover:underline max-md:min-h-11">
+        <Link to={repoPath(repo, '/dailies')} className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
           <ChevronLeftIcon className="size-4" aria-hidden /> All past dailies
         </Link>
         <h1 className="text-base font-semibold">Daily</h1>

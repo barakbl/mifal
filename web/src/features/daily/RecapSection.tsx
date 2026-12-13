@@ -102,7 +102,7 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
             <button
               type="button" aria-expanded={open === k.id} aria-controls="daily-recap-open" data-testid={`recap-count-${k.id}`}
               onClick={() => setOpen(open === k.id ? null : k.id)}
-              className={cn('rounded px-1 text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11', open === k.id && 'bg-muted')}
+              className={cn('rounded px-1 text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 ', open === k.id && 'bg-muted')}
             >
               {k.count(recap)} {k.label}
             </button>

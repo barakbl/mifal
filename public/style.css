@@ -79,9 +79,11 @@ code, pre { font-family: var(--mono); }
   html { scroll-padding-block-start: 7.5rem; }
   .top .wrap { flex-wrap: wrap; gap: 0; min-height: 0; }
   .top .brand { min-height: 3rem; }
-  .top nav { flex: 1 0 100%; gap: 0; overflow-x: auto; scrollbar-width: none; margin-inline: -0.5rem; padding-inline: 0.25rem; }
+  /* the fade at the inline end says the row scrolls; the end padding lets the last link scroll out from under it */
+  .top nav { flex: 1 0 100%; gap: 0; overflow-x: auto; scrollbar-width: none; margin-inline: -0.5rem; padding-inline: 0.25rem 2rem; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+  [dir="rtl"] .top nav { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
   .top nav::-webkit-scrollbar { display: none; }
-  .top nav a { padding-inline: 0.75rem; }
+  .top nav a { padding-inline: 0.5rem; }
 }
 
 /* buttons */
@@ -150,8 +152,7 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 
 /* features */
 .features { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
-.features li { padding: 1.4rem; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); background: var(--card); transition: border-color 0.2s ease, transform 0.2s ease; }
-.features li:hover { border-color: color-mix(in oklch, var(--brand) 45%, var(--border)); transform: translateY(-2px); }
+.features li { padding: 1.4rem; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); background: var(--card); }
 .ico { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: var(--radius); background: var(--brand-soft); color: var(--brand); }
 .ico svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .features h3 { margin: 1rem 0 0; font-size: 1.05rem; letter-spacing: -0.01em; }
@@ -179,6 +180,11 @@ dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backd
 .lightbox .bar p { margin: 0; font-weight: 600; margin-inline-end: auto; }
 .lightbox .bar .count { color: var(--muted-foreground); font-size: 0.9rem; white-space: nowrap; }
 .lightbox .bar .ctl { display: flex; align-items: center; gap: 0.5rem; }
+@media (max-width: 30rem) {
+  .lightbox .bar { flex-wrap: wrap; row-gap: 0.25rem; }
+  .lightbox .bar p { flex: 1 1 100%; order: -1; margin-inline-end: 0; }
+}
+.lightbox .bar p { overflow-wrap: anywhere; }
 .lightbox .bar .btn { padding: 0.4rem 0.9rem; min-height: 2.75rem; min-width: 2.75rem; font-size: 1.25rem; }
 .lightbox .bar .lb-close { font-size: 0.95rem; }
 .lightbox .view { touch-action: pan-y pinch-zoom; }
@@ -195,7 +201,7 @@ dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backd
 .install-steps p { margin: 0 0 0.6rem; color: var(--muted-foreground); font-size: 0.93rem; }
 .install-steps .body { min-width: 0; }
 .code { position: relative; margin: 0; }
-.code pre { margin: 0; padding: 0.95rem 5.5rem 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); overflow-x: auto; font-size: 0.9rem; line-height: 1.5; }
+.code pre { margin: 0; padding: 0.95rem 6.5rem 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); overflow-x: auto; font-size: 0.9rem; line-height: 1.5; }
 .code pre::before { content: "$ "; color: var(--muted-foreground); user-select: none; }
 .copy {
   position: absolute; inset-block-start: 50%; inset-inline-end: 0.5rem; translate: 0 -50%;
@@ -204,7 +210,6 @@ dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backd
 }
 .copy:hover { background: var(--background); }
 .copy[data-state="copied"] { color: var(--brand); border-color: var(--brand); }
-[dir="rtl"] .copy { translate: 0 -50%; }
 .then { margin-block-start: 2rem; color: var(--muted-foreground); max-width: 46rem; }
 
 /* footer */

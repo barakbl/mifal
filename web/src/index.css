@@ -327,6 +327,16 @@
   }
 }
 
+/* Multi-line links (a long URL that wraps): the centred pseudo-element of touch-target-inline can sit off the text, so
+   the hit area is padding instead; the negative margin cancels it so the layout does not move. */
+@utility touch-target-block {
+  @media (pointer: coarse) {
+    display: inline-block;
+    padding-block: max(0px, calc((2.75rem - 1lh) / 2));
+    margin-block: min(0px, calc((1lh - 2.75rem) / 2));
+  }
+}
+
 /* Inline links (inside a sentence or a row of text): min-height does nothing on an inline box, so the 44 x 44 hit
    area is an invisible pseudo-element centred on the link. No layout change. */
 @utility touch-target-inline {

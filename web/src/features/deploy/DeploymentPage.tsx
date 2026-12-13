@@ -119,7 +119,7 @@ function AgentResultView({ result }: { result: DeployAgentResult }) {
             ))}
           </ul>
           <details>
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground max-md:flex max-md:min-h-11 max-md:items-center">Full diff{result.truncated ? ' (cut: too long)' : ''}</summary>
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground max-md:flex max-md:items-center">Full diff{result.truncated ? ' (cut: too long)' : ''}</summary>
             <pre data-testid="deploy-patch" className="mt-1 max-h-[32rem] overflow-auto whitespace-pre rounded-lg border bg-muted/40 p-2 font-mono text-xs">{result.patch}</pre>
           </details>
         </>
@@ -210,7 +210,7 @@ export default function DeploymentPage() {
       <SiteHeader />
       <main className={cn('mx-auto max-w-4xl space-y-5 px-4 py-8 sm:px-6 sm:py-10', TAB_BAR_PAD)}>
         <div className="flex flex-wrap items-center gap-3">
-          <Link to={repoPath(repo, '/deploy')} data-testid="deployment-back" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground max-md:min-h-11">
+          <Link to={repoPath(repo, '/deploy')} data-testid="deployment-back" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeftIcon className="size-4" aria-hidden />Deploy
           </Link>
           <h1 className="flex min-w-0 flex-1 items-center gap-2 text-xl font-semibold"><RocketIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />Deployment <code className="font-mono text-base text-muted-foreground">{short(sha)}</code></h1>
@@ -223,7 +223,7 @@ export default function DeploymentPage() {
           <>
             <p role="status" data-testid="deploy-now-deployed" className="text-sm text-muted-foreground">This commit is no longer waiting: it has been deployed (or prod has moved past it). The result of the job is below.</p>
             {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
-            <Link to={repoPath(repo, '/deploy')} className="inline-block text-sm font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Back to Deploy</Link>
+            <Link to={repoPath(repo, '/deploy')} className="inline-block text-sm font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:items-center">Back to Deploy</Link>
           </>
         ) : release.isError || !rel || q.isError || !view ? (
           <p role="alert" data-testid="deploy-release-error" className="break-words text-sm text-status-fail-text">Couldn’t read this deployment: {((release.error ?? q.error) as Error | null)?.message ?? 'unknown error'}</p>
@@ -271,7 +271,7 @@ export default function DeploymentPage() {
               <p className="text-xs text-muted-foreground">Reads this deployment and reports. It never deploys or changes anything.</p>
               <div className="flex flex-wrap gap-2">
                 {TASKS.map(({ task, label, icon: Icon }) => (
-                  <Button key={task} type="button" variant="outline" size="sm" data-testid={`deploy-task-${task}`} disabled={agent.isPending} onClick={() => agent.mutate(task)} className="max-md:min-h-11">
+                  <Button key={task} type="button" variant="outline" size="sm" data-testid={`deploy-task-${task}`} disabled={agent.isPending} onClick={() => agent.mutate(task)}>
                     {agent.isPending && agent.variables === task ? <LoaderCircleIcon className="size-4 motion-safe:animate-spin" aria-hidden /> : <Icon className="size-4" aria-hidden />}
                     {label}
                   </Button>
@@ -292,7 +292,7 @@ export default function DeploymentPage() {
                       {view.problems.map((p) => <li key={p} className="break-words">{p}</li>)}
                     </ul>
                   ) : null}
-                  <Link to={`${repoPath(repo, '/settings')}#production`} data-testid="deploy-settings-link" className="inline-block font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Set it up in the repo settings</Link>
+                  <Link to={`${repoPath(repo, '/settings')}#production`} data-testid="deploy-settings-link" className="inline-block font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:items-center">Set it up in the repo settings</Link>
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center gap-2">
@@ -303,27 +303,27 @@ export default function DeploymentPage() {
                     value={sandboxPick}
                     disabled={locked}
                     onChange={(e) => setPicked(e.target.value)}
-                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm max-md:min-h-11"
+                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
                   >
                     {view.sandboxes.map((s) => <option key={s.name} value={s.name}>{s.name}{s.default ? ' (default)' : ''}{s.status === 'busy' ? ' · busy' : s.status === 'broken' ? ' · broken' : ''}</option>)}
                   </select>
                 ) : null}
-                <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} aria-describedby={verifyWhy} onClick={() => verify.mutate()} className="max-md:min-h-11">
+                <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} aria-describedby={verifyWhy} onClick={() => verify.mutate()}>
                   <ShieldCheckIcon className="size-4" aria-hidden />Verify in a sandbox
                 </Button>
                 {!confirming ? (
-                  <Button type="button" data-testid="deploy-go" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => setConfirming(true)} className="max-md:min-h-11">
+                  <Button type="button" data-testid="deploy-go" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => setConfirming(true)}>
                     <RocketIcon className="size-4" aria-hidden />Deploy
                   </Button>
                 ) : verified ? (
                   <>
-                    <Button type="button" data-testid="deploy-confirm" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => deploy.mutate('')} className="max-md:min-h-11">
+                    <Button type="button" data-testid="deploy-confirm" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => deploy.mutate('')}>
                       <RocketIcon className="size-4" aria-hidden />Deploy {short(sha)} to prod
                     </Button>
-                    <Button type="button" variant="ghost" onClick={() => setConfirming(false)} className="max-md:min-h-11">Cancel</Button>
+                    <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
                   </>
                 ) : null}
-                <Button type="button" variant="outline" data-testid="deploy-mark" disabled={locked || !rel || mark.isPending || marking} onClick={() => setMarking(true)} className="max-md:min-h-11">
+                <Button type="button" variant="outline" data-testid="deploy-mark" disabled={locked || !rel || mark.isPending || marking} onClick={() => setMarking(true)}>
                   <CheckCheckIcon className="size-4" aria-hidden />Mark as deployed
                 </Button>
               </div>
@@ -347,7 +347,7 @@ export default function DeploymentPage() {
               {!view.sandbox_configured ? (
                 <p data-testid="deploy-no-sandbox" id="deploy-no-sandbox" className="text-xs text-muted-foreground">
                   No sandbox is configured, so Verify is off.{' '}
-                  <Link to={`${repoPath(repo, '/settings')}#sandboxes`} data-testid="deploy-sandbox-settings-link" className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Set one up in the repo settings</Link>
+                  <Link to={`${repoPath(repo, '/settings')}#sandboxes`} data-testid="deploy-sandbox-settings-link" className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:items-center">Set one up in the repo settings</Link>
                 </p>
               ) : null}
             </div>

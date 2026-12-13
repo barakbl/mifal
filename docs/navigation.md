@@ -59,7 +59,13 @@ On a coarse pointer (`pointer: coarse`: phones and tablets in touch mode) every 
 `web/src/index.css` enforces it for buttons, links, tabs, radios, summaries, selects and inputs. An inline link in a
 sentence takes the `touch-target-inline` class (an invisible 44 px hit area); a custom block control takes
 `touch-target`. Do not add `max-md:min-h-11`. `web/e2e/touch-targets.spec.ts` audits the main pages in the `mobile`
-project; its short allowlist is in `web/e2e/touch-audit.ts`.
+project; its short allowlist is in `web/e2e/touch-audit.ts` (a dense table opts in with `data-touch="dense"`).
+
+**Overlapping hit areas.** `touch-target-inline` is a pseudo-element centred on the link's box. Two inline links less
+than 44 px apart get overlapping hit areas (the later one in DOM order wins the overlap): put links that sit side by
+side in a row or list with `gap-*` of 44 px between centres, or make them block controls. A parent with `overflow: hidden`
+clips the pseudo-element. A link that can wrap over several lines (a `break-all` URL) takes `touch-target-block` instead:
+it becomes `inline-block` with vertical padding, so the hit area follows the text and the layout does not move.
 
 ## Labels and badges
 

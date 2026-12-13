@@ -358,7 +358,7 @@ function NoteRow({ note }: { note: BrainNote }) {
         <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Last used</dt><dd data-testid="use-last" className="font-medium text-foreground">{note.last_used ? formatRelative(note.last_used) : 'never'}</dd></div>
       </dl>
       {note.obsidian_url && (
-        <a href={note.obsidian_url} data-testid="open-obsidian" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 max-md:min-h-11 max-md:items-center">
+        <a href={note.obsidian_url} data-testid="open-obsidian" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 max-md:items-center">
           Open in Obsidian <ExternalLinkIcon className="size-3" aria-hidden />
         </a>
       )}
@@ -515,7 +515,7 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
                 <>
                   <p className={cn('mt-1 text-xs break-words whitespace-pre-line text-foreground/80', !open.has(c.id) && 'line-clamp-3')} data-testid="candidate-body">{c.body_md}</p>
                   {c.body_md.length > 160 && (
-                    <button type="button" className="mt-0.5 text-xs text-primary underline-offset-2 hover:underline max-md:min-h-11" aria-expanded={open.has(c.id)} data-testid="candidate-more"
+                    <button type="button" className="mt-0.5 text-xs text-primary underline-offset-2 hover:underline" aria-expanded={open.has(c.id)} data-testid="candidate-more"
                       onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n })}>
                       {open.has(c.id) ? 'Show less' : 'Show more'}
                     </button>

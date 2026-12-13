@@ -47,7 +47,7 @@ export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: {
             type="button"
             data-testid="skill-row"
             onClick={() => onOpen(s.id)}
-            className="flex w-full items-start gap-3 rounded-xl border bg-card p-4 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+            className="flex w-full items-start gap-3 rounded-xl border bg-card p-4 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
               <SkillIcon name={s.icon} className="size-5" />

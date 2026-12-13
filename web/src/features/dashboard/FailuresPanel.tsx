@@ -49,7 +49,7 @@ export function FailuresPanel({ reasons, activeReason, onReason }: Props) {
                     aria-pressed={activeReason === r.reason}
                     aria-label={`${r.reason}: ${r.count} ${r.count === 1 ? 'failure' : 'failures'}, ${formatPct(r.pct)}. Filter by this reason`}
                     onClick={() => onReason(activeReason === r.reason ? '' : r.reason)}
-                    className={cn('w-full rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11', activeReason === r.reason && 'bg-muted ring-1 ring-border')}
+                    className={cn('w-full rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring ', activeReason === r.reason && 'bg-muted ring-1 ring-border')}
                   >
                     <span className="flex items-baseline justify-between gap-3 text-sm">
                       <span className="min-w-0 truncate font-mono text-xs">{r.reason}</span>

@@ -56,7 +56,7 @@ function Bars({ rows, metric, testid, color, active, onPick, canPick }: { rows: 
                 aria-pressed={active?.(r) ?? false}
                 aria-label={`${r.label}: ${value}, ${formatPct(r.pct)}. Filter by this`}
                 onClick={() => onPick(r)}
-                className={cn('w-full rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11', active?.(r) && 'bg-muted ring-1 ring-border')}
+                className={cn('w-full rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring ', active?.(r) && 'bg-muted ring-1 ring-border')}
               >
                 {body}
               </button>

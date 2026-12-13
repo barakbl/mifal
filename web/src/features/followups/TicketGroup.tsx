@@ -50,7 +50,7 @@ function Group({ group, selected, locked, onSelectMany, ...card }: Props) {
         <h2 className="min-w-0 flex-1">
         <button
           type="button"
-          className="flex w-full min-w-0 items-start gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
+          className="flex w-full min-w-0 items-start gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen((o) => !o)}
@@ -68,7 +68,7 @@ function Group({ group, selected, locked, onSelectMany, ...card }: Props) {
         </button>
         </h2>
         {group.prUrl && (
-          <a href={group.prUrl} target="_blank" rel="noopener noreferrer" data-testid="group-pr" className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
+          <a href={group.prUrl} target="_blank" rel="noopener noreferrer" data-testid="group-pr" className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
             PR<ExternalLinkIcon className="size-3" aria-hidden /><span className="sr-only">(opens on GitHub)</span>
           </a>
         )}
@@ -93,7 +93,7 @@ function Group({ group, selected, locked, onSelectMany, ...card }: Props) {
             <button
               type="button"
               data-testid="group-show-more"
-              className="rounded-md px-1 py-1 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+              className="rounded-md px-1 py-1 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => setAll(true)}
             >
               Show {hidden} more

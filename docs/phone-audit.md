@@ -13,7 +13,7 @@ seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a
 | rule | meaning |
 |---|---|
 | `sideways-scroll` | `scrollWidth > clientWidth`, or content cut off by an `overflow: hidden` ancestor; names the widest elements |
-| `touch-target` | a visible control under 44 x 44 px (touch sizes: all three; `TARGET_ALLOW` is the short allowlist, each with a reason) |
+| `touch-target` | a visible control under 44 x 44 px (touch sizes: all three, 768 px too, set up with `hasTouch` so a touch tablet gets the rule; `TARGET_ALLOW` is the short allowlist, each with a reason) |
 | `clipped-text` | text cut by `overflow: hidden` without an ellipsis, a `title`/`data-hint`, or an expand control |
 | `tab-bar` | the bottom tab bar is visible where the route has one (below 768 px) and absent where it should not be |
 | `console-error` | a console error or uncaught exception (`CONSOLE_IGNORE` lists the few ignored, with reasons) |
@@ -92,6 +92,6 @@ brief, the API) look for `.png` and then `.jpg`.
 at the chosen width and theme, the violations and the skipped routes. API: `GET /api/runs/{ticket}/{seq}/phone-audit` (the pairs, as
 paths under `phone-audit/`) and `GET /api/runs/{ticket}/{seq}/phone-audit/{side}/{path}` (one image; 404 outside the folder).
 
-Not reproduced yet by the seed: the Daily day separator and the Follow-ups Ask button of the sideways-scroll ticket (#729). The board (622 px) and Knowledge (625 px) overflow, with widths that differ from the ticket's 674 and 600 px. Run chips are covered by the run-page route. Add them to `phone-seed.ts` (`mockContent`) when #729 lands, so the audit shows them fixed.
+The seed reproduces the Daily "Since last daily" line with its `·` separators (`mockContent`, route `/r/:repo/daily`) and the Follow-ups page with its floating Ask button next to long items (route `/r/:repo/follow-ups`). Board and Knowledge overflow widths differ from the ticket's 674 and 600 px because the data differs; the audit still fails the same way on the same content. Run chips are covered by the run-page route.
 
 The phone rules the audit enforces are in `docs/navigation.md` ("Phone rules").

@@ -95,12 +95,12 @@ export function PickCard({ pick, index, board, pendingIds, state, onState }: {
             <span className="font-normal text-muted-foreground">in Ready</span>
           </p>
         ) : (
-          <Button type="button" size="sm" onClick={() => void create()} disabled={busy || (!board && !number) || gone.length > 0} data-testid="pick-create" className="max-md:min-h-11">
+          <Button type="button" size="sm" onClick={() => void create()} disabled={busy || (!board && !number) || gone.length > 0} data-testid="pick-create">
             {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <TicketPlusIcon />}
             {number ? 'Retry linking' : 'Create ticket in Ready'}
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" onClick={() => setPreview(true)} data-testid="pick-preview" className="max-md:min-h-11">
+        <Button type="button" size="sm" variant="outline" onClick={() => setPreview(true)} data-testid="pick-preview">
           <EyeIcon /> Preview
         </Button>
       </div>
@@ -113,7 +113,7 @@ export function PickCard({ pick, index, board, pendingIds, state, onState }: {
           </DialogHeader>
           <pre className="font-sans text-sm break-words whitespace-pre-wrap" data-testid="pick-preview-body">{pick.draft.body}</pre>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPreview(false)} className="max-md:min-h-11">Close</Button>
+            <Button type="button" variant="outline" onClick={() => setPreview(false)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -159,7 +159,7 @@ export function FixedList({ fixed, pendingIds }: { fixed: FollowUpFixed[]; pendi
       {done || open.length === 0 ? (
         <p role="status" className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium" data-testid="fixed-done"><CheckIcon className="size-4" aria-hidden /> Closed</p>
       ) : (
-        <Button type="button" size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={busy} data-testid="fixed-close" className="mt-3 max-md:min-h-11">
+        <Button type="button" size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={busy} data-testid="fixed-close" className="mt-3">
           {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <XIcon />}
           Close these {open.length}
         </Button>

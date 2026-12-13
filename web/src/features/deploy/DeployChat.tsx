@@ -52,7 +52,7 @@ export function DeployChat({ repo, sha, exclude }: { repo: string; sha: string; 
           placeholder="Is it safe to deploy this today?"
           className="min-h-11 min-w-0 flex-1 resize-y rounded-lg border bg-background px-3 py-2 text-sm"
         />
-        <Button type="submit" data-testid="deploy-chat-send" disabled={!text.trim() || send.isPending} className="max-md:min-h-11">
+        <Button type="submit" data-testid="deploy-chat-send" disabled={!text.trim() || send.isPending}>
           <SendIcon className="size-4" aria-hidden />Send
         </Button>
       </form>

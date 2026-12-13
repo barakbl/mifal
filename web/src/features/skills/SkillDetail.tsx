@@ -203,7 +203,7 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
             {SKILL_DOES.map((d) => (
               <button
                 key={d} type="button" aria-pressed={does.includes(d)} onClick={() => toggleDoes(d)}
-                className={cn('rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11',
+                className={cn('rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ',
                   does.includes(d) ? 'border-brand bg-brand/10 text-foreground' : 'text-muted-foreground hover:bg-muted')}
               >
                 {d}

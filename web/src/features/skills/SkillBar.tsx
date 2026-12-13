@@ -89,8 +89,8 @@ export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps
             className="max-h-32 min-h-14 resize-none"
           />
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={disabled} className="max-md:min-h-11">Run {notesFor.label}</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setNotesFor(null)} className="max-md:min-h-11">Cancel</Button>
+            <Button type="submit" size="sm" disabled={disabled}>Run {notesFor.label}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setNotesFor(null)}>Cancel</Button>
           </div>
         </form>
       )}
@@ -113,7 +113,7 @@ function SkillMenu({ skills, open, onOpenChange, disabled, onStart, onNotes }: {
   }, [skills, q])
   return (
     <Popover open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setQ('') }}>
-      <PopoverTrigger render={<Button type="button" variant="outline" size="sm" disabled={disabled} data-testid="skill-menu" className="max-md:min-h-11" />}>
+      <PopoverTrigger render={<Button type="button" variant="outline" size="sm" disabled={disabled} data-testid="skill-menu" />}>
         Skills <EllipsisIcon />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-2 p-2" data-testid="skill-menu-list">

@@ -135,7 +135,7 @@ export function ChatPanel({ className }: { className?: string }) {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="Messages" data-testid="chat-messages" ref={log}>
         {items.length > 0 && (
           <div className="flex items-center justify-end gap-1">
-            <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="chat-clear" className="text-muted-foreground max-md:min-h-11">
+            <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="chat-clear" className="text-muted-foreground">
               New chat
             </Button>
           </div>
@@ -148,7 +148,7 @@ export function ChatPanel({ className }: { className?: string }) {
             </p>
             <div className="flex flex-wrap gap-2">
               {STARTERS.map((s) => (
-                <Button key={s} type="button" variant="outline" size="sm" disabled={pending} onClick={() => sendText(s)} className="h-auto min-h-9 py-1.5 text-left whitespace-normal max-md:min-h-11">
+                <Button key={s} type="button" variant="outline" size="sm" disabled={pending} onClick={() => sendText(s)} className="h-auto min-h-9 py-1.5 text-left whitespace-normal">
                   <SparklesIcon /> {s}
                 </Button>
               ))}
@@ -171,7 +171,7 @@ export function ChatPanel({ className }: { className?: string }) {
               <QuestionCards questions={it.questions} disabled={pending} onSend={(t) => sendText(t)} />
             )}
             {it.error && (
-              <Button type="button" variant="outline" size="sm" onClick={retry} disabled={pending} data-testid="chat-retry" className="max-md:min-h-11">
+              <Button type="button" variant="outline" size="sm" onClick={retry} disabled={pending} data-testid="chat-retry">
                 <RotateCcwIcon /> Retry
               </Button>
             )}
@@ -248,7 +248,7 @@ function ProposalCard({ base, stale, proposal, applied, onApply, label }: { labe
         onClick={onApply}
         data-testid="chat-apply"
         aria-label={applied ? undefined : label}
-        className="mt-3 max-md:min-h-11"
+        className="mt-3"
       >
         {applied ? <CheckIcon /> : <SparklesIcon />}
         {applied ? 'Applied' : stale ? 'Apply anyway' : 'Apply to workflow'}

@@ -145,7 +145,7 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
         <div className="flex min-w-0 items-baseline gap-x-2 text-[10.5px] text-muted-foreground">
           {counts.phase && <span className="shrink-0 font-medium">{counts.phase}</span>}
           {timeText && <Hint text={"Time since the step got a check slot, and the usual time from earlier runs"}><span className="shrink-0 tabular-nums">{timeText}</span></Hint>}
-          {counts.current && <Hint text={counts.current}><span className="min-w-0 flex-1 truncate font-mono">{counts.current}</span></Hint>}
+          {counts.current && <Hint text={counts.current} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-mono">{counts.current}</span></Hint>}
         </div>
       )}
       {stallText && <span role="status" data-testid="progress-stalled" className="text-[11px] font-medium text-status-warn-text">{stallText}</span>}
