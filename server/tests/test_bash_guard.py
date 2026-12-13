@@ -110,7 +110,7 @@ def test_cwd_is_tracked_across_calls_by_the_hook(tree: Path) -> None:
 
     def run(cmd: str) -> bool:
         out = asyncio.run(hook({"tool_name": "Bash", "tool_input": {"command": cmd}}, None, None))
-        return bool(out)  # a denial is a non-empty answer
+        return out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
     assert run("ls ../../../docs")  # from the worktree root that climbs out
     assert not run("cd server/src/mifal")
