@@ -31,16 +31,42 @@
   if (!box || typeof box.showModal !== 'function') return
   const view = box.querySelector('.view')
   const title = box.querySelector('.bar p')
-  for (const link of document.querySelectorAll('a.shot')) {
+  const count = box.querySelector('.count')
+  const links = [...document.querySelectorAll('a.shot')]
+  let index = 0
+  const show = (i) => {
+    index = (i + links.length) % links.length
+    const link = links[index]
+    view.replaceChildren(link.querySelector('picture').cloneNode(true))
+    view.classList.toggle('is-phone', !!link.closest('.phone'))
+    title.textContent = link.dataset.title
+    count.textContent = `${index + 1} / ${links.length}`
+  }
+  links.forEach((link, i) => {
     link.addEventListener('click', (e) => {
       e.preventDefault()
-      view.replaceChildren(link.querySelector('picture').cloneNode(true))
-      view.classList.toggle('is-phone', !!link.closest('.phone'))
-      title.textContent = link.dataset.title
+      show(i)
       box.showModal()
-      box.querySelector('button').focus()
+      box.querySelector('.lb-close').focus()
     })
-  }
+  })
+  box.querySelector('.lb-prev').addEventListener('click', () => show(index - 1))
+  box.querySelector('.lb-next').addEventListener('click', () => show(index + 1))
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); show(index - 1) }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); show(index + 1) }
+  })
+  // swipe: a mostly horizontal drag of more than 50 px
+  let start = null
+  view.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY } })
+  view.addEventListener('pointercancel', () => { start = null })
+  view.addEventListener('pointerup', (e) => {
+    if (!start) return
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    start = null
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) show(dx < 0 ? index + 1 : index - 1)
+  })
   box.addEventListener('click', (e) => { if (e.target === box) box.close() }) // the backdrop
   box.addEventListener('close', () => view.replaceChildren())
 })()

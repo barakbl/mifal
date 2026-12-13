@@ -71,10 +71,18 @@ code, pre { font-family: var(--mono); }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.5rem; }
 .brand { display: inline-flex; align-items: center; gap: 0.6rem; color: var(--foreground); text-decoration: none; font-weight: 650; letter-spacing: -0.01em; }
 .brand svg { width: 1.75rem; height: 1.75rem; }
-.top nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
-.top nav a { color: var(--muted-foreground); text-decoration: none; display: inline-flex; align-items: center; min-height: 2.75rem; }
+.top nav { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+.top nav a { color: var(--muted-foreground); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; padding-inline: 0.5rem; white-space: nowrap; }
 .top nav a:hover { color: var(--foreground); }
-@media (max-width: 40rem) { .top nav .hide-sm { display: none; } }
+/* phones: the nav is a second, scrollable row of the sticky header; no JS needed */
+@media (max-width: 52rem) {
+  html { scroll-padding-block-start: 7.5rem; }
+  .top .wrap { flex-wrap: wrap; gap: 0; min-height: 0; }
+  .top .brand { min-height: 3rem; }
+  .top nav { flex: 1 0 100%; gap: 0; overflow-x: auto; scrollbar-width: none; margin-inline: -0.5rem; padding-inline: 0.25rem; }
+  .top nav::-webkit-scrollbar { display: none; }
+  .top nav a { padding-inline: 0.75rem; }
+}
 
 /* buttons */
 .btn {
@@ -151,13 +159,14 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 
 /* gallery */
 .gallery { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
-.gallery li.phone { grid-row: span 1; }
+.gallery li.phone { grid-column: 1 / -1; }
 .gallery figure { margin: 0; height: 100%; display: flex; flex-direction: column; }
 .shot { display: block; flex: 1; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); overflow: hidden; background: var(--card); cursor: zoom-in; box-shadow: var(--shadow); transition: transform 0.2s ease; }
 .shot:hover { transform: translateY(-3px); }
 .shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.phone .shot { display: grid; place-items: start center; background: var(--muted); }
-.phone .shot img { width: auto; max-height: 26rem; height: auto; object-fit: contain; }
+.phone .shot { display: grid; place-items: start center; background: var(--muted); flex: 0 1 auto; width: min(100%, 22rem); margin-inline: auto; }
+.phone .shot img { width: 100%; height: auto; object-fit: contain; }
+.phone figcaption { text-align: center; }
 .gallery figcaption { margin-block-start: 0.75rem; font-size: 0.92rem; color: var(--muted-foreground); }
 .gallery figcaption strong { display: block; color: var(--foreground); font-size: 1rem; }
 
@@ -167,8 +176,12 @@ dialog.lightbox {
 }
 dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .lightbox .bar { position: sticky; inset-block-start: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem; padding-inline-start: 1.1rem; background: var(--card); border-block-end: 1px solid var(--border); }
-.lightbox .bar p { margin: 0; font-weight: 600; }
-.lightbox .bar .btn { padding: 0.4rem 0.9rem; }
+.lightbox .bar p { margin: 0; font-weight: 600; margin-inline-end: auto; }
+.lightbox .bar .count { color: var(--muted-foreground); font-size: 0.9rem; white-space: nowrap; }
+.lightbox .bar .ctl { display: flex; align-items: center; gap: 0.5rem; }
+.lightbox .bar .btn { padding: 0.4rem 0.9rem; min-height: 2.75rem; min-width: 2.75rem; font-size: 1.25rem; }
+.lightbox .bar .lb-close { font-size: 0.95rem; }
+.lightbox .view { touch-action: pan-y pinch-zoom; }
 .lightbox .view img { margin-inline: auto; width: 100%; max-width: 80rem; }
 .lightbox .view.is-phone img { max-width: 26rem; }
 
@@ -182,11 +195,11 @@ dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backd
 .install-steps p { margin: 0 0 0.6rem; color: var(--muted-foreground); font-size: 0.93rem; }
 .install-steps .body { min-width: 0; }
 .code { position: relative; margin: 0; }
-.code pre { margin: 0; padding: 0.95rem 4.6rem 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); overflow-x: auto; font-size: 0.9rem; line-height: 1.5; }
+.code pre { margin: 0; padding: 0.95rem 5.5rem 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); overflow-x: auto; font-size: 0.9rem; line-height: 1.5; }
 .code pre::before { content: "$ "; color: var(--muted-foreground); user-select: none; }
 .copy {
   position: absolute; inset-block-start: 50%; inset-inline-end: 0.5rem; translate: 0 -50%;
-  padding: 0.35rem 0.7rem; border: 1px solid var(--border); border-radius: calc(var(--radius) * 0.8);
+  min-height: 2.75rem; min-width: 2.75rem; padding: 0.35rem 1rem; border: 1px solid var(--border); border-radius: calc(var(--radius) * 0.8);
   background: var(--card); color: var(--foreground); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
 }
 .copy:hover { background: var(--background); }

@@ -54,8 +54,20 @@ npx lighthouse http://127.0.0.1:8931/index.html --preset=desktop --view
 npx lighthouse http://127.0.0.1:8931/index.html --view
 ```
 
-Last measured (Lighthouse, headless Chrome): 100 / 100 / 100 / 100 for performance, accessibility, best practices
-and SEO, on both desktop and mobile.
+Last measured (Lighthouse, headless Chrome, after the phone nav and lightbox controls): 100 / 100 / 100 / 100 for
+performance, accessibility, best practices and SEO, on both desktop and mobile. A cold first desktop run once gave a
+performance score of 69; three reruns gave 100 each, so report the median of three.
+
+## Phones
+
+- Below 52rem the header nav is a second, horizontally scrollable row of the sticky header, with all five links and no
+  JS, so Screenshots and Install are one tap away.
+- Header links, the copy buttons and the lightbox buttons are at least 44 x 44 px.
+- The lightbox has previous and next buttons (wrapping, with an "n / N" counter), ArrowLeft / ArrowRight and a swipe
+  on touch.
+- The phone screenshot spans the gallery row at its own aspect ratio (up to 22rem wide), not a 16:10 crop.
+- `web/e2e/site.spec.ts` checks these in the `mobile` Playwright project (`cd web && npx playwright test site.spec.ts
+  --project=mobile`). The PR shows the page at 1440 px and 390 px, light and dark.
 
 ## Hosting
 

@@ -180,3 +180,13 @@ def test_the_page_names_no_private_path_or_address() -> None:
     # the only repo it names is the project's own
     owners = set(re.findall(r"github\.com/([\w.-]+)/([\w-]+)", text))
     assert owners == {("barakbl", "mifal")}, owners
+
+
+def test_phone_nav_lightbox_controls_and_tap_targets() -> None:
+    html = INDEX.read_text(encoding="utf-8")
+    css = (PUBLIC / "style.css").read_text(encoding="utf-8")
+    js = (PUBLIC / "site.js").read_text(encoding="utf-8")
+    assert "hide-sm" not in html and "hide-sm" not in css  # the nav is not hidden on phones
+    assert "@media (max-width: 52rem)" in css
+    assert 'aria-label="Previous screenshot"' in html and 'aria-label="Next screenshot"' in html
+    assert "ArrowLeft" in js and "ArrowRight" in js and "pointerup" in js
