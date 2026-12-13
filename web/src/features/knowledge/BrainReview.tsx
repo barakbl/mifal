@@ -522,8 +522,8 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
               )}
             </div>
             <div className="flex gap-2 max-sm:w-full">
-              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => keepCandidate.mutate(c.id)} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
-              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => dropCandidate.mutate(c.id)} data-testid="candidate-drop">Drop</Button>
+              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => keepCandidate.mutate(c.id)} aria-label={`Keep ${c.title}`} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
+              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => dropCandidate.mutate(c.id)} aria-label={`Drop ${c.title}`} data-testid="candidate-drop">Drop</Button>
             </div>
           </li>
         ))}
