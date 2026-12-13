@@ -139,10 +139,11 @@ export function useRunChat(ticket: string, seq: number) {
 }
 
 /** #714: what the step was given (null for a run without `context.json`). */
-export function useStepContext(ticket: string, seq: number, id: string, enabled = true) {
+/** `status` is in the key so the query reloads when the step finishes (it was null while running). */
+export function useStepContext(ticket: string, seq: number, id: string, enabled = true, status?: string) {
   const repo = useRepoId()
   return useQuery({
-    queryKey: qk.stepContext(repo, ticket, seq, id),
+    queryKey: [...qk.stepContext(repo, ticket, seq, id), status ?? null],
     queryFn: () => api.getStepContext(repo, ticket, seq, id),
     enabled,
     staleTime: 60_000,

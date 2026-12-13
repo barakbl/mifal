@@ -74,7 +74,7 @@ describe('ContextTab', () => {
     m.getStepContext.mockResolvedValue(report)
     renderWithProviders(<ContextTab ticket="7" seq={1} stepId="04-coder" onOpenSection={() => {}} />)
     expect(await screen.findByTestId('context-tab')).toBeInTheDocument()
-    expect(screen.getByTestId('context-warnings')).toHaveTextContent('Personal setup')
+    expect(screen.queryByTestId('context-warnings')).toBeNull()
     expect(screen.getByTestId('context-start-total')).toHaveTextContent('chars/3.5')
     expect(screen.getAllByTestId('context-section').map((b) => b.getAttribute('data-section'))).toEqual([null, null, 'agent_file', 'issue', 'progress'])
     expect(screen.getByText(/Progress so far \(cut short\)/)).toBeInTheDocument()
@@ -102,6 +102,14 @@ describe('ContextTab', () => {
     m.getStepContext.mockResolvedValue(null)
     renderWithProviders(<ContextTab ticket="7" seq={1} stepId="04-coder" onOpenSection={() => {}} />)
     expect(await screen.findByTestId('context-empty')).toHaveTextContent('No context data for this run')
+  })
+})
+
+describe('ContextTab running', () => {
+  it('says the context appears when the step finishes', async () => {
+    m.getStepContext.mockResolvedValue(null)
+    renderWithProviders(<ContextTab ticket="7" seq={1} stepId="04-coder" running onOpenSection={() => {}} />)
+    expect(await screen.findByTestId('context-empty')).toHaveTextContent('appears when the step finishes')
   })
 })
 

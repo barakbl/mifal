@@ -173,20 +173,19 @@ function Hidden({ report }: { report: ContextReport }) {
 }
 
 /** The Context tab of an agent step (#714): the starting context by source, its growth, the heaviest results. */
-export function ContextTab({ ticket, seq, stepId, onOpenSection }: { ticket: string; seq: number; stepId: string; onOpenSection: (report: ContextReport, sectionId: string) => void }) {
-  const q = useStepContext(ticket, seq, stepId)
+export function ContextTab({ ticket, seq, stepId, running = false, onOpenSection }: { ticket: string; seq: number; stepId: string; running?: boolean; onOpenSection: (report: ContextReport, sectionId: string) => void }) {
+  const q = useStepContext(ticket, seq, stepId, true, running ? 'running' : 'done')
   const [showAll, setShowAll] = useState(false)
   if (q.isPending) return <Skeleton className="h-32 w-full" aria-label="Loading" />
   if (q.isError) return <p className="text-sm text-muted-foreground">Could not load the context.</p>
   const report = q.data
-  if (!report) return <p className="py-3 text-sm text-muted-foreground" data-testid="context-empty">No context data for this run</p>
+  if (!report) return <p className="py-3 text-sm text-muted-foreground" data-testid="context-empty">{running ? 'The context appears when the step finishes.' : 'No context data for this run'}</p>
   return (
     <div className="space-y-4" data-testid="context-tab">
-      <ContextWarnings warnings={report.warnings} />
       {report.warnings.length > 0 && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">
           {(showAll ? report.warnings : report.warnings.slice(0, 3)).map((w, i) => <li key={i}>{w.message}</li>)}
-          {report.warnings.length > 3 && !showAll && <li><button className="underline" onClick={() => setShowAll(true)}>Show all {report.warnings.length}</button></li>}
+          {report.warnings.length > 3 && !showAll && <li><button className="rounded px-1 py-1 underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11" onClick={() => setShowAll(true)}>Show all {report.warnings.length}</button></li>}
         </ul>
       )}
       <StartingBar report={report} onOpenSection={(id) => onOpenSection(report, id)} />

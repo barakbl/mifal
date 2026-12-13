@@ -61,16 +61,33 @@ function LogView({ ticket, seq, step, files }: { ticket: string; seq: number; st
   )
 }
 
-/** The prompt text; `jump` (0..1) scrolls to that share of it once it shows (a click on a section of the Context tab). */
-function PromptPane({ text, jump }: { text: string; jump: number | null }) {
+export interface PromptJump { title: string; share: number }
+
+/** The prompt text; `jump` scrolls to the heading that carries the section's title (else to its share of the text) and marks it (a click on a section of the Context tab). */
+function PromptPane({ text, jump }: { text: string; jump: PromptJump | null }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [marked, setMarked] = useState(false)
   useEffect(() => {
-    if (jump != null && ref.current) ref.current.scrollTop = jump * ref.current.scrollHeight
+    const box = ref.current
+    if (!jump || !box) return
+    const want = jump.title.trim().toLowerCase()
+    const heads = Array.from(box.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+    const hit = heads.find((h) => (h.textContent ?? '').trim().toLowerCase() === want) ?? heads.find((h) => (h.textContent ?? '').toLowerCase().includes(want))
+    if (hit) {
+      box.scrollTop = hit.offsetTop - box.offsetTop
+      hit.classList.add('bg-status-warn/15', 'rounded')
+      setMarked(true)
+      const t = setTimeout(() => hit.classList.remove('bg-status-warn/15', 'rounded'), 2500)
+      return () => { clearTimeout(t); hit.classList.remove('bg-status-warn/15', 'rounded') }
+    }
+    box.scrollTop = jump.share * box.scrollHeight
+    setMarked(false)
   }, [jump, text])
   return (
-    <div className="relative">
+    <div className="relative space-y-1.5">
+      {jump && <p className="text-xs text-muted-foreground" data-testid="prompt-jump-note">Jumped to {jump.title}{marked ? '' : ' (about where it starts)'}</p>}
       <CopyButton text={text} label="Copy prompt" className="absolute top-1.5 right-3 z-[1]" />
-      <div ref={ref} tabIndex={0} data-testid="prompt-scroller" className={cn('max-h-[28rem] overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50')}>
+      <div ref={ref} tabIndex={0} data-testid="prompt-scroller" className={cn('relative max-h-[28rem] overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50')}>
         <MarkdownPreview source={text} />
       </div>
     </div>
@@ -92,12 +109,12 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   // a "Where to look" file link clicked while this panel is already open
   useEffect(() => onDiffFocus((f) => { if (f.step === step.id) setTab('diff') }), [step.id])
   const running = step.status === 'running'
-  const [promptJump, setPromptJump] = useState<number | null>(null)
+  const [promptJump, setPromptJump] = useState<PromptJump | null>(null)
   const openSection = (report: ContextReport, sectionId: string) => {
-    setPromptJump(sectionOffset(report, sectionId))
+    setPromptJump({ title: report.sections.find((x) => x.id === sectionId)?.title ?? sectionId, share: sectionOffset(report, sectionId) })
     setTab('prompt')
   }
-  const ctxQ = useStepContext(ticket, seq, step.id, step.node_type === 'agent' && !!step.files.prompt)
+  const ctxQ = useStepContext(ticket, seq, step.id, step.node_type === 'agent' && !!step.files.prompt, step.status)
 
   // a ref link clicked while this panel is already open
   useEffect(() => {
@@ -140,7 +157,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           {step.commit && <span className="inline-flex items-center gap-1">commit {step.commit.slice(0, 7)}<CopyButton text={step.commit} label="Copy commit sha" size="icon-xs" className="size-4 [&_svg]:size-3" /></span>}
         </p>
       )}
-      {ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
+      {tab !== 'context' && ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
@@ -151,7 +168,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
       {tabs.length === 0 || !tab ? (
         step.error || structured ? null : <p className="py-3 text-sm text-muted-foreground">{running ? 'Waiting for output…' : 'Nothing was recorded for this step.'}</p>
       ) : (
-        <Tabs value={tab} onValueChange={(v) => setTab(v as StepTab)}>
+        <Tabs value={tab} onValueChange={(v) => { if (v !== 'prompt') setPromptJump(null); setTab(v as StepTab) }}>
           <div className="-mx-1 overflow-x-auto px-1 pb-1">
             <TabsList variant="line" className="h-8 w-max" aria-label="Step details">
               {tabs.map((t) => (
@@ -193,7 +210,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
             </FileText>
           </TabsContent>
           <TabsContent value="context" className="pt-1">
-            <ContextTab ticket={ticket} seq={seq} stepId={step.id} onOpenSection={openSection} />
+            <ContextTab ticket={ticket} seq={seq} stepId={step.id} running={running} onOpenSection={openSection} />
           </TabsContent>
         </Tabs>
       )}
