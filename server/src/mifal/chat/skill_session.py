@@ -122,7 +122,9 @@ def _row_to_session(row: ChatSessionRow) -> SkillSession:
 
 
 def _purge(s: Session) -> None:
-    cutoff = utcnow() - SESSION_TTL
+    """Rows idle for twice the TTL go; a row between one and two TTLs is dead (`get` skips it) but kept for one more
+    read, so `take_expired` can tell its user that the session ended."""
+    cutoff = utcnow() - 2 * SESSION_TTL
     s.exec(delete(ChatSessionRow).where(col(ChatSessionRow.last_active_at) < cutoff))  # type: ignore[call-overload]
 
 
@@ -132,12 +134,33 @@ def _find(s: Session, service: str, user_id: str) -> ChatSessionRow | None:
 
 
 def get(home: Home, service: str, user_id: str) -> SkillSession | None:
-    """The user's live session. Expired rows (24 hours idle) of everybody are deleted first."""
+    """The user's live session. Rows idle for more than 24 hours are not live; very old ones are deleted."""
     with Session(home_engine(home)) as s:
         _purge(s)
         row = _find(s, service, user_id)
         s.commit()
-        return _row_to_session(row) if row is not None else None
+        if row is None or _expired(row):
+            return None
+        return _row_to_session(row)
+
+
+def _expired(row: ChatSessionRow) -> bool:
+    last = row.last_active_at
+    now = utcnow()
+    if last.tzinfo is None and now.tzinfo is not None:
+        last = last.replace(tzinfo=now.tzinfo)
+    return now - last > SESSION_TTL
+
+
+def take_expired(home: Home, service: str, user_id: str) -> bool:
+    """Whether this user's own session expired (24 hours idle). The row is deleted, so the note is told once."""
+    with Session(home_engine(home)) as s:
+        row = _find(s, service, user_id)
+        if row is None or not _expired(row):
+            return False
+        s.delete(row)
+        s.commit()
+        return True
 
 
 def start(home: Home, session: SkillSession) -> None:

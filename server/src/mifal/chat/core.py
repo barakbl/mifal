@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.chat")
 
+EXPIRED_NOTE = "Your skill session expired after 24 hours idle."
 HELP = """mifal chat: tap the buttons of /start, or use the commands:
 /repos - list repos
 /repo <id> - choose the repo to work on
@@ -179,10 +180,13 @@ class ChatController:
                     notify.clear_pending(self.hub, msg)
                 elif arg:  # the next plain message after "Answer" is the answer, after a confirmation
                     return await notify.take_text(self, msg, answering, arg)
+            expired = ""
             if not cmd and arg:  # free text only means something inside a skill session (otherwise: the menu)
                 session = skill_session.get(self.hub.home, msg.service, msg.user_id)
                 if session is not None:
                     return await self._skill_turn(msg, session, arg)
+                if skill_session.take_expired(self.hub.home, msg.service, msg.user_id):
+                    expired = EXPIRED_NOTE
             if cmd in ("start", "menu"):
                 return await self._menu(msg)
             if cmd == "repos":
@@ -207,7 +211,8 @@ class ChatController:
             return str(exc)
         if cmd == "help":
             return self._exit(HELP)
-        return await self._menu(msg, "I didn't understand that. Pick a button, or send /help for the commands.")
+        note = "I didn't understand that. Pick a button, or send /help for the commands."
+        return await self._menu(msg, f"{expired}\n\n{note}" if expired else note)
 
     def _pending_key(self, msg: IncomingMessage) -> str:
         return f"chat_new:{msg.service}:{msg.user_id}"
@@ -276,7 +281,7 @@ class ChatController:
             text += "\n\n" + note
         session = skill_session.get(self.hub.home, msg.service, msg.user_id) if self._skills_on() else None
         if session is not None:
-            text += f"\n\n🧩 A skill session is open ({session.skill_id}): send a message to continue it."
+            text += f"\n\n🧩 A skill session is open ({self._skill_label(session)}): send a message to continue it."
         if repo_id is None:
             text += "\n\nChoose a repo to start."
         else:
@@ -437,6 +442,11 @@ class ChatController:
             return self._session_reply("Cancelled: no ticket was created.")
         return await self._ticket_create(msg, session)  # zy
 
+    def _skill_label(self, session: skill_session.SkillSession) -> str:
+        """The skill's label (its id when the skill is not active any more)."""
+        active = next((a for a in self._active_skills(session.repo) if a.skill.id == session.skill_id), None)
+        return active.skill.label if active is not None else session.skill_id
+
     def _active_skills(self, repo_id: str) -> list:
         try:
             return [a for a in skills_mod.active_for(self.hub.home, repo_id, skill_session.CHAT_TYPE)
@@ -504,10 +514,12 @@ class ChatController:
             issue, what = number, f"task #{number} {row.title[:60]}".strip()
             runs = ctx.runtime.index.list(ticket=str(number), limit=1) if ctx.runtime else []
             run_seq = runs[0].seq if runs else None
+        old = skill_session.get(self.hub.home, msg.service, msg.user_id)
         skill_session.start(self.hub.home, skill_session.SkillSession(
             service=msg.service, user_id=msg.user_id, skill_id=skill.id, skill_version=skill.current_version,
             repo=ctx.id, issue=issue, run_seq=run_seq))
-        text = (f"🧩 {skill.label}\n\n" + (f"{skill.purpose}\n\n" if skill.purpose else "")
+        replaced = f"Replaced your open session ({self._skill_label(old)}).\n\n" if old is not None else ""
+        text = (replaced + f"🧩 {skill.label}\n\n" + (f"{skill.purpose}\n\n" if skill.purpose else "")
                 + f"Working on {what} (read-only).\nSend your first message. Tap End to stop; the session also "
                 "ends after 24 hours idle.")
         return Reply(text, _rows([Button("⏹ End", "ze")]))
@@ -538,7 +550,11 @@ class ChatController:
         if not draft:
             return self._session_reply("There is no draft to create. Tap Create ticket to write one.")
         ctx = self.hub.get(session.repo)
-        created = await create_ticket(ctx, CreateIssueRequest(title=draft["title"], body=draft["body"], start=False))
+        try:
+            created = await create_ticket(ctx, CreateIssueRequest(title=draft["title"], body=draft["body"], start=False))
+        except GitHubError as exc:  # the draft stays: Create ticket again retries
+            return self._session_reply(f"Could not create the ticket: GitHub: {exc}. Your draft is kept. "
+                                       "Tap Create ticket to retry.")
         session.draft = None
         skill_session.save(self.hub.home, session)
         return self._session_reply(f"Created #{created.number} in {ctx.id} (in the backlog, not started).\n{created.url}".strip())
