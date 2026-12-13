@@ -1,5 +1,5 @@
-import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
+import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ManagerChat } from './ManagerChat'
 import { KIND_LABEL, waitingLabel } from './lib'
@@ -19,14 +20,14 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   merge_failed: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   run_failed: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   needs_review: { icon: GitPullRequestArrowIcon, cls: 'text-brand' },
-  brain: { icon: BookOpenIcon, cls: 'text-foreground' },
+  brain: { icon: BookOpenIcon, cls: 'text-brand' },
   prod: { icon: PackageIcon, cls: 'text-status-fail-text' },
   setup: { icon: SettingsIcon, cls: 'text-status-warn-text' },
   base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
   manager: { icon: CompassIcon, cls: 'text-brand' },
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
-  web_access: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
+  web_access: { icon: GlobeIcon, cls: 'text-status-warn-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -51,40 +52,73 @@ export function actionLabel(item: AttentionItem): string {
   return ACTION_LABEL[item.action]
 }
 
+/** Longest draft carried in the URL (the review page starts from the same recommended text; a longer one is cut). */
+const MAX_DRAFT = 1500
+
 /** The review page of an item, with the draft the form starts from. */
 function withDraft(link: string, draft: string): string {
-  return `${link}${link.includes('?') ? '&' : '?'}draft=${encodeURIComponent(draft)}`
+  const text = draft.length > MAX_DRAFT ? draft.slice(0, MAX_DRAFT) : draft
+  return `${link}${link.includes('?') ? '&' : '?'}draft=${encodeURIComponent(text)}`
+}
+
+/** The question on the run page: the Answer link opens the answer form there. */
+function withAnchor(link: string): string {
+  return link.includes('#') ? link : `${link}#answer`
+}
+
+/** What a button says to a screen reader: its label and the ticket it acts on, so rows with equal buttons differ. */
+function nameFor(item: AttentionItem, label: string): string {
+  return item.issue_number != null ? `${label} for #${item.issue_number}` : `${label}: ${item.title}`
+}
+
+/** A one-click action's hint: what it will do. */
+const ACTION_HINT: Partial<Record<AttentionAction, string>> = {
+  retry_run: 'Resume from the failed step',
+  retry_merge: 'Run the merge again',
+}
+
+/** "10:30" out of "mifal paused until 10:30: Claude usage limit". */
+function limitUntil(summary: string): string | null {
+  return /until (\d{1,2}:\d{2})/.exec(summary)?.[1] ?? null
 }
 
 /** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
  * ignores the problem for this cause. */
-function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
+function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; op?: ManagerOp; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
   // an answer to a question: "Write my own" opens the review form with the recommended text in it
   const answers = (item.options ?? []).filter((o) => o.action === 'answer' && o.draft)
   const writeOwn = (answers.find((o) => o.recommended) ?? answers[0])?.draft ?? null
+  // only the clicked option shows it is running; the others are just disabled
+  const mine = (index: number) => pending && !!op && 'option' in op && op.option === index
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
         <div key={o.index} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
           <Button
             type="button" variant={o.recommended ? 'default' : 'outline'} data-testid="manager-option" data-recommended={o.recommended ? 'true' : undefined}
-            className={cn(btn, 'sm:shrink-0')} disabled={pending} onClick={() => onRun(item, { option: o.index })}
+            className={cn(btn, 'sm:shrink-0')} disabled={pending} aria-label={nameFor(item, o.label)} aria-busy={mine(o.index) || undefined} onClick={() => onRun(item, { option: o.index })}
           >
-            {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+            {mine(o.index) && <LoaderCircleIcon aria-hidden className="animate-spin" />}
             {o.label}
           </Button>
           {o.why && <span data-testid="manager-why" className="text-xs text-muted-foreground">{o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}</span>}
         </div>
       ))}
       {writeOwn && (
-        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={withDraft(item.link, writeOwn)} data-testid="manager-write-own" />}>
+        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={withDraft(item.link, writeOwn)} data-testid="manager-write-own" aria-label={nameFor(item, 'Write my own')} />}>
           Write my own
         </Button>
       )}
-      <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} onClick={() => onRun(item, { dismiss: true })}>
+      <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} aria-label={nameFor(item, 'Dismiss')} aria-busy={(pending && !!op && 'dismiss' in op) || undefined} onClick={() => onRun(item, { dismiss: true })}>
+        {pending && !!op && 'dismiss' in op && <LoaderCircleIcon aria-hidden className="animate-spin" />}
         Dismiss
       </Button>
-      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} disabled={pending} aria-expanded={open}>
+      {!(item.options ?? []).length && item.link && (
+        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={item.link} data-testid="manager-open-log" aria-label={nameFor(item, 'Open log')} />}>
+          Open log
+        </Button>
+      )}
+      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} aria-label={nameFor(item, 'Discuss')} aria-expanded={open}>
         <MessageSquareIcon aria-hidden /> Discuss
       </Button>
     </div>
@@ -92,7 +126,8 @@ function ManagerOptions({ item, pending, open, btn, onRun, onDiscuss }: { item: 
 }
 
 /** An orphaned stub (#651): turn it into a ticket, re-point it at another ticket, or drop it with a note. */
-function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun'] }) {
+function StubOptions({ item, pending, btn, onRun, errorId }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun']; errorId: string | null }) {
+  const formId = useId()
   const [mode, setMode] = useState<'repoint' | 'drop' | null>(null)
   const [ticket, setTicket] = useState('')
   const [note, setNote] = useState('')
@@ -104,22 +139,22 @@ function StubOptions({ item, pending, btn, onRun }: { item: AttentionItem; pendi
         <Button type="button" data-testid="stub-ticket" className={btn} disabled={pending} onClick={() => onRun(item, { stub: 'ticket' })}>
           {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}Turn into a ticket
         </Button>
-        <Button type="button" variant="outline" data-testid="stub-repoint" className={btn} disabled={pending} aria-expanded={mode === 'repoint'} onClick={() => setMode(mode === 'repoint' ? null : 'repoint')}>
+        <Button type="button" variant="outline" data-testid="stub-repoint" className={btn} disabled={pending} aria-expanded={mode === 'repoint'} aria-controls={mode === 'repoint' ? formId : undefined} onClick={() => setMode(mode === 'repoint' ? null : 'repoint')}>
           Re-point
         </Button>
-        <Button type="button" variant="outline" data-testid="stub-drop" className={btn} disabled={pending} aria-expanded={mode === 'drop'} onClick={() => setMode(mode === 'drop' ? null : 'drop')}>
+        <Button type="button" variant="outline" data-testid="stub-drop" className={btn} disabled={pending} aria-expanded={mode === 'drop'} aria-controls={mode === 'drop' ? formId : undefined} onClick={() => setMode(mode === 'drop' ? null : 'drop')}>
           Drop
         </Button>
       </div>
       {mode === 'repoint' && (
-        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (Number.isInteger(number) && number > 0) onRun(item, { stub: 'repoint', ticket: number }) }}>
-          <Input data-testid="stub-ticket-input" aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} disabled={pending} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
+        <form id={formId} className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (Number.isInteger(number) && number > 0) onRun(item, { stub: 'repoint', ticket: number }) }}>
+          <Input data-testid="stub-ticket-input" autoFocus aria-invalid={errorId ? true : undefined} aria-describedby={errorId ?? undefined} aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} disabled={pending} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
           <Button type="submit" data-testid="stub-repoint-confirm" className={btn} disabled={pending || !(Number.isInteger(number) && number > 0)}>Wait on this ticket</Button>
         </form>
       )}
       {mode === 'drop' && (
-        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); onRun(item, { stub: 'drop', note }) }}>
-          <Input data-testid="stub-note-input" aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-auto sm:flex-1')} disabled={pending} value={note} onChange={(e) => setNote(e.target.value)} />
+        <form id={formId} className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); onRun(item, { stub: 'drop', note }) }}>
+          <Input data-testid="stub-note-input" autoFocus aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-auto sm:flex-1')} disabled={pending} value={note} onChange={(e) => setNote(e.target.value)} />
           <Button type="submit" data-testid="stub-drop-confirm" className={btn} disabled={pending}>Drop the stub</Button>
         </form>
       )}
@@ -145,11 +180,11 @@ function Promotion({ item, btn }: { item: AttentionItem; btn: string }) {
     <div data-testid="manager-promotion" className="flex flex-col gap-1.5 rounded-lg border border-dashed bg-muted/40 p-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1">
         <span className="font-medium">{offer.text}</span>{' '}
-        <span className="text-xs text-muted-foreground">You picked &ldquo;{offer.label}&rdquo; {offer.count} times. You can change it in the settings.</span>
+        <span className="text-xs text-muted-foreground">You picked &ldquo;{offer.label}&rdquo; {offer.count} times. You can change it in the <Link to={`${repoPath(item.repo, '/settings')}#manager`} data-testid="manager-settings-link" className="underline underline-offset-2">settings</Link>.</span>
       </p>
       <Button type="button" size="sm" variant="outline" data-testid="manager-promote" className={cn(btn, 'sm:shrink-0')} disabled={promote.isPending} onClick={() => promote.mutate()}>
         {promote.isPending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
-        Always do this automatically
+        Make &ldquo;{offer.label}&rdquo; automatic
       </Button>
     </div>
   )
@@ -173,14 +208,26 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
   const waited = waitingLabel(item.since, now)
   const label = actionLabel(item)
   const pending = state?.status === 'pending'
+  const pendingOp = state?.status === 'pending' ? state.op : undefined
   const btn = 'w-full sm:w-auto'
   const suggests = item.kind === 'manager'
   const stub = item.kind === 'stub'
+  const info = item.kind === 'usage_limit'
   const [localOpen, setLocalOpen] = useState(false)
   const discussing = onDiscuss ? !!openProp : localOpen
   const setDiscussing = (open: boolean) => (onDiscuss ? onDiscuss(open) : setLocalOpen(open))
+  const errorId = useId()
+  const rowRef = useRef<HTMLLIElement>(null)
+  const done = state?.status === 'done'
+  // the button that was clicked is gone once the result shows: keep the keyboard focus on the row
+  useEffect(() => {
+    const el = rowRef.current
+    const active = document.activeElement
+    if (done && el && (!active || active === document.body || el.contains(active))) el.focus()
+  }, [done])
+  const until = info ? limitUntil(item.summary) : null
   return (
-    <li data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4', !suggests && !stub && 'sm:flex-row sm:items-center')}>
+    <li ref={rowRef} tabIndex={-1} data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:p-4', !suggests && !stub && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', look.cls)} />
         <div className="min-w-0 flex-1">
@@ -190,7 +237,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
           </p>
           <p data-testid="inbox-summary" className="mt-0.5 text-sm text-muted-foreground">{item.summary}</p>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span data-testid="inbox-repo" className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span className="truncate">{item.repo_name}</span></span>
+            <span data-testid="inbox-repo" title={item.repo_name} className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span className="truncate">{item.repo_name}</span></span>
             <span data-testid="inbox-kind" className={cn('font-medium', look.cls)}>{KIND_LABEL[item.kind]}</span>
             {waited && (
               <span data-testid="inbox-waiting" className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
@@ -201,29 +248,37 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
         </div>
       </div>
       <div className={cn('flex flex-col gap-1.5', suggests || stub ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
-        {state?.status === 'done' ? (
-          <p data-testid="inbox-result" role="status" className="inline-flex items-center gap-1.5 text-sm font-medium text-status-ok-text">
-            <CheckIcon aria-hidden className="size-4" />{state.message}
-          </p>
-        ) : suggests ? (
+        {/* always mounted, so a screen reader announces the text when it appears */}
+        <div role="status" aria-live="polite" className="empty:hidden">
+          {state?.status === 'done' && (
+            <p data-testid="inbox-result" className="inline-flex items-center gap-1.5 text-sm font-medium text-status-ok-text">
+              <CheckIcon aria-hidden className="size-4" />{state.message}
+            </p>
+          )}
+        </div>
+        {done ? null : suggests ? (
           <>
             {item.promotion && <Promotion item={item} btn={btn} />}
-            <ManagerOptions item={item} pending={pending} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} />
+            <ManagerOptions item={item} pending={pending} op={pendingOp} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} />
           </>
         ) : stub ? (
-          <StubOptions item={item} pending={pending} btn={btn} onRun={onRun} />
+          <StubOptions item={item} pending={pending} btn={btn} onRun={onRun} errorId={state?.status === 'error' ? errorId : null} />
+        ) : info ? (
+          <p data-testid="inbox-info" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+            <HourglassIcon aria-hidden className="size-4" />{until ? `Waiting until ${until}` : 'Waiting for the limit to reset'}
+          </p>
         ) : isOneClick(item) ? (
-          <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} onClick={() => onRun(item)}>
+          <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} aria-busy={pending || undefined} title={ACTION_HINT[item.action]} aria-label={nameFor(item, label)} onClick={() => onRun(item)}>
             {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
             {label}
           </Button>
         ) : (
-          <Button variant="outline" className={btn} nativeButton={false} render={<Link to={item.link} data-testid="inbox-action" />}>
+          <Button variant="outline" className={btn} nativeButton={false} render={<Link to={item.action === 'answer' ? withAnchor(item.link) : item.link} data-testid="inbox-action" aria-label={nameFor(item, label)} />}>
             {label}
           </Button>
         )}
         {state?.status === 'error' && (
-          <p data-testid="inbox-error" role="alert" className="text-sm text-status-fail-text sm:max-w-xs sm:text-right">{state.message}</p>
+          <p id={errorId} data-testid="inbox-error" role="alert" className="text-sm text-status-fail-text sm:max-w-xs sm:text-right">{state.message}</p>
         )}
       </div>
       {suggests && discussing && item.problem_key && (

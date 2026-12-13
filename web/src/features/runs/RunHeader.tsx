@@ -5,7 +5,7 @@ import {
   BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
   HourglassIcon, InfoIcon, MessageSquareReplyIcon, PaletteIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SendIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
 import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
@@ -123,7 +123,8 @@ export function RunHeader({
   const live = r.status === 'running'
   const now = useNow(live || r.status === 'waiting')
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const [answering, setAnswering] = useState(false)
+  const { hash } = useLocation()
+  const [answering, setAnswering] = useState(() => hash === '#answer') // the inbox's Answer link
   const [confirmRerun, setConfirmRerun] = useState(false)
   const [sendingBack, setSendingBack] = useState(false)
   const [replace, setReplace] = useState<ReplaceFacts | null>(null)
@@ -345,7 +346,7 @@ export function RunHeader({
           </Link>
         )}
         {waitingStep && isIssue && !inStudio && (
-          <Button size="sm" data-testid="run-answer" onClick={() => setAnswering(true)}>
+          <Button size="sm" id="answer" data-testid="run-answer" onClick={() => setAnswering(true)}>
             <MessageSquareReplyIcon />Answer
           </Button>
         )}

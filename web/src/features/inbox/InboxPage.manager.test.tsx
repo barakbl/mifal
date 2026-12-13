@@ -52,7 +52,7 @@ describe('InboxPage manager suggestions', () => {
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
     m.applyManagerOption.mockResolvedValue({ ok: true, message: 'Resumed #7: run 2 is queued.' })
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Send back to the Coder' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Send back to the Coder for #7' }))
     expect(m.applyManagerOption).toHaveBeenCalledWith('widgets', 'k1', 1)
     expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Resumed #7: run 2 is queued.')
     expect(screen.queryByTestId('manager-option')).toBeNull()
@@ -62,7 +62,7 @@ describe('InboxPage manager suggestions', () => {
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
     m.dismissManagerProblem.mockResolvedValue({ ok: true, message: 'Dismissed' })
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss for #7' }))
     expect(m.dismissManagerProblem).toHaveBeenCalledWith('widgets', 'k1')
     expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Dismissed')
   })
@@ -71,9 +71,9 @@ describe('InboxPage manager suggestions', () => {
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
     m.applyManagerOption.mockRejectedValue(new Error('The run is active'))
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Resume the run' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Resume the run for #7' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The run is active')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume the run' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume the run for #7' })).toBeEnabled())
     expect(screen.getAllByTestId('manager-option')).toHaveLength(2)
   })
 
@@ -97,6 +97,52 @@ describe('InboxPage manager suggestions', () => {
     open()
     await screen.findByTestId('manager-options')
     expect(screen.queryByTestId('manager-write-own')).toBeNull()
+  })
+})
+
+describe('InboxPage manager accessibility and copy', () => {
+  it('only the clicked option shows the spinner; the others are disabled; every button names the ticket', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    m.applyManagerOption.mockReturnValue(new Promise(() => {}))
+    open()
+    const first = await screen.findByRole('button', { name: 'Resume the run for #7' })
+    const second = screen.getByRole('button', { name: 'Send back to the Coder for #7' })
+    expect(screen.getByRole('button', { name: 'Dismiss for #7' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discuss for #7' })).toBeInTheDocument()
+    await userEvent.click(second)
+    expect(second.querySelector('svg.animate-spin')).not.toBeNull()
+    expect(second).toHaveAttribute('aria-busy', 'true')
+    expect(first.querySelector('svg.animate-spin')).toBeNull()
+    expect(first).toBeDisabled()
+    expect(first).not.toHaveAttribute('aria-busy')
+  })
+
+  it('a manager item without options (the digest) has an Open log link next to Dismiss', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 'dg', kind: 'manager', action: 'manager_apply', issue_number: null, title: 'Daily digest', problem_key: 'k9', link: '/r/widgets/manager/log', options: [] })]))
+    open()
+    const link = await screen.findByTestId('manager-open-log')
+    expect(link).toHaveAttribute('href', '/r/widgets/manager/log')
+    expect(link).toHaveAccessibleName('Open log: Daily digest')
+    expect(screen.getByRole('button', { name: 'Dismiss: Daily digest' })).toBeInTheDocument()
+  })
+
+  it('a draft longer than the cap is cut in the Write my own link', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({
+      id: 'mq', kind: 'manager', action: 'manager_apply', issue_number: 7, title: 'Add search', problem_key: 'k2', link: '/r/widgets/runs/7/1',
+      options: [{ index: 0, label: 'Answer: long', why: '', action: 'answer', recommended: true, draft: 'x'.repeat(5000) }],
+    })]))
+    open()
+    const href = (await screen.findByTestId('manager-write-own')).getAttribute('href') ?? ''
+    expect(href).toBe(`/r/widgets/runs/7/1?draft=${'x'.repeat(1500)}`)
+  })
+
+  it('the promotion button names the action and the text links to the manager settings', async () => {
+    const item = suggestion()
+    item.promotion = { action: 'resume', label: 'Resume the run', kind: 'run_failed', count: 3, text: 'Always do this automatically for run_failed?' }
+    m.getAttention.mockResolvedValue(makeAttention([item]))
+    open()
+    expect(await screen.findByTestId('manager-promote')).toHaveTextContent('Make “Resume the run” automatic')
+    expect(screen.getByTestId('manager-settings-link')).toHaveAttribute('href', '/r/widgets/settings#manager')
   })
 })
 
@@ -149,5 +195,28 @@ describe('InboxPage manager learning and Discuss', () => {
     await userEvent.click(await screen.findByTestId('manager-chat-confirm'))
     expect(await screen.findByText('The action resume is turned off')).toBeInTheDocument()
     expect(screen.getByTestId('manager-chat-confirm')).toBeEnabled()
+  })
+})
+
+describe('ManagerChat focus and retry', () => {
+  it('focuses the message box when the chat opens', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    open()
+    await userEvent.click(await screen.findByTestId('manager-discuss'))
+    expect(await screen.findByLabelText('Message')).toHaveFocus()
+  })
+
+  it('a failed message has Try again, which resends it once', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    m.managerChat.mockRejectedValueOnce(new Error('The chat is down')).mockResolvedValue({ reply: 'Back again.', actions: [] })
+    open()
+    await userEvent.click(await screen.findByTestId('manager-discuss'))
+    await userEvent.type(await screen.findByLabelText('Message'), 'hello{Enter}')
+    expect(await screen.findByText('The chat is down')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('manager-chat-retry'))
+    expect(await screen.findByText('Back again.')).toBeInTheDocument()
+    expect(m.managerChat).toHaveBeenLastCalledWith('widgets', 'k1', { messages: [{ role: 'user', content: 'hello' }] })
+    expect(screen.queryByText('The chat is down')).toBeNull()
+    expect(screen.getAllByText('hello')).toHaveLength(1)
   })
 })

@@ -226,4 +226,4 @@ def dismiss(ctx: RepoContext, key: str) -> str:
     store.set_state(ctx.engine, row.key, "ignored")
     learn.record_choice(ctx, row, "dismissed", choice="dismissed the suggestion")
     ctx.bus.attention()
-    return "Dismissed"
+    return "Dismissed. The manager will not suggest this again for this cause."

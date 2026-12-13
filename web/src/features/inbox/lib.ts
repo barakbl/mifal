@@ -1,7 +1,7 @@
 import type { AttentionItem, AttentionKind } from '@/lib/api/types'
 
 /** Every kind, in the order the inbox shows them: what blocks a run first, brain, production and setup last. */
-export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'run_failed', 'needs_review', 'brain', 'prod', 'setup', 'base_red', 'usage_limit', 'manager', 'stub', 'web_access']
+export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'base_red', 'run_failed', 'needs_review', 'brain', 'prod', 'setup', 'usage_limit', 'manager', 'stub', 'web_access']
 
 export const KIND_LABEL: Record<AttentionKind, string> = {
   question: 'Question',

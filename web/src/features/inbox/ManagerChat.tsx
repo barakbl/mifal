@@ -38,11 +38,14 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }) }, [items, chat.isPending])
 
-  const send = (text: string) => {
+  /** `again`: resend the last message; the failed answer is dropped first, and the message is not added twice. */
+  const send = (text: string, again = false) => {
     const message = text.trim()
     if (!message || chat.isPending) return
-    const history: RunChatMessage[] = [...items.filter((i) => !i.error), { role: 'user' as const, content: message }].map(({ role, content }) => ({ role, content }))
-    setItems((cur) => [...cur, { role: 'user', content: message }])
+    const base = items.filter((i) => !i.error)
+    const history: RunChatMessage[] = [...(again ? base.slice(0, -1) : base), { role: 'user' as const, content: message }].map(({ role, content }) => ({ role, content }))
+    if (again) setItems((cur) => cur.filter((i) => !i.error))
+    else setItems((cur) => [...cur, { role: 'user', content: message }])
     setDraft('')
     chat.mutate(history, {
       onSuccess: (res) => setItems((cur) => [...cur, { role: 'assistant', content: res.reply, actions: res.actions.map((action) => ({ action, status: 'idle' as const })) }]),
@@ -92,6 +95,9 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
             >
               {it.content}
             </div>
+            {it.error && idx > 0 && items[idx - 1]?.role === 'user' && (
+              <Button variant="outline" size="xs" data-testid="manager-chat-retry" onClick={() => send(items[idx - 1].content, true)} disabled={chat.isPending}>Try again</Button>
+            )}
             {it.actions?.map((a, ai) => <ActionCard key={ai} state={a} onConfirm={() => confirm(idx, ai, a.action)} onDismiss={() => patch(idx, ai, { status: 'dismissed' })} />)}
           </div>
         ))}
@@ -104,7 +110,7 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
       </div>
       <form className="flex items-end gap-2 border-t p-2" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
         <Textarea
-          value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Message" rows={1} placeholder="Ask about this problem…"
+          value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Message" rows={1} autoFocus placeholder="Ask about this problem…"
           onKeyDown={composerKeys}
           className="max-h-32 min-h-9 flex-1 resize-none"
         />

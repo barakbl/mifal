@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { applyFilters, parseFilters, serializeFilters, sortAttention, waitingLabel } from './lib'
+import { KINDS, applyFilters, parseFilters, serializeFilters, sortAttention, waitingLabel } from './lib'
 import { itemsOfEveryKind, makeItem } from './fixtures'
+
+describe('KINDS', () => {
+  it('lists base_red right after merge_failed, like the sort groups', () => {
+    expect(KINDS.indexOf('base_red')).toBe(KINDS.indexOf('merge_failed') + 1)
+  })
+})
 
 describe('sortAttention', () => {
   it('puts what blocks a run first, then merges, failed runs, reviews, brain, production and setup', () => {

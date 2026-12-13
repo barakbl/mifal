@@ -71,14 +71,14 @@ const reviewStep = mk({
   status: 'waiting', outcome: null, finished_at: null, duration_ms: null, summary: '', cost_usd: 0, review, files: { output: 'output.md', prompt: null, trace: null },
 })
 
-function setup(detail: RunDetail, stepDetails: Record<string, Partial<StepDetail>> = {}) {
+function setup(detail: RunDetail, stepDetails: Record<string, Partial<StepDetail>> = {}, entry?: string) {
   m.getRun.mockResolvedValue(detail)
   m.listRuns.mockResolvedValue([])
   m.getRunEvents.mockResolvedValue([])
   m.getStep.mockImplementation(async (_r: string, _t: string, _s: number, id: string) => stepDetail(detail.record.steps.find((s) => s.id === id)!, stepDetails[id] ?? {}))
   m.getTrace.mockResolvedValue({ entries: [], next_offset: 0, done: false })
   m.getStepFile.mockResolvedValue('file text')
-  renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
+  renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />, entry)
 }
 
 beforeEach(() => {
@@ -111,6 +111,12 @@ describe('waiting status', () => {
     const steps = [buildSteps()[0], planner, reviewStep]
     setup(detailFor(steps, 'waiting', { waiting_step: '04-planner-questions' }), { '04-planner-questions': { review, output: '1. Which date format?' } })
     await userEvent.click(await screen.findByTestId('run-answer'))
+    expect(await screen.findByTestId('review-panel')).toBeInTheDocument()
+  })
+
+  it('the inbox link (#answer) opens the review panel at once', async () => {
+    const steps = [buildSteps()[0], planner, reviewStep]
+    setup(detailFor(steps, 'waiting', { waiting_step: '04-planner-questions' }), { '04-planner-questions': { review, output: '1. Which date format?' } }, '/r/test#answer')
     expect(await screen.findByTestId('review-panel')).toBeInTheDocument()
   })
 

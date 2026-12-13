@@ -250,7 +250,7 @@ def test_dismiss_hides_the_item_for_this_cause_and_a_new_cause_comes_back(tmp_pa
         sweep_once(h.rt)
         key = the_problem(h.engine).key
         await agent.decide_pending(h.rt)
-        assert apply.dismiss(c, key) == "Dismissed"
+        assert apply.dismiss(c, key) == "Dismissed. The manager will not suggest this again for this cause."
         assert state_of(h.engine, key) == "ignored"
         assert attention_mod._manager_items(c, "test") == ([], set())  # noqa: SLF001
         (choice,) = events(h.engine, "owner_choice", key)
@@ -441,7 +441,7 @@ def test_the_api_applies_an_option_and_refuses_what_cannot_be_done(client, ctx, 
 def test_the_api_dismisses(client, ctx):
     key = waiting(ctx)
     got = client.post(f"/api/repos/test/manager/problems/{key}/dismiss")
-    assert got.status_code == 200 and got.json()["message"] == "Dismissed"
+    assert got.status_code == 200 and got.json()["message"] == "Dismissed. The manager will not suggest this again for this cause."
     assert client.get("/api/repos/test/manager/problems", params={"state": "ignored"}).json()[0]["key"] == key
 
 
