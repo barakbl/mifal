@@ -397,7 +397,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {card.umbrella && (
           <Hint focusable={false} text={card.tracking ? UMBRELLA_TRACKING_TITLE : UMBRELLA_TITLE}><span
             data-testid={`umbrella-${card.number}`}
-            className="inline-flex w-fit items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
+            className="inline-flex w-fit max-w-full items-center truncate gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
           >
             <LayersIcon className="size-3" aria-hidden />
             {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}

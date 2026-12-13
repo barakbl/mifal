@@ -110,7 +110,7 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
             return (
               <DropdownMenuItem key={a} disabled data-testid={`action-${a}`}>
                 <m.icon /> {m.label}
-                <span className="ml-auto text-xs text-muted-foreground" data-testid="action-send_back-reason">{blocked}</span>
+                <span className="ml-auto min-w-0 text-right text-xs break-words whitespace-normal text-muted-foreground" data-testid="action-send_back-reason">{blocked}</span>
               </DropdownMenuItem>
             )
           }
