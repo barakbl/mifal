@@ -44,6 +44,18 @@ def test_hook_leaves_other_tools_and_denials_alone(tmp_path: Path) -> None:
     assert denied["permissionDecision"] == "deny"
 
 
+def test_hook_never_allows_for_a_role_without_bare_bash(tmp_path: Path) -> None:
+    """A role limited to `Bash(git log:*)` keeps its allow-list: the hook must not return an `allow` for `rm x`."""
+    hook = make_pre_tool_use_hook(tmp_path, nonomatch=False)
+    assert _call(hook, "Bash", command="rm x") == {}
+    assert _call(hook, "Bash", command=GREP) == {}
+
+
+def test_build_options_enables_nonomatch_only_with_bare_bash() -> None:
+    src = Path(__file__).parents[1] / "src/mifal/runtime/agent_sdk.py"
+    assert 'nonomatch="Bash" in req.tools' in src.read_text()
+
+
 def _hooked(tmp_path: Path, command: str) -> str:
     return _call(make_pre_tool_use_hook(tmp_path), "Bash", command=command)["hookSpecificOutput"]["updatedInput"]["command"]
 

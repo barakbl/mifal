@@ -603,7 +603,7 @@ def _deny(reason: str) -> dict[str, Any]:
 
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
-    web: WebAccess | None = None, asker: Any = None,
+    web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
@@ -643,7 +643,7 @@ def make_pre_tool_use_hook(
                 if curl_dir is not None:
                     _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
                 final = cap_web_command(command)
-            if name == "Bash":
+            if name == "Bash" and nonomatch:
                 final = with_nonomatch(final)  # last, so the web cap above sees the agent's own command
             if final == command:
                 return {}
@@ -866,7 +866,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker)], timeout=_hook_timeout(req))]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
         **extra,
