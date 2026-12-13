@@ -64,11 +64,8 @@ test.describe('no sideways scroll (mobile)', () => {
 
       test('a run page', async ({ page, request }) => {
         const list = async () => (await (await request.get(`${api()}/runs`)).json()) as { ticket: number | string; seq: number }[]
-        if ((await list()).length === 0) {
-          const res = await request.post(`${api()}/issues/10/move`, { data: { to: 'ready', workflow: 'default' } })
-          expect(res.status(), await res.text()).toBeLessThan(300)
-        }
-        await expect.poll(async () => (await list()).length, { timeout: 60_000 }).toBeGreaterThan(0)
+        // no side effects on the shared e2e state: only visit a run that another spec already left behind
+        test.skip((await list()).length === 0, 'the e2e seed has no run yet')
         const runs = await list()
         await page.goto(rp(`/runs/${runs[0].ticket}/${runs[0].seq}`))
         await expect(page.getByTestId('run-view')).toBeVisible()
