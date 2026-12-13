@@ -2,42 +2,6 @@
  "_comment": "Known phone-audit failures (docs/phone-audit.md): one entry per route, size, theme and rule, with the number of violations accepted. More fails; fewer (or none) makes the entry stale and fails until it is lowered or removed.",
  "known": [
   {
-   "route": "*",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "*",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "*",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "*",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
    "route": "/",
    "size": "360",
    "theme": "dark",
