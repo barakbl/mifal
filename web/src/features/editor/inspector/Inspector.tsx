@@ -257,8 +257,11 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, 
 }
 
 const RUN_ON_DEFAULT = '__default__'
-const RUN_ON_ITEMS = [
-  { value: RUN_ON_DEFAULT, label: 'Default for this reviewer' },
+/** Same prefixes as `_PANEL_FILES` in server/src/mifal/runtime/review_panel.py for the reviewers that follow the panel rule. */
+const PANEL_BY_DEFAULT_PREFIXES = ['agent-reviewer', 'agent-security']
+const followsPanelRule = (agent: string | null) => !!agent && PANEL_BY_DEFAULT_PREFIXES.some((p) => agent.startsWith(p))
+const runOnItems = (agent: string | null) => [
+  { value: RUN_ON_DEFAULT, label: followsPanelRule(agent) ? 'Default (panel rule)' : 'Default (every change)' },
   { value: 'every', label: 'Every change' },
   { value: 'panel', label: 'Changes the panel rule selects' },
 ]
@@ -282,6 +285,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
   const unknown = !!node.agent && !!agents.data && !selected
   const role = useEditor((st) => (node.agent ? explicitRole(node, st.agents) : null))
   const isReviewer = useEditor((st) => resolveRole(st.graph, node, st.agents) === 'reviewer')
+  const runOn = runOnItems(node.agent)
   return (
     <>
       <Field label="Agent" error={unknown ? `${node.agent} was not found in .mifal/agents.` : undefined}>
@@ -325,10 +329,11 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
       {isReviewer && (
         <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
           <div className="min-w-0 flex-1">
-            <label id={`${idPrefix}-curl-label`} className="text-sm font-medium">Allow read-only web access (curl GET)</label>
+            <label id={`${idPrefix}-curl-label`} htmlFor={`${idPrefix}-curl`} className="text-sm font-medium">Allow read-only web access (curl GET)</label>
             <p className="mt-0.5 text-xs text-muted-foreground">Reviewers can fetch live pages and APIs with GET. Off by default.</p>
           </div>
           <Switch
+            id={`${idPrefix}-curl`}
             data-testid="inspector-allow-curl"
             aria-labelledby={`${idPrefix}-curl-label`}
             checked={node.allow_curl ?? false}
@@ -339,17 +344,17 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
         </div>
       )}
       {isReviewer && (
-        <Field label="Run on" htmlFor={`${idPrefix}-run-on`} hint="The panel rule skips a reviewer on a small, low-risk change outside the app (static site, docs, tests, config). Code and Security follow it by default; UI, UX and Docs run on every change. A ticket label review:<name> always runs the reviewer.">
+        <Field label="Run on" htmlFor={`${idPrefix}-run-on`} hint={<>The panel rule skips a reviewer on a small, low-risk change outside the app.<br />A ticket label <code className="font-mono">review:&lt;name&gt;</code> always runs it.</>}>
           <Select
             value={node.run_on ?? RUN_ON_DEFAULT}
-            items={RUN_ON_ITEMS}
+            items={runOn}
             onValueChange={(v) => patch({ run_on: v === RUN_ON_DEFAULT ? null : (v as 'every' | 'panel') })}
           >
             <SelectTrigger id={`${idPrefix}-run-on`} data-testid="inspector-run-on" className="h-10 w-full md:h-8" disabled={readOnly}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
-              {RUN_ON_ITEMS.map((i) => (
+              {runOn.map((i) => (
                 <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>
               ))}
             </SelectContent>
@@ -401,6 +406,42 @@ function PreviewLoading() {
   return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading…</p>
 }
 
+/** Minutes input: keeps what the user types and clamps to 1–240 only on blur, so '0' is not rewritten while typing. */
+function WaitInput({ id, value, disabled, resetKey, onChange }: { id: string; value: number | null; disabled: boolean; resetKey: string; onChange: (v: number | null) => void }) {
+  const [text, setText] = useState(value == null ? '' : String(value))
+  const [key, setKey] = useState(resetKey)
+  if (key !== resetKey) {
+    setKey(resetKey)
+    setText(value == null ? '' : String(value))
+  }
+  return (
+    <Input
+      id={id}
+      data-testid="inspector-ci-wait"
+      type="number"
+      min={1}
+      max={240}
+      inputMode="numeric"
+      value={text}
+      disabled={disabled}
+      placeholder="Board rule"
+      onChange={(e) => {
+        setText(e.target.value)
+        const n = Number(e.target.value)
+        if (e.target.value === '') onChange(null)
+        else if (Number.isFinite(n) && n >= 1 && n <= 240) onChange(Math.round(n))
+      }}
+      onBlur={() => {
+        if (text === '') return
+        const n = Math.min(240, Math.max(1, Math.round(Number(text)) || 1))
+        setText(String(n))
+        onChange(n)
+      }}
+      className={inputCls}
+    />
+  )
+}
+
 /** Settings of the GitHub CI check (#393): how long to wait, and whether a known flaky failure is re-run once. */
 function CiFields({ node, patch, idPrefix }: {
   node: Extract<WorkflowNode, { type: 'check' }>
@@ -413,27 +454,23 @@ function CiFields({ node, patch, idPrefix }: {
       <p data-testid="ci-note" className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
         Pushes the branch, opens the pull request as a draft when there is none, and waits for the repo’s GitHub checks on that commit. A green run is <strong>pass</strong>; a red run is <strong>fail</strong>, with the failing tests, so connect fail to the Coder.
       </p>
-      <Field label="Wait at most (minutes)" htmlFor={`${idPrefix}-ci-wait`} hint="Empty = the board’s “checks max wait” rule.">
-        <Input
+      <Field label="Wait at most (minutes)" htmlFor={`${idPrefix}-ci-wait`} hint="1 to 240. Empty = the board’s “checks max wait” rule.">
+        <WaitInput
           id={`${idPrefix}-ci-wait`}
           data-testid="inspector-ci-wait"
-          type="number"
-          min={1}
-          max={240}
-          inputMode="numeric"
-          value={node.wait_max_min ?? ''}
+          value={node.wait_max_min ?? null}
           disabled={readOnly}
-          placeholder="Board rule"
-          onChange={(e) => patch({ wait_max_min: e.target.value === '' ? null : Math.min(240, Math.max(1, Math.round(Number(e.target.value)) || 1)) })}
-          className={inputCls}
+          resetKey={node.id}
+          onChange={(v) => patch({ wait_max_min: v })}
         />
       </Field>
       <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
         <div className="min-w-0 flex-1">
-          <label id={`${idPrefix}-ci-flaky-label`} className="text-sm font-medium">Re-run flaky failures once</label>
+          <label id={`${idPrefix}-ci-flaky-label`} htmlFor={`${idPrefix}-ci-flaky`} className="text-sm font-medium">Re-run flaky failures once</label>
           <p className="mt-0.5 text-xs text-muted-foreground">When only known flaky tests failed, or no test failed (setup, timeout, runner), the failed jobs run again once per commit.</p>
         </div>
         <Switch
+          id={`${idPrefix}-ci-flaky`}
           data-testid="inspector-ci-rerun-flaky"
           aria-labelledby={`${idPrefix}-ci-flaky-label`}
           checked={node.rerun_flaky ?? true}
@@ -757,10 +794,11 @@ function JoinSettings({ node, patch, idPrefix }: { node: Extract<WorkflowNode, {
     <div className="grid gap-2">
       <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
         <div className="min-w-0 flex-1">
-          <label id={`${idPrefix}-lean-label`} className="text-sm font-medium">Keep approvals, one fix round</label>
-          <p className="mt-0.5 text-xs text-muted-foreground">In a fix round only reviewers that asked for changes run again, and a round with no blocking finding is fixed once, then delivered.</p>
+          <label id={`${idPrefix}-lean-label`} htmlFor={`${idPrefix}-lean`} className="text-sm font-medium">Keep approvals, one fix round</label>
+          <p className="mt-0.5 text-xs text-muted-foreground">In a fix round only reviewers that asked for changes run again. After one fix round the run delivers, and open should-fix items are listed on the PR.</p>
         </div>
         <Switch
+          id={`${idPrefix}-lean`}
           data-testid="inspector-lean-review-rounds"
           aria-labelledby={`${idPrefix}-lean-label`}
           checked={node.lean_review_rounds ?? true}
@@ -771,10 +809,11 @@ function JoinSettings({ node, patch, idPrefix }: { node: Extract<WorkflowNode, {
       </div>
       <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
         <div className="min-w-0 flex-1">
-          <label id={`${idPrefix}-check-label`} className="text-sm font-medium">Check blocking findings before a fix round</label>
+          <label id={`${idPrefix}-check-label`} htmlFor={`${idPrefix}-check`} className="text-sm font-medium">Check blocking findings before a fix round</label>
           <p className="mt-0.5 text-xs text-muted-foreground">One short read-only step checks each blocking finding against the code. A finding it cannot confirm is not sent to the Coder. Duplicate findings are always merged.</p>
         </div>
         <Switch
+          id={`${idPrefix}-check`}
           data-testid="inspector-check-findings"
           aria-labelledby={`${idPrefix}-check-label`}
           checked={node.check_blocking_findings ?? true}

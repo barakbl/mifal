@@ -57,6 +57,35 @@ describe('GitHub CI node in the editor', () => {
     expect(node()).toMatchObject({ wait_max_min: null })
   })
 
+  it('toggles the flaky switch from its label text (#775)', async () => {
+    const user = userEvent.setup()
+    const store = withCi()
+    store.getState().selectNode('n_ci')
+    renderWith(store, <InspectorBody />)
+    await user.click(await screen.findByText('Re-run flaky failures once'))
+    expect(store.getState().graph.nodes.find((n) => n.id === 'n_ci')).toMatchObject({ rerun_flaky: false })
+  })
+
+  it('does not rewrite the wait while typing, and clamps on blur (#775)', async () => {
+    const user = userEvent.setup()
+    const store = withCi()
+    store.getState().selectNode('n_ci')
+    renderWith(store, <InspectorBody />)
+    expect(await screen.findByText(/1 to 240/)).toBeInTheDocument()
+    const wait = screen.getByTestId('inspector-ci-wait')
+    const node = () => store.getState().graph.nodes.find((n) => n.id === 'n_ci')!
+    await user.type(wait, '0')
+    expect(wait).toHaveValue(0)
+    await user.tab()
+    expect(wait).toHaveValue(1)
+    expect(node()).toMatchObject({ wait_max_min: 1 })
+    await user.clear(wait)
+    await user.type(wait, '999')
+    await user.tab()
+    expect(wait).toHaveValue(240)
+    expect(node()).toMatchObject({ wait_max_min: 240 })
+  })
+
   it('has a palette entry that adds a check node of kind ci', async () => {
     const user = userEvent.setup()
     const store = createEditorStore(phase5Graph())

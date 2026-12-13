@@ -186,7 +186,7 @@ describe('inspector: check node', () => {
 describe('inspector: reviewer web access', () => {
   function setupAgent(nodeId: string, agent: string, readOnly = false) {
     const store = createEditorStore(phase5Graph())
-    store.getState().setAgents(sampleAgents)
+    store.getState().setAgents([...sampleAgents, { file: 'agent-docs.md', role: 'reviewer' }] as typeof sampleAgents)
     store.getState().updateNode(nodeId, { agent })
     store.getState().selectNode(nodeId)
     renderApp(
@@ -216,7 +216,7 @@ describe('inspector: reviewer web access', () => {
     const user = userEvent.setup()
     const { node } = setupAgent('n_code', 'agent-reviewer.md')
     const field = await screen.findByTestId('inspector-run-on')
-    expect(field).toHaveTextContent('Default for this reviewer')
+    expect(field).toHaveTextContent('Default (panel rule)')
     await user.click(field)
     await user.click(await screen.findByRole('option', { name: 'Every change' }))
     expect(node()).toMatchObject({ run_on: 'every' })
@@ -224,8 +224,13 @@ describe('inspector: reviewer web access', () => {
     await user.click(await screen.findByRole('option', { name: 'Changes the panel rule selects' }))
     expect(node()).toMatchObject({ run_on: 'panel' })
     await user.click(screen.getByTestId('inspector-run-on'))
-    await user.click(await screen.findByRole('option', { name: 'Default for this reviewer' }))
+    await user.click(await screen.findByRole('option', { name: 'Default (panel rule)' }))
     expect(node()).toMatchObject({ run_on: null })
+  })
+
+  it('names what the default is for a reviewer that is not on the panel rule (#775)', async () => {
+    setupAgent('n_code', 'agent-docs.md')
+    expect(await screen.findByTestId('inspector-run-on')).toHaveTextContent('Default (every change)')
   })
 
   it('hides "Run on" on a coder node (#739)', async () => {
@@ -314,8 +319,8 @@ describe('inspector: join review loop switch', () => {
     )
     const sw = await screen.findByRole('switch', { name: /Keep approvals, one fix round/ })
     expect(sw).toBeChecked()
-    expect(screen.getByText(/only reviewers that asked for changes run again/)).toBeInTheDocument()
-    await user.click(sw)
+    expect(screen.getByText(/open should-fix items are listed on the PR/)).toBeInTheDocument()
+    await user.click(screen.getByText('Keep approvals, one fix round'))
     expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ lean_review_rounds: false })
     await user.click(screen.getByTestId('inspector-lean-review-rounds'))
     expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ lean_review_rounds: true })
@@ -336,7 +341,7 @@ describe('inspector: join review loop switch', () => {
     )
     const sw = await screen.findByRole('switch', { name: /Check blocking findings before a fix round/ })
     expect(sw).toBeChecked()
-    await user.click(sw)
+    await user.click(screen.getByText('Check blocking findings before a fix round'))
     expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ check_blocking_findings: false })
     await user.click(screen.getByTestId('inspector-check-findings'))
     expect(store.getState().graph.nodes.find((n) => n.id === id)).toMatchObject({ check_blocking_findings: true })
