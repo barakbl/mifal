@@ -177,7 +177,7 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         )
         run_link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}")
         board_link = repo_link(ctx.id, f"/w/{wf}" if wf else "")
-        if run.status in ("running", "waiting"):  # #713: hosts an agent asked for (a live hold, or the run parked on them)
+        if run.status == "running" or run.status == "waiting":  # #713: hosts an agent asked for (a live hold, or the run parked on them)
             web_item = _web_item(index, run, base, run_link)
             if web_item is not None:
                 out.append(web_item)
@@ -228,6 +228,10 @@ def _web_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
     asked = [q for q in record.web_requests if q.status == "open"]
     if not asked:
         return None
+    if run.status == "waiting":  # only the parked "Web access" step is answered here; plan hosts are on the plan screen
+        step = next((s for s in record.steps if s.id == record.waiting_step), None)
+        if step is None or step.review is None or step.review.kind != "web_access":
+            return None
     hosts = sorted({q.host for q in asked})
     shown = ", ".join(hosts[:3]) + (f" and {len(hosts) - 3} more" if len(hosts) > 3 else "")
     return AttentionItem(

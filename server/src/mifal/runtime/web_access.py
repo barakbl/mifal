@@ -8,6 +8,7 @@ Empty by default: a repo that sets nothing keeps today's guard. Pure: no I/O bes
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, replace
@@ -61,6 +62,19 @@ def _match(patterns: tuple[str, ...], host: str) -> bool:
     return False
 
 
+def _private_host(host: str) -> bool:
+    """Loopback, link-local, private or reserved addresses and local names: never open to the Researcher (a hostname that
+    resolves to a private address is not caught here)."""
+    h = host.strip("[]")
+    if h == "localhost" or h.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return not ip.is_global
+
+
 @dataclass(frozen=True)
 class WebAccess:
     domains: tuple[str, ...] = ()
@@ -77,7 +91,7 @@ class WebAccess:
         """Exact host, or `*.suffix` (any subdomain of suffix, not suffix itself). Case-insensitive. Open: any host."""
         host = host.lower().rstrip(".")
         if self.open:
-            return True
+            return not _private_host(host)
         return _match(self.domains, host) or (self.builtin and _match(BUILTIN_HOSTS, host))
 
     def for_role(self, role: str) -> WebAccess | None:
@@ -200,7 +214,7 @@ def parse_plan_hosts(plan_md: str) -> list[tuple[str, str]]:
         if m is None:
             continue
         host = m.group(1).lower().rstrip(".")
-        if _HOST_RE.match(host) and host != "none" and "." in host and all(host != h for h, _ in out):
+        if _HOST_RE.match(host) and not host.startswith("*.") and host != "none" and "." in host and all(host != h for h, _ in out):
             out.append((host, m.group(2).strip()))
         if len(out) >= MAX_PLAN_HOSTS:
             break

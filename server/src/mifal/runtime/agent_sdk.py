@@ -609,7 +609,10 @@ def make_pre_tool_use_hook(
                 host = _web.refused_host(reason) if reason else None
                 if host is None:
                     break
-                decision = await asker.ask(host, _denied_url(name, tool_input, host), name, _web.agent_reason(name, tool_input))
+                try:
+                    decision = await asker.ask(host, _denied_url(name, tool_input, host), name, _web.agent_reason(name, tool_input))
+                except Exception as exc:  # fail closed: a broken broker never lets the call through
+                    return _deny(f"could not ask the owner about {host}: {exc}")
                 if decision == "deny":
                     return _deny(f"the owner denied {host}. Do not try another way to reach it; list what you could not verify in your handoff.")
                 if decision == "park":
@@ -792,7 +795,7 @@ def _hook_timeout(req: AgentRequest) -> float | None:
     """The hook's own time limit in seconds: a held web call waits `hold_minutes`, so the SDK's default 60 s is not enough."""
     if req.web_asker is None or req.web is None or not req.web.ask:
         return None
-    return float(req.web.hold_minutes * 60 + 60)
+    return float(req.web.hold_minutes * 60 * _MAX_ASKS + 60)  # one call may hold for up to _MAX_ASKS hosts in turn
 
 
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:

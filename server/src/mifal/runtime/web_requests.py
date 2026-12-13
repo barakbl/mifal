@@ -62,6 +62,8 @@ def validate_choices(record: RunRecord, choices: list[WebChoice]) -> None:
     for c in choices:
         if c.host not in asked:
             raise WebAnswerError(f"No open request for {c.host}")
+        if c.host.startswith("*."):
+            raise WebAnswerError("A host must be a concrete host, not a wildcard")
         if c.choice == "always" and c.pattern and not wa.valid_pattern(c.host, c.pattern):
             raise WebAnswerError("Pattern must be *. plus a suffix of the host")
 
