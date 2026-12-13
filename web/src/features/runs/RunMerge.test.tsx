@@ -75,6 +75,28 @@ describe('merge in the header', () => {
     expect(screen.getByTestId('flow-stage')).toHaveAttribute('data-state', 'failed')
   })
 
+  it('disables Retry merge while the retry is pending, so a double click starts one request', async () => {
+    let done: (v: unknown) => void = () => {}
+    m.runMerge.mockReturnValue(new Promise((r) => { done = r }))
+    setup({ board: board({ merge_state: 'merge_failed', merge_summary: 'CI failed on lint' }), stages: [stage()] })
+    const btn = await screen.findByTestId('run-retry-merge')
+    await userEvent.click(btn)
+    await waitFor(() => expect(btn).toBeDisabled())
+    await userEvent.click(btn)
+    expect(m.runMerge).toHaveBeenCalledTimes(1)
+    done({ outcomes: [{ number: 42, outcome: 'merging', detail: '' }] })
+    await waitFor(() => expect(btn).toBeEnabled())
+  })
+
+  it('shows a placeholder badge and chip until the board loads', async () => {
+    m.getWorkflowBoard.mockReturnValue(new Promise(() => {}))
+    setup()
+    m.getWorkflowBoard.mockReturnValue(new Promise(() => {}))
+    expect(await screen.findByTestId('run-status-skeleton')).toBeInTheDocument()
+    expect(screen.queryByTestId('run-merge-status')).toBeNull()
+    expect(screen.getByTestId('flow-stage-skeleton')).toBeInTheDocument()
+  })
+
   it('has no merge status when merging is off or the run has no PR (the header is as before)', async () => {
     setup({ board: board({ merge_state: 'merged' }, { merge_enabled: false }) })
     expect(await screen.findByTestId('run-header')).toBeInTheDocument()

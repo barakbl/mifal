@@ -13,7 +13,7 @@ const COLORS = ['bg-node-agent', 'bg-status-active', 'bg-status-ok', 'bg-brand',
 
 function segmentColor(s: Segment, i: number): string {
   if (s.kind === 'preset') return 'bg-muted-foreground/40'
-  if (s.kind === 'personal') return 'bg-status-fail'
+  if (s.kind === 'personal') return 'bg-status-warn'
   return COLORS[i % COLORS.length]
 }
 
@@ -69,7 +69,7 @@ function StartingBar({ report, onOpenSection }: { report: ContextReport; onOpenS
               className={cn('flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11', s.sectionId && 'hover:bg-muted/60')}
             >
               <span aria-hidden className={cn('size-2.5 shrink-0 rounded-sm', segmentColor(s, i))} />
-              <span className="min-w-0 flex-1 truncate">{s.label}{s.cut ? ' (cut short)' : ''}</span>
+              <span className="min-w-0 flex-1 truncate" title={s.label}>{s.label}{s.cut ? ' (cut short)' : ''}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground">{s.tokens.toLocaleString()}</span>
             </button>
           </li>
@@ -100,6 +100,10 @@ function Growth({ report }: { report: ContextReport }) {
           <line key={c.turn} x1={c.x} x2={c.x} y1="0" y2="40" className="text-status-warn" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" vectorEffect="non-scaling-stroke" data-testid="context-compaction" />
         ))}
       </svg>
+      <div className="flex justify-between text-[10px] text-muted-foreground tabular-nums" aria-hidden data-testid="context-growth-axis">
+        <span>turn 1 · {formatK(pts[0].context)}</span>
+        <span>turn {pts[pts.length - 1].turn} · {formatK(pts[pts.length - 1].context)}</span>
+      </div>
     </section>
   )
 }
@@ -112,8 +116,8 @@ function Heaviest({ report, stepId }: { report: ContextReport; stepId: string })
       <ol className="divide-y rounded-md border bg-card text-xs" data-testid="context-heaviest">
         {report.heaviest.map((w, i) => (
           <li key={`${w.seq}-${i}`} className="flex items-center gap-2 px-2.5 py-1.5 max-sm:min-h-11">
-            <span className="shrink-0 font-medium">{w.tool}</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" aria-label={w.label}>{w.label || 'no label'}</span>
+            <span className="max-w-[40%] shrink-0 truncate font-medium" title={w.tool}>{w.tool}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" aria-label={w.label} title={w.label}>{w.label || 'no label'}</span>
             <span className="shrink-0 tabular-nums">{w.tokens.toLocaleString()} tok</span>
             {w.entry_id ? (
               <Link to={{ search: `?tr=${w.entry_id}`, hash: `#step-${stepId}` }} data-testid="context-trace-link" className="shrink-0 rounded text-brand underline outline-none focus-visible:ring-2 focus-visible:ring-ring touch-target-inline">
@@ -130,7 +134,7 @@ function Heaviest({ report, stepId }: { report: ContextReport; stepId: string })
 const ORIGIN_STYLE: Record<HiddenItem['origin'], string> = {
   repo: 'bg-status-ok/10 text-status-ok-text',
   mifal: 'bg-muted text-muted-foreground',
-  personal: 'bg-status-fail/10 text-status-fail-text',
+  personal: 'bg-status-warn/10 text-status-warn-text',
 }
 
 function Hidden({ report }: { report: ContextReport }) {
@@ -142,7 +146,7 @@ function Hidden({ report }: { report: ContextReport }) {
       <SectionLabel>What the session loaded</SectionLabel>
       <p className="text-xs text-muted-foreground">
         {report.model ?? 'model unknown'} · {report.tool_count} tools · preset {report.preset}
-        {personal.length > 0 && <> · <span className="text-status-fail-text">{personal.length} personal</span></>}
+        {personal.length > 0 && <> · <span className="text-status-warn-text">{personal.length} personal</span></>}
       </p>
       <div className="space-y-2" data-testid="context-hidden">
         {groups.map((g) => {

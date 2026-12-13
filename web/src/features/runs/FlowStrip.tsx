@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleDashedIcon, GitMergeIcon, HandIcon, MinusIcon, RocketIcon, XIcon } from 'lucide-react'
 import { STEP_META } from '@/features/editor/lib/node-meta'
 import type { RunRecord } from '@/lib/api/types'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { groupSummary, type ChipState, type FlowColumn, type FlowNode, type StageNode } from './lib/model'
 
@@ -95,15 +96,17 @@ function GroupNode({ column, onSelect }: { column: FlowColumn; onSelect: (stepId
 /** The Merge and Prod verify stages after Done. */
 function StageChip({ stage, onSelect }: { stage: StageNode; onSelect: (id: StageNode['id']) => void }) {
   const Icon = stage.id === 'merge' ? GitMergeIcon : RocketIcon
+  const canOpen = stage.canOpen !== false
   return (
     <button
       type="button"
       data-testid="flow-stage"
       data-stage={stage.id}
       data-state={stage.state}
-      onClick={() => onSelect(stage.id)}
-      aria-label={`${stage.name}: ${stage.stateLabel}`}
-      className={cn('flex h-8 max-w-52 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 hover:bg-muted/60 max-md:h-9', STATE_STYLE[stage.state])}
+      aria-disabled={canOpen ? undefined : true}
+      onClick={() => { if (canOpen) onSelect(stage.id) }}
+      aria-label={canOpen ? `${stage.name}: ${stage.stateLabel}` : `${stage.name}: ${stage.stateLabel}, not started yet`}
+      className={cn('flex h-8 max-w-52 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 max-md:h-9', STATE_STYLE[stage.state], canOpen ? 'hover:bg-muted/60' : 'cursor-not-allowed opacity-60')}
     >
       <Icon className="size-3.5 shrink-0" aria-hidden />
       <span className="truncate">{stage.name}</span>
@@ -115,11 +118,13 @@ function StageChip({ stage, onSelect }: { stage: StageNode; onSelect: (id: Stage
 const Arrow = () => <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
 
 export const FlowStrip = memo(function FlowStrip({
-  columns, status, onSelect, stages = [], onStage,
+  columns, status, onSelect, stages = [], onStage, stagesPending = false,
 }: {
   columns: FlowColumn[]; status: RunRecord['status']; onSelect: (stepId: string) => void
   /** Merge and Prod verify, after Done (empty: merging is off or the record has no merge data) */
   stages?: StageNode[]; onStage?: (id: StageNode['id']) => void
+  /** the board has not loaded: a placeholder chip keeps the room the Merge stage will take */
+  stagesPending?: boolean
 }) {
   if (columns.length === 0) return null
   const started = columns.some((c) => c.nodes.some((n) => n.state !== 'pending')) || status === 'running' || status === 'waiting' || status === 'succeeded'
@@ -146,6 +151,12 @@ export const FlowStrip = memo(function FlowStrip({
             <StageChip stage={st} onSelect={(id) => onStage?.(id)} />
           </div>
         ))}
+        {stagesPending && stages.length === 0 && (
+          <div className="flex items-center gap-1.5" data-testid="flow-stage-skeleton" aria-hidden>
+            <Arrow />
+            <Skeleton className="h-8 w-24 rounded-lg max-md:h-9" />
+          </div>
+        )}
       </div>
     </nav>
   )

@@ -65,7 +65,7 @@ export function WebHostChoices({ hosts, picks, onChange, disabled }: {
                     type="radio"
                     name={`${id}-${i}`}
                     value={value}
-                    checked={(picks[h.host] ?? 'run') === value}
+                    checked={picks[h.host] === value}
                     disabled={disabled}
                     onChange={() => onChange({ ...picks, [h.host]: value })}
                     data-testid={`web-pick-${value}`}

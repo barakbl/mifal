@@ -71,7 +71,10 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
             aria-pressed={showField}
             disabled={disabled}
             data-testid={`option-${index}-other`}
-            onClick={() => setOther((v) => !v)}
+            onClick={() => {
+              // closing the field drops the typed text (it is no option), so the toggle really closes it
+              if (showField) { setOther(false); if (!matches) onAnswer('') } else setOther(true)
+            }}
             className={cn(
               'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
               showField ? 'bg-accent ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted',

@@ -10,6 +10,7 @@ import { elapsedMs, formatCost, formatTokenSummary, totalTokens, formatDuration,
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
+import { useStepDetail } from './hooks'
 import { availableTabs, buildTimeline, type AxisTick, type OutcomeChip, type TimelineRow } from './lib/model'
 import { BaselineWait } from './BaselineWait'
 import { StepProgress } from './StepProgress'
@@ -93,6 +94,15 @@ function summaryText(step: StepRecord): string {
   if (step.status === 'waiting') return step.review?.answered_at ? 'Answered, resuming…' : 'Waiting for your answer'
   if (step.error) return step.error.message
   return ''
+}
+
+/** The Spec review's "3 of 4 met", read from the step detail (the table is only there; the panel shares the request). */
+function SpecMet({ ticket, seq, step }: { ticket: string; seq: number; step: StepRecord }) {
+  const q = useStepDetail(ticket, seq, step.id, step.status === 'succeeded' || step.status === 'failed')
+  const rows = q.data?.verdict?.spec
+  if (!rows || rows.length === 0) return null
+  const met = rows.filter((r) => r.verdict === 'met').length
+  return <span data-testid="spec-met" className={cn('font-mono text-[11px] tabular-nums', met === rows.length ? 'text-status-ok-text' : 'text-status-warn-text')}>{met} of {rows.length} met</span>
 }
 
 interface RowProps {
@@ -191,6 +201,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {skipped && step.node_type === 'agent' && (
                   <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
                 )}
+                {step.agent?.split('/').pop() === 'agent-spec.md' && <SpecMet ticket={ticket} seq={seq} step={step} />}
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
                 {expandable && <ChevronRightIcon className={cn('size-4 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} aria-hidden />}
               </span>
@@ -201,7 +212,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {step.cost_usd > 0 && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
+              {(step.cost_usd > 0 || totalTokens(step.tokens) > 0) && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className={cn('shrink-0 font-mono text-xs text-muted-foreground tabular-nums', totalTokens(step.tokens) > 0 && 'underline decoration-dotted underline-offset-2')} data-testid="step-cost" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

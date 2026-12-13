@@ -69,20 +69,27 @@ function EnvironmentDiagnosis({ review, linkSettings = false }: { review: StepRe
   )
 }
 
+/** "#N already does …" for each ticket the change overlaps (the live form and the answered view). */
+function OverlapList({ review, testId, className }: { review: StepReview; testId: string; className?: string }) {
+  return (
+    <ul className={cn('space-y-1.5 text-sm', className)} data-testid={testId}>
+      {(review.overlaps ?? []).map((o) => (
+        <li key={o.ticket}>
+          <span className="font-medium">#{o.ticket}</span> already does {o.note.trim() || 'the same change'}
+          {o.files.length > 0 && <span className="text-muted-foreground"> ({o.files.map((f) => <code key={f} className="mx-0.5 font-mono text-xs">{f}</code>)})</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** "Another ticket already does this": what it does, then Drop it / Wait / Go ahead (same radio cards as above). */
 function Overlap({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
     <div className="space-y-4" data-testid="review-overlap">
       <section aria-label="Overlaps" className="space-y-1.5">
         <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Already in flight</h3>
-        <ul className="space-y-1.5 rounded-lg border bg-card px-3 py-2.5 text-sm" data-testid="review-overlaps">
-          {(review.overlaps ?? []).map((o) => (
-            <li key={o.ticket}>
-              <span className="font-medium">#{o.ticket}</span> already does {o.note.trim() || 'the same change'}
-              {o.files.length > 0 && <span className="text-muted-foreground"> ({o.files.map((f) => <code key={f} className="mx-0.5 font-mono text-xs">{f}</code>)})</span>}
-            </li>
-          ))}
-        </ul>
+        <OverlapList review={review} testId="review-overlaps" className="rounded-lg border bg-card px-3 py-2.5" />
       </section>
       <fieldset className="space-y-2" disabled={disabled}>
         <legend className="mb-1.5 text-sm font-medium">What should happen?</legend>
@@ -119,9 +126,9 @@ function notDoneHeadline(review: StepReview): string {
 function NotDone({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
     <div className="space-y-4" data-testid="review-not-done">
-      <p className="text-sm font-medium" data-testid="review-not-done-headline">{notDoneHeadline(review)}</p>
-      <section aria-label="Why it looks unfinished" className="space-y-1.5">
-        <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Why it looks unfinished</h3>
+      <section aria-labelledby="review-not-done-headline" className="space-y-1.5">
+        <h3 id="review-not-done-headline" className="text-sm font-medium" data-testid="review-not-done-headline">{notDoneHeadline(review)}</h3>
+        <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Why it looks unfinished</p>
         <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">
           {(review.reasons ?? []).map((r, i) => <li key={i}>{r}</li>)}
         </ul>
@@ -210,7 +217,10 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
         </div>
       )}
       {review.kind === 'overlap' && (
-        <p className="text-sm" data-testid="review-overlap-answer">Choice: <span className="font-medium">{overlapLabel(review.answers[0]) ?? 'none'}</span></p>
+        <div className="space-y-2" data-testid="review-overlap-answer">
+          {(review.overlaps ?? []).length > 0 && <OverlapList review={review} testId="review-overlaps-answered" />}
+          <p className="text-sm">Choice: <span className="font-medium">{overlapLabel(review.answers[0]) ?? 'none'}</span></p>
+        </div>
       )}
       {review.kind === 'questions' ? (
         <ol className="space-y-3">
@@ -283,6 +293,8 @@ function ReviewFormBody({
     if (review.kind === 'questions' && d.answers.length > 0) return { ...d, answers: d.answers.map((x, i) => (i === 0 ? suggested : x)) }
     return { ...d, note: suggested }
   })
+  // several questions: the manager's draft went into the first answer only; say so, so the empty boxes make sense
+  const [draftSeeded] = useState(() => !!suggested && review.kind === 'questions' && questions.length > 1 && draft.answers[0] === suggested)
   const webHosts = (review.web_hosts ?? []).filter((h) => h.status === 'open')
   const [webPicks, setWebPicks] = useState<Record<string, WebPick>>(() => defaultPicks(webHosts))
   const [confirm, setConfirm] = useState<null | 'close' | 'backlog'>(null)
@@ -296,6 +308,8 @@ function ReviewFormBody({
   const finished = !!review.answered_at || review.closed
   const githubUrl = commentUrl ?? review.comment_url ?? null
   const canSend = hasContent(review.kind, draft) && !busy && !stale
+  // "Write my own" seeds the note of a choice-only review: say why Send is still off
+  const needsChoice = (review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done') && !draft.answers[0]?.trim() && draft.note.trim() !== ''
   const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
 
   // return focus to the button that opened the confirm step
@@ -367,6 +381,9 @@ function ReviewFormBody({
               </p>
             )}
           </div>
+        )}
+        {draftSeeded && (
+          <p className="text-xs text-muted-foreground" data-testid="review-draft-note">Prefilled from the manager’s draft: it is in the first answer only. Edit it or move it to the question it belongs to.</p>
         )}
         {review.kind === 'questions' ? (
           <ol className="space-y-5" aria-label="Questions">
@@ -493,7 +510,8 @@ function ReviewFormBody({
     </div>
   ) : (
     <div className="space-y-3">
-      <Button className="w-full max-md:h-11 sm:w-auto" onClick={() => void send()} disabled={!canSend} data-testid="review-send" aria-keyshortcuts="Control+Enter Meta+Enter">
+      {needsChoice && <p id={`${formId}-pick`} className="text-xs text-muted-foreground" data-testid="review-pick-choice">Pick a choice to send.</p>}
+      <Button className="w-full max-md:h-11 sm:w-auto" onClick={() => void send()} disabled={!canSend} aria-describedby={needsChoice ? `${formId}-pick` : undefined} data-testid="review-send" aria-keyshortcuts="Control+Enter Meta+Enter">
         {answer.isPending ? <RotateCwIcon className="animate-spin" /> : review.kind === 'environment' ? <RotateCwIcon /> : <SendIcon />}
         {answer.isPending ? (review.kind === 'environment' ? 'Retrying…' : 'Sending…') : review.kind === 'environment' ? 'Retry check' : 'Send & continue'}
         {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
@@ -519,6 +537,8 @@ function ReviewFormBody({
       className={cn(sheet ? 'flex min-h-0 flex-1 flex-col' : 'space-y-4')}
       data-testid="review-form"
       data-kind={review.kind}
+      // Cmd/Ctrl+Enter only, not useComposerKeys: the answers here are long, multi-line text areas (and there are several
+      // per form), so a plain Enter must stay a newline on every device
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !confirm && !finished) { e.preventDefault(); void send() }
       }}

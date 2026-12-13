@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { api, HttpError } from '@/lib/api/client'
 import { SendBackDialog } from './SendBackDialog'
 
@@ -50,6 +51,19 @@ describe('SendBackDialog', () => {
     await waitFor(() => expect(m.sendBack).toHaveBeenCalledWith('test', 7, 'change X'))
     await waitFor(() => expect(onSent).toHaveBeenCalledWith({ seq: 2 }))
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('adds an Open run action to the toast when the caller asks for it', async () => {
+    m.sendBack.mockResolvedValue({ seq: 3 })
+    const onOpenRun = vi.fn()
+    renderDialog({ onOpenRun })
+    await userEvent.type(screen.getByTestId('send-back-note'), 'change X')
+    await userEvent.click(screen.getByTestId('send-back-confirm'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const opts = vi.mocked(toast.success).mock.calls[0][1] as { action: { label: string; onClick: () => void } }
+    expect(opts.action.label).toBe('Open run')
+    opts.action.onClick()
+    expect(onOpenRun).toHaveBeenCalledWith({ seq: 3 })
   })
 
   it('starts the note with the failure summary after a failed merge', () => {

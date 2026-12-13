@@ -144,6 +144,14 @@ describe('run header retro', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Retro started'))
   })
 
+  it('shows the whole failure reason, wrapped, not cut to 60 characters', async () => {
+    const error = `The retro agent ended with status timeout after ${'a very long wait '.repeat(8)}end`
+    setup(buildPhase6Run({ retro: { status: 'failed', cost_usd: 0, items: [], error, finished_at: null } }))
+    const el = await screen.findByTestId('retro-status')
+    expect(el).toHaveTextContent(error)
+    expect(el.className).toContain('break-words')
+  })
+
   it('renders nothing when there is no retro', async () => {
     setup(buildPhase6Run({ retro: null }))
     await screen.findAllByTestId('step-row')

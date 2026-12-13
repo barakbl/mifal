@@ -18,19 +18,50 @@ const q = (id: string, question: string, labels: string[], recommended: string |
   options: labels.map((label, i) => ({ id: `${id}${i}`, label, description: i === 0 ? `About ${label}` : '' })),
 })
 
-function open(items: PlannerQuestion[]) {
+function open(items: PlannerQuestion[], entry = '/r/test') {
   const review: StepReview = {
     kind: 'questions', questions: items.map((i) => i.question), question_items: items, source_step: null, instructions: null,
     comment_id: 1, comment_at: null, answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false, comment_url: null,
   }
   m.getStep.mockResolvedValue({ step: {}, output: null, trace_lines: 0, diff_files: null, verdict: null, result: null, review } as unknown as StepDetail)
   m.answerReview.mockResolvedValue({})
-  renderWithProviders(<ReviewPanel open onOpenChange={vi.fn()} number={7} ticket="7" seq={2} stepId="05-ask" title="Pick" />)
+  renderWithProviders(<ReviewPanel open onOpenChange={vi.fn()} number={7} ticket="7" seq={2} stepId="05-ask" title="Pick" />, entry)
 }
 
 beforeEach(() => {
   vi.resetAllMocks()
   installMemoryStorage()
+})
+
+function openKind(kind: 'not_done' | 'overlap', entry = '/r/test') {
+  const review = {
+    kind, questions: [], question_items: [], source_step: null, instructions: null, comment_id: 1, comment_at: null, answers: [], note: '',
+    answered_at: null, answered_by: null, answer_source: null, closed: false, comment_url: null, reasons: ['No test was added'], overlaps: [],
+  } as unknown as StepReview
+  m.getStep.mockResolvedValue({ step: {}, output: null, trace_lines: 0, diff_files: null, verdict: null, result: null, review } as unknown as StepDetail)
+  renderWithProviders(<ReviewPanel open onOpenChange={vi.fn()} number={7} ticket="7" seq={2} stepId="05-ask" title="Pick" />, entry)
+}
+
+describe('choice-only reviews', () => {
+  it('the headline is the section heading', async () => {
+    openKind('not_done')
+    const h = await screen.findByTestId('review-not-done-headline')
+    expect(h.tagName).toBe('H3')
+  })
+
+  it('says a choice is needed when "Write my own" seeded the note', async () => {
+    openKind('overlap', '/r/test?draft=Please%20wait')
+    expect(await screen.findByTestId('review-pick-choice')).toHaveTextContent('Pick a choice to send')
+    expect(screen.getByTestId('review-send')).toBeDisabled()
+    await userEvent.click(await screen.findByTestId('choice-wait'))
+    expect(screen.queryByTestId('review-pick-choice')).not.toBeInTheDocument()
+  })
+
+  it('says where the manager draft went when there are several questions', async () => {
+    open([q('a', 'One?', ['X']), q('b', 'Two?', ['Y'])], '/r/test?draft=My%20draft')
+    expect(await screen.findByTestId('review-draft-note')).toHaveTextContent('first answer only')
+    expect(await screen.findByTestId('answer-0')).toHaveValue('My draft')
+  })
 })
 
 describe('one-tap answers', () => {
