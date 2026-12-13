@@ -84,8 +84,18 @@ def _save(hub: Hub, data: dict[str, Any]) -> None:
     set_setting(home_engine(hub.home), STORE_KEY, data)
 
 
+def _cause(item: AttentionItem) -> str:
+    """The cause of an item: a manager item and the plain item it replaces share it (#782)."""
+    from ..runtime.manager.detect import attention_cause_key  # runtime imports chat: import late
+
+    if item.kind == "manager" and item.problem_key:
+        return item.problem_key
+    return attention_cause_key(item)
+
+
 def _entry(item: AttentionItem, head: str = "") -> dict[str, Any]:
-    return {"repo": item.repo, "issue": item.issue_number, "kind": item.kind, "head": head, "msgs": [], "failed": [],
+    return {"repo": item.repo, "issue": item.issue_number, "kind": item.kind, "head": head, "cause": _cause(item),
+            "msgs": [], "failed": [],
             "tries": 0, "state": "open", "missing": 0, "at": time.time()}
 
 
@@ -230,6 +240,7 @@ def summary_reply(items: list[AttentionItem]) -> Reply:
         lines.append(f"{ref}{_cut(i.title, 60)} - {_LABEL[i.kind].lower()}")
     if len(items) > SUMMARY_LINES:
         lines.append(f"... and {len(items) - SUMMARY_LINES} more")
+    lines += ["", "Send /status to see them."]
     return Reply("\n".join(lines))
 
 
@@ -263,7 +274,17 @@ class Notifier:
             await self._resolve(data, current, services)
             if targets:
                 await self._retry_failed(data, current, services, targets)
-                new = [i for i in current.values() if i.id not in data["items"] and switches.get(i.kind)]
+                told = {e["cause"] for e in data["items"].values() if e.get("cause")}  # sent or handled, any state
+                new = []
+                for i in current.values():
+                    if i.id in data["items"] or not switches.get(i.kind):
+                        continue
+                    cause = _cause(i)
+                    if cause in told:  # the same cause under another item (manager <-> plain): one push
+                        data["items"][i.id] = {**_entry(i), "state": "open"}
+                        continue
+                    told.add(cause)
+                    new.append(i)
                 await self._send_new(data, new, services, targets)
             _save(self.hub, data)
 
@@ -463,6 +484,12 @@ def _titled(item: AttentionItem, text: str) -> Reply:
     return Reply(f"#{item.issue_number} {_cut(item.title, 80)}\n\n{text}")
 
 
+async def _with_buttons(hub: Hub, item: AttentionItem, text: str) -> Reply:
+    """`_titled`, with the item's own buttons: the tap edits the notification in place, so it must keep them."""
+    built = await hub._io(build_message, hub, item)  # noqa: SLF001
+    return Reply(_titled(item, text).text, built.buttons)
+
+
 async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, args: list[str]) -> Reply:
     """`i:<id>:<act>` (a button of a notification), `iy:<id>` (send the confirmed answer), `in:<id>` (cancel)."""
     hub = ctl.hub
@@ -475,14 +502,14 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     _, item = found
     if kind == "in":
         clear_pending(hub, msg)
-        return _titled(item, "Cancelled: nothing was sent. This still waits for you.")
+        return await _with_buttons(hub, item, "Cancelled: nothing was sent. This still waits for you.")
     if kind == "iy":
         return await _send_answer(ctl, msg, item)
     act = args[1] if len(args) > 1 else ""
     if act == "a" and item.kind in ("question", "environment"):
         engine = home_engine(hub.home)
         set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
-        return _titled(item, "Send your answer as your next message. Send /menu to cancel.")
+        return await _with_buttons(hub, item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
     if item.kind == "manager":
         return _titled(item, await _manager_act(ctx, item, act))
@@ -588,6 +615,7 @@ async def _base_red_act(ctx: Any, act: str) -> str:
     try:
         if act == "b":
             health = await asyncio.to_thread(base_health.rerun_now, github, ctx.engine)
+            ctx.bus.board()
             return f"Re-running the failed jobs of main at {health.short_sha}."
         if act == "o":
             health = await asyncio.to_thread(base_health.read, github)

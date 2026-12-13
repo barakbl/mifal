@@ -619,3 +619,81 @@ def test_one_start_and_one_end_message_per_limit_window(env, ctx):
     env.push()
     env.push()
     assert len(env.fake.sent(ALLOWED)) == 2  # the end is told once
+
+
+# ---- #782: dedupe on the cause, summary pointer, buttons kept, board refresh ---------------------------
+
+
+def _as_manager(plain):
+    from mifal.runtime.manager.detect import attention_cause_key
+    from mifal.schemas import AttentionItem, AttentionOption
+
+    data = plain.model_dump()
+    data.update(id=f"mgr:{plain.id}", kind="manager", problem_key=attention_cause_key(plain),
+                options=[AttentionOption(index=0, label="Retry it", action="retry", recommended=True)])
+    return AttentionItem.model_validate(data)
+
+
+def _push_list(env, items) -> None:
+    from mifal.schemas import AttentionList
+
+    env.client.portal.call(env.hub.chat.on_attention, AttentionList(items=items))
+
+
+def test_a_manager_item_and_its_plain_item_are_one_push(env, ctx):
+    _failed(ctx, 20)
+    env.push()
+    plain = next(i for i in env.hub.attention().items if i.issue_number == 20)
+    base = len(env.fake.sent(ALLOWED))
+    manager = _as_manager(plain)
+    _push_list(env, [manager])  # the manager item replaces the plain one
+    _push_list(env, [manager])
+    assert len(env.fake.sent(ALLOWED)) == base
+    _push_list(env, [plain])  # after Dismiss the plain item is back
+    assert len(env.fake.sent(ALLOWED)) == base
+
+
+def test_a_manager_item_first_then_the_plain_item_is_one_push(env, ctx):
+    _failed(ctx, 20)
+    plain = next(i for i in env.hub.attention().items if i.issue_number == 20)
+    _push_list(env, [_as_manager(plain)])
+    _push_list(env, [plain])
+    assert len([m for m in env.fake.sent(ALLOWED) if "#20" in m["text"]]) == 1
+
+
+def test_a_new_cause_is_still_pushed(env, ctx):
+    _failed(ctx, 20)
+    env.push()
+    _failed(ctx, 21)
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 2
+
+
+def test_the_summary_says_how_to_see_the_items(env, ctx):
+    for n in range(20, 20 + BURST_MAX + 1):
+        _failed(ctx, n)
+    env.push()
+    [summary] = env.fake.sent(ALLOWED)
+    assert summary["text"].rstrip().endswith("Send /status to see them.")
+
+
+def test_cancel_and_the_answer_prompt_keep_the_items_buttons(env, ctx):
+    _question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    prompt = env.tap(data)
+    assert "Send your answer" in prompt.text and [b.data for r in prompt.buttons for b in r] == [data]
+    confirm = env.say("draft")
+    cancelled = env.tap(confirm.buttons[0][1].data)
+    assert "Cancelled" in cancelled.text and [b.data for r in cancelled.buttons for b in r] == [data]
+
+
+def test_rerun_failed_jobs_refreshes_the_board(env, ctx):
+    _red_main(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    seen: list[int] = []
+    real = ctx.bus.board
+    ctx.bus.board = lambda: (seen.append(1), real())[1]  # type: ignore[method-assign]
+    env.tap(env.data_of(msg, "Re-run"))
+    assert seen == [1]

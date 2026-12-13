@@ -301,3 +301,63 @@ def test_every_turn_writes_a_telegram_usage_row(live, chat):
     rows = _usage(live)
     assert len(rows) == 3 and {r.chat_type for r in rows} == {"telegram"}
     assert {(r.skill_id, r.version, r.repo) for r in rows} == {("tidy", 1, "test")}
+
+
+def test_the_menu_names_the_skill_by_its_label(live, chat):
+    _setup(live)
+    _begin(chat)
+    text = chat("/menu").text
+    assert "A skill session is open (Tidy" in text and "(tidy)" not in text
+
+
+def test_starting_a_skill_says_it_replaced_the_open_session(live, chat):
+    _setup(live)
+    first = _begin(chat)
+    assert "Replaced" not in first.text
+    assert "Replaced your open session (Tidy" in _begin(chat).text
+
+
+def test_a_failed_create_keeps_the_draft_and_the_session_buttons(live, chat, monkeypatch):
+    from mifal.api import workflow_routes
+    from mifal.runtime.ports import GitHubError
+
+    _setup(live)
+    _begin(chat)
+    chat("we should add a dark mode")
+    chat.tap("zt")
+    real = workflow_routes.create_ticket
+
+    async def boom(*a, **k):
+        raise GitHubError("rate limited")
+
+    monkeypatch.setattr(workflow_routes, "create_ticket", boom)
+    failed = chat.tap("zy")
+    assert "rate limited" in failed.text and "Tap Create ticket to retry" in failed.text
+    assert _data(failed) == ["zt", "ze"]
+    assert live.portal.call(lambda: skill_session.get(_home(live), "telegram", ALLOWED)).draft["title"]
+    monkeypatch.setattr(workflow_routes, "create_ticket", real)
+    assert chat.tap("zy").text.startswith("Created #")
+
+
+def test_an_expired_session_is_announced_once(live, chat):
+    _setup(live)
+    _begin(chat)
+    with Session(home_engine(_home(live))) as s:
+        row = s.exec(select(ChatSessionRow)).one()
+        row.last_active_at = utcnow() - timedelta(hours=25)
+        s.add(row)
+        s.commit()
+    assert "Your skill session expired after 24 hours idle." in chat("still there?").text
+    assert "expired" not in chat("again").text
+
+
+def test_another_users_read_does_not_erase_an_expired_note(live, chat):
+    _setup(live)
+    _begin(chat)
+    with Session(home_engine(_home(live))) as s:
+        row = s.exec(select(ChatSessionRow)).one()
+        row.last_active_at = utcnow() - timedelta(hours=25)
+        s.add(row)
+        s.commit()
+    assert live.portal.call(lambda: skill_session.get(_home(live), "telegram", "222")) is None
+    assert "expired" in chat("still there?").text
