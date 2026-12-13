@@ -130,7 +130,6 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
         <Hint text="On for 14 days or more: open a ticket that removes the toggle and the old code path" focusable={false}><Button
           type="button" variant="outline" size="sm" data-testid={`toggle-cleanup-${id}`} className="max-md:h-11"
           disabled={a.cleaning === id} onClick={() => a.onCleanup(row)}
-         
         >
           <TrashIcon /> {a.cleaning === id ? 'Creating…' : 'Create cleanup ticket'}
         </Button></Hint>

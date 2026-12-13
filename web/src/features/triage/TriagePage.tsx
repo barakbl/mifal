@@ -342,7 +342,7 @@ function BulkLevel({ value, onChange }: { value: Autonomy | null; onChange: (v: 
       <div role="radiogroup" aria-labelledby="bulk-level-label" className="flex gap-1">
         {options.map((o) => (
           <Hint key={String(o.v)} text={o.v ? autonomyLabel(o.v) : 'Each ticket keeps the level Haiku suggested'} focusable={false}><button
-            key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
+            type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
             onClick={() => onChange(o.v)}
             className={cn('min-h-11 rounded-lg px-3 text-sm ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8', value === o.v ? 'bg-accent font-medium ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted')}
           >

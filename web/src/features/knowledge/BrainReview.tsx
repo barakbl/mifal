@@ -552,7 +552,7 @@ function BrainBody({ view }: { view: BrainView }) {
             </p>
           )}
         </div>
-        <Hint text="Starts a librarian agent run: compiles new raw entries and fixes lint problems. Not needed after approving." focusable={false}><Button
+        <Hint text="Starts a librarian agent run: compiles new raw entries and fixes lint problems. Not needed after approving." focusable={false} className="max-md:w-full"><Button
           type="button"
           variant="outline"
           className="max-md:h-11 max-md:w-full"
