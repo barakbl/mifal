@@ -371,6 +371,7 @@ def test_a_red_base_shows_one_attention_item(tmp_path):
     assert base_red.store(engine, "abc1234", ["t.py::a"])
     (item,) = attention._base_red_items(ctx, "r")
     assert item.kind == "base_red" and "abc1234" in item.summary
+    assert item.title == "Fix for red main" and "main is red" not in item.title  # not the paused row's title
     assert base_red.store(engine, "abc1234", []) and attention._base_red_items(ctx, "r") == []
 
 
@@ -577,3 +578,20 @@ def test_a_timeout_flake_is_tagged_load_when_three_runs_execute_checks(tmp_path)
     assert row.count == 0 and not flaky.fix_ticket_due(row)
     occ, row = run(one("quiet", {"90/1"}))
     assert len(occ) == 1 and not occ[0].get("load") and row.count == 1
+
+
+def test_the_red_base_item_names_its_ticket_and_links_to_it(tmp_path):
+    from types import SimpleNamespace
+
+    from mifal import attention, base_red
+    from mifal.db import create_tables, make_engine
+
+    engine = make_engine(tmp_path / "b.sqlite")
+    create_tables(engine)
+    assert base_red.store(engine, "abc1234", ["t.py::a"])
+    data = base_red._load(engine)
+    data["tickets"][base_red.key_of(["t.py::a"])] = 42
+    base_red._save(engine, data)
+    (item,) = attention._base_red_items(SimpleNamespace(id="r", engine=engine), "r")
+    assert item.issue_number == 42 and item.title == "Fix ticket #42 for red main" and item.link == "/r/r?issue=42"
+    assert "Ticket #42 is open" in item.summary and "runs go on" not in item.summary

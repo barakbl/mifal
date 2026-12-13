@@ -36,4 +36,25 @@ export function groupByDay(events: ManagerEvent[]): { day: string; events: Manag
   return out
 }
 
+const DAY_MS = 86_400_000
+/** The server's cap on `/manager/summary?days=` (digest.MAX_DAYS). */
+export const MAX_SUMMARY_DAYS = 90
+const MIN_SUMMARY_DAYS = 14
+
+/** "Today" / "Yesterday" for the UTC day, else the date itself (days are UTC, like the server's summary). */
+export function dayLabel(day: string, now: number = Date.now()): string {
+  const today = new Date(now).toISOString().slice(0, 10)
+  if (day === today) return 'Today'
+  if (day === new Date(now - DAY_MS).toISOString().slice(0, 10)) return 'Yesterday'
+  return day
+}
+
+/** How many days of summary cover the oldest loaded day (at least 14, at most the server's cap). */
+export function summaryDays(oldestDay: string | undefined, now: number = Date.now()): number {
+  const t = oldestDay ? Date.parse(oldestDay) : Number.NaN
+  if (Number.isNaN(t)) return MIN_SUMMARY_DAYS
+  const back = Math.floor((Date.parse(new Date(now).toISOString().slice(0, 10)) - t) / DAY_MS) + 1
+  return Math.min(MAX_SUMMARY_DAYS, Math.max(MIN_SUMMARY_DAYS, back))
+}
+
 export const formatUsd = (n: number | undefined | null): string => `$${(n ?? 0).toFixed(2)}`

@@ -494,7 +494,7 @@ def _attention_rows(hub: Hub, contexts: list[RepoContext]) -> list[DashAttention
         out.append(DashAttention(
             repo=i.repo, repo_name=i.repo_name, ticket=str(i.issue_number), seq=i.run_seq or 0,
             issue_number=i.issue_number, title=i.title, status=status,  # type: ignore[arg-type]
-            reason=None if i.kind == "question" else i.summary,
+            reason=i.summary,
             at=i.since or iso(datetime.now(timezone.utc)), kind=i.kind, link=i.link,
         ))
     return out

@@ -68,10 +68,42 @@ describe('ManagerPage', () => {
     expect(within(days0()).getByTestId('manager-day-summary')).toHaveTextContent('Handled alone 1 · waiting for you 2 · $0.24')
   })
 
+  it('labels the days Today and Yesterday, and says days are UTC', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T20:00:00Z'))
+    try {
+      renderPage()
+      await screen.findAllByTestId('manager-event')
+      const heads = screen.getAllByTestId('manager-day-heading')
+      expect(heads[0]).toHaveTextContent('Today')
+      expect(heads[1]).toHaveTextContent('Yesterday')
+      expect(heads[0]).toHaveTextContent('(UTC)')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks for 14 days of summary at first', async () => {
+    renderPage()
+    await screen.findAllByTestId('manager-event')
+    expect(m.getManagerSummary).toHaveBeenCalledWith('widgets', 14)
+  })
+
+  it('says the summary is unavailable when it fails, and shows a skeleton while it loads', async () => {
+    m.getManagerSummary.mockReturnValue(new Promise(() => {}))
+    const first = renderPage()
+    expect(await screen.findByTestId('manager-today-loading')).toBeInTheDocument()
+    first.unmount()
+    m.getManagerSummary.mockRejectedValue(new Error('boom'))
+    renderPage()
+    expect(await screen.findByTestId('manager-today-error')).toHaveTextContent('Summary unavailable')
+  })
+
   it('narrows by kind, by "acted automatically" and by "needs me" through the API', async () => {
     renderPage()
     await screen.findAllByTestId('manager-event')
-    await userEvent.selectOptions(screen.getByTestId('manager-kind'), 'action')
+    await userEvent.click(screen.getByTestId('manager-kind'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Acted (auto)' }))
     await waitFor(() => expect(m.queryManagerEvents).toHaveBeenLastCalledWith('widgets', expect.objectContaining({ kind: 'action' }), ))
     await waitFor(() => expect(screen.getAllByTestId('manager-event').map((r) => r.id)).toEqual(['event-6', 'event-3']))
     await userEvent.click(screen.getByTestId('manager-auto'))
@@ -95,6 +127,16 @@ describe('ManagerPage', () => {
     await screen.findAllByTestId('manager-event')
     const marked = screen.getAllByTestId('manager-event').filter((r) => r.dataset.highlighted === 'true')
     expect(marked.map((r) => r.id)).toEqual(['event-3'])
+  })
+
+  it('marks the highlighted entry for assistive tech and shows an undone entry as a badge', async () => {
+    renderPage('/r/widgets/manager?problem=k0')
+    const rows = await screen.findAllByTestId('manager-event')
+    const marked = rows.find((r) => r.id === 'event-3')!
+    expect(marked).toHaveAttribute('aria-current', 'true')
+    expect(rows[0]).not.toHaveAttribute('aria-current')
+    expect(within(marked).getByTestId('manager-event-undone')).toHaveTextContent('Undone')
+    expect(within(marked).getByRole('status')).toHaveTextContent('Undone')
   })
 
   it('stacks an entry on a phone and lays it out in a row from the sm breakpoint', async () => {

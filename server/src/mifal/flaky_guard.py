@@ -25,7 +25,7 @@ BURST_LOG_KEY = "flaky_burst_log"  # [{"at", "run", "id"}] of the local flakes o
 LOCAL_SOURCES = ("base", "check", "repair", "main")
 BURST_KEY = "flaky_ticket_burst"  # [iso time a fix ticket was opened, within the last hour]
 NOTICE_WINDOW = timedelta(hours=1)  # a second trip within this updates the notice
-NOTICE_SHOWN = timedelta(hours=24)
+NOTICE_SHOWN = timedelta(hours=6)
 CHECK = "Check the machine (open files, disk, load)."
 SOURCE_WORD = {"base": "base run", "retry": "CI retry", "rerun": "CI rerun", "check": "Tests step", "repair": "Repair step",
                "nightly": "nightly hunt", "main": "main rerun", "pr": "PR run"}

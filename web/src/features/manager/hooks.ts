@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerEventFilter } from '@/lib/api/types'
@@ -15,8 +15,13 @@ export function useManagerLog(repo: string, filter: Omit<ManagerEventFilter, 'be
   })
 }
 
-export function useManagerSummary(repo: string) {
-  return useQuery({ queryKey: qk.managerSummary(repo), queryFn: () => api.getManagerSummary(repo), refetchInterval: 30_000 })
+export function useManagerSummary(repo: string, days = 14) {
+  return useQuery({
+    queryKey: qk.managerSummary(repo, days),
+    queryFn: () => api.getManagerSummary(repo, days),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData, // paging to older days widens the window: keep the numbers meanwhile
+  })
 }
 
 export function useUndo(repo: string) {

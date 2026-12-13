@@ -679,7 +679,7 @@ export const qk = {
   managerEvents: (repo: string) => ['repo', repo, 'manager', 'events'] as const,
   managerProblems: (repo: string) => ['repo', repo, 'manager', 'problems'] as const,
   managerLog: (repo: string, f: object) => ['repo', repo, 'manager', 'log', f] as const,
-  managerSummary: (repo: string) => ['repo', repo, 'manager', 'summary'] as const,
+  managerSummary: (repo: string, days = 14) => ['repo', repo, 'manager', 'summary', days] as const,
   workflowBoard: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'board'] as const,
   agents: (repo: string) => ['repo', repo, 'agents'] as const,
   agent: (repo: string, file: string) => ['repo', repo, 'agent', file] as const,

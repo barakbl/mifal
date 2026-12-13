@@ -3,16 +3,19 @@ import { useSearchParams } from 'react-router'
 import { CompassIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Toggle } from '@/components/ui/toggle'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useRepoId } from '@/lib/repo'
-import { cn } from '@/lib/utils'
 import { EventRow } from './EventRow'
 import { useManagerLog, useManagerSummary, useUndo } from './hooks'
-import { KINDS, KIND_LABEL, formatUsd, groupByDay } from './lib'
+import { KINDS, KIND_LABEL, dayLabel, formatUsd, groupByDay, summaryDays } from './lib'
 
-const CHIP = 'inline-flex h-8 items-center rounded-full border px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
+const ANY = '__any'
+const KIND_ITEMS = [{ value: ANY, label: 'All kinds' }, ...KINDS.map((k) => ({ value: k as string, label: KIND_LABEL[k] }))]
+const CHIP = 'h-8 rounded-full border border-input px-3 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-md:h-11'
 
 function Summary({ line }: { line: { handled_alone: number; waiting: number; cost_usd: number } }) {
   return (
@@ -38,10 +41,12 @@ export default function ManagerPage() {
     setParams(next, { replace: true })
   }
   const log = useManagerLog(repo, { kind: kind || undefined, needs_me: needsMe || undefined, auto: auto || undefined })
-  const summary = useManagerSummary(repo)
   const undo = useUndo(repo)
   const events = useMemo(() => log.data?.pages.flat() ?? [], [log.data])
   const days = useMemo(() => groupByDay(events), [events])
+  const oldest = days.length > 0 ? days[days.length - 1].day : undefined
+  const summaryWindow = summaryDays(oldest) // widens as "Show older" pages in
+  const summary = useManagerSummary(repo, summaryWindow)
   const summaryOf = useMemo(() => new Map((summary.data ?? []).map((d) => [d.day, d])), [summary.data])
   const today = summary.data?.[0]
   const firstHit = problem ? events.find((e) => e.problem_key === problem)?.id : undefined
@@ -57,7 +62,13 @@ export default function ManagerPage() {
       <SiteHeader />
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Manager" description="What the board manager saw, decided and did, newest first." />
-        {today && (
+        {summary.isPending ? (
+          <Skeleton className="mb-4 h-12 w-full rounded-xl" data-testid="manager-today-loading" aria-label="Loading today's summary" />
+        ) : summary.isError ? (
+          <p className="mb-4 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground" data-testid="manager-today-error">
+            <span className="font-medium text-foreground">Today</span> · Summary unavailable
+          </p>
+        ) : today && (
           <p className="mb-4 rounded-xl border bg-card px-4 py-3 text-sm" data-testid="manager-today">
             <span className="font-medium">Today</span> · <Summary line={today} />
           </p>
@@ -69,25 +80,20 @@ export default function ManagerPage() {
           </p>
         )}
         <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
-          <select
-            aria-label="Kind" value={kind} data-testid="manager-kind" onChange={(e) => set('kind', e.target.value || null)}
-            className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11"
-          >
-            <option value="">All kinds</option>
-            {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-          </select>
-          <button
-            type="button" aria-pressed={needsMe} data-testid="manager-needs-me" onClick={() => set('needs_me', needsMe ? null : '1')}
-            className={cn(CHIP, needsMe ? 'border-primary bg-primary text-primary-foreground' : 'bg-transparent')}
-          >
+          <Select value={kind || ANY} items={KIND_ITEMS} onValueChange={(v) => set('kind', v === ANY ? null : (v as string))}>
+            <SelectTrigger aria-label="Kind" data-testid="manager-kind" className="max-md:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {KIND_ITEMS.map((i) => <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Toggle variant="outline" pressed={needsMe} onPressedChange={(p) => set('needs_me', p ? '1' : null)} data-testid="manager-needs-me" className={CHIP}>
             Needs me
-          </button>
-          <button
-            type="button" aria-pressed={auto} data-testid="manager-auto" onClick={() => set('auto', auto ? null : '1')}
-            className={cn(CHIP, auto ? 'border-primary bg-primary text-primary-foreground' : 'bg-transparent')}
-          >
+          </Toggle>
+          <Toggle variant="outline" pressed={auto} onPressedChange={(p) => set('auto', p ? '1' : null)} data-testid="manager-auto" className={CHIP}>
             Acted automatically
-          </button>
+          </Toggle>
         </div>
         {log.isPending ? (
           <div className="space-y-2" aria-busy="true" aria-label="Loading the manager log">
@@ -108,8 +114,14 @@ export default function ManagerPage() {
             {days.map((d) => (
               <section key={d.day} aria-label={d.day} data-testid="manager-day">
                 <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <h2 className="text-sm font-semibold">{d.day}</h2>
-                  {summaryOf.get(d.day) && <Summary line={summaryOf.get(d.day)!} />}
+                  <h2 className="text-sm font-semibold" data-testid="manager-day-heading">
+                    {dayLabel(d.day)}
+                    {dayLabel(d.day) !== d.day && <span className="ml-2 font-normal text-muted-foreground tabular-nums">{d.day}</span>}
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">(UTC)</span>
+                  </h2>
+                  {summaryOf.get(d.day) ? <Summary line={summaryOf.get(d.day)!} /> : !summary.isPending && !summary.isError && (
+                    <span className="text-xs text-muted-foreground" data-testid="manager-day-nosummary">No summary for this day</span>
+                  )}
                 </div>
                 <ul className="divide-y overflow-hidden rounded-xl border bg-card">
                   {d.events.map((e) => (

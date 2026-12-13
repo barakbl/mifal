@@ -82,6 +82,7 @@ def test_question_item_and_gone_when_answered(client, ctx):
     assert item["since"] == since and item["action"] == "answer" and item["issue_number"] == 5
     assert item["title"] == "Add search" and item["run_seq"] == 1 and item["workflow"] == "default"
     assert item["link"] == "/r/test/runs/5/1" and "Review plan" in item["summary"]
+    assert "(questions)" not in item["summary"] and "answer the agent's questions" in item["summary"]
     run(ctx, 5, 1, "running")  # answered: the run goes on
     assert items(client, "question") == []
 
@@ -347,3 +348,22 @@ def test_signature_ignores_since_and_order(client, ctx):
     hub = client.app.state.hub
     a = attention_mod.signature(hub.attention())
     assert a == attention_mod.signature(hub.attention())
+
+
+def test_a_review_kind_is_shown_as_a_plain_phrase_and_an_unknown_one_not_at_all(client, ctx):
+    issue(ctx, 7)
+    st = review_step("Check it", "verify")
+    run(ctx, 7, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(5))
+    [item] = items(client, "question")
+    assert item["summary"] == 'Run 1 waits for you at "Check it": check the result'
+    assert attention_mod._REVIEW_PHRASE.get("nope") is None
+
+
+@pytest.mark.parametrize("resolution, text", [
+    ("#9 does not exist", "which does not exist"),
+    ("#9 is the stub's own ticket", "which is the ticket that holds the stand-in itself"),
+    ("#9 is already closed", "which was closed without merging"),
+    ("#9 was closed as not planned", "which was closed without merging"),
+])
+def test_the_stub_sentence_follows_the_reason(resolution, text):
+    assert attention_mod._stub_reason_text(resolution) == text

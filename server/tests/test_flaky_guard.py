@@ -131,7 +131,9 @@ def test_a_second_trip_within_an_hour_updates_the_notice_and_a_later_one_starts_
     assert again["id"] == first["id"] and again["text"] == "two" and again["count"] == 2
     later = flaky_guard.notice(engine, "three", T0 + timedelta(minutes=59 + 61))
     assert later["id"] != first["id"]
-    assert flaky_guard.current_notice(engine, T0 + timedelta(days=2)) is None  # shown for 24 hours
+    assert flaky_guard.current_notice(engine, T0 + timedelta(days=2)) is None  # shown for a few hours only
+    assert flaky_guard.current_notice(engine, T0 + timedelta(hours=9)) is None
+    assert flaky_guard.current_notice(engine, T0 + timedelta(hours=4)) is not None
 
 
 def test_the_notice_is_one_attention_item_of_the_repo(engine):
@@ -139,6 +141,9 @@ def test_the_notice_is_one_attention_item_of_the_repo(engine):
     ctx = SimpleNamespace(engine=engine, id="repo1")
     items = attention._flaky_env_items(ctx, "repo")  # type: ignore[arg-type]
     assert len(items) == 1 and items[0].kind == "environment" and "treated as an environment problem" in items[0].summary
+    item = items[0]
+    assert item.title == "Tests failed in bulk: check the machine" and item.action == "check_machine"
+    assert item.since is not None and item.link == "/r/repo1/settings"
 
 
 def seed_due(engine, test: str) -> None:

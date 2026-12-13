@@ -13,6 +13,7 @@ AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
     "rerun_base",  # base_red: Telegram also offers "Merge anyway"
     "open_board",  # base_red (#383): the ticket "main is red" is on the board
+    "check_machine",  # environment (#615): the flaky-test guard tripped; Settings has the doctor
     "wait",
     "manager_apply",  # manager (#411): the item's own options are the buttons
     "allow_host",  # web_access (#713): Allow for this run / Always allow / Deny

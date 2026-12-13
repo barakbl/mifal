@@ -20,7 +20,7 @@ const ICON: Record<string, LucideIcon> = {
 }
 
 const TONE: Record<string, string> = {
-  action: 'bg-status-ok-bg text-status-ok-text',
+  action: 'bg-status-ok/12 text-status-ok-text',
   owner_choice: 'bg-muted text-foreground',
   error: 'bg-destructive/10 text-destructive',
   resolved: 'bg-muted text-muted-foreground',
@@ -39,7 +39,8 @@ export function EventRow({ e, highlighted, undoing, onUndo }: { e: ManagerEvent;
       data-testid="manager-event"
       data-kind={e.kind}
       data-highlighted={highlighted ? 'true' : undefined}
-      className={cn('flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-start sm:gap-3 sm:px-4', highlighted && 'bg-accent/60 ring-2 ring-ring/40 ring-inset')}
+      aria-current={highlighted ? 'true' : undefined}
+      className={cn('flex flex-col gap-2 px-3 py-3 transition-shadow sm:flex-row sm:items-start sm:gap-3 sm:px-4', highlighted && 'bg-accent/60 ring-2 ring-ring/40 ring-inset')}
     >
       <div className="flex shrink-0 items-center gap-2 sm:w-40">
         <span aria-hidden className={cn('grid size-7 place-items-center rounded-full', TONE[e.kind] ?? 'bg-muted text-muted-foreground')}>
@@ -62,7 +63,10 @@ export function EventRow({ e, highlighted, undoing, onUndo }: { e: ManagerEvent;
           {cause && <span data-testid="manager-event-cause">cause: {cause}</span>}
           {model && <span data-testid="manager-event-model">{model}</span>}
           {typeof cost === 'number' && <span className="tabular-nums" data-testid="manager-event-cost">{formatUsd(cost)}</span>}
-          {e.data.undone != null && <span>undone</span>}
+          {e.data.undone != null && (
+            <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground" data-testid="manager-event-undone">Undone</span>
+          )}
+          <span role="status" className="sr-only">{e.data.undone != null ? 'Undone' : ''}</span>
         </p>
         {e.kind === 'decision' && (e.data.analysis || options.length > 0) && (
           <details className="text-sm">
