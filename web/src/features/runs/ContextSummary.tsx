@@ -31,7 +31,7 @@ export function ContextSummary({ ticket, seq, onGotoStep }: { ticket: string; se
               onClick={() => onGotoStep(s.step_id)}
               data-testid="run-context-step"
               className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
-              title={`${s.node_name}: starts at ${s.start_tokens.toLocaleString()} tokens, peaks at ${s.peak_tokens.toLocaleString()}`}
+              aria-label={`${s.node_name}: starts at ${s.start_tokens.toLocaleString()} tokens, peaks at ${s.peak_tokens.toLocaleString()}`}
             >
               <span className="font-medium">{s.node_name}</span>
               <span className="tabular-nums text-muted-foreground">{formatK(s.start_tokens)} → {formatK(s.peak_tokens)}</span>

@@ -49,7 +49,7 @@ export function ContextPanel({ repo }: { repo: string }) {
               <ul className="space-y-1.5" data-testid="context-sections">
                 {growing.map((s) => (
                   <li key={`${s.role}/${s.id}`} className="grid grid-cols-[minmax(0,1fr)_5rem_3rem] items-center gap-2 text-xs">
-                    <span className="min-w-0 truncate" title={`${s.title} (${s.role})`}>{s.title} <span className="text-muted-foreground">{s.role}</span></span>
+                    <span className="min-w-0 truncate">{s.title} <span className="text-muted-foreground">{s.role}</span></span>
                     <Sparkline values={s.points.map((p) => p.tokens)} label={`${s.title} for ${s.role}, tokens per day`} />
                     <span className="text-right tabular-nums text-muted-foreground">{formatK(s.median)}</span>
                   </li>

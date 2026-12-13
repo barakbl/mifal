@@ -22,7 +22,7 @@ export function ContextWarnings({ warnings, className }: { warnings: ContextRepo
   return (
     <ul className={cn('flex flex-wrap gap-1.5', className)} data-testid="context-warnings" aria-label="Context warnings">
       {warnings.map((w, i) => (
-        <li key={i} title={w.message} className="inline-flex items-center gap-1 rounded-full border border-status-warn/35 bg-status-warn/8 px-2 py-0.5 text-[11px] text-status-warn-text">
+        <li key={i} aria-label={w.message} className="inline-flex items-center gap-1 rounded-full border border-status-warn/35 bg-status-warn/8 px-2 py-0.5 text-[11px] text-status-warn-text">
           <AlertTriangleIcon className="size-3" aria-hidden />
           {warningLabel(w)}
         </li>
@@ -51,7 +51,6 @@ function StartingBar({ report, onOpenSection }: { report: ContextReport; onOpenS
             type="button"
             disabled={!s.sectionId}
             onClick={() => s.sectionId && onOpenSection(s.sectionId)}
-            title={`${s.label}: ${s.tokens.toLocaleString()} tokens`}
             aria-label={`${s.label}: ${s.tokens.toLocaleString()} tokens${s.sectionId ? '. Show in the prompt' : ''}`}
             style={{ width: `${Math.max((s.tokens / Math.max(total, 1)) * 100, 1)}%` }}
             className={cn('h-full min-w-px border-r border-background/70 outline-none last:border-r-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', segmentColor(s, i), s.sectionId ? 'cursor-pointer hover:opacity-80' : 'cursor-default')}
@@ -114,7 +113,7 @@ function Heaviest({ report, stepId }: { report: ContextReport; stepId: string })
         {report.heaviest.map((w, i) => (
           <li key={`${w.seq}-${i}`} className="flex items-center gap-2 px-2.5 py-1.5 max-sm:min-h-11">
             <span className="shrink-0 font-medium">{w.tool}</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={w.label}>{w.label || 'no label'}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" aria-label={w.label}>{w.label || 'no label'}</span>
             <span className="shrink-0 tabular-nums">{w.tokens.toLocaleString()} tok</span>
             {w.entry_id ? (
               <Link to={{ search: `?tr=${w.entry_id}`, hash: `#step-${stepId}` }} data-testid="context-trace-link" className="shrink-0 rounded text-brand underline outline-none focus-visible:ring-2 focus-visible:ring-ring">
