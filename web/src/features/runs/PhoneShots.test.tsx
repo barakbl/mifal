@@ -51,6 +51,18 @@ describe('PhoneShotsView', () => {
     expect(screen.queryByRole('img', { name: '/r/:repo before, 360 px, light' })).not.toBeInTheDocument()
   })
 
+  it('shows the image again after a failed shot when the width or theme changes the path', async () => {
+    const both: PhoneShots = { ...data, routes: [{ pattern: '/r/:repo', area: 'board', shots: [
+      { size: '360', theme: 'light', before: 'b/1.png', after: 'a/1.png' },
+      { size: '390', theme: 'light', before: 'b/2.png', after: 'a/2.png' },
+    ] }] }
+    renderWithProviders(<PhoneShotsView data={both} ticket="42" seq={1} />)
+    fireEvent.error(screen.getByRole('img', { name: '/r/:repo before, 360 px, light' }))
+    expect(screen.getByText('The before shot could not be loaded')).toBeInTheDocument()
+    await userEvent.click(within(screen.getByTestId('phone-size')).getByRole('button', { name: '390 px' }))
+    expect(screen.getByRole('img', { name: '/r/:repo before, 390 px, light' })).toBeInTheDocument()
+  })
+
   it('says how many violations were cut', () => {
     const many = Array.from({ length: 13 }, (_, i) => `v${i}`)
     renderWithProviders(<PhoneShotsView data={{ ...data, violations: many }} ticket="42" seq={1} />)

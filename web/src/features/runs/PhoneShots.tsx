@@ -55,8 +55,8 @@ function RouteShots({ route, size, theme, ticket, seq }: { route: PhoneRouteShot
       <h4 className="break-all font-mono text-xs font-semibold">{route.pattern}</h4>
       {pair ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Shot side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${size} px, ${theme}`} />
-          <Shot side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${size} px, ${theme}`} />
+          <Shot key={pair.before ?? "none"} side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${size} px, ${theme}`} />
+          <Shot key={pair.after ?? "none"} side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${size} px, ${theme}`} />
         </div>
       ) : <p className="text-xs text-muted-foreground">No shots at {size} px, {theme}.</p>}
     </section>
