@@ -4,7 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Hint } from '@/components/hint'
 import { Input } from '@/components/ui/input'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
@@ -128,6 +130,7 @@ function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { it
 /** An orphaned stub (#651): turn it into a ticket, re-point it at another ticket, or drop it with a note. */
 function StubOptions({ item, pending, btn, onRun, errorId }: { item: AttentionItem; pending: boolean; btn: string; onRun: Props['onRun']; errorId: string | null }) {
   const formId = useId()
+  const autoFocusOk = useAutoFocus()
   const [mode, setMode] = useState<'repoint' | 'drop' | null>(null)
   const [ticket, setTicket] = useState('')
   const [note, setNote] = useState('')
@@ -148,13 +151,13 @@ function StubOptions({ item, pending, btn, onRun, errorId }: { item: AttentionIt
       </div>
       {mode === 'repoint' && (
         <form id={formId} className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (Number.isInteger(number) && number > 0) onRun(item, { stub: 'repoint', ticket: number }) }}>
-          <Input data-testid="stub-ticket-input" autoFocus aria-invalid={errorId ? true : undefined} aria-describedby={errorId ?? undefined} aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} disabled={pending} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
+          <Input data-testid="stub-ticket-input" autoFocus={autoFocusOk} aria-invalid={errorId ? true : undefined} aria-describedby={errorId ?? undefined} aria-label="Ticket to wait on" inputMode="numeric" placeholder="Ticket number" className={field} disabled={pending} value={ticket} onChange={(e) => setTicket(e.target.value.replace(/\D/g, ''))} />
           <Button type="submit" data-testid="stub-repoint-confirm" className={btn} disabled={pending || !(Number.isInteger(number) && number > 0)}>Wait on this ticket</Button>
         </form>
       )}
       {mode === 'drop' && (
         <form id={formId} className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); onRun(item, { stub: 'drop', note }) }}>
-          <Input data-testid="stub-note-input" autoFocus aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-auto sm:flex-1')} disabled={pending} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Input data-testid="stub-note-input" autoFocus={autoFocusOk} aria-label="Why the stand-in is fine" placeholder="Note (why it is fine as it is)" className={cn(field, 'sm:w-auto sm:flex-1')} disabled={pending} value={note} onChange={(e) => setNote(e.target.value)} />
           <Button type="submit" data-testid="stub-drop-confirm" className={btn} disabled={pending}>Drop the stub</Button>
         </form>
       )}
@@ -237,7 +240,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
           </p>
           <p data-testid="inbox-summary" className="mt-0.5 text-sm text-muted-foreground">{item.summary}</p>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span data-testid="inbox-repo" title={item.repo_name} className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span className="truncate">{item.repo_name}</span></span>
+            <span data-testid="inbox-repo" className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span title={item.repo_name} className="truncate">{item.repo_name}</span></span>
             <span data-testid="inbox-kind" className={cn('font-medium', look.cls)}>{KIND_LABEL[item.kind]}</span>
             {waited && (
               <span data-testid="inbox-waiting" className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
@@ -268,10 +271,12 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
             <HourglassIcon aria-hidden className="size-4" />{until ? `Waiting until ${until}` : 'Waiting for the limit to reset'}
           </p>
         ) : isOneClick(item) ? (
-          <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} aria-busy={pending || undefined} title={ACTION_HINT[item.action]} aria-label={nameFor(item, label)} onClick={() => onRun(item)}>
-            {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
-            {label}
-          </Button>
+          <Hint text={ACTION_HINT[item.action]} focusable={false}>
+            <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} aria-busy={pending || undefined} aria-label={nameFor(item, label)} onClick={() => onRun(item)}>
+              {pending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+              {label}
+            </Button>
+          </Hint>
         ) : (
           <Button variant="outline" className={btn} nativeButton={false} render={<Link to={item.action === 'answer' ? withAnchor(item.link) : item.link} data-testid="inbox-action" aria-label={nameFor(item, label)} />}>
             {label}

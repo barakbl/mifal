@@ -5,6 +5,7 @@ import { BotIcon, CheckIcon, LoaderCircleIcon, SendIcon, XIcon } from 'lucide-re
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerChatAction, RunChatMessage } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -27,6 +28,7 @@ const SUGGESTIONS = ['Why did this happen?', 'What would you do?', 'What happens
  */
 export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: string; problemKey: string; onApplied?: (message: string) => void; onClose: () => void }) {
   const qc = useQueryClient()
+  const autoFocusOk = useAutoFocus()
   // the history survives a remount of the row (its id changes with a new decision), keyed by problem
   const histKey = `${repo}:${problemKey}`
   const [items, setItemsState] = useState<Item[]>(() => HISTORY.get(histKey) ?? [])
@@ -110,7 +112,7 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
       </div>
       <form className="flex items-end gap-2 border-t p-2" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
         <Textarea
-          value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Message" rows={1} autoFocus placeholder="Ask about this problem…"
+          value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Message" rows={1} autoFocus={autoFocusOk} placeholder="Ask about this problem…"
           onKeyDown={composerKeys}
           className="max-h-32 min-h-9 flex-1 resize-none"
         />
