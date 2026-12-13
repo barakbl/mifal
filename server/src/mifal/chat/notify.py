@@ -16,9 +16,10 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 
 from ..home import home_engine
+from ..runtime import web_access as wa_mod
 from ..runtime.engine import NotWaiting, WorkflowInactive
 from ..runtime.ports import GitHubError
-from ..schemas import AnswerReviewRequest, AttentionItem, AttentionList
+from ..schemas import AnswerReviewRequest, AttentionItem, AttentionList, WebChoice
 from ..settings import get_setting, set_setting
 from .base import Button, ChatService, IncomingMessage, Reply
 
@@ -37,6 +38,7 @@ SWITCHES = {
     "question": "notify_question", "environment": "notify_environment", "run_failed": "notify_run_failed",
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
     "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
+    "web_access": "notify_question",  # #713: an agent asks for a host: it waits for an answer like a question
     "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
@@ -50,9 +52,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "stub": "🪧"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "stub": "🪧", "web_access": "🌐"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "stub": "Orphaned stub"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "stub": "Orphaned stub", "web_access": "Web access"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
@@ -119,7 +121,34 @@ def _question_rows(item: AttentionItem, review: Any) -> tuple[tuple[Button, ...]
     return tuple(rows)
 
 
-def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None) -> tuple[tuple[Button, ...], ...]:
+def _web_text(asked: list[Any]) -> str:
+    """The web access request: the host and exact URL, who asked and the agent's quoted reason. The reason is the agent's
+    own text: it is shown in quotes as its words, never as an instruction."""
+    lines = []
+    for q in asked:
+        who = " / ".join(x for x in (q.role, q.node_name) if x)
+        line = f"{q.host}" + (f"\n  {_cut(q.url, 300)}" if q.url and q.url != q.host else "")
+        line += f"\n  asked by {who or 'the agent'}" + (" (in the plan)" if q.source == "plan" else "")
+        if q.reason:
+            line += f"\n  The agent says: “{_cut(q.reason.replace('“', '').replace('”', ''), 200)}”"
+        lines.append(line)
+    return "An agent asks to read:\n\n" + "\n\n".join(lines)
+
+
+def _web_rows(item: AttentionItem, asked: list[Any]) -> tuple[tuple[Button, ...], ...]:
+    """Allow for this run / Always allow / Deny for every open host; `*.suffix` too when one host has a subdomain."""
+    def b(label: str, act: str) -> Button:
+        return Button(label, f"i:{item.id}:{act}")
+
+    rows = [(b("✅ Allow for this run", "wr"),), (b("📌 Always allow", "wa"),)]
+    pattern = wa_mod.suggest_pattern(asked[0].host) if len(asked) == 1 else None
+    if pattern:
+        rows.append((b(f"📌 Always {pattern}", "ws"),))
+    rows.append((b("🚫 Deny", "wd"),))
+    return tuple(rows)
+
+
+def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked: list[Any] | None = None) -> tuple[tuple[Button, ...], ...]:
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
@@ -130,6 +159,8 @@ def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None) -> tup
             (b(f"{'⭐ ' if o.recommended else ''}{_cut(o.label, 40)}", f"o{o.index}"),) for o in item.options
         )
         return (*rows, (b("🚫 Dismiss", "d"),))
+    if item.kind == "web_access":
+        return _web_rows(item, asked or [])
     if item.kind == "question":
         return (*_question_rows(item, review), (b("✍️ Answer", "a"),))
     if item.kind == "environment":
@@ -162,11 +193,14 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
     if record is not None:
         step = next((s for s in record.steps if s.id == record.waiting_step), None)
     review = step.review if step is not None else None
+    asked = [q for q in record.web_requests if q.status == "open"] if record is not None else []
     if item.kind == "question" and review is not None:
         if review.questions:
             body = "\n".join(f"{i}. {q}" for i, q in enumerate(review.questions, 1))
         else:
             body = review.instructions or review.change_md or body
+    elif item.kind == "web_access" and record is not None:
+        body = _web_text(asked)
     elif item.kind == "environment" and review is not None and review.diagnosis_md:
         body = review.diagnosis_md
     elif item.kind == "run_failed" and record is not None:
@@ -186,7 +220,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         title = record.issue.title if record is not None and record.issue is not None else item.title
         body = f"PR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
     lines += ["", _cut(body, 3000)]
-    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url, review))
+    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url, review, asked))
 
 
 def summary_reply(items: list[AttentionItem]) -> Reply:
@@ -460,6 +494,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     try:
         if act.startswith("q") and item.kind == "question":
             return _titled(item, await _answer_by_button(hub, ctx, item, number, act[1:]))
+        if act in ("wr", "wa", "ws", "wd") and item.kind == "web_access":
+            return _titled(item, await _web_answer(hub, ctx, item, number, act))
         if act == "r" and item.kind == "run_failed":
             return _titled(item, await ctl._retry_in(ctx, number, "resume"))  # noqa: SLF001
         if act == "r" and item.kind == "environment":
@@ -471,6 +507,37 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
     except (HTTPException, WorkflowInactive) as exc:
         return _titled(item, f"Not done: {getattr(exc, 'detail', None) or exc}")
     return Reply(HANDLED)
+
+
+async def _web_answer(hub: Hub, ctx: Any, item: AttentionItem, number: int, act: str) -> str:
+    """A web access button (#713): the choice applies to every host still open. They are read again now, so a stale
+    button never answers a host that was not on the screen it was sent with (the item id changes with the hosts)."""
+    if ctx.runtime is None or item.run_seq is None:
+        return "Not done: the run is not available."
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - say so rather than guess
+        return "Not done: could not read the request."
+    asked = [q for q in record.web_requests if q.status == "open"]
+    if not asked:
+        return HANDLED
+    choices = []
+    for q in asked:
+        if act == "wd":
+            choices.append(WebChoice(host=q.host, choice="deny"))
+        elif act == "wr":
+            choices.append(WebChoice(host=q.host, choice="run"))
+        else:  # wa: the host itself, ws: its *.suffix
+            choices.append(WebChoice(host=q.host, choice="always", pattern=wa_mod.suggest_pattern(q.host) if act == "ws" else None))
+    try:
+        await ctx.runtime.answer_web_access(number, choices)
+    except NotWaiting:
+        return HANDLED
+    except ValueError as exc:
+        return f"Not done: {exc}"
+    except LookupError as exc:
+        return f"Not done: {exc or f'#{number} was not found'}"
+    return {"wr": "Allowed for this run.", "wa": "Always allowed for this repo.", "ws": "Always allowed for this repo.", "wd": "Denied."}[act]
 
 
 async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str:

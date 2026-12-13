@@ -297,6 +297,7 @@ _NET_WORD_RE = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
 #: words that may sit before the real command (`env curl ...`, `time wget ...`)
 _COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "time", "xargs", "nice", "nohup"})
 _SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "eval", "source", "."})
+_MAX_ASKS = 5  # hosts asked for in one call
 _WEB_CURL_FLAGS = frozenset("sSLfIiv")
 _WEB_CURL_VALUE = frozenset("AHeorX")  # no -m: the runtime sets the time cap
 _WEB_CURL_LONG_FLAGS = frozenset({
@@ -566,21 +567,59 @@ def tool_denial(
     return None
 
 
+def _denied_url(name: str, tool_input: dict[str, Any], host: str) -> str:
+    """The exact URL a refused call named for `host` (WebFetch's `url`, else the curl / wget word); the host if none."""
+    urls = [str(tool_input.get("url", ""))] if name == "WebFetch" else []
+    if name in _SHELL_TOOLS:
+        try:
+            urls = [w for w in shlex.split(str(tool_input.get("command", ""))) if "." in w]
+        except ValueError:
+            urls = []
+    for url in urls:
+        try:
+            if urlsplit(url if "://" in url else "http://" + url).hostname == host:
+                return url
+        except ValueError:
+            continue
+    return host
+
+
+def _deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
-    web: WebAccess | None = None,
+    web: WebAccess | None = None, asker: Any = None,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
     With `web` (#709) it also records a refusal for a host outside the allowlist (the executor stops the run on it),
-    and adds the size cap and timeout to an allowed `curl` / `wget`."""
+    and adds the size cap and timeout to an allowed `curl` / `wget`. With `asker` (#713, a `WebBroker`) and `web.ask`, a
+    host that is not allowed yet is asked for instead: the call is held for the owner's answer; allowed, it goes on
+    in the same session; denied or parked it is refused with the reason the agent reads."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
         tool_input = input_data.get("tool_input") or {}
-        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, web)
+        live = asker.current() if asker is not None else web  # the hosts allowed since the step started count
+        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
+        if asker is not None and live is not None and live.ask and not live.open:
+            for _ in range(_MAX_ASKS):  # a command may name several hosts: ask for each in turn
+                host = _web.refused_host(reason) if reason else None
+                if host is None:
+                    break
+                decision = await asker.ask(host, _denied_url(name, tool_input, host), name, _web.agent_reason(name, tool_input))
+                if decision == "deny":
+                    return _deny(f"the owner denied {host}. Do not try another way to reach it; list what you could not verify in your handoff.")
+                if decision == "park":
+                    return _deny(
+                        f"waiting for the owner to allow {host}; the step will resume. Stop and end your turn now; do not retry."
+                    )
+                live = asker.current()
+                reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
         if reason is None:
-            if web is None or name not in _SHELL_TOOLS:
+            if live is None or name not in _SHELL_TOOLS:
                 return {}
             command = str(tool_input.get("command", ""))
             if not _web_invocations(command):
@@ -594,16 +633,10 @@ def make_pre_tool_use_hook(
                     "updatedInput": {**tool_input, "command": cap_web_command(command)},
                 }
             }
-        host = _web.refused_host(reason) if web is not None else None
-        if host is not None and curl_dir is not None:
+        host = _web.refused_host(reason) if live is not None else None
+        if host is not None and curl_dir is not None and (asker is None or not live.ask):
             _web.record_refusal(curl_dir, host, name)
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
+        return _deny(reason)
 
     return hook
 
@@ -755,10 +788,17 @@ def exception_message(exc: BaseException) -> str:
     return f"Agent runtime error: {text}"[:600]
 
 
+def _hook_timeout(req: AgentRequest) -> float | None:
+    """The hook's own time limit in seconds: a held web call waits `hold_minutes`, so the SDK's default 60 s is not enough."""
+    if req.web_asker is None or req.web is None or not req.web.ask:
+        return None
+    return float(req.web.hold_minutes * 60 + 60)
+
+
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
-    web = WebAccess(tuple(req.web_hosts)) if req.web_hosts else None
+    web = req.web
     read_dirs = [*req.read_dirs, *([_web.downloads_dir(req.step_dir)] if web is not None else [])]  # read what it fetched
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
@@ -774,8 +814,9 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
+        resume=req.resume_session,
         **extra,
     )
 

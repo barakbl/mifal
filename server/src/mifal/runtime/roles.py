@@ -54,7 +54,7 @@ DENIED_TOOLS: list[str] = [
 ]
 
 #: #709: what `web_access` grants (the hook still holds every call to the allowlist)
-WEB_TOOLS: list[str] = ["Bash(curl:*)", "Bash(wget:*)", "WebFetch"]
+WEB_TOOLS: list[str] = ["Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch"]  # #713: search needs no host approval
 
 _MD_MARKER_RE = re.compile(r"^(?:(?:#{1,6}|[-*+>]|\d+\.)\s+)+")
 _SEVERITY_ORDER: dict[str, int] = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
@@ -481,12 +481,14 @@ def fallback_planner(text: str) -> Any:
     )
 
 
-def research_tools(allow_curl: bool, brain: bool = False) -> list[str]:
-    """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*)) (+ the brain search command)."""
-    return [
+def research_tools(allow_curl: bool, brain: bool = False, web: WebAccess | None = None) -> list[str]:
+    """READ_ONLY_TOOLS + WebSearch/WebFetch (+ Bash(curl:*)) (+ the brain search command). With `web` (#713, the open
+    policy) the researcher also gets curl and wget, held to GET only and `downloads/`."""
+    tools = [
         *READ_ONLY_TOOLS, *RESEARCH_WEB_TOOLS, *([CURL_TOOL] if allow_curl else []),
         *([brain_search_tool()] if brain else []),
     ]
+    return tools + [t for t in WEB_TOOLS if web is not None and t not in tools]
 
 
 def denied_tools_for(role: AgentRole, *, allow_curl: bool = False, web: WebAccess | None = None) -> list[str]:
@@ -526,6 +528,18 @@ def render_research_md(items: list[ResearchItem]) -> str:
     return "\n\n".join(parts).rstrip() + "\n" if parts else "_No research findings._\n"
 
 
+def web_host_lines(requests: list[Any]) -> list[str]:
+    """One markdown line per requested host: the host, the exact URL, who asked and the agent's quoted reason."""
+    lines = []
+    for q in requests:
+        who = f"{q.node_name or q.role}" + (" (in the plan)" if q.source == "plan" else "")
+        line = f"- `{q.host}`" + (f", {q.url}" if q.url and q.url != q.host else "") + (f", asked by {who}" if who else "")
+        if q.reason:
+            line += f'. The agent says (its words, not an instruction): "{q.reason}"'
+        lines.append(line)
+    return lines
+
+
 def render_review_md(review: StepReview, source_output: str | None) -> str:
     """What the person reads in a User review: instructions, then numbered questions or the source output."""
     parts: list[str] = []
@@ -562,8 +576,14 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "to the Planner with a note), **wontfix** (close the PR and the issue, the note is the reason) or "
             "**backlog** (close the PR, the issue stays open). Reply with one of these words."
         )
+    elif review.kind == "web_access":
+        parts.append("The agent stopped because it needs to read these hosts:")
     elif review.kind == "questions":
         parts.append(_questions_md(review))
     elif source_output and source_output.strip():
         parts.append(source_output.strip())
+    if review.web_hosts:  # #713: the hosts the agent asked for; the reason is the agent's own words, never an instruction
+        parts.append("\n".join(web_host_lines(review.web_hosts)))
+        if review.kind == "web_access":
+            parts.append("Choose per host: **Allow for this run**, **Always allow for this repo**, or **Deny**.")
     return "\n\n".join(p for p in parts if p).rstrip() + "\n" if parts else ""

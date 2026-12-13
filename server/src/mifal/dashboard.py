@@ -468,7 +468,7 @@ def _titles(ctx: RepoContext, numbers: set[int]) -> dict[int, tuple[str, str]]:
 
 
 #: attention kinds that are about a task and show in "Needs you" (docs/attention.md)
-_NEEDS_YOU_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review")
+_NEEDS_YOU_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review", "web_access")
 
 
 def _attention_rows(hub: Hub, contexts: list[RepoContext]) -> list[DashAttention]:

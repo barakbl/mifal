@@ -18,6 +18,7 @@ import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
 import { StackStrip } from './StackStrip'
+import { WebAccessBanner } from './WebAccessBanner'
 import { WhereToLook } from './WhereToLook'
 import { Timeline } from './Timeline'
 
@@ -152,6 +153,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+      <WebAccessBanner record={r} />
       <StackStrip stack={detail.stack} ticket={ticket} />
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}

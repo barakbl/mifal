@@ -177,10 +177,16 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         )
         run_link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}")
         board_link = repo_link(ctx.id, f"/w/{wf}" if wf else "")
+        if run.status in ("running", "waiting"):  # #713: hosts an agent asked for (a live hold, or the run parked on them)
+            web_item = _web_item(index, run, base, run_link)
+            if web_item is not None:
+                out.append(web_item)
         if status == "waiting":
             if run.status != "waiting" or run.wait_reason == "usage_limit":
                 continue  # a continuing run after an answer, or paused by the Claude limit: nothing waits for the owner now
-            out.append(_question(index, run, base, run_link))
+            question = _question(index, run, base, run_link)
+            if question is not None:
+                out.append(question)
         elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
             reason = (run.error_reason or "").strip()
@@ -213,8 +219,27 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
-def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem:
-    """A run that waits in a User review step: a question, or an environment problem."""
+def _web_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
+    """#713: one item for the run's open web access requests. The id carries the open hosts, so a new host is a new item."""
+    try:
+        record = index.load(run.ticket, run.seq)
+    except (FileNotFoundError, ValueError):
+        return None
+    asked = [q for q in record.web_requests if q.status == "open"]
+    if not asked:
+        return None
+    hosts = sorted({q.host for q in asked})
+    shown = ", ".join(hosts[:3]) + (f" and {len(hosts) - 3} more" if len(hosts) > 3 else "")
+    return AttentionItem(
+        id=_id("web_access", base["repo"], base["issue_number"], run.seq, hashlib.sha1(",".join(hosts).encode()).hexdigest()[:8]),
+        kind="web_access", since=min((q.created_at for q in asked if q.created_at), default=run.started_at),
+        summary=f"Run {run.seq}: the agent asks to read {shown}", action="allow_host", link=link, **base,
+    )
+
+
+def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
+    """A run that waits in a User review step: a question, or an environment problem. None for a parked web access
+    step: its item is the `web_access` one."""
     step_id: str | None = None
     since: str | None = run.started_at
     kind: Literal["question", "environment"] = "question"
@@ -229,6 +254,8 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
         step = next((s for s in record.steps if s.id == step_id), None)
         if step is not None:
             review_kind = step.review.kind if step.review is not None else None
+            if review_kind == "web_access":
+                return None
             if step.node_name == "Environment problem" or review_kind == "environment":
                 kind = "environment"
                 summary = f"Run {run.seq} cannot run: environment problem"
