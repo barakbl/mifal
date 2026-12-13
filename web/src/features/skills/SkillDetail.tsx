@@ -276,7 +276,7 @@ export function SkillDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
   if (query.isError) return <LoadError title="Could not load the skill" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} testId="skill-error" />
   if (query.isPending) return <div className="space-y-3" aria-busy="true" aria-label="Loading the skill"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /></div>
   const skill = query.data
-  const editor = <Editor key={`${skill.id}-${skill.updated_at}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
+  const editor = <Editor key={`${skill.id}-${skill.current_version}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
   // The editor stays mounted (hidden) while a review is open, so unsaved edits survive Cancel.
   return (
     <>

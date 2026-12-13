@@ -552,7 +552,8 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
         return await _run_unused(env, vault, repo)
     gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
     entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode, env.project.root if gating else None)
-    expired = await asyncio.to_thread(learning_gate.expire, vault) if gating else []
+    # listed now, removed only after the commit: a failed run keeps them for the next brief and log.md
+    expired = await asyncio.to_thread(learning_gate.expired_candidates, vault, repo) if gating and mode != "kinds" else []
     if skip is not None and expired:
         skip = None  # expired candidates still go to log.md
     if skip is not None:
@@ -618,6 +619,8 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
     if problems:  # the agent finished: remember what it was asked to fix (a failed run is retried)
         await asyncio.to_thread(_remember_lint, vault, repo, problems, _kinds_key(repo) if kinds else None)
     if committed:
+        if expired:
+            await asyncio.to_thread(learning_gate.expire, vault, repo=repo)
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
         if not kinds and env.settings.brain_approval == "decisions":
             await asyncio.to_thread(_auto_merge, env, vault, repo)

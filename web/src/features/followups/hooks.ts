@@ -51,7 +51,8 @@ export function useFollowUpOps() {
   const repo = useRepoId()
   const qc = useQueryClient()
   return useMemo(() => ({
-    refresh: () => qc.invalidateQueries({ queryKey: qk.followUps(repo) }),
+    /** Rejects when the refetch fails, so a caller can tell the list is stale. */
+    refresh: () => qc.invalidateQueries({ queryKey: qk.followUps(repo) }, { throwOnError: true }),
     close: (id: number) => api.closeFollowUp(repo, id),
     closeMany: (ids: number[]) => api.closeFollowUps(repo, ids),
     createIssue: (body: CreateIssueRequest) => api.createIssue(repo, body),

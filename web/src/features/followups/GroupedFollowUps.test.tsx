@@ -7,7 +7,7 @@ import type { FollowUp } from '@/lib/api/types'
 import FollowUpsPage from './FollowUpsPage'
 import { VIEW_KEY } from './grouping'
 import { featuresOn } from '@/test/features'
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -168,6 +168,21 @@ describe('GroupedFollowUps (toggle on)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }))
     await waitFor(() => expect(m.ticketFromFollowUp).toHaveBeenCalledWith('widgets', 1, { workflow: 'default' }))
     expect(await screen.findByTestId('follow-ups-empty')).toBeInTheDocument()
+  })
+
+  it('shows a note, not an error, when the list refresh fails after the ticket was created', async () => {
+    m.listFollowUps.mockResolvedValueOnce([item({ summary: 'One', workflow_id: 'alpha' })]).mockRejectedValue(new Error('offline'))
+    m.ticketFromFollowUp.mockResolvedValue({ number: 9, url: 'https://x/9', started: false, workflow: 'alpha' })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /create ticket/i }))
+    const dialog = await screen.findByTestId('create-ticket-dialog')
+    await within(dialog).findByTestId('board-picker')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }))
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('List not refreshed', expect.anything()))
+    await waitFor(() => expect(screen.queryByTestId('create-ticket-dialog')).toBeNull())  // closed as a success
+    expect(screen.queryByTestId('dialog-error')).toBeNull()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(m.ticketFromFollowUp).toHaveBeenCalledTimes(1)
   })
 
   it('closes one item', async () => {

@@ -431,6 +431,23 @@ describe('SkillsPage updates (toggle mifal-141-skill-updates)', () => {
     await waitFor(() => expect(m.approveSkill).toHaveBeenCalledWith('tidy-notes', { allowed_tools: ['WebSearch'], version: 2 }))
   })
 
+  it('keeps unsaved edits when approving the update changes updated_at', async () => {
+    m.approveSkill.mockResolvedValue(AHEAD)
+    renderPage()
+    const detail = await openTidy()
+    const label = within(detail).getByLabelText('Label')
+    await userEvent.clear(label)
+    await userEvent.type(label, 'Unsaved name')
+    m.getSkill.mockResolvedValue({ ...AHEAD_DETAIL, approved_version: 2, updated_at: '2026-02-02T00:00:00Z' })  // the refetch after approving
+    await userEvent.click(within(detail).getByTestId('skill-approve-update'))
+    const review = await screen.findByTestId('enable-review')
+    await userEvent.click(within(review).getByTestId('review-approve'))
+    await waitFor(() => expect(m.approveSkill).toHaveBeenCalled())
+    await waitFor(() => expect(m.getSkill.mock.calls.length).toBeGreaterThan(1))
+    await waitFor(() => expect(screen.queryByTestId('enable-review')).toBeNull())
+    expect((within(await screen.findByTestId('skill-detail')).getByLabelText('Label') as HTMLInputElement).value).toBe('Unsaved name')
+  })
+
   it('edits the per-turn budget and keeps it within the cap', async () => {
     m.updateSkill.mockResolvedValue(AHEAD)
     renderPage()

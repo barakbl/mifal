@@ -99,7 +99,12 @@ export default function GroupedFollowUps() {
       await task()
       setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
     } finally {
-      await ops.refresh()
+      try {
+        await ops.refresh()
+      } catch {
+        // the action itself went through: a failed refresh must not turn it into a failure
+        toast.warning('List not refreshed', { description: 'The action went through; reload the page to see the current list.' })
+      }
       setLocked((l) => new Set([...l].filter((id) => !ids.includes(id))))
       // the card that held focus is gone: keep keyboard users on the page instead of the document body
       if (document.activeElement === document.body) mainRef.current?.focus()
