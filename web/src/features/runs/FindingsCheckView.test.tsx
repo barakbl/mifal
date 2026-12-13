@@ -23,7 +23,8 @@ describe('FindingsCheckView', () => {
     const items = screen.getAllByTestId('findings-check-item')
     expect(within(items[0]).getByTestId('findings-check-reason')).toHaveTextContent('Not confirmed: No reason given.')
     const chip = within(items[1]).getByTestId('findings-check-status')
-    expect(chip).toHaveAttribute('title', expect.stringContaining('reviewer was right'))
+    expect(chip.closest('[data-hint]')).toHaveAttribute('aria-describedby')
+    expect(document.body).toHaveTextContent('reviewer was right')
     expect(chip).not.toHaveClass('text-status-fail-text')
   })
   it('says there is nothing to show instead of an empty panel', () => {

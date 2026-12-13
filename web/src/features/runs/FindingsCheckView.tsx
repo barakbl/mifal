@@ -1,6 +1,7 @@
 // The "Check findings" step: what the checker said about each blocking finding.
 import type { CheckStatus, FindingsCheckGroup, FindingsCheckReport } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { Hint } from '@/components/hint'
 import { SectionLabel } from './common'
 
 const STATUS: Record<CheckStatus, { label: string; cls: string; title: string }> = {
@@ -16,7 +17,7 @@ function GroupRow({ g }: { g: FindingsCheckGroup }) {
     <li data-testid="findings-check-item" className="rounded-lg border bg-card p-3">
       <div className="flex items-start justify-between gap-2">
         <p className="min-w-0 text-sm font-medium break-words">{g.summary}</p>
-        <span data-testid="findings-check-status" title={s.title} className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', s.cls)}>{s.label}</span>
+        <Hint text={s.title} side="left"><span data-testid="findings-check-status" className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', s.cls)}>{s.label}</span></Hint>
       </div>
       <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
         {g.file && <code className="font-mono break-all text-foreground/80">{g.file}{g.line != null ? `:${g.line}` : ''}</code>}
