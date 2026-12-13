@@ -279,9 +279,9 @@ export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: 
   return (
     <div data-testid={`stack-on-${cardNumber}`} className="flex px-3 pb-3 text-[11px]">
       {url ? (
-        <a href={url} target="_blank" rel="noreferrer noopener" title={label === 'on' ? `Stacked on #${on}: its branch is the base of this run` : `Part of umbrella #${on}`} aria-label={label === 'on' ? `Stacked on #${on}` : `Umbrella #${on}`} className={cls}>
+        <Hint text={label === 'on' ? `Stacked on #${on}: its branch is the base of this run` : `Part of umbrella #${on}`} focusable={false}><a href={url} target="_blank" rel="noreferrer noopener" aria-label={label === 'on' ? `Stacked on #${on}` : `Umbrella #${on}`} className={cls}>
           {content}
-        </a>
+        </a></Hint>
       ) : (
         <Hint text={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`}><span className={cls}>{content}</span></Hint>
       )}

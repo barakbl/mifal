@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
 import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
@@ -69,9 +70,11 @@ export function IssuePreviewSheet({
             <p data-testid="issue-sheet-blocked-by" className="flex flex-wrap items-center gap-x-1.5 pt-1 text-xs text-muted-foreground">
               <span className="font-medium text-status-warn-text">Blocked by</span>
               {data.blocked_by!.map((b) => (
-                <a key={`${b.repo}#${b.number}`} href={b.url} target="_blank" rel="noreferrer noopener" title={b.title} className="font-mono hover:text-foreground hover:underline">
-                  {b.repo}#{b.number}
-                </a>
+                <Hint key={`${b.repo}#${b.number}`} text={b.title} focusable={false}>
+                  <a href={b.url} target="_blank" rel="noreferrer noopener" className="font-mono hover:text-foreground hover:underline">
+                    {b.repo}#{b.number}
+                  </a>
+                </Hint>
               ))}
             </p>
           )}

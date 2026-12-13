@@ -1,3 +1,4 @@
+import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
@@ -68,6 +69,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           Synced {formatRelative(board.synced_at, now)}
         </span>
       )}
+      <Hint focusable={false} text={untriaged > 0 ? `${untriaged} to triage: tickets with no board wait on the Triage page` : 'Triage'}>
       <Link
         to={`/triage?repo=${encodeURIComponent(repo)}`}
         data-testid="board-triage"
@@ -83,6 +85,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           </span>
         )}
       </Link>
+      </Hint>
       {workflow && <AutonomyDefaultControl workflow={workflow} />}
       {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
       <ManagerControl />

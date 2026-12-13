@@ -400,13 +400,15 @@ function Notes({ view }: { view: BrainView }) {
               {(Object.keys(NOTE_SORT_LABEL) as NoteSortKey[]).map((k) => <option key={k} value={k}>{NOTE_SORT_LABEL[k]}</option>)}
             </select>
           </label>
-          <Button
-            type="button" size="sm" variant="outline" className="max-md:h-11" data-testid="note-sort-dir"
-            aria-label={sortDir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
-            onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}
-          >
-            {sortDir === 'asc' ? <ArrowUpIcon /> : <ArrowDownIcon />}
-          </Button>
+          <Hint text={sortDir === 'asc' ? 'Ascending: tap to switch to descending' : 'Descending: tap to switch to ascending'} focusable={false}>
+            <Button
+              type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-w-11" data-testid="note-sort-dir"
+              aria-label={sortDir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
+              onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}
+            >
+              {sortDir === 'asc' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+            </Button>
+          </Hint>
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             Kind
             <select
@@ -550,17 +552,16 @@ function BrainBody({ view }: { view: BrainView }) {
             </p>
           )}
         </div>
-        <Button
+        <Hint text="Starts a librarian agent run: compiles new raw entries and fixes lint problems. Not needed after approving." focusable={false} className="max-md:w-full"><Button
           type="button"
           variant="outline"
           className="max-md:h-11 max-md:w-full"
           disabled={updating}
           onClick={() => update.mutate()}
           data-testid="update-brain"
-          title="Starts a librarian agent run: compiles new raw entries and fixes lint problems. Not needed after approving."
         >
           {updating ? <LoaderCircleIcon className="animate-spin" /> : <BotIcon />} {updating ? 'Librarian running…' : 'Run librarian'}
-        </Button>
+        </Button></Hint>
       </div>
 
       {view.pending.error && (

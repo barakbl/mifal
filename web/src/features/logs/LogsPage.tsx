@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Hint } from '@/components/hint'
 import { useSearchParams } from 'react-router'
 import { RotateCwIcon, ScrollTextIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
@@ -42,12 +43,12 @@ function Row({ e, onId }: { e: LogEntry; onId: (id: string) => void }) {
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
             <span className="truncate">{e.logger}</span>
             {e.id && (
-              <button type="button" data-testid="log-id" title="Show only this line" onClick={() => onId(e.id!)} className={REF_CLS}>
+              <Hint text="Show only this line" focusable={false}><button type="button" data-testid="log-id" onClick={() => onId(e.id!)} className={REF_CLS}>
                 log:{e.id}
-              </button>
+              </button></Hint>
             )}
             {(e.refs ?? []).map((r) => r.startsWith('log:')
-              ? <button key={r} type="button" data-testid="log-ref" title="Show lines that reference this" onClick={() => onId(r.slice(4))} className={REF_CLS}>{r}</button>
+              ? <Hint text="Show lines that reference this" focusable={false}><button key={r} type="button" data-testid="log-ref" onClick={() => onId(r.slice(4))} className={REF_CLS}>{r}</button></Hint>
               : <RefLink key={r} refId={r} testId="log-ref" />)}
           </p>
           {e.exc && (

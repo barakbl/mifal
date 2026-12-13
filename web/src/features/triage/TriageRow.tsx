@@ -58,7 +58,7 @@ export function TriageRow({ ticket, repoName, selected, onToggle, onClose, error
       <div className={cn(CHIP_SLOT, 'relative z-10 flex items-center gap-2 md:justify-end')}>
         <SuggestionChip suggestion={ticket.suggestion} />
         <button
-          type="button" data-testid="triage-row-close" aria-label={`Close #${ticket.number}`} title="Close ticket"
+          type="button" data-testid="triage-row-close" aria-label={`Close #${ticket.number}`}
           onClick={onClose}
           className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
         >
