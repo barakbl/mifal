@@ -568,6 +568,18 @@ def tool_denial(
     return None
 
 
+#: #718: the Bash tool runs the login shell (zsh), where an unmatched glob such as `--include=*.py` is an error. The
+#: option is off-by-default-safe in zsh; in bash `setopt` does not exist and the error is silenced.
+NONOMATCH_PREFIX = "setopt nonomatch 2>/dev/null; "
+
+
+def with_nonomatch(command: str) -> str:
+    """Prefix a shell command so zsh passes unmatched globs through (as bash does). Idempotent; empty stays empty."""
+    if not command.strip() or command.startswith(NONOMATCH_PREFIX):
+        return command
+    return NONOMATCH_PREFIX + command
+
+
 def _denied_url(name: str, tool_input: dict[str, Any], host: str) -> str:
     """The exact URL a refused call named for `host` (WebFetch's `url`, else the curl / wget word); the host if none."""
     urls = [str(tool_input.get("url", ""))] if name == "WebFetch" else []
@@ -591,7 +603,7 @@ def _deny(reason: str) -> dict[str, Any]:
 
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
-    web: WebAccess | None = None, asker: Any = None,
+    web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
@@ -623,18 +635,23 @@ def make_pre_tool_use_hook(
                 live = asker.current()
                 reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
         if reason is None:
-            if live is None or name not in _SHELL_TOOLS:
+            if name not in _SHELL_TOOLS:
                 return {}
             command = str(tool_input.get("command", ""))
-            if not _web_invocations(command):
+            final = command
+            if live is not None and _web_invocations(command):
+                if curl_dir is not None:
+                    _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
+                final = cap_web_command(command)
+            if name == "Bash" and nonomatch:
+                final = with_nonomatch(final)  # last, so the web cap above sees the agent's own command
+            if final == command:
                 return {}
-            if curl_dir is not None:
-                _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "allow",
-                    "updatedInput": {**tool_input, "command": cap_web_command(command)},
+                    "updatedInput": {**tool_input, "command": final},
                 }
             }
         host = _web.refused_host(reason) if live is not None else None
@@ -849,7 +866,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker)], timeout=_hook_timeout(req))]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
         **extra,

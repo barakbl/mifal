@@ -141,7 +141,7 @@ def test_hook_refuses_curl_post_and_allows_get(step_dir: Path, tmp_path: Path) -
     def call(cmd: str) -> dict[str, Any]:
         return asyncio.run(hook({"tool_name": "Bash", "tool_input": {"command": cmd}}, "t", {"signal": None}))
 
-    assert call("curl -s https://example.com/x") == {}
+    assert call("curl -s https://example.com/x")["hookSpecificOutput"]["permissionDecision"] == "allow"
     denied = call("curl -X POST https://example.com/x")
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert tool_denial("Bash", {"command": "curl -d x https://example.com/x"}, tmp_path, curl_dir=step_dir)

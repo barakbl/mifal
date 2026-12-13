@@ -208,6 +208,16 @@ def _check_claude_auth(cli: str | None) -> DoctorCheck:
     return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
 
 
+def _check_agent_shell() -> DoctorCheck:
+    """#718: which shell agent Bash commands run under (the hook sets `nonomatch` for zsh)."""
+    shell = Path(os.environ.get("SHELL") or "").name or "sh"
+    if shell == "zsh":
+        detail = "Agent commands run under zsh; the Bash hook sets `nonomatch`, so an unmatched glob passes through."
+    else:
+        detail = f"Agent commands run under {shell}; the Bash hook still sets `nonomatch` (a no-op outside zsh)."
+    return _check("agent_shell", "Agent shell", "ok", detail)
+
+
 def _check_workflows(project: Project, engine: Engine, active: list[str]) -> DoctorCheck:
     """Every active workflow's active version must pass the activation rules (agent and check files can vanish)."""
     label = "Active workflows"
@@ -311,7 +321,7 @@ def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
 def run_machine() -> DoctorReport:
     """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
     sdk, cli = _check_sdk()
-    checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli), *_check_tailscale()]
+    checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale()]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 
 
@@ -329,6 +339,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             *_check_gh(),
             sdk,
             _check_claude_auth(cli),
+            _check_agent_shell(),
             _check_workflows(project, db, [m.id for m in WorkflowStore(project).list() if m.active_version is not None]),
             _check_disk(project, runtime),
             *_check_merge_tests(project, db),
