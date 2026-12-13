@@ -87,5 +87,5 @@ def test_the_item_stays_until_dismissed_and_a_sweep_does_not_resolve_it(env, ctx
     ctx.runtime.manager_attention = lambda: []
     sweep_once(ctx.runtime)
     assert state_of(ctx.engine, key) == "waiting_owner" and len(digest_items(env)) == 1
-    assert apply.dismiss(ctx, key) == "Dismissed"
+    assert apply.dismiss(ctx, key) == "Dismissed. The manager will not suggest this again for this cause."
     assert digest_items(env) == []

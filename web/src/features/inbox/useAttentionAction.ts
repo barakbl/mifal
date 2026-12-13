@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
@@ -11,10 +11,12 @@ export function isOneClick(item: AttentionItem): boolean {
   return (ONE_CLICK as readonly string[]).includes(item.action)
 }
 
-export type RowState = { status: 'pending' } | { status: 'done'; message: string } | { status: 'error'; message: string }
+export type RowState = { status: 'pending'; op?: ManagerOp } | { status: 'done'; message: string } | { status: 'error'; message: string }
 
 /** What a `manager` row's buttons ask for: one of its options, or Dismiss. */
 export type ManagerOp = { option: number } | { dismiss: true } | { stub: 'ticket' | 'repoint' | 'drop'; ticket?: number; note?: string }
+
+const RESULT_MS = 4000
 
 async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
   if (item.kind === 'stub') {
@@ -45,15 +47,15 @@ async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
     }
     case 'retry_run':
       await api.retryIssue(item.repo, n, { mode: 'resume' })
-      return 'Run restarted'
+      return 'Run restarted from the failed step'
     default:
       throw new Error('This action is a link.')
   }
 }
 
 /**
- * Runs a row's one-click action and keeps its result per item id. A success leaves the row visible for a moment (or
- * until the refetch drops it); an error stays on the row.
+ * Runs a row's one-click action and keeps its result per item id. A success leaves the row visible for a moment, then the
+ * list is refetched; an error stays on the row.
  */
 export function useAttentionAction() {
   const qc = useQueryClient()
@@ -67,13 +69,32 @@ export function useAttentionAction() {
       return next
     })
 
-  /** A result that did not come from `run` (an action applied from the Discuss chat): show it like an option click. */
-  const markDone = useCallback((item: AttentionItem, message: string) => {
-    set(item.id, { status: 'done', message })
-    window.setTimeout(() => setStates((cur) => (cur[item.id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== item.id)) : cur)), 4000)
-    void qc.invalidateQueries({ queryKey: qk.attention })
+  /** How long a result stays on its row; the attention list is refetched after it, so the result line (and an open
+   * Discuss chat) is not dropped the moment the server stops listing the item. */
+  const timers = useRef(new Set<number>())
+  const showResult = useCallback((id: string, message: string) => {
+    set(id, { status: 'done', message })
     void qc.invalidateQueries({ queryKey: qk.repos })
+    const t = window.setTimeout(() => {
+      timers.current.delete(t)
+      setStates((cur) => (cur[id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== id)) : cur))
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    }, RESULT_MS)
+    timers.current.add(t)
   }, [qc])
+  // leaving the page must not leave the list stale: refetch what the pending timers would have
+  useEffect(() => {
+    const pending = timers.current
+    return () => {
+      if (pending.size === 0) return
+      for (const t of pending) window.clearTimeout(t)
+      pending.clear()
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    }
+  }, [qc])
+
+  /** A result that did not come from `run` (an action applied from the Discuss chat): show it like an option click. */
+  const markDone = useCallback((item: AttentionItem, message: string) => showResult(item.id, message), [showResult])
 
   /** Open Discuss chats, by problem key: a refetch that changes the row's id must not close them. */
   const [discussing, setDiscussing] = useState<Record<string, boolean>>({})
@@ -83,14 +104,10 @@ export function useAttentionAction() {
     async (item: AttentionItem, op?: ManagerOp) => {
       if (inFlight.current.has(item.id)) return // a double click must not send two requests
       inFlight.current.add(item.id)
-      set(item.id, { status: 'pending' })
+      set(item.id, { status: 'pending', op })
       try {
         const message = await perform(item, op)
-        set(item.id, { status: 'done', message })
-        // the refetch normally drops the row; if the item is still listed, show its action again
-        window.setTimeout(() => setStates((cur) => (cur[item.id]?.status === 'done' ? Object.fromEntries(Object.entries(cur).filter(([k]) => k !== item.id)) : cur)), 4000)
-        void qc.invalidateQueries({ queryKey: qk.attention })
-        void qc.invalidateQueries({ queryKey: qk.repos })
+        showResult(item.id, message)
       } catch (e) {
         const message = e instanceof Error && e.message ? e.message : 'The server refused.'
         set(item.id, { status: 'error', message })
@@ -99,7 +116,7 @@ export function useAttentionAction() {
         inFlight.current.delete(item.id)
       }
     },
-    [qc],
+    [showResult],
   )
   return { states, run, markDone, discussing, setDiscuss }
 }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -47,7 +47,7 @@ describe('InboxPage rows', () => {
     await screen.findAllByTestId('inbox-row')
     const act = (k: string) => within(rowOf(k)).getByTestId('inbox-action')
     expect(act('question')).toHaveTextContent('Answer')
-    expect(act('question')).toHaveAttribute('href', '/r/widgets/runs/T-1/1')
+    expect(act('question')).toHaveAttribute('href', '/r/widgets/runs/T-1/1#answer')
     expect(act('environment')).toHaveTextContent('Fix environment')
     expect(act('merge_failed').tagName).toBe('BUTTON')
     expect(act('merge_failed')).toHaveTextContent('Retry merge')
@@ -77,15 +77,27 @@ describe('InboxPage rows', () => {
 })
 
 describe('InboxPage actions', () => {
-  it('Mark reviewed calls the server, shows the result, and the row leaves with the refetch', async () => {
-    const item = makeItem({ id: 'r', kind: 'needs_review', action: 'mark_reviewed', issue_number: 5 })
-    m.getAttention.mockResolvedValueOnce(makeAttention([item])).mockResolvedValue(makeAttention([]))
-    m.setReviewed.mockResolvedValue({})
-    open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }))
-    expect(m.setReviewed).toHaveBeenCalledWith('widgets', 5, true)
-    await waitFor(() => expect(screen.getByTestId('inbox-empty')).toHaveTextContent('Nothing needs you.'))
-    expect(screen.queryByTestId('inbox-row')).toBeNull()
+  it('Mark reviewed calls the server, shows the result, and the list is refetched after the result time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const item = makeItem({ id: 'r', kind: 'needs_review', action: 'mark_reviewed', issue_number: 5 })
+      m.getAttention.mockResolvedValueOnce(makeAttention([item])).mockResolvedValue(makeAttention([]))
+      m.setReviewed.mockResolvedValue({})
+      open()
+      await user.click(await screen.findByRole('button', { name: 'Mark reviewed for #5' }))
+      expect(m.setReviewed).toHaveBeenCalledWith('widgets', 5, true)
+      expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Marked as reviewed')
+      // announced by a region that was already there, and the row (not the body) keeps the focus
+      expect(screen.getByTestId('inbox-result').closest('[role="status"]')).not.toBeNull()
+      expect(screen.getByTestId('inbox-row')).toHaveFocus()
+      expect(m.getAttention).toHaveBeenCalledTimes(1) // not refetched yet: the result stays visible
+      await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+      await waitFor(() => expect(screen.getByTestId('inbox-empty')).toHaveTextContent('Nothing needs you.'))
+      expect(screen.queryByTestId('inbox-row')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows the result on the row while the item is still listed', async () => {
@@ -93,7 +105,7 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.setReviewed.mockResolvedValue({})
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Mark reviewed/ }))
     expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Marked as reviewed')
   })
 
@@ -102,7 +114,7 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.runMerge.mockResolvedValue({ outcomes: [{ number: 3, outcome: 'merging', detail: '' }] })
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry merge' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Retry merge/ }))
     expect(m.runMerge).toHaveBeenCalledWith('widgets', 'dev', 3)
     expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Merging again')
   })
@@ -112,10 +124,10 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.runMerge.mockResolvedValue({ outcomes: [{ number: 3, outcome: 'conflict', detail: 'The branch has a conflict.' }] })
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry merge' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Retry merge/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The branch has a conflict.')
     expect(screen.getByTestId('inbox-row')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry merge' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Retry merge/ })).toBeEnabled()
   })
 
   it('Retry run resumes the run of that ticket', async () => {
@@ -123,9 +135,24 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.retryIssue.mockResolvedValue({})
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry run' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Retry run/ }))
     expect(m.retryIssue).toHaveBeenCalledWith('widgets', 4, { mode: 'resume' })
-    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Run restarted')
+    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Run restarted from the failed step')
+  })
+
+  it('the retry buttons say what they do and name the ticket; a pending one is busy', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([
+      makeItem({ id: 'f', kind: 'run_failed', action: 'retry_run', issue_number: 4 }),
+      makeItem({ id: 'm', kind: 'merge_failed', action: 'retry_merge', issue_number: 3, workflow: 'dev' }),
+    ]))
+    m.retryIssue.mockReturnValue(new Promise(() => {}))
+    open()
+    const run = await screen.findByRole('button', { name: 'Retry run for #4' })
+    expect(document.body).toHaveTextContent('Resume from the failed step')
+    expect(document.body).toHaveTextContent('Run the merge again')
+    expect(screen.getByRole('button', { name: 'Retry merge for #3' })).toBeInTheDocument()
+    await userEvent.click(run)
+    expect(run).toHaveAttribute('aria-busy', 'true')
   })
 
   it('a refused action shows the server message on the row and keeps the row and the button', async () => {
@@ -133,9 +160,9 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.retryIssue.mockRejectedValue(new Error('Issue 4 is already running'))
     open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry run' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Retry run/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Issue 4 is already running')
-    expect(screen.getByRole('button', { name: 'Retry run' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Retry run/ })).toBeEnabled()
   })
 
   it('a double click sends one request', async () => {
@@ -143,10 +170,55 @@ describe('InboxPage actions', () => {
     m.getAttention.mockResolvedValue(makeAttention([item]))
     m.retryIssue.mockReturnValue(new Promise(() => {}))
     open()
-    const btn = await screen.findByRole('button', { name: 'Retry run' })
+    const btn = await screen.findByRole('button', { name: /^Retry run/ })
     await userEvent.dblClick(btn)
     expect(m.retryIssue).toHaveBeenCalledTimes(1)
     expect(btn).toBeDisabled()
+  })
+})
+
+describe('InboxPage kinds', () => {
+  it('base_red: its label, the Open board action, and right after merge_failed', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([
+      makeItem({ id: 'rf', kind: 'run_failed', action: 'retry_run', title: 'Failed', issue_number: 4 }),
+      makeItem({ id: 'br', kind: 'base_red', action: 'rerun_base', title: 'main is red at abc1234', issue_number: null, since: '2026-12-02T09:00:00Z', link: '/r/widgets/w/default' }),
+      makeItem({ id: 'mf', kind: 'merge_failed', action: 'retry_merge', title: 'Merge', issue_number: 3, workflow: 'dev' }),
+    ]))
+    open()
+    const rows = await screen.findAllByTestId('inbox-row')
+    expect(rows.map((r) => r.getAttribute('data-kind'))).toEqual(['merge_failed', 'base_red', 'run_failed'])
+    const red = within(rowOf('base_red'))
+    expect(red.getByTestId('inbox-kind')).toHaveTextContent('Main is red')
+    expect(red.getByTestId('inbox-action')).toHaveTextContent('Open board')
+    expect(red.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets/w/default')
+  })
+
+  it('usage_limit is informational: no button or link, only when it ends', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 'u', kind: 'usage_limit', action: 'wait', issue_number: null, summary: 'mifal paused until 14:30: Claude usage limit' })]))
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('inbox-info')).toHaveTextContent('Waiting until 14:30')
+    expect(row.queryByTestId('inbox-action')).toBeNull()
+  })
+
+  it('the Answer link points at the question on the run page; links carry the ticket in their name', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 'q', kind: 'question', action: 'answer', issue_number: 1, link: '/r/widgets/runs/1/1' })]))
+    open()
+    const a = await screen.findByTestId('inbox-action')
+    expect(a).toHaveAccessibleName('Answer for #1')
+    expect(a).toHaveAttribute('href', '/r/widgets/runs/1/1#answer')
+  })
+
+  it('web_access has its own icon and brain is coloured; the repo pill has a title', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([
+      makeItem({ id: 'w', kind: 'web_access', action: 'allow_host', issue_number: 2 }),
+      makeItem({ id: 'b', kind: 'brain', action: 'approve_brain', issue_number: null, link: '/r/widgets/knowledge' }),
+    ]))
+    open()
+    await screen.findAllByTestId('inbox-row')
+    expect(rowOf('web_access').querySelector('svg.lucide-globe')).not.toBeNull()
+    expect(within(rowOf('brain')).getByTestId('inbox-kind').className).toContain('text-brand')
+    expect(within(within(rowOf('brain')).getByTestId('inbox-repo')).getByText('Widgets')).toHaveAttribute('title', 'Widgets')
   })
 })
 
