@@ -110,7 +110,7 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
           <li key={s.file} data-testid="shot" className="overflow-hidden rounded-xl border bg-card">
             <button
               type="button" onClick={() => setOpen(s)} aria-label={`Open ${shotTitle(s)}, ${VIEWPORT_LABEL[s.viewport]}, ${THEME_LABEL[s.theme]}`}
-              className="block max-h-96 w-full overflow-hidden bg-muted/30 max-md:min-h-11"
+              className={cn('block max-h-96 w-full overflow-hidden bg-muted/30 max-md:min-h-11', s.viewport === '360' ? 'aspect-[9/16]' : 'aspect-[4/3]')}
             >
               <img
                 src={url(s)} alt={`${shotTitle(s)} at ${VIEWPORT_LABEL[s.viewport]}, ${THEME_LABEL[s.theme].toLowerCase()} theme`} loading="lazy"

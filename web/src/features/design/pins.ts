@@ -55,10 +55,11 @@ export function isFromFrame(source: MessageEventSource | null, frame: HTMLIFrame
   return frame !== null && frame.contentWindow !== null && source === frame.contentWindow
 }
 
-/** The pins the frame draws: changes still to do or decide (approved or proposed) that point at a spot, not chat
- * suggestions or finished ones; numbered like the side panel (position in the list, from 1). */
-export function framePins(pins: Pin[]): { id: string; n: number; selector: string; rx: number; ry: number }[] {
-  return pins.flatMap((p, i) => ((p.status === 'approved' || p.status === 'proposed') && p.source !== 'chat' && p.selector ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry }] : []))
+/** The pins the frame draws: changes still to do or decide (approved or proposed) that point at a spot (chat suggestions
+ * too, when they carry a selector), not finished ones; numbered like the side panel (position in the list, from 1).
+ * `status` lets the frame style a marker (the frame also dims one that is resolved, applied or lost). */
+export function framePins(pins: Pin[]): { id: string; n: number; selector: string; rx: number; ry: number; status: PinStatus }[] {
+  return pins.flatMap((p, i) => ((p.status === 'approved' || p.status === 'proposed') && p.selector ? [{ id: p.id, n: i + 1, selector: p.selector, rx: p.rx, ry: p.ry, status: p.status }] : []))
 }
 
 /** What "Apply changes" would send: the approved changes (nothing else). */

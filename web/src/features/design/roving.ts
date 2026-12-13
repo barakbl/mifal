@@ -31,3 +31,11 @@ export function rovingTabs(ids: string[], current: string, select: (id: string) 
     tabIndex: (id: string) => (id === current ? 0 : -1),
   }
 }
+
+/** The index an arrow key moves a radio group to (Left / Up back, Right / Down forward, wrapping), or null for another key. */
+export function nextRadioIndex(key: string, index: number, count: number): number | null {
+  if (count === 0) return null
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1) % count
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (index - 1 + count) % count
+  return null
+}

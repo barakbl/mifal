@@ -46,7 +46,7 @@ describe('options', () => {
     expect(directionsValid([d('1', 'a'), d('2', 'b'), d('3', 'c'), d('4', 'd')])).toBe(false)
   })
   it('offers the other built options of the active round to bring an idea from', () => {
-    expect(bringChoices(plan, 'c', new Set(['c', 'd', 'a']))).toEqual([{ id: 'd', label: 'Option D' }])
+    expect(bringChoices(plan, 'c', new Set(['c', 'd', 'a']))).toEqual([{ id: 'd', label: 'D · Cards' }])
     expect(bringChoices(plan, 'c', new Set(['c']))).toEqual([])
   })
   it('reads an option\'s state from its jobs', () => {

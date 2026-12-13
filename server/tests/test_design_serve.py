@@ -179,6 +179,13 @@ def test_the_pin_script_is_a_message_channel_only():
     assert "e.source !== parent" in text  # it only listens to the page that frames it
 
 
+def test_the_pin_script_styles_a_marker_by_its_status():
+    text = (resources.files("mifal") / "seeds" / "design-kit" / "pin.js").read_text(encoding="utf-8")
+    assert "p.status" in text and "isDone(p)" in text and "COLOR_DONE" in text
+    for status in ("resolved", "applied", "lost"):
+        assert f"{status}: true" in text  # these are drawn dimmed
+
+
 def test_the_sandbox_and_csp_of_the_demo_are_what_they_were_before_the_focus_view():
     """The focus view frames the demo exactly as the studio page does: scripts only, no origin token, no network."""
     assert DEMO_CSP == (

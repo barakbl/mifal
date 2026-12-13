@@ -67,8 +67,9 @@ describe('isFromFrame', () => {
 describe('pin lists', () => {
   const pins = [pin('p1'), pin('p2', 'proposed'), pin('p3'), pin('p4', 'applied'), pin('p5', 'rejected'), { ...pin('p6', 'proposed'), source: 'chat' as const }]
 
-  it('draws the changes still to do or decide at a spot, numbered like the panel (chat suggestions have no spot)', () => {
-    expect(framePins(pins).map((p) => [p.id, p.n])).toEqual([['p1', 1], ['p2', 2], ['p3', 3]])
+  it('draws the changes still to do or decide at a spot, numbered like the panel (chat suggestions with a selector too)', () => {
+    expect(framePins(pins).map((p) => [p.id, p.n, p.status])).toEqual([['p1', 1, 'approved'], ['p2', 2, 'proposed'], ['p3', 3, 'approved'], ['p6', 6, 'proposed']])
+    expect(framePins([{ ...pin('c1'), source: 'chat' as const, selector: '' }])).toEqual([])
   })
 
   it('counts what Apply changes would send: the approved changes only', () => {

@@ -11,13 +11,17 @@ export type OverflowItem = {
   reason?: string
 }
 
-export function OverflowMenu({ items, testId = 'more-actions', className }: { items: OverflowItem[]; testId?: string; className?: string }) {
+export function OverflowMenu({ items, testId = 'more-actions', className, label = 'More actions' }: {
+  items: OverflowItem[]; testId?: string; className?: string
+  /** the accessible name: distinct per menu so a screen-reader user can tell them apart */
+  label?: string
+}) {
   if (items.length === 0) return null
   return (
     <div className={`md:hidden ${className ?? ''}`}>
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button variant="outline" size="icon" aria-label="More actions" data-testid={testId} className="size-11" />}
+          render={<Button variant="outline" size="icon" aria-label={label} data-testid={testId} className="size-11" />}
         >
           <EllipsisIcon />
         </DropdownMenuTrigger>

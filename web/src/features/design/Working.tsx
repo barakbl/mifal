@@ -37,6 +37,13 @@ function StepRow({ step, now }: { step: JobStep; now: number }) {
  * A running build / apply job (#663): its phase, ticking time, the last thing it did, a collapsed list of its steps
  * (tool and file names, read from the job's trace) and what it may cost. The page polls until it ends.
  */
+/** "2 of 3 changes landed": how many of the changes an apply job was sent are marked applied in the version it made (#768). */
+export function landedLine(job: StudioJob, pins: { applied_in?: string | null }[]): string | null {
+  if (job.kind !== 'apply' || job.status === 'running' || !job.applying || !job.version) return null
+  const landed = Math.min(job.applying, pins.filter((p) => p.applied_in === job.version).length)
+  return `${landed} of ${job.applying} ${job.applying === 1 ? 'change' : 'changes'} landed`
+}
+
 export function Working({ job, what, number }: { job: StudioJob; what: string; number: number }) {
   const [open, setOpen] = useState(false)
   const phase = job.phase ?? 'working'
@@ -76,6 +83,7 @@ export function Working({ job, what, number }: { job: StudioJob; what: string; n
           No activity for {Math.round((quietMs ?? 0) / 60_000)} min. The agent may be thinking: it stops at the cap or the time limit.
         </p>
       )}
+      {trace.isError && <p data-testid="design-working-steps-unavailable" className="text-xs text-muted-foreground">Steps unavailable right now.</p>}
       {latest && c && (
         <div className="min-w-0 text-xs">
           <button

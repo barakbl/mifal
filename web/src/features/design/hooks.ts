@@ -274,6 +274,7 @@ export function useReview(number: number, option: string, version: string, enabl
     if (was.current === 'running' && status !== 'running') {
       void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
     }
     was.current = status
   }, [status, qc, repo, number, option, version])
@@ -285,7 +286,10 @@ export function useStartReview(number: number, option: string, version: string) 
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api.startDesignReview(repo, number, option, version),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+    },
     onError: (e) => toast.error('Could not start the review', { description: errText(e) }),
   })
 }

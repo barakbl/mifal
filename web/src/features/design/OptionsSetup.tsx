@@ -11,8 +11,9 @@ import { Textarea } from '@/components/ui/textarea'
 import type { DirectionDraft, StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
-import { useBrief, useProposeDirections, useStartOptions } from './hooks'
-import { canAfford, DEFAULT_OPTIONS, DIRECTIONS_CAP_USD, directionsValid, estimate, MAX_OPTIONS, MIN_BUILD_CAP_USD } from './options'
+import { useBrief, useOptionsPlan, useProposeDirections, useStartOptions } from './hooks'
+import { nextRadioIndex } from './roving'
+import { activeOptions, canAfford, DEFAULT_OPTIONS, DIRECTIONS_CAP_USD, directionsValid, estimate, MAX_OPTIONS, MIN_BUILD_CAP_USD } from './options'
 
 const blank = (): DirectionDraft => ({ name: '', direction: '' })
 
@@ -24,6 +25,15 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   const [count, setCount] = useState(DEFAULT_OPTIONS)
   const [replacing, setReplacing] = useState(false)
   const [drafts, setDrafts] = useState<DirectionDraft[]>(() => Array.from({ length: MAX_OPTIONS }, blank))
+  // a rebuild starts from the directions of the active round, not from a blank form (seeded once, when the plan has loaded)
+  const plan = useOptionsPlan(number, rebuild)
+  const [seeded, setSeeded] = useState(false)
+  const current = rebuild ? activeOptions(plan.data) : []
+  if (rebuild && !seeded && current.length > 0) {
+    setSeeded(true)
+    setCount(Math.min(MAX_OPTIONS, current.length))
+    setDrafts(Array.from({ length: MAX_OPTIONS }, (_, i) => (current[i] ? { name: current[i].name, direction: current[i].direction } : blank())))
+  }
   const propose = useProposeDirections(number)
   const start = useStartOptions(number, rebuild)
 
@@ -68,10 +78,20 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
 
       <div className="flex flex-wrap items-center gap-3">
         <span id="options-count-label" className="text-sm font-medium">How many options?</span>
-        <div role="radiogroup" aria-labelledby="options-count-label" className="flex gap-1.5">
+        <div
+          role="radiogroup" aria-labelledby="options-count-label" className="flex gap-1.5"
+          onKeyDown={(e) => {
+            const radios = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'))
+            const to = nextRadioIndex(e.key, radios.indexOf(e.target as HTMLElement), radios.length)
+            if (to === null || radios.indexOf(e.target as HTMLElement) < 0) return
+            e.preventDefault()
+            radios[to].focus()
+            setCount(to + 1)
+          }}
+        >
           {Array.from({ length: MAX_OPTIONS }, (_, i) => i + 1).map((n) => (
             <Button
-              key={n} role="radio" aria-checked={count === n} variant={count === n ? 'secondary' : 'outline'} size="sm"
+              key={n} role="radio" aria-checked={count === n} tabIndex={count === n ? 0 : -1} variant={count === n ? 'secondary' : 'outline'} size="sm"
               className="max-md:size-11" data-testid={`count-${n}`} onClick={() => setCount(n)}
             >
               {n}

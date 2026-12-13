@@ -705,3 +705,38 @@ def test_phone_audit_is_empty_without_shots_and_refuses_other_paths(api, run, pr
         assert api.get(f"{R}/runs/42/1/phone-audit/{bad}").status_code == 404, bad
     assert api.get(f"{R}/runs/42/1/phone-audit/before/state.json").status_code == 404
     assert api.get(f"{R}/runs/99/1/phone-audit").status_code == 404
+
+
+# -- #768: design acceptance on the web: the state with its screenshot files, and the files themselves -----------------
+
+
+def _acceptance_state(project: Project, rt: StubRuntime, engine, number: int = 7) -> None:
+    from mifal import design_acceptance as da
+    from mifal.db import SettingRow
+
+    rt.engine = engine  # type: ignore[attr-defined]
+    out = da._out_dir(rt, number, 1)  # type: ignore[arg-type]
+    (out / "360-light").mkdir(parents=True)
+    (out / "360-light" / "x.png").write_bytes(b"img")
+    (out / "notes.txt").write_text("secret")
+    (project.root / "outside.png").write_bytes(b"outside")
+    with Session(engine) as s:
+        s.merge(SettingRow(key=f"design_acceptance:{number}", value_json=json.dumps({"round": 1, "status": "failed", "flows": [], "findings": []})))
+        s.commit()
+
+
+def test_design_acceptance_lists_and_serves_its_screenshots(api, rt, engine, project):
+    rt.engine = engine  # type: ignore[attr-defined]
+    assert api.get(f"{R}/issues/7/design-acceptance").json() == {}
+    _acceptance_state(project, rt, engine)
+    assert api.get(f"{R}/issues/7/design-acceptance").json()["files"] == ["360-light/x.png"]
+    got = api.get(f"{R}/issues/7/design-acceptance/screenshots/360-light/x.png")
+    assert got.status_code == 200 and got.headers["content-type"] == "image/png" and got.content == b"img"
+
+
+def test_design_acceptance_screenshots_refuse_other_files(api, rt, engine, project):
+    rt.engine = engine  # type: ignore[attr-defined]
+    assert api.get(f"{R}/issues/7/design-acceptance/screenshots/360-light/x.png").status_code == 404  # no state yet
+    _acceptance_state(project, rt, engine)
+    for bad in ("notes.txt", "missing.png", "..%2F..%2F..%2F..%2F..%2Foutside.png", "360-light", "%2Fetc%2Fpasswd"):
+        assert api.get(f"{R}/issues/7/design-acceptance/screenshots/{bad}").status_code == 404, bad

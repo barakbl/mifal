@@ -116,7 +116,9 @@ describe('screenshots', () => {
     await userEvent.click((await screen.findAllByRole('button', { name: /Open Main screen · Empty/ }))[0])
     const box = await screen.findByTestId('shot-lightbox')
     expect(within(box).getByText('Main screen · Empty')).toBeInTheDocument()
-    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(box).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('shot-lightbox')).not.toBeInTheDocument())
+    expect(box.querySelector('[data-slot="dialog-close"]')?.className).toContain('max-md:size-11')
     await userEvent.click(await screen.findByTestId('shots-retake'))
     await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
   })
@@ -389,5 +391,25 @@ describe('Finish design', () => {
     renderPage()
     await screen.findByTestId('close-design')
     expect(screen.queryByTestId('finish-design')).not.toBeInTheDocument()
+  })
+})
+
+describe('budget card and finish note (#768)', () => {
+  it('keeps the budget card on screen on desktop while a job runs, and only then', async () => {
+    m.getDesign.mockResolvedValue(studio({ jobs: [{ id: 'j1', kind: 'build', status: 'running', cost_usd: 0, cap_usd: 5 }] as never }))
+    renderPage()
+    expect((await screen.findByTestId('design-budget')).className).toContain('md:sticky')
+    expect(screen.getByTestId('budget-chip').className).toContain('md:hidden')
+  })
+
+  it('does not stick the budget card when nothing runs', async () => {
+    renderPage()
+    expect((await screen.findByTestId('design-budget')).className).not.toContain('md:sticky')
+  })
+
+  it('says under the Finish button how many findings are carried into the tickets', async () => {
+    m.getFinishGate.mockResolvedValue(gate({ can_finish: true, review_version: 'v1', blockers: [], carried: 2 }))
+    renderPage()
+    expect(await screen.findByTestId('finish-carried')).toHaveTextContent('2 non-blocking findings will be carried into the tickets.')
   })
 })

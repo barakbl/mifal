@@ -94,6 +94,8 @@ export function BriefPanel({ number, title, body = '' }: { number: number; title
   const dirty = markdown !== saved.markdown || hasUi !== saved.has_ui
   const hasBrief = markdown.trim().length > 0
   const mutationError = approve.error ?? save.error
+  const prefilled = !!body && !descriptionTouched.current && description === body
+  const cut = description.trim().length > DESCRIPTION_MAX
   const regrill = () => {
     setFeatureTitle(titleOf(markdown) || title)
     edit(markdown)
@@ -136,9 +138,16 @@ export function BriefPanel({ number, title, body = '' }: { number: number; title
               <label htmlFor="brief-title" className="text-sm font-medium">Feature</label>
               <Input id="brief-title" data-testid="brief-title" value={featureTitle} maxLength={300} onChange={(e) => setFeatureTitle(e.target.value)} className="max-md:h-11" />
               <label htmlFor="brief-description" className="text-sm font-medium">What should it do?</label>
-              <Textarea id="brief-description" data-testid="brief-description" rows={3} value={description} onChange={(e) => edit(e.target.value)} />
-              {description.trim().length > DESCRIPTION_MAX && (
-                <p className="text-xs text-status-warn-text" data-testid="brief-cut">Cut to the first {DESCRIPTION_MAX.toLocaleString('en-US')} characters of {description.trim().length.toLocaleString('en-US')}.</p>
+              {prefilled && <p id="brief-prefilled" data-testid="brief-prefilled" className="text-xs text-muted-foreground">Filled in from the issue text. Edit it or replace it.</p>}
+              <Textarea
+                id="brief-description" data-testid="brief-description" rows={prefilled ? 12 : 3} value={description} onChange={(e) => edit(e.target.value)}
+                aria-describedby={[prefilled ? 'brief-prefilled' : '', cut ? 'brief-cut' : ''].filter(Boolean).join(' ') || undefined}
+              />
+              {cut && (
+                <p id="brief-cut" role="status" className="text-xs text-status-warn-text" data-testid="brief-cut">
+                  Cut to the first {DESCRIPTION_MAX.toLocaleString('en-US')} characters of {description.trim().length.toLocaleString('en-US')} for the description.
+                  The full ticket is still sent to the grill as "The ticket as written".
+                </p>
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" disabled={!featureTitle.trim()} onClick={() => { setConfiguring(false); setGrilling(true) }} data-testid="brief-grill" className="max-md:min-h-11">

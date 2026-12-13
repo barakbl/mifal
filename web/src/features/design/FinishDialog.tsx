@@ -18,8 +18,11 @@ import { useFinishDesign, useProposeSplit } from './hooks'
 /** Whole seconds since `active` became true (0 while it is false). */
 function useElapsed(active: boolean): number {
   const now = useNow(active)
+  // the start is the real clock of the render in which `active` turned on, not `now` (which is stale while idle);
+  // until the first tick `now` is older than the start, so the clamp below shows 0
   const [start, setStart] = useState<number | null>(null)
-  useEffect(() => { setStart(active ? Date.now() : null) }, [active])
+  if (active && start === null) setStart(Date.now())
+  else if (!active && start !== null) setStart(null)
   return start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000))
 }
 
@@ -298,24 +301,21 @@ function RequirementsPanel({ requirements, tickets, onMove }: {
           {doubled.length > 0 && <li data-testid="requirements-doubled">More than one ticket owns: {doubled.map(reqName).join('; ')}</li>}
         </ul>
       )}
-      <ul className="space-y-2">
+      <ul className="max-h-80 space-y-2 overflow-y-auto overscroll-contain pr-1" data-testid="requirements-list">
         {requirements.map((r) => {
           const owners = tickets.filter((t) => t.requirements.includes(r.id))
           return (
             <li key={r.id} data-testid={`requirement-${r.id}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5">
               <p className="break-words text-sm"><span className="font-mono text-xs">{r.id}</span> {r.text}</p>
               <p className="text-xs text-muted-foreground">{r.kind} · verify: {r.verify} · {r.source}</p>
-              <div role="group" aria-label={`Ticket that owns ${r.id}`} className="flex flex-wrap gap-x-4 gap-y-1">
-                {tickets.map((t, i) => (
-                  <label key={t.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
-                    <input
-                      type="radio" name={`req-owner-${r.id}`} checked={owners.length === 1 && owners[0].key === t.key}
-                      data-testid={`requirement-owner-${r.id}-${t.key}`} onChange={() => onMove(r.id, t.key)}
-                    />
-                    <span>#{i + 1} {t.title || 'Untitled'}</span>
-                  </label>
-                ))}
-              </div>
+              <select
+                aria-label={`Ticket that owns ${r.id}`} data-testid={`requirement-owner-${r.id}`} value={owners.length === 1 ? owners[0].key : ''}
+                onChange={(e) => { if (e.target.value) onMove(r.id, e.target.value) }}
+                className="h-8 max-w-full rounded-lg border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+              >
+                {owners.length !== 1 && <option value="">{owners.length === 0 ? 'Choose the ticket that owns it' : 'Several tickets own it: choose one'}</option>}
+                {tickets.map((t, i) => <option key={t.key} value={t.key}>#{i + 1} {t.title || 'Untitled'}</option>)}
+              </select>
             </li>
           )
         })}
@@ -419,6 +419,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   const problems = flowProblems(flowList, tickets)
   const reqList = proposal?.requirements ?? []
   const reqProblems = requirementProblems(reqList, tickets)
+  const needOwner = reqProblems.unassigned.length + reqProblems.doubled.length
   const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
     && reqProblems.unassigned.length === 0 && reqProblems.doubled.length === 0
   const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
@@ -538,6 +539,11 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
             </>
           ) : (
             <>
+              {needOwner > 0 && (
+                <p data-testid="finish-needs-owner" className="self-center text-sm text-status-fail-text max-md:w-full">
+                  {needOwner} requirement{needOwner === 1 ? ' needs' : 's need'} an owner
+                </p>
+              )}
               <Button variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)} disabled={finish.isPending}>Cancel</Button>
               <Button className="max-md:h-11" data-testid="finish-create" disabled={!proposal || !valid || finish.isPending} aria-busy={finish.isPending || drafting} onClick={submit}>
                 {finish.isPending ? (

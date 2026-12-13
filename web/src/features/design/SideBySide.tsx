@@ -9,7 +9,7 @@ import { DemoFrame } from './DemoFrame'
 import { optionLabel } from './options'
 import { latestVersion } from './versions'
 
-const COLS: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3' }
+const COLS: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-2 xl:grid-cols-3' }
 
 export function SideBySide({ number, options, versionsOf, picked, picking, onPick }: {
   number: number

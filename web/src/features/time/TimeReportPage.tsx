@@ -7,6 +7,7 @@ import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
+import { useRepos } from '@/lib/repo'
 import { api, qk } from '@/lib/api/client'
 import type { PhaseStat, TicketTime, TimeReport } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -223,6 +224,13 @@ export default function TimeReportPage() {
     queryKey: qk.timeReport(repo, last),
     queryFn: () => api.getTimeReport({ repo: repo ? [repo] : [], last }),
   })
+  const repos = useRepos().data?.repos ?? []
+  const setRepo = (id: string) => {
+    const next = new URLSearchParams(params)
+    if (id) next.set('repo', id)
+    else next.delete('repo')
+    setParams(next, { replace: true })
+  }
   const setLast = (n: number) => {
     const next = new URLSearchParams(params)
     if (n === DEFAULT_LAST) next.delete('last')
@@ -241,6 +249,18 @@ export default function TimeReportPage() {
             <h1 className="text-2xl font-semibold tracking-tight">Where the time goes</h1>
             <p className="mt-1 text-sm text-muted-foreground">How the last merged tickets spent their time, by phase.</p>
           </div>
+          {repos.length > 1 && (
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Repo
+              <select
+                aria-label="Repo" data-testid="time-repo" value={repo ?? ''} onChange={(e) => setRepo(e.target.value)}
+                className="h-9 max-w-48 rounded-md border bg-background px-2 text-sm text-foreground max-md:h-11"
+              >
+                <option value="">All repos</option>
+                {repos.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </label>
+          )}
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             Last
             <select

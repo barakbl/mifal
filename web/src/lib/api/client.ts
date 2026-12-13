@@ -1,5 +1,6 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
+  DesignAcceptance,
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
@@ -298,6 +299,10 @@ export const api = {
   /** close a failed task: the optional reason goes to the log history, the task is deleted */
   closeFailed: (repo: string, n: number, reason: string) =>
     req<void>('POST', r(repo, `/issues/${n}/close-failed`), { reason }),
+  /** the design acceptance of a design umbrella: its state, flows, findings and screenshot files */
+  getDesignAcceptance: (repo: string, n: number) => req<DesignAcceptance>('GET', r(repo, `/issues/${n}/design-acceptance`)),
+  /** "Accept as is": the owner takes the umbrella without the acceptance passing (the reason is required) */
+  acceptDesign: (repo: string, n: number, reason: string) => req<void>('POST', r(repo, `/issues/${n}/design-acceptance/accept`), { reason }),
   /** "Send back to Coder": a feedback run on the same branch and PR, carrying the owner's note (409 with a reason) */
   sendBack: (repo: string, n: number, note: string) => req<RunSummary>('POST', r(repo, `/issues/${n}/send-back`), { note }),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
@@ -607,7 +612,12 @@ export const designUrl = (repo: string, n: number, option: string, version: stri
 export const shotUrl = (repo: string, n: number, option: string, version: string, viewport: string, theme: string, file: string) =>
   r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots/${enc(viewport)}/${enc(theme)}/${enc(file)}`)
 
+/** One screenshot of the last design acceptance round of an umbrella (`file` is a path from its `files` list). */
+export const acceptanceShotUrl = (repo: string, n: number, file: string) =>
+  r(repo, `/issues/${n}/design-acceptance/screenshots/${file.split('/').map(enc).join('/')}`)
+
 export const qk = {
+  designAcceptance: (repo: string, n: number) => ['repo', repo, 'design-acceptance', n] as const,
   nets: (repo: string) => ['repo', repo, 'nets'] as const,
   net: (repo: string, issue: number) => ['repo', repo, 'net', issue] as const,
   netLoop: (repo: string, issue: number) => ['repo', repo, 'net', issue, 'loop'] as const,

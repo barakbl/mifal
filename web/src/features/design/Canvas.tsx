@@ -36,8 +36,8 @@ import { SideBySide } from './SideBySide'
 import { applyPreview, briefScreenStates, demoHash, focusSearch } from './pins'
 import { FocusScreensList } from './FocusScreensList'
 import { useDemoBridge } from './useDemoBridge'
-import { compareDefault, latestVersion, nextVersion, versionLabel } from './versions'
-import { Working } from './Working'
+import { compareDefault, latestVersion, nextVersion, versionLabel, VERSION_SELECT_CLASS } from './versions'
+import { landedLine, Working } from './Working'
 
 type View = 'demo' | 'shots'
 
@@ -193,7 +193,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
         {info?.archived && <span data-testid="archived-badge" className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Earlier round</span>}
         <select
           aria-label="Version" data-testid="version-select" value={version} onChange={(e) => setPicked(e.target.value)}
-          className="h-8 max-w-full rounded-lg border bg-background px-2 text-sm max-md:h-11"
+          className={VERSION_SELECT_CLASS}
         >
           {versions.map((v) => {
             const m = detail.data?.versions.find((x) => x.id === v)
@@ -212,7 +212,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
             </Button>
           )}
           <OverflowMenu
-            testId="option-more-actions"
+            testId="option-more-actions" label="Version actions"
             items={parked && version !== latest && !building
               ? [{ id: 'restore-version', label: `Restore ${version} as a new version`, icon: <RotateCcwIcon />, disabled: restore.isPending, reason: 'Restoring…', onSelect: () => restore.mutate(version) }]
               : []}
@@ -256,10 +256,15 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
           onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }),
         })}
       />
+      {meta?.kind === 'apply' && (() => {
+        const job = state.jobs.find((j) => j.kind === 'apply' && j.option === option && j.version === version)
+        const line = job ? landedLine(job, pins) : null
+        return line ? <p className="text-xs font-medium" data-testid="version-landed">{line}</p> : null
+      })()}
       {meta?.summary && meta.kind === 'apply' && <p className="text-xs text-muted-foreground" data-testid="version-summary">{meta.summary}</p>}
 
       {comparing && pair ? (
-        <CompareView number={number} option={option} versions={versions} left={pair[0]} right={pair[1]} onChange={(l, r) => setPair([l, r])} />
+        <CompareView number={number} option={option} versions={versions} metas={detail.data?.versions ?? []} left={pair[0]} right={pair[1]} onChange={(l, r) => setPair([l, r])} />
       ) : null}
 
       <div className={comparing ? 'grid gap-4 md:hidden lg:grid-cols-[minmax(0,1fr)_22rem]' : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]'}>
@@ -270,19 +275,21 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
             ] as const).map(([id, label, icon]) => (
               <Button
                 key={id} role="tab" size="sm" variant={view === id ? 'secondary' : 'ghost'} aria-selected={view === id}
-                data-testid={`view-${id}`} className="max-md:h-11" tabIndex={viewTabs.tabIndex(id)} onClick={() => setView(id)}
+                id={`view-tab-${id}`} aria-controls={`view-panel-${id}`} data-testid={`view-${id}`} className="max-md:h-11" tabIndex={viewTabs.tabIndex(id)} onClick={() => setView(id)}
               >
                 {icon} {label}
               </Button>
             ))}
           </div>
           {view === 'shots' && (
+            <div id="view-panel-shots" role="tabpanel" aria-labelledby="view-tab-shots">
             <ShotsGallery
               number={number} option={option} version={version} state={shotsQ.data} loading={shotsQ.isPending}
               canTake={parked && !reviewRunning} taking={takeShots.isPending} onTake={() => takeShots.mutate()}
             />
+            </div>
           )}
-          <div className={`overflow-hidden rounded-xl border ${view === 'demo' ? '' : 'hidden'}`}>
+          <div id="view-panel-demo" role="tabpanel" aria-labelledby="view-tab-demo" className={`overflow-hidden rounded-xl border ${view === 'demo' ? '' : 'hidden'}`}>
             <DemoFrame
               number={number} option={option} version={version} hash={hash} className="h-[60dvh]" frameRef={frameRef} onLoad={onLoad}
             />
@@ -439,7 +446,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
             </Button>
           )}
           <OverflowMenu
-            testId="canvas-more-actions"
+            testId="canvas-more-actions" label="Options actions"
             items={canRebuild ? [{ id: 'rebuild-options', label: 'Rebuild options from brief', icon: <RotateCcwIcon />, onSelect: () => setRebuilding(true) }] : []}
           />
         </div>

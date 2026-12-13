@@ -100,8 +100,8 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
 }
 
 /**
- * "Finish design": enabled only when the latest version has a complete review and every finding is decided (the server's
- * finish gate). What blocks it is listed under the button. It opens the split editor (FinishDialog).
+ * "Finish design": enabled only when the latest version has a complete review and every blocking finding is decided (the
+ * server's finish gate; non-blocking ones are carried into the tickets, and the count is shown under the button). What blocks it is listed under the button. It opens the split editor (FinishDialog).
  */
 function FinishDesign({ number, option, open, setOpen, onDone }: {
   number: number; option: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
@@ -129,6 +129,11 @@ function FinishDesign({ number, option, open, setOpen, onDone }: {
       <ul id="finish-blockers" data-testid="finish-blockers" className={`mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64${checking ? ' opacity-50' : ''}`}>
         {!can && blockers.map((b) => <li key={b}>{b}</li>)}
       </ul>
+      {can && (gate.data?.carried ?? 0) > 0 && (
+        <p data-testid="finish-carried" className="mt-1 text-xs text-muted-foreground md:max-w-64">
+          {gate.data?.carried} non-blocking finding{gate.data?.carried === 1 ? '' : 's'} will be carried into the tickets.
+        </p>
+      )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option={option} onDone={onDone} />
     </div>
   )
@@ -145,8 +150,10 @@ function SplitIntoTickets({ number, approved, unanswered, open, setOpen, onDone 
       </Button>
       {!approved && <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">Approve the brief first.</p>}
       {approved && unanswered > 0 && (
-        <p data-testid="finish-blockers" className="mt-1 text-xs text-muted-foreground md:max-w-64">
-          {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered: answer each, or set it to &quot;Coder decides&quot;.
+        <p data-testid="finish-blockers" className="mt-1 text-sm text-status-warn-text md:max-w-64">
+          <a href="#open-questions" data-testid="finish-blockers-link" className="underline underline-offset-2">
+            {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered
+          </a>: answer each, or set it to &quot;Coder decides&quot;.
         </p>
       )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
@@ -206,6 +213,7 @@ export default function DesignStudioPage() {
           )}
           {parked && (
             <OverflowMenu
+              label="Design actions"
               items={[
                 { id: 'close-design', label: 'Close design', icon: <XIcon />, destructive: true, onSelect: () => setClosing(true) },
                 ...(s ? [{ id: 'raise-budget', label: 'Raise budget', icon: <WalletIcon />, onSelect: () => setRaising(true) }] : []),
@@ -244,7 +252,10 @@ export default function DesignStudioPage() {
         )}
 
         {s && meter && (
-          <section aria-label="Run budget" data-testid="design-budget" className="rounded-xl border bg-card p-3.5 sm:p-4">
+          <section
+            aria-label="Run budget" data-testid="design-budget"
+            className={cn('rounded-xl border bg-card p-3.5 sm:p-4', s.jobs.some((j) => j.status === 'running') && 'md:sticky md:top-14 md:z-20')}
+          >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <WalletIcon className="size-4 text-muted-foreground" aria-hidden />
               <p className="text-sm font-medium tabular-nums" data-testid="budget-text">

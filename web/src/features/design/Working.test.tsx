@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
 import type { JobStep, JobTracePage, StudioJob } from '@/lib/api/types'
 import { renderWithProviders } from '@/features/runs/testUtils'
-import { Working } from './Working'
+import { landedLine, Working } from './Working'
 import { ago, usually } from './workingFormat'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -124,5 +124,22 @@ describe('formatting', () => {
     expect(usually([300, 310])).toBe('usually about 5 min')
     expect(usually([20, 60])).toBe('usually about a minute')
     expect(usually(null)).toBeNull()
+  })
+})
+
+describe('Working: failures and what landed (#768)', () => {
+  it('says the steps are unavailable when the trace fails', async () => {
+    m.getJobTrace.mockRejectedValue(new Error('boom'))
+    show(job())
+    expect(await screen.findByTestId('design-working-steps-unavailable')).toBeInTheDocument()
+    expect(screen.queryByTestId('design-working-steps-toggle')).toBeNull()
+  })
+
+  it('counts the changes of an apply job that are applied in its version', () => {
+    const ended = job({ kind: 'apply', status: 'done' as StudioJob['status'], applying: 3, version: 'v2' })
+    expect(landedLine(ended, [{ applied_in: 'v2' }, { applied_in: 'v2' }, { applied_in: 'v1' }, { applied_in: null }])).toBe('2 of 3 changes landed')
+    expect(landedLine({ ...ended, applying: 1 }, [{ applied_in: 'v2' }])).toBe('1 of 1 change landed')
+    expect(landedLine({ ...ended, status: 'running' }, [])).toBeNull()
+    expect(landedLine(job({ kind: 'build' }), [])).toBeNull()
   })
 })

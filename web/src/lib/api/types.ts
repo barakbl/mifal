@@ -2,6 +2,7 @@
 // Do not change without updating the server and the spec.
 // Only re-exports: a new API type goes into the file of its feature in ./types/.
 
+export * from './types/acceptance'
 export * from './types/agents'
 export * from './types/attention'
 export * from './types/board'

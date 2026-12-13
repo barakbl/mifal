@@ -84,10 +84,12 @@ function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
   )
 }
 
-function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, onSelect, onFocus, onJump, onDecide, onHold }: {
+function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, bringLabel, onSelect, onFocus, onJump, onDecide, onHold }: {
   pin: Pin; index: number; focused: boolean; editable: boolean; busy: boolean; selected: boolean
   /** the status filter shows only carried or only rejected changes: they can be ticked, to undo them together */
   canSelectUndo: boolean
+  /** the name of the option an idea is brought over from, when the change asks for one */
+  bringLabel?: string
   onSelect: (on: boolean) => void; onFocus: () => void; onJump: () => void
   onDecide: (action: DecisionAction, reason?: string) => void; onHold: (status: 'approved' | 'proposed') => void
 }) {
@@ -126,9 +128,11 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, on
             <RepeatIcon className="size-3" aria-hidden /> Raised again ×{bumps}
           </span>
         )}
-        <span className={cn('ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium', CHIP[pin.status])} data-testid={`pin-status-${pin.id}`}>
-          {STATUS_LABEL[pin.status]}
-        </span>
+        {!(pin.status === 'applied' && pin.unverified) && (
+          <span className={cn('ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium', CHIP[pin.status])} data-testid={`pin-status-${pin.id}`}>
+            {STATUS_LABEL[pin.status]}
+          </span>
+        )}
       </div>
       {(where || pin.version) && (
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -155,14 +159,17 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, on
         <div className="flex flex-wrap items-center gap-2">
           <span data-testid={`pin-unverified-${pin.id}`} className="rounded-full bg-status-warn/10 px-2 py-0.5 text-xs font-medium text-status-warn-text">Applied, unverified</span>
           {editable && (
-            <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`verify-${pin.id}`} disabled={busy} onClick={() => onHold('approved')}>
-              <RepeatIcon /> Verify / Apply again
-            </Button>
+            <>
+              <Button variant="outline" size="sm" className="max-md:h-11 max-md:flex-1" data-testid={`verify-${pin.id}`} disabled={busy} onClick={() => onHold('approved')}>
+                <RepeatIcon /> Approve again
+              </Button>
+              <span data-testid={`verify-note-${pin.id}`} className="basis-full text-xs text-muted-foreground">The next Apply makes it again and re-checks it.</span>
+            </>
           )}
         </div>
       )}
       {pin.reason && <p className="text-xs text-muted-foreground" data-testid={`pin-reason-${pin.id}`}>{pin.status === 'rejected' ? 'Why: ' : ''}{pin.reason}</p>}
-      {pin.bring_from && <p className="text-xs text-muted-foreground" data-testid={`pin-bring-${pin.id}`}>Bring an idea over from Option {pin.bring_from.option.toUpperCase()}</p>}
+      {pin.bring_from && <p className="text-xs text-muted-foreground" data-testid={`pin-bring-${pin.id}`}>Bring an idea over from {bringLabel ?? `Option ${pin.bring_from.option.toUpperCase()}`}</p>}
       {pin.screen && (
         <Button variant="ghost" size="sm" className="-ml-2 max-md:h-11" data-testid={`jump-${pin.id}`} onClick={onJump}>
           <CrosshairIcon /> Show in the demo
@@ -259,7 +266,10 @@ export function ChangesPanel({
   /** the review controls, above the list */
   children?: ReactNode
 }) {
-  const [filters, setFilters] = useState<ChangeFilters>(NO_FILTERS)
+  const [rawFilters, setFilters] = useState<ChangeFilters>(NO_FILTERS)
+  const screens = [...new Set(pins.map((p) => p.screen ?? '').filter(Boolean))]
+  // a screen filter whose screen is gone (a refetch, another version) counts as "all screens", so the list is never empty by a stale filter
+  const filters = rawFilters.screen !== 'all' && !screens.includes(rawFilters.screen) ? { ...rawFilters, screen: 'all' } : rawFilters
   const [picked, setPicked] = useState<string[]>([])
   const shown = filterChanges(pins, filters)
   const undecided = shown.filter((p) => p.status === 'proposed')
@@ -282,7 +292,6 @@ export function ChangesPanel({
     onBulk({ action, pin_ids: selected, ...(reason ? { reason } : {}) })
     setPicked([])
   }
-  const screens = [...new Set(pins.map((p) => p.screen ?? '').filter(Boolean))]
   const toDecide = pins.filter((p) => p.status === 'proposed').length
   const approved = pins.filter((p) => p.status === 'approved').length
   return (
@@ -317,6 +326,9 @@ export function ChangesPanel({
                 options={[['all', 'All statuses'], ...(Object.entries(STATUS_LABEL) as [string, string][])]} />
             </div>
           )}
+          {editable && !undoFilter && pins.some((p) => p.status === 'carried' || p.status === 'rejected') && (
+            <p data-testid="undo-hint" className="text-xs text-muted-foreground">Filter by Carried to dev or Rejected to select several and undo them together.</p>
+          )}
           {editable && undoFilter && decided.length > 1 && (
             <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-medium max-md:min-h-11">
               <input
@@ -340,6 +352,7 @@ export function ChangesPanel({
             {shown.map((p) => (
               <Item
                 key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding} canSelectUndo={undoFilter}
+                bringLabel={p.bring_from ? bringChoices.find((c) => c.id === p.bring_from?.option)?.label : undefined}
                 selected={selected.includes(p.id)} onSelect={(on) => toggle(p.id, on)} onFocus={() => onFocus(p.id)} onJump={() => onJump(p)}
                 onDecide={(action, reason) => onDecide(p, action, reason)} onHold={(status) => onHold(p, status)}
               />
