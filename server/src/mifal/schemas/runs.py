@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory, WaitingOn
 from .progress import StepProgressData
+from .retro import RetroRecord
 from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
@@ -119,16 +120,6 @@ class RepairRecord(BaseModel):
     applied: bool = False
     applied_summary: str = ""  # "Rewrote eifo-test.sh: uv run pytest …"
     check_path: str | None = None  # the script written (check_command)
-
-
-class RetroRecord(BaseModel):
-    """`RunRecord.retro`: the post-run learnings pass (§9)."""
-
-    status: Literal["running", "succeeded", "failed", "skipped"]
-    cost_usd: float = 0.0
-    items: list[str] = Field(default_factory=list)  # raw brain entry ids created
-    error: str | None = None
-    finished_at: str | None = None
 
 
 class StepReview(WebReviewState):

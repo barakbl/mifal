@@ -64,6 +64,21 @@ export function useBrainActions() {
     },
     onSettled: settle, // `brain` is the prefix of the retired list too
   })
+  const keepCandidate = useMutation({
+    mutationFn: (id: string) => api.keepCandidate(repo, id),
+    onSuccess: () => toast.success('Kept', { description: 'The librarian turns it into a note for you to approve.' }),
+    onError: (e) => {
+      if (e instanceof HttpError && e.status === 404) toast.info('Already handled', { description: 'This learning is no longer waiting.' })
+      else toast.error('Could not keep the learning', { description: errMsg(e) })
+    },
+    onSettled: settle,
+  })
+  const dropCandidate = useMutation({
+    mutationFn: (id: string) => api.dropCandidate(repo, id),
+    onSuccess: () => toast.success('Dropped'),
+    onError: (e) => toast.error('Could not drop the learning', { description: errMsg(e) }),
+    onSettled: settle,
+  })
   const update = useMutation({
     mutationFn: () => api.updateBrain(repo),
     onSuccess: (r) => {
@@ -92,7 +107,7 @@ export function useBrainActions() {
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,
   })
-  return { approve, reject, removeMerged, restore, update, promote }
+  return { approve, reject, removeMerged, restore, update, promote, keepCandidate, dropCandidate }
 }
 
 /** Re-verify (profile only) or explore again (full run). */

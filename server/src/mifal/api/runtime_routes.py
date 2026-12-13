@@ -163,6 +163,7 @@ class RuntimeLike(Protocol):
     async def retry_verify(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def sandbox_decision(self, number: int, action: str, seq: int | None = None) -> RunSummary: ...
     async def cancel_verify(self, number: int, seq: int) -> RunSummary: ...
+    async def retry_retro(self, ticket: str, seq: int) -> RunSummary: ...
     def wake(self) -> None: ...
 
     async def answer_review(
@@ -661,6 +662,17 @@ async def sandbox_decision(ticket: TicketParam, seq: SeqParam, body: SandboxDeci
         raise HTTPException(422, 'type "yes" to deploy without a passed sandbox')
     try:
         return await _runtime(request).sandbox_decision(int(ticket), body.action, seq)
+    except RecoveryRefused as exc:
+        raise ApiError(409, str(exc), "not_applicable") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/runs/{ticket}/{seq}/retro/retry")
+async def retry_retro(ticket: TicketParam, seq: SeqParam, request: Request) -> RunSummary:
+    """Run the retro of a run again after it failed ("No learnings: the retro failed")."""
+    try:
+        return await _runtime(request).retry_retro(ticket, seq)
     except RecoveryRefused as exc:
         raise ApiError(409, str(exc), "not_applicable") from exc
     except LookupError as exc:

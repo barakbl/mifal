@@ -92,6 +92,7 @@ from .baseline import BaselineService
 from .build import build_ports
 from .bus import Bus
 from .daily import DailyService
+from .retro_decisions import file_decisions
 from .executor import ExecEnv, RunExecutor, initial_frontier, load_allowed_env, redactor_for, reviewer_nodes
 from .labels import (
     DEFAULT_TRIGGER,
@@ -1809,6 +1810,22 @@ class Runtime:
         append_event(self.paths, again.ticket, again.seq, "info", f"Retry of verify run {record.seq}")
         return summarize(again)
 
+    async def retry_retro(self, ticket: str, seq: int) -> RunSummary:
+        """Run the retro of a finished run again after it failed. `LookupError` for an unknown run, `RecoveryRefused`
+        (HTTP 409) when its retro did not fail."""
+        from . import retro as retro_mod
+
+        try:
+            record = self.index.load(ticket, seq)
+        except FileNotFoundError as exc:
+            raise LookupError(f"No run {ticket}/{seq}") from exc
+        executor = RunExecutor(self._exec_env(), record, None)
+        if not retro_mod.reset_failed(executor):
+            raise RecoveryRefused("The retro did not fail")
+        retro_mod.schedule(executor)
+        append_event(self.paths, record.ticket, record.seq, "info", "Retro retried")
+        return summarize(record)
+
     #: what a sandbox hold offers (docs/sandbox.md, "The verify stage")
     SANDBOX_ACTIONS = {
         "smoke_failed": ("deploy_anyway", "fix", "stop"),
@@ -2730,6 +2747,7 @@ class Runtime:
             self.bus.run(record.ticket, record.seq)
             self.bus.step(record.ticket, record.seq, step.id)
             self.bus.board()
+        await asyncio.to_thread(file_decisions, self._exec_env(), record, step)  # the person's choice goes to the brain
         self._wake.set()
         return summarize(record)
 

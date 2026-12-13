@@ -6,6 +6,7 @@ import { buildPhase6Run, diffPatch, events, stepDetail } from './fixtures'
 import { RunView } from './RunView'
 import { renderWithProviders } from './testUtils'
 import { buildFlow } from './lib/model'
+import { toast } from 'sonner'
 import type { RunDetail } from '@/lib/api/types'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -13,11 +14,12 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(), getSetupLog: vi.fn(),
+      getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(), getSetupLog: vi.fn(), retryRetro: vi.fn(),
       cancelIssue: vi.fn(), retryIssue: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
     },
   }
 })
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), message: vi.fn() } }))
 vi.mock('@/lib/api/events', () => ({ onTrace: () => () => {} }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -131,6 +133,15 @@ describe('run header retro', () => {
     setup(buildPhase6Run({ retro: { status: 'running', cost_usd: 0, items: [], error: null, finished_at: null } }))
     expect(await screen.findByTestId('retro-status')).toHaveTextContent('Reviewing')
     expect(screen.queryByTestId('run-learnings')).toBeNull()
+  })
+
+  it('says the retro failed, with the reason and a Retry that runs it again', async () => {
+    setup(buildPhase6Run({ retro: { status: 'failed', cost_usd: 0, items: [], error: 'The retro agent ended with status timeout', finished_at: null } }))
+    m.retryRetro.mockResolvedValue({})
+    expect(await screen.findByTestId('retro-status')).toHaveTextContent('No learnings: the retro failed (The retro agent ended with status timeout)')
+    await userEvent.click(screen.getByTestId('retro-retry'))
+    await waitFor(() => expect(m.retryRetro).toHaveBeenCalledWith('test', '42', 2))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Retro started'))
   })
 
   it('renders nothing when there is no retro', async () => {

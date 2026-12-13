@@ -14,6 +14,7 @@ from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
     BrainApproveRequest,
+    BrainCandidate,
     BrainNote,
     BrainPending,
     BrainRemoveRequest,
@@ -73,6 +74,18 @@ def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
     return out
 
 
+def _candidates(vault: brain.Vault, repo: str) -> list[BrainCandidate]:
+    """The learnings seen once, soonest to expire first."""
+    out = []
+    for c in learning_gate.open_candidates(vault, repo):
+        at = learning_gate.expires_at(c)
+        out.append(BrainCandidate(
+            id=c["id"], title=str(c.get("title") or ""), body_md=str(c.get("body_md") or ""), kind=str(c.get("kind") or ""),
+            first_seen=str(c.get("first_seen") or ""), expires_at=at.strftime("%Y-%m-%dT%H:%M:%SZ") if at else "",
+        ))
+    return sorted(out, key=lambda c: c.expires_at)
+
+
 def _view(ctx: RepoContext) -> BrainView:
     vault = vault_of(ctx)
     repo = repo_name(ctx)
@@ -87,6 +100,7 @@ def _view(ctx: RepoContext) -> BrainView:
         raw_waiting=len(vault.waiting(repo)) if repo else 0,
         lint=brain_index.lint(vault, ctx.project.root if gating else None, repo) if repo else [],
         learning_stats=learning_gate.stats(vault, repo) if gating and repo else None,
+        candidates=_candidates(vault, repo) if gating and repo else [],
         approval=load_settings(ctx.project).brain_approval,
         auto_merged=vault.auto_merged(repo) if repo else [],
     )
@@ -236,3 +250,56 @@ async def update_now(request: Request) -> dict[str, bool | str | None]:
         return {"started": False, "reason": skip}
     started = librarian.schedule(env, repo, "lint") is not None
     return {"started": started, "reason": None}
+
+
+def _keep_candidate(vault: brain.Vault, repo: str, cid: str) -> bool:
+    """Take the candidate out of the waiting list and file it as a raw entry that qualifies at once (the person vouches
+    for it); the librarian turns it into a pending note, which still goes through the approval. False: no such candidate."""
+    cand = learning_gate.take_candidate(vault, repo, cid, how="kept_by_person")
+    if cand is None:
+        return False
+    evidence = "; ".join(str(e) for e in cand.get("evidence") or [])
+    try:
+        vault.write_raw(
+            "feedback", str(cand.get("title") or "A kept learning")[:120],
+            f"{cand.get('body_md') or ''}\n\nKept by the person from \"Seen once\" (seen in {len(cand.get('runs') or [])} run). "
+            f"Kind: {cand.get('kind') or 'convention'}. Destination: {cand.get('destination') or 'claude_md'}.\n"
+            f"Evidence: {evidence}",
+            repo=repo, extra={"trigger": "answer", "qualified": True, **({"kind_note": cand["kind"]} if cand.get("kind") else {})},
+        )
+    except Exception:
+        with vault.lock:  # the learning must not be lost: put the candidate back
+            items = learning_gate.load_candidates(vault)
+            if not any(c.get("id") == cid for c in items):
+                learning_gate._save_candidates(vault, [*items, cand])  # noqa: SLF001
+        raise
+    return True
+
+
+@router.post("/candidates/{id}/keep")
+async def keep_candidate(id: str, request: Request) -> BrainView:  # noqa: A002
+    """"Keep" on a learning seen once: it becomes a pending note (approved like any other)."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if not repo or not (vault.path / ".git").exists() or not learning_gate.enabled(ctx.project.home):
+        raise ApiError(404, "unknown candidate", "not_found")
+    if not await asyncio.to_thread(_keep_candidate, vault, repo, id):
+        raise ApiError(404, "unknown candidate", "not_found")
+    _changed(ctx)
+    if ctx.runtime is not None:
+        try:
+            librarian.schedule(ctx.runtime._exec_env(), repo)  # type: ignore[attr-defined]  # noqa: SLF001
+        except Exception as exc:  # noqa: BLE001 - the entry is saved; the librarian runs on the next wake
+            log.warning("could not wake the librarian after a kept candidate: %s", exc)
+    return await asyncio.to_thread(_view, ctx)
+
+
+@router.post("/candidates/{id}/drop")
+async def drop_candidate(id: str, request: Request) -> BrainView:  # noqa: A002
+    """"Drop" on a learning seen once. Dropping one that is already gone is not an error."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if repo and (vault.path / ".git").exists():
+        await asyncio.to_thread(learning_gate.take_candidate, vault, repo, id)
+        _changed(ctx)
+    return await asyncio.to_thread(_view, ctx)

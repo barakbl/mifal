@@ -148,6 +148,20 @@ class LearningStats(BaseModel):
     candidates: int = 0  # waiting for a second run
     expired: int = 0
     notes: int = 0  # qualified and handed to the librarian
+    #: dropped learnings by why their evidence failed (docs/brain.md §3): code -> count
+    dropped_by_reason: dict[str, int] = Field(default_factory=dict)
+    expiring_this_week: int = 0  # candidates that expire within 7 days
+
+
+class BrainCandidate(BaseModel):
+    """A learning seen once ("Seen once" on the Knowledge page): it waits for a second run until `expires_at`."""
+
+    id: str
+    title: str
+    body_md: str = ""
+    kind: str = ""
+    first_seen: str
+    expires_at: str
 
 
 class BrainView(BaseModel):
@@ -158,6 +172,7 @@ class BrainView(BaseModel):
     lint: list[str] = Field(default_factory=list)
     #: toggle `mifal-153-brain-evidence`: None while it is off
     learning_stats: LearningStats | None = None
+    candidates: list[BrainCandidate] = Field(default_factory=list)  # seen once, waiting (toggle on)
     #: the repo's "Ask me to approve" setting
     approval: Literal["everything", "decisions"] = "everything"
     #: notes that merged without approval in the last 7 days (each can be removed)

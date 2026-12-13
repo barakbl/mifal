@@ -61,6 +61,8 @@ class RecapCounts(BaseModel):
     new: int = 0
     #: the last daily's action items still `proposed`
     open_items: int = 0
+    #: brain candidates (learnings seen once) that expire within 7 days; 0 when the brain gate is off
+    expiring_candidates: int = 0
 
 
 class DailyRecap(BaseModel):

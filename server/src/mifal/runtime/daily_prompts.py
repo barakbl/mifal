@@ -74,6 +74,11 @@ def recap_block(recap: DailyRecap | None) -> str:
         f"Counts: {c.merged} merged, {c.failed} failed or cancelled, {c.closed} closed without a merge, {c.new} new, "
         f"{c.open_items} open action items.",
     ]
+    if c.expiring_candidates:
+        lines.append(
+            f"Brain: {c.expiring_candidates} learning{'s' if c.expiring_candidates != 1 else ''} seen once "
+            "expire this week unless someone keeps them (Knowledge page: Seen once)."
+        )
     for m in recap.merged:
         cost = f", ${m.cost_usd:.2f}" if m.cost_usd else ""
         phase = f", longest phase {m.longest_phase} ({time_report.format_ms(m.longest_phase_ms)})" if m.longest_phase else ""

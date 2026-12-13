@@ -116,6 +116,8 @@ export interface RetroRecord {
   cost_usd: number
   items: string[]
   error: string | null
+  error_kind?: 'transient' | 'other' | null
+  attempts?: number
   finished_at: string | null
 }
 export interface KnowledgePrResult { pr: PrRef; items: string[] }

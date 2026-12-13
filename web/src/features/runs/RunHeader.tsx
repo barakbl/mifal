@@ -84,7 +84,14 @@ export function RunPicker({ runs, current, onSelect }: { runs: RunSummary[]; cur
 }
 
 /** "N learnings proposed" (links to the Knowledge page) and a quiet retro status. */
-function RetroLine({ retro, repo }: { retro: NonNullable<RunDetail['record']['retro']>; repo: string }) {
+function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail['record']['retro']>; repo: string; ticket: string; seq: number }) {
+  const qc = useQueryClient()
+  const again = useMutation({
+    mutationFn: () => api.retryRetro(repo, ticket, seq),
+    onSuccess: () => toast.success('Retro started'),
+    onError: (e) => toast.error('Could not retry', { description: e instanceof Error ? e.message : String(e) }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.run(repo, ticket, seq) }),
+  })
   const n = retro.items.length
   if (n === 0 && retro.status !== 'running' && retro.status !== 'failed') return null
   return (
@@ -95,7 +102,14 @@ function RetroLine({ retro, repo }: { retro: NonNullable<RunDetail['record']['re
         </Link>
       )}
       {retro.status === 'running' && <span className="text-xs text-muted-foreground" data-testid="retro-status">Reviewing what this run learned…</span>}
-      {retro.status === 'failed' && <Hint text={retro.error ?? undefined}><span className="text-xs text-muted-foreground" data-testid="retro-status">Learning review failed</span></Hint>}
+      {retro.status === 'failed' && (
+        <>
+          <Hint text={retro.error ?? 'The retro failed'}>
+            <span className="text-xs text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error.length > 60 ? `${retro.error.slice(0, 60)}…` : retro.error})` : ''}</span>
+          </Hint>
+          <Button type="button" size="xs" variant="outline" className="max-md:min-h-11" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
+        </>
+      )}
     </div>
   )
 }
@@ -293,7 +307,7 @@ export function RunHeader({
         )}
       </div>
 
-      {r.retro && <RetroLine retro={r.retro} repo={repo} />}
+      {r.retro && <RetroLine retro={r.retro} repo={repo} ticket={r.ticket} seq={r.seq} />}
 
       <div className="flex flex-wrap items-center gap-2">
         {r.status === 'succeeded' && r.pr && (
