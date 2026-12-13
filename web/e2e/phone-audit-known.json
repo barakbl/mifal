@@ -6,7 +6,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 15,
+   "count": 4,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -15,7 +15,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 15,
+   "count": 4,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -24,7 +24,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 15,
+   "count": 4,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -33,1721 +33,737 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/factories",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "360",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "360",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "390",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "390",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "768",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "768",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/settings",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
    "count": 15,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
   {
-   "route": "/dashboard",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/f/:name",
-   "size": "768",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/f/:name",
-   "size": "768",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/factories",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/inbox",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 12,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/inbox",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 12,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/inbox",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 12,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/inbox",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 12,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo",
-   "size": "768",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo",
-   "size": "768",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/*",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/*",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/*",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/*",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies/:id",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies/:id",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies/:id",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/dailies/:id",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily/:id",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily/:id",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily/:id",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/daily/:id",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "360",
-   "theme": "dark",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "360",
-   "theme": "light",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "390",
-   "theme": "dark",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "390",
-   "theme": "light",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "768",
-   "theme": "dark",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/deploy/:sha",
-   "size": "768",
-   "theme": "light",
-   "rule": "console-error",
-   "count": 1,
-   "reason": "console error"
-  },
-  {
-   "route": "/r/:repo/design/:issue",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue/view",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue/view",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue/view",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/design/:issue/view",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "tab-bar",
-   "count": 1,
-   "reason": "tab bar missing"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "768",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/f/:name",
-   "size": "768",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/follow-ups",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/follow-ups",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/follow-ups",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/follow-ups",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/manager",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/manager",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/manager",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/manager",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/findings",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/findings",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/findings",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/findings",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/surface",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/surface",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/surface",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/:issue/surface",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/gauges",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/gauges",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/gauges",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/net/gauges",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/triage/:number",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/triage/:number",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/triage/:number",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/triage/:number",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 10,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "768",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/w/:workflow",
-   "size": "768",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "768",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/r/:repo/workflows/:id",
-   "size": "768",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "sideways-scroll",
-   "count": 1,
-   "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/settings",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
    "route": "/settings",
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 15,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1756,7 +772,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 15,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1765,187 +781,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/skills",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/skills",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/skills",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/skills",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/time",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 3,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/time",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 3,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/time",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 3,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/time",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 3,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/toggles",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 22,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/toggles",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 22,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/toggles",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 22,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/toggles",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 22,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage/recent",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage/recent",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage/recent",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/triage/recent",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
+   "count": 15,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1954,7 +790,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 5,
+   "count": 2,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1963,7 +799,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 5,
+   "count": 2,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1972,7 +808,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 5,
+   "count": 2,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1981,7 +817,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 5,
+   "count": 2,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   }

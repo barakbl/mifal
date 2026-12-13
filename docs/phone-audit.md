@@ -46,7 +46,7 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 ## CI
 
 The `phone-audit` job (`.github/workflows/ci.yml`) runs on pull requests that change `web/`, in under 15 minutes. It uploads the folder as
-the artifact `phone-audit` and comments on the PR with the new failures and the artifact link. It is `continue-on-error` and in
+the artifact `phone-audit` and comments on the PR with the new failures and the artifact link (one comment marked `<!-- mifal:phone-audit -->`, edited on each push). It is `continue-on-error` and in
 `merge_manager.OPTIONAL_CHECKS`: it does not block a merge at first. To make it required once the known list is short, add it to the `needs`
 of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_CHECKS`.
 
@@ -55,7 +55,7 @@ of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_
 The UI and UX reviewers' brief has a `## Phone audit` section when the diff touches a feature folder of a route: the contact-sheet images of those
 pages at 360 and 390 px, light and dark, `before` and `after` (`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`). When the folders
 are not there, the section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not
-checked in a browser. Generating the before/after shots automatically in a run is not done yet (deferred: a follow-up ticket; `mifal phone-audit --route <pattern>` makes them by hand).
+checked in a browser. Generating the before/after shots automatically in a run is ticket #750 (`mifal phone-audit --route <pattern>` makes them by hand until then).
 
 Not reproduced yet by the seed: the Daily day separator and the Follow-ups Ask button of the sideways-scroll ticket (#729). The board (622 px) and Knowledge (625 px) overflow, with widths that differ from the ticket's 674 and 600 px. Run chips are covered by the run-page route. Add them to `phone-seed.ts` (`mockContent`) when #729 lands, so the audit shows them fixed.
 

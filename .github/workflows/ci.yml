@@ -285,7 +285,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 scripts/phone_audit_comment.py web/e2e/__phone__/report.json "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts" "$HEAD_SHA" > phone-audit-comment.md
-          if [ -s phone-audit-comment.md ]; then gh pr comment "$PR" --body-file phone-audit-comment.md; fi
+          # One marked comment per PR, edited on each push (not a new one each time).
+          if [ -s phone-audit-comment.md ]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '[.[] | select(.body | startswith("<!-- mifal:phone-audit -->"))] | last | .id // empty')
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@phone-audit-comment.md
+            else
+              gh pr comment "$PR" --body-file phone-audit-comment.md
+            fi
+          fi
 
   web:
     name: web (${{ matrix.shard }})
