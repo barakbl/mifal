@@ -9,6 +9,7 @@ import { HttpError } from '@/lib/api/client'
 import type { RunRecord } from '@/lib/api/types'
 import { ActivityFeed } from './ActivityFeed'
 import { scrollToMerge, scrollToStep } from './common'
+import { ContextSummary } from './ContextSummary'
 import { DecisionsHold } from './DecisionsHold'
 import { FlowStrip } from './FlowStrip'
 import { useRun, useRunBoard, useRunList } from './hooks'
@@ -153,6 +154,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
       <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
       <StackStrip stack={detail.stack} ticket={ticket} />
+      <ContextSummary ticket={ticket} seq={seq} onGotoStep={goto} />
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}

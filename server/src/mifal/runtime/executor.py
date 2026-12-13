@@ -88,6 +88,7 @@ from .. import brain, brain_index, brain_pack
 from . import (
     agent_tests,
     brain_usage,
+    context_report,
     finding_merge,
     finding_outcomes,
     junit,
@@ -145,6 +146,7 @@ from .labels import (
 from .design_state import ensure_design_dirs
 from .paths import (
     BRAIN_JSON,
+    CONTEXT_JSON,
     DIFF_PATCH,
     EXPLORE_TICKET,
     FINDINGS_CHECK_JSON,
@@ -480,7 +482,7 @@ def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
         status=b.status, text=b.text, structured=b.structured, limit=b.limit, error=b.error,
         cost_usd=a.cost_usd + b.cost_usd, tokens=tokens, num_turns=turns, session_id=b.session_id or a.session_id,
         duration_ms=a.duration_ms + b.duration_ms, model=b.model or a.model,
-        billing=_pick_billing(a.billing, b.billing),
+        billing=_pick_billing(a.billing, b.billing), session=b.session or a.session,
     )
 
 
@@ -2389,10 +2391,14 @@ class RunExecutor:
         writer = TraceWriter(step_dir, self.redactor, on_line)
         web = self._web_access(role)
 
+        sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
+
         async def once(note: str) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
+            if not sent:
+                sent.append(len(brief.system_prompt) + len(PROMPT_SEPARATOR) + len(brief.prompt))
             self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
             if agent is None:
@@ -2454,6 +2460,7 @@ class RunExecutor:
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
+        self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
         if web is not None:  # #709: a fetch the guard refused for its host is a stop for the person, never a silent skip
             refused = web_access_mod.read_refusals(step_dir)
             if refused:
@@ -2488,6 +2495,29 @@ class RunExecutor:
         self._usage_until = until
         step.summary = "Paused: Claude usage limit" + (f", resumes at {clock_text(until)}" if until else "")
         return RunFailure("usage_limit", step.summary, step.id)
+
+    def _record_context(
+        self, step: StepRecord, step_dir: Path, brief: Brief, total_chars: int, result: AgentResult, role: AgentRole,
+        node_name: str,
+    ) -> None:
+        """Write the step's `context.json` (docs/context.md): the prompt by section, what the session loaded, the
+        context per turn. Never fails a step."""
+        if not total_chars:
+            return
+        try:
+            project = self.paths.project
+            now = context_report.now_utc()
+            report = context_report.build(
+                brief.sections, result.session, context_report.read_trace_entries(step_dir / TRACE_JSONL),
+                total_chars=total_chars, role=role, node_name=node_name, model=result.model,
+                created_at=now.isoformat(), repo_root=project.root, home=Path.home(),
+                mifal_dir=context_report.mifal_plugins_dir(),
+            )
+            history = context_report.scan(self.paths.root, now=now, role=role, exclude=step_dir / CONTEXT_JSON)
+            report.warnings = context_report.warnings(report, history, context_report.warn_threshold(project))
+            self.redactor.write_text(step_dir / CONTEXT_JSON, report.model_dump_json(indent=1))
+        except Exception as exc:  # noqa: BLE001 - the report is a courtesy
+            log.warning("could not write the context report of step %s: %s", step.id, exc)
 
     def _record_brain(
         self, step: StepRecord, step_dir: Path, shown: BrainShown, text: str, agent: ResearchAgentRecord | None,

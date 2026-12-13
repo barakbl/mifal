@@ -105,6 +105,10 @@ from .review import (
     AcceptDesignRequest, AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
     SendBackRequest,
 )
+from .context import (
+    ContextOrigin, ContextReport, ContextWarning, HiddenItem, HiddenKind, PromptSection, RepoContextStats, RoleContextStats, RunContext,
+    RunContextStep, SectionHistory, SectionPoint, ToolWeight, TurnContext,
+)
 from .runs import (
     Activation, ActivationError, BaselineRef, WaitingOn, DiffFileStat, DoctorCheck, DoctorReport,
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
@@ -178,6 +182,8 @@ from .workflow import (
 )
 
 __all__ = [
+    "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
+    "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
     "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
     "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",

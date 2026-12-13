@@ -646,6 +646,8 @@ class AgentResult:
     billing: Literal["api", "subscription"] | None = None  # how Claude billed this step (None = unknown)
     #: `usage_limited` (#398): the account's usage limit refused the call; when it resets (None: no time to read)
     limit_until: datetime | None = None
+    #: #714: what the session loaded, from its system messages: {"init": <init data>, "commands_changed": [<data>, …]}
+    session: dict[str, Any] | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,

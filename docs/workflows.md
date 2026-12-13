@@ -559,6 +559,10 @@ Behind the same toggle (`mifal-167-umbrellas`); with it off every field below is
 
 The web (`web/src/features/board/stack.tsx`, `features/runs/StackStrip.tsx`) draws the tree on the umbrella card and preview, the "on #N" badge on a stacked run's card (in place of "Blocked by"), the slot hint (`waiting_for_slot`, linked to the repo's concurrency setting), the paused panel (retry blocker, rebase onto main, cancel stack with a confirmation) and the run page's stack strip. The preview of an umbrella that is not started shows "Start stack".
 
+## What each agent got (issue #714)
+
+Every agent step writes `context.json` (the prompt by section, what the session loaded, the context size per turn) and shows it in a Context tab. See [context.md](context.md).
+
 ## The Claude usage limit (issue #398)
 
 The Claude account has a usage limit (the 5-hour limit, HTTP 429) shared with the owner's own Claude Code sessions.

@@ -1,18 +1,20 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { RotateCcwIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
-import type { DecisionChange, StepRecord } from '@/lib/api/types'
+import type { ContextReport, DecisionChange, StepRecord } from '@/lib/api/types'
 import { formatCacheTokens, formatTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
 import { CheckStepInfo } from './CheckInfo'
+import { ContextTab, ContextWarnings } from './ContextTab'
+import { sectionOffset } from './lib/context'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { DiffView } from './DiffView'
 import { NetStepInfo } from './NetStepInfo'
-import { useStepDetail, useStepFile } from './hooks'
+import { useStepContext, useStepDetail, useStepFile } from './hooks'
 import { onDiffFocus, pendingDiffFocus } from './lib/diffFocus'
 import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } from './lib/model'
 import { FindingsCheckView } from './FindingsCheckView'
@@ -23,7 +25,7 @@ import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
 
 const TAB_LABEL: Record<StepTab, string> = {
-  output: 'Output', trace: 'Trace', diff: 'Diff', verdict: 'Verdict', result: 'Result', log: 'Log', prompt: 'Prompt', smoke: 'Smoke',
+  output: 'Output', trace: 'Trace', diff: 'Diff', verdict: 'Verdict', result: 'Result', log: 'Log', prompt: 'Prompt', smoke: 'Smoke', context: 'Context',
 }
 
 function FileText({ ticket, seq, step, name, children }: { ticket: string; seq: number; step: string; name: string; children: (text: string) => React.ReactNode }) {
@@ -59,6 +61,22 @@ function LogView({ ticket, seq, step, files }: { ticket: string; seq: number; st
   )
 }
 
+/** The prompt text; `jump` (0..1) scrolls to that share of it once it shows (a click on a section of the Context tab). */
+function PromptPane({ text, jump }: { text: string; jump: number | null }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (jump != null && ref.current) ref.current.scrollTop = jump * ref.current.scrollHeight
+  }, [jump, text])
+  return (
+    <div className="relative">
+      <CopyButton text={text} label="Copy prompt" className="absolute top-1.5 right-3 z-[1]" />
+      <div ref={ref} tabIndex={0} data-testid="prompt-scroller" className={cn('max-h-[28rem] overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50')}>
+        <MarkdownPreview source={text} />
+      </div>
+    </div>
+  )
+}
+
 export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, decisionChanges }: { ticket: string; seq: number; step: StepRecord; base?: string | null; decisionChanges?: DecisionChange[] }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
@@ -74,6 +92,12 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   // a "Where to look" file link clicked while this panel is already open
   useEffect(() => onDiffFocus((f) => { if (f.step === step.id) setTab('diff') }), [step.id])
   const running = step.status === 'running'
+  const [promptJump, setPromptJump] = useState<number | null>(null)
+  const openSection = (report: ContextReport, sectionId: string) => {
+    setPromptJump(sectionOffset(report, sectionId))
+    setTab('prompt')
+  }
+  const ctxQ = useStepContext(ticket, seq, step.id, step.node_type === 'agent' && !!step.files.prompt)
 
   // a ref link clicked while this panel is already open
   useEffect(() => {
@@ -116,6 +140,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           {step.commit && <span className="inline-flex items-center gap-1">commit {step.commit.slice(0, 7)}<CopyButton text={step.commit} label="Copy commit sha" size="icon-xs" className="size-4 [&_svg]:size-3" /></span>}
         </p>
       )}
+      {ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} />}
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
@@ -164,15 +189,11 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           </TabsContent>
           <TabsContent value="prompt" className="pt-1">
             <FileText ticket={ticket} seq={seq} step={step.id} name="prompt.md">
-              {(t) => (
-                <div className="relative">
-                  <CopyButton text={t} label="Copy prompt" className="absolute top-1.5 right-3 z-[1]" />
-                  <div tabIndex={0} className={cn('max-h-[28rem] overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50')}>
-                    <MarkdownPreview source={t} />
-                  </div>
-                </div>
-              )}
+              {(t) => <PromptPane text={t} jump={promptJump} />}
             </FileText>
+          </TabsContent>
+          <TabsContent value="context" className="pt-1">
+            <ContextTab ticket={ticket} seq={seq} stepId={step.id} onOpenSection={openSection} />
           </TabsContent>
         </Tabs>
       )}
