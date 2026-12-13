@@ -8,11 +8,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+
+from .schemas.phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneState
 
 ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
 REPORT_DIR = Path("web") / "e2e" / "__phone__"
@@ -20,11 +27,26 @@ UI_REVIEWERS = ("agent-ui.md", "agent-ux.md")
 SHOT_SIZES = ("360", "390")
 THEMES = ("light", "dark")
 MAX_SHOTS = 24
+MAX_VIOLATIONS = 10
 
 
 def slug(route: str) -> str:
     """The screenshot file stem of a route (the same rule as `slug` in web/e2e/phone-audit-rules.ts)."""
     return re.sub(r"^-|-$", "", re.sub(r"[^a-zA-Z0-9]+", "-", route.replace("*", "star"))) or "home"
+
+
+def shot_file(directory: Path, stem: str) -> Path | None:
+    """The screenshot `<stem>.png`, or `<stem>.jpg` when the PNG was over the size cap (web/e2e/phone-shot.ts)."""
+    for ext in ("png", "jpg"):
+        f = directory / f"{stem}.{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def shot_stem(route: dict, size: str, theme: str) -> str:
+    """`<area>/<route>-<w>-<theme>`, the stem of a route's screenshot under `before/` or `after/`."""
+    return f"{route.get('area', 'rest')}/{slug(route['pattern'])}-{size}-{theme}"
 
 
 def load_routes(root: Path) -> list[dict]:
@@ -61,25 +83,58 @@ def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, ro
         return ""
     names = ", ".join(f"`{r['pattern']}`" for r in touched)
     head = f"## Phone audit\n\nThe change touches these pages: {names}.\n\n"
+    state = read_state(run_dir)
+    audit = run_dir / "phone-audit"
     lines: list[str] = []
     for r in touched:
         for size in SHOT_SIZES:
             for theme in THEMES:
-                rel = f"{r.get('area', 'rest')}/{slug(r['pattern'])}-{size}-{theme}.png"
-                before, after = run_dir / "phone-audit" / "before" / rel, run_dir / "phone-audit" / "after" / rel
-                if before.is_file() or after.is_file():
-                    lines.append(f"- {r['pattern']} · {size} px · {theme}: before {before if before.is_file() else 'none'} | after {after if after.is_file() else 'none'}")
+                stem = shot_stem(r, size, theme)
+                before, after = shot_file(audit / "before", stem), shot_file(audit / "after", stem)
+                if before or after:
+                    lines.append(f"- {r['pattern']} · {size} px · {theme}: before {before or 'none'} | after {after or 'none'}")
+    skipped = f"\n\nNot shot: {', '.join(f'`{k.pattern}` ({k.reason})' for k in state.skipped)}." if state.skipped else ""
     if not lines:
         return head + (
-            "There are no phone screenshots for this change (`<run>/phone-audit/`). Run "
-            f"`mifal phone-audit --route {touched[0]['pattern']}` and look at the contact sheet, or say in your finding "
+            "There are no phone screenshots for this change (`<run>/phone-audit/`)." + skipped + "\n\n"
+            f"Run `mifal phone-audit --route {touched[0]['pattern']}` and look at the contact sheet, or say in your finding "
             "that the layout was not checked in a browser at 360 px."
         )
     shown = lines[:MAX_SHOTS]
     more = f"\n… {len(lines) - MAX_SHOTS} more not listed" if len(lines) > MAX_SHOTS else ""
-    text = head + "Open the images with the Read tool and check the layout at 360 and 390 px in both themes:\n\n" + "\n".join(shown) + more
+    mine = {r["pattern"] for r in touched}
+    found = [v for v in state.violations if v.split(" | ", 1)[0] in mine][:MAX_VIOLATIONS]
+    bad = "\n\nThe audit's violations on these pages (after the change):\n" + "\n".join(f"- {v}" for v in found) if found else ""
+    text = head + "Open the images with the Read tool and check the layout at 360 and 390 px in both themes:\n\n" + "\n".join(shown) + more + bad + skipped
     data = text.encode("utf-8")
     return text if len(data) <= 8 * 1024 else data[: 8 * 1024].decode("utf-8", errors="ignore") + "\n… (truncated)"
+
+
+def shots_view(run_dir: Path) -> PhoneShots:
+    """The run's shots for the API (`GET /api/runs/{ticket}/{seq}/phone-audit`): per route and size/theme, the before and
+    after image as a path under `<run>/phone-audit/`; empty lists when no shots were made."""
+    state, audit = read_state(run_dir), run_dir / "phone-audit"
+    routes: list[PhoneRouteShots] = []
+    for pattern, area in state.areas.items():
+        route = {"pattern": pattern, "area": area}
+        pairs: list[PhoneShotPair] = []
+        for size in SHOT_SIZES:
+            for theme in THEMES:
+                stem = shot_stem(route, size, theme)
+                found = {side: shot_file(audit / side, stem) for side in ("before", "after")}
+                if any(found.values()):
+                    pairs.append(PhoneShotPair(size=size, theme=theme, **{k: f"{k}/{f.relative_to(audit / k).as_posix()}" if f else None for k, f in found.items()}))
+        if pairs:
+            routes.append(PhoneRouteShots(pattern=pattern, area=area, shots=pairs))
+    return PhoneShots(before_sha=state.before_sha, after_sha=state.after_sha, routes=routes, skipped=state.skipped, violations=state.violations)
+
+
+def read_state(run_dir: Path) -> PhoneState:
+    """`<run>/phone-audit/state.json` (written by `runtime/phone_shots.py`); an empty state when it is missing or unreadable."""
+    try:
+        return PhoneState.model_validate_json((run_dir / "phone-audit" / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return PhoneState()
 
 
 # -- the CLI ---------------------------------------------------------------------------------------
@@ -105,6 +160,8 @@ class AuditResult:
     code: int
     report: Path
     failures: list[str]
+    timed_out: bool = False
+    error: str = ""
 
 
 def failures_of(report: Path, live: bool) -> list[str]:
@@ -120,24 +177,86 @@ def failures_of(report: Path, live: bool) -> list[str]:
             for r in data.get("results", []) for v in r.get("violations", [])]
 
 
+def run_group(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float | None = None) -> "subprocess.CompletedProcess":
+    """Like `subprocess.run`, but the whole process group dies at the timeout (Playwright starts a server and browsers);
+    raises `subprocess.TimeoutExpired` after killing it."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
+    try:
+        code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
+    return subprocess.CompletedProcess(cmd, code)
+
+
+def _kill_group(proc: "subprocess.Popen") -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    proc.wait()
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 def run_audit(
     web: Path,
     url: str | None = None,
     routes: list[str] | None = None,
-    runner: Callable[..., "subprocess.CompletedProcess"] = subprocess.run,
+    runner: Callable[..., "subprocess.CompletedProcess"] | None = None,
+    *,
+    out: Path | None = None,
+    sizes: list[str] | None = None,
+    themes: list[str] | None = None,
+    timeout: float | None = None,
 ) -> AuditResult:
+    """Run the audit spec. With `out` (a run's before/after shots, docs/phone-audit.md) the shots and report go there, on a
+    free port and a scratch e2e home, in the python environment that runs mifal; `timeout` kills the run (the shots
+    already written stay) and sets `timed_out`."""
+    runner = runner or run_group
     env = {**os.environ}
     if url:
         env["PHONE_AUDIT_URL"] = url
     if routes:
         env["PHONE_AUDIT_ROUTES"] = ",".join(routes)
-    report = web / "e2e" / "__phone__" / "report.json"
+    if sizes:
+        env["PHONE_AUDIT_SIZES"] = ",".join(sizes)
+    if themes:
+        env["PHONE_AUDIT_THEMES"] = ",".join(themes)
+    scratch: Path | None = None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="mifal-phone-"))
+        env.update({
+            "PHONE_AUDIT_OUT": str(out), "PHONE_AUDIT_PORT": str(_free_port()), "PHONE_AUDIT_ROOT": str(scratch / "e2e"),
+            # `uv run mifal ...` in the playwright config and the seed: this python, no sync of the lock of another tree
+            "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_NO_SYNC": "1",
+        })
+    report = (out or web / "e2e" / "__phone__") / "report.json"
     # an earlier run's results must never pass for this run's: a run that dies early leaves no report
     for stale in (report, report.with_name("contact-sheet.html"), report.with_name("areas.md")):
         stale.unlink(missing_ok=True)
-    proc = runner(["npx", "playwright", "test", "--project=phone-audit", "--reporter=line,./e2e/phone-audit-reporter.ts"], cwd=web, env=env)
-    failures = failures_of(report, live=bool(url)) if report.is_file() else []
-    return AuditResult(code=proc.returncode, report=report, failures=failures)
+    cmd = ["npx", "playwright", "test", "--project=phone-audit", "--reporter=line,./e2e/phone-audit-reporter.ts"]
+    kwargs = {"timeout": timeout} if timeout else {}
+    timed_out, error = False, ""
+    try:
+        code = runner(cmd, cwd=web, env=env, **kwargs).returncode
+    except subprocess.TimeoutExpired:
+        code, timed_out = -9, True
+    except OSError as exc:  # no npx
+        code, error = 127, f"could not start the audit: {exc}"
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+    failures = failures_of(report, live=bool(url) or out is not None) if report.is_file() else []
+    return AuditResult(code=code, report=report, failures=failures, timed_out=timed_out, error=error)
 
 
 def open_sheet(report: Path, opener: Callable[[str], object] = webbrowser.open) -> Path:

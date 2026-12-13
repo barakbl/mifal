@@ -712,3 +712,5 @@ class Ports:
     agents: AgentRunner
     checks: CheckRunner
     fake: bool = False
+    #: makes a run's before/after phone shots for the UI and UX reviewers (#750); None = no shots (fake mode, tests)
+    phone_shooter: Any = None

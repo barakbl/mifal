@@ -312,6 +312,11 @@ pace at once when a run is created or starts, a pass sees a change, someone open
 the API writes anything in the repo. `RuntimeStatus.idle` and `poll_every_s` say it, and the runtime pill shows "Idle:
 syncing every 3 min". The cost: on an idle repo, a `mifal:ready` label added on GitHub is seen up to 3 minutes later.
 
+**Phone shots** (issue #750, `runtime/phone_shots.py`, `docs/phone-audit.md` "Reviewers"): before a UI or UX reviewer's brief is built, a
+run whose diff touches a mapped feature folder gets before/after phone shots of those routes. Repo settings
+`runtime.phone_audit_max_routes` (default 6, 0 to 50, 0 = off; Settings row "Phone shots: routes per run") and
+`runtime.phone_audit_timeout_s` (default 240, 30 to 3600, per side; "Phone shots: time limit").
+
 **Worktree cleanup** (issue #226, `runtime/housekeeping.py`): besides the worktrees of merged or closed PRs, the cleanup
 pass removes a ticket's worktree when all of these hold: its latest run ended (succeeded, failed or cancelled) more than
 `worktree_keep_days` ago (repo setting `runtime.worktree_keep_days`, default 3, 0 to 365, Settings row "Keep idle

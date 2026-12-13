@@ -39,7 +39,7 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 ## Run it
 
 - `cd web && npx playwright test --project=phone-audit` (builds the app, boots the e2e server on port 8790; `E2E_REUSE=1` reuses one).
-- `mifal phone-audit [--route PATTERN ...] [--url URL] [--no-open] [--json] [--web-dir DIR]`: runs the same, prints the failures and opens the
+- `mifal phone-audit [--route PATTERN ...] [--url URL] [--no-open] [--json] [--web-dir DIR] [--out DIR] [--sizes 360,390] [--themes light,dark]`: runs the same, prints the failures and opens the
   contact sheet. With `--url` it audits a running app (for example `http://127.0.0.1:8765`): no seed, no known list, it only reports.
 - Exit code 1 when there are new failures.
 
@@ -52,10 +52,45 @@ of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_
 
 ## Reviewers
 
-The UI and UX reviewers' brief has a `## Phone audit` section when the diff touches a feature folder of a route: the contact-sheet images of those
-pages at 360 and 390 px, light and dark, `before` and `after` (`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`). When the folders
-are not there, the section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not
-checked in a browser. Generating the before/after shots automatically in a run is not done yet (deferred to ticket #750; `mifal phone-audit --route <pattern>` makes them by hand).
+The UI and UX reviewers' brief has a `## Phone audit` section when the diff touches a feature folder of a route (`featureDirs` in
+`web/e2e/phone-routes.json`): the images of those pages at 360 and 390 px, light and dark, `before` and `after`
+(`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`), then the audit's violations on those pages (the first 10) and a line
+`Not shot: <route> (<reason>)` for each route that has no shots. A reviewer opens the images with the Read tool. When no shots exist the
+section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not checked in a
+browser.
+
+**Who makes the shots (#750).** The engine does, right before it builds the brief of a UI or UX reviewer (`runtime/phone_shots.py`,
+`ensure_shots`; one run at a time per run, so the two reviewers share one pass):
+
+- **before**: the run's base (`base_sha`, the merge base with `origin/<base>`), once per run and route, kept across rounds. The base is a
+  detached `git worktree` under `<run>/phone-audit/base-wt` (removed afterwards) with this checkout's `web/e2e/`, `playwright.config.ts`
+  and `node_modules` (a symlink), because the base may predate the audit. When `web/package-lock.json` differs between the base and HEAD the
+  before side is skipped (`before: dependencies changed`).
+- **after**: HEAD, before each round of UI/UX review, only when files under `web/` changed since the last after-shots or a new route is
+  touched. The `after/` folder is replaced.
+- Nothing runs for a diff that touches no mapped folder (no shots, no time) nor when `phone_audit_max_routes` is 0, nor in fake mode (a
+  fake factory starts no browser). A second round without a web change reuses the shots.
+- It runs `mifal phone-audit`'s audit (the e2e server with fake GitHub and agents, the seed) once per side, with all the routes in one
+  Playwright run, so the web app is built once per side: `--route <pattern>` per touched route, `--sizes 360,390`, `--themes light,dark`,
+  `--out <folder>`. With `--out` the audit uses its own free port and a scratch e2e home (so runs and the e2e suite do not collide), skips
+  the toggles server, and runs `uv` in the python environment that runs mifal (`UV_NO_SYNC`). Env of the audit: `PHONE_AUDIT_OUT`,
+  `PHONE_AUDIT_SIZES`, `PHONE_AUDIT_THEMES`, `PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`.
+- **Limits** (repo settings `runtime.phone_audit_max_routes`, default 6, 0 = off; `runtime.phone_audit_timeout_s`, default 240; both in
+  the repo's Settings page, "Engine"): at most that many routes per run, the rest named as `over the route limit`; the time limit is
+  **per side** (the before and the after audit each get their own), and the process group is killed at it. A route that misses any of its
+  four shots is named with `before: time limit` (or `after: ...`) and is not tried again until the web files change.
+- It never fails a step: an error becomes a skipped route with its reason (`audit error: ...`, `web dependencies are not installed`) and a
+  `warn` event; the run's event `Phone shots: before N route(s), after N, skipped N` records each pass.
+- `<run>/phone-audit/state.json` (`PhoneState`) records the shas, the routes shot per side, the routes tried before, the skipped routes
+  with reasons and the after violations. The brief and the run page read it.
+
+**Image size.** `web/e2e/phone-shot.ts` writes a PNG when it is at most `PHONE_AUDIT_MAX_KB` (600); otherwise a JPEG (quality 60,
+`<stem>.jpg`); otherwise, for a page longer than 4000 px, a JPEG of its top 4000 px (quality 40). Readers (`phone_audit.shot_file`, the
+brief, the API) look for `.png` and then `.jpg`.
+
+**The run page** shows the pairs in the step detail of the UI and UX review steps (`PhoneShots.tsx`): per route the before and the after
+at the chosen width and theme, the violations and the skipped routes. API: `GET /api/runs/{ticket}/{seq}/phone-audit` (the pairs, as
+paths under `phone-audit/`) and `GET /api/runs/{ticket}/{seq}/phone-audit/{side}/{path}` (one image; 404 outside the folder).
 
 Not reproduced yet by the seed: the Daily day separator and the Follow-ups Ask button of the sideways-scroll ticket (#729). The board (622 px) and Knowledge (625 px) overflow, with widths that differ from the ticket's 674 and 600 px. Run chips are covered by the run-page route. Add them to `phone-seed.ts` (`mockContent`) when #729 lands, so the audit shows them fixed.
 

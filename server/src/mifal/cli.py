@@ -477,6 +477,9 @@ def phone_audit_cmd(
     web_dir: Annotated[Optional[Path], typer.Option("--web-dir", help="The web/ folder of a mifal checkout.")] = None,
     no_open: Annotated[bool, typer.Option("--no-open", help="Do not open the contact sheet.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the failures as JSON.")] = False,
+    out: Annotated[Optional[Path], typer.Option("--out", help="Write the screenshots and report to this folder (own port and home).")] = None,
+    sizes: Annotated[Optional[str], typer.Option("--sizes", help="Only these widths, e.g. 360,390.")] = None,
+    themes: Annotated[Optional[str], typer.Option("--themes", help="Only these themes, e.g. light,dark.")] = None,
 ) -> None:
     """Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet."""
     import json as _json
@@ -487,7 +490,14 @@ def phone_audit_cmd(
     if web is None:
         typer.echo("Could not find mifal's web/ folder (needs e2e/phone-audit.spec.ts): pass --web-dir.", err=True)
         raise typer.Exit(2)
-    result = phone_audit.run_audit(web, url=url, routes=route)
+    extra: dict = {}  # only what was asked for: the plain audit keeps its own defaults
+    if out:
+        extra["out"] = out.expanduser().resolve()
+    if sizes:
+        extra["sizes"] = [x.strip() for x in sizes.split(",") if x.strip()]
+    if themes:
+        extra["themes"] = [x.strip() for x in themes.split(",") if x.strip()]
+    result = phone_audit.run_audit(web, url=url, routes=route, **extra)
     if as_json:
         typer.echo(_json.dumps({"report": str(result.report), "failures": result.failures}))
     else:

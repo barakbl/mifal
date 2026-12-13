@@ -14,6 +14,7 @@ from .net import (
     ApproveNetRequest, HarnessPlan, LanguageGauges, NetConfig, NetScope, NetState, NetTargets, NetView, OutsideService,
     ServiceStrategy, StartNetRequest, SurfaceItem, SurfaceKind, SurfaceStatus, Survey,
 )
+from .phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneSkip, PhoneState
 from .net_check import BehaviorChange, NetCheckReport, NetCheckStatus
 from .net_surface_map import SurfaceDetail, SurfaceMap
 from .net_loop import (
@@ -183,6 +184,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "PhoneRouteShots", "PhoneShotPair", "PhoneShots", "PhoneSkip", "PhoneState",
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
     "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
     "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",

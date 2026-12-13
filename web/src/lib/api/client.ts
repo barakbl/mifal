@@ -2,7 +2,7 @@
 import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
-  PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -454,6 +454,11 @@ export const api = {
     if (!res.ok) throw new HttpError(res.status, res.statusText)
     return res.text()
   },
+  /** the run's before/after phone shots (#750) */
+  getPhoneShots: (repo: string, ticket: string, seq: number) => req<PhoneShots>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/phone-audit`)),
+  /** URL of one shot: `path` is `before/board/r-repo-360-light.png` as the list gives it */
+  phoneShotUrl: (repo: string, ticket: string, seq: number, path: string) =>
+    r(repo, `/runs/${enc(ticket)}/${seq}/phone-audit/${path.split('/').map(enc).join('/')}`),
   /** URL of a (binary) step file such as a smoke artifact */
   stepFileUrl: (repo: string, ticket: string, seq: number, step: string, name: string) =>
     r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/files/${name.split('/').map(enc).join('/')}`),
@@ -694,6 +699,7 @@ export const qk = {
     ['repo', repo, 'run', ticket, seq, 'step', step, 'context'] as const,
   runContext: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'context'] as const,
   repoContext: (repo: string) => ['repo', repo, 'context'] as const,
+  phoneShots: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'phone-audit'] as const,
   stepFile: (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null) =>
     ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name, agent ?? 0] as const,
   // phase 6

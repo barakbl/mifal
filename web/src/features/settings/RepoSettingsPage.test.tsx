@@ -142,7 +142,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, reuse_agent_tests: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
-      labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null,
+      labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
       manager: NO_MANAGER_OVERRIDES, web_access: { domains: [], roles: ['planner', 'coder'], ask: true, hold_minutes: 10, builtin: true, added: [] },
     })
   })
@@ -394,6 +394,23 @@ describe('Stack umbrellas (repo)', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).worktree_keep_days).toBe(7)
+  })
+
+  it('has phone shot limits that show the defaults, validate and are saved', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const routes = await screen.findByLabelText('Phone shots: routes per run')
+    const limit = screen.getByLabelText('Phone shots: time limit')
+    expect(routes).toHaveAttribute('placeholder', '6')
+    expect(limit).toHaveAttribute('placeholder', '240')
+    await userEvent.type(routes, '0')
+    await userEvent.type(limit, '10')
+    expect(await screen.findByText(/Between 30 and 3,?600 seconds/)).toBeInTheDocument()
+    await userEvent.type(limit, '0')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    const saved = m.saveRepoSettings.mock.calls[0][1] as RepoSettings
+    expect([saved.phone_audit_max_routes, saved.phone_audit_timeout_s]).toEqual([0, 100])
   })
 
   it('has an "Idle poll interval" field that shows the default, validates and is saved', async () => {

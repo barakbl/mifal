@@ -32,6 +32,9 @@ export interface RuntimeSettings {
   reuse_agent_tests?: boolean
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
+  /** routes per run with before/after phone shots (0 = off) and seconds for each side */
+  phone_audit_max_routes?: number
+  phone_audit_timeout_s?: number
   shared_files?: string[]
   test_map_global_files?: string[]
 }
@@ -101,3 +104,14 @@ export type ServerEvent =
   | { type: 'triage'; repo: string }
   /** a daily started or changed status (docs/daily.md) */
   | { type: 'daily'; repo: string; number: number; status: string }
+
+/** GET /api/runs/{ticket}/{seq}/phone-audit: before/after phone shots of a UI run (docs/phone-audit.md, "Reviewers") */
+export interface PhoneShotPair { size: string; theme: string; before: string | null; after: string | null }
+export interface PhoneRouteShots { pattern: string; area: string; shots: PhoneShotPair[] }
+export interface PhoneShots {
+  before_sha: string | null
+  after_sha: string | null
+  routes: PhoneRouteShots[]
+  skipped: { pattern: string; reason: string }[]
+  violations: string[]
+}

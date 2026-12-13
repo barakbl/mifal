@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { SIZES, THEMES, failuresByArea, type Judged, type Result } from './phone-audit-rules'
 
-export const PHONE_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '__phone__')
+/** `PHONE_AUDIT_OUT` (`mifal phone-audit --out`): a run's shots go to its own folder, not to the git-ignored default. */
+export const PHONE_DIR = process.env.PHONE_AUDIT_OUT ?? path.join(path.dirname(new URL(import.meta.url).pathname), '__phone__')
 export const RESULTS_DIR = path.join(PHONE_DIR, 'results')
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)

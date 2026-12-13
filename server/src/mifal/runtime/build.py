@@ -56,7 +56,10 @@ def build_ports(project: Project, settings: RuntimeSettings) -> Ports:
 
     from .checks_runner import ScriptCheckRunner
 
+    is_fake = bool(fake_all or fake_github or fake_agent)
+    from .phone_shots import GitPhoneShooter
+
     return Ports(
-        github=github, git=git, agents=agents, checks=ScriptCheckRunner(),
-        fake=bool(fake_all or fake_github or fake_agent),
+        github=github, git=git, agents=agents, checks=ScriptCheckRunner(), fake=is_fake,
+        phone_shooter=None if is_fake else GitPhoneShooter(),  # a fake factory must not start a browser
     )

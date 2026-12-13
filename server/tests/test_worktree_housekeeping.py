@@ -306,3 +306,14 @@ def test_the_size_helper_counts_files_and_skips_symlinks(tmp_path):
     assert doctor._dir_size(tmp_path) == 1500
     assert doctor._human_size(1500) == "1.5 KB"
     assert doctor._human_size(6_600_000_000) == "6.6 GB"
+
+
+def test_phone_audit_limits_are_repo_settings_with_defaults_and_bounds(tmp_path):
+    h = Harness(tmp_path)
+    s = load_settings(h.project)
+    assert (s.phone_audit_max_routes, s.phone_audit_timeout_s) == (6, 240)
+    h2 = Harness(tmp_path / "b", runtime_settings={"phone_audit_max_routes": 0, "phone_audit_timeout_s": 60})
+    s2 = load_settings(h2.project)
+    assert (s2.phone_audit_max_routes, s2.phone_audit_timeout_s) == (0, 60)
+    with pytest.raises(ValueError):
+        RepoSettings(phone_audit_timeout_s=5)

@@ -5,7 +5,7 @@ import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateMana
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
-  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s'
+  | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s' | 'phone_audit_max_routes' | 'phone_audit_timeout_s'
   | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
 
 export interface NumSpec {
@@ -28,6 +28,8 @@ export const SPECS: Record<NumKey, NumSpec> = {
   max_concurrent_checks: { key: 'max_concurrent_checks', label: 'Max concurrent checks (all repos)', unit: 'checks', factor: 1, min: 1, max: 20, int: true, testId: 'max-checks', help: 'Check scripts such as test suites and builds that run at once on this machine. Others wait for a free slot.' },
   max_concurrent: { key: 'max_concurrent', label: 'Max concurrent runs', unit: 'runs', factor: 1, min: 1, max: 10, int: true, testId: 'max-concurrent', help: 'Runs at once in this repo, within the global cap.' },
   worktree_keep_days: { key: 'worktree_keep_days', label: 'Keep idle worktrees', unit: 'days', factor: 1, min: 0, max: 365, int: true, testId: 'worktree-keep-days', help: 'How long the worktree of a finished run is kept before the cleanup removes it. The branch is kept, so a retry makes the worktree again.' },
+  phone_audit_max_routes: { key: 'phone_audit_max_routes', label: 'Phone shots: routes per run', unit: 'routes', factor: 1, min: 0, max: 50, int: true, testId: 'phone-max-routes', help: 'How many pages a run takes before and after phone shots of for the UI and UX reviewers. The rest are named in their brief. 0 turns the shots off.' },
+  phone_audit_timeout_s: { key: 'phone_audit_timeout_s', label: 'Phone shots: time limit', unit: 'seconds', factor: 1, min: 30, max: 3600, int: true, testId: 'phone-timeout', help: 'The longest each of the before and after shots may take (the web app is built once for each). Pages not shot by then are named in the brief.' },
   idle_poll_interval_s: { key: 'idle_poll_interval_s', label: 'Idle poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'idle-poll', help: 'How often an idle repo is checked. The same value as the poll interval turns it off.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
@@ -207,6 +209,8 @@ export function toRepoForm(o: RepoSettings): FormValues {
     max_concurrent: o.max_concurrent == null ? '' : String(o.max_concurrent),
     worktree_keep_days: o.worktree_keep_days == null ? '' : String(o.worktree_keep_days),
     idle_poll_interval_s: o.idle_poll_interval_s == null ? '' : String(o.idle_poll_interval_s),
+    phone_audit_max_routes: o.phone_audit_max_routes == null ? '' : String(o.phone_audit_max_routes),
+    phone_audit_timeout_s: o.phone_audit_timeout_s == null ? '' : String(o.phone_audit_timeout_s),
     default_workflow: o.default_workflow ?? INHERIT,
     ...modelToForm(o.default_model),
     effort_choice: effortToForm(o.default_effort),
@@ -239,7 +243,7 @@ export function validateRepo(v: FormValues): FormErrors {
   const b = v.base_branch.trim()
   if (/\s/.test(b)) e.base_branch = 'A branch name cannot contain spaces.'
   else if (b && !BRANCH_RE.test(b)) e.base_branch = 'Use letters, digits, “.”, “_”, “-” and “/”; it cannot start with “-” or “.”.'
-  for (const k of ['max_concurrent', 'worktree_keep_days', 'idle_poll_interval_s', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
+  for (const k of ['max_concurrent', 'worktree_keep_days', 'idle_poll_interval_s', 'phone_audit_max_routes', 'phone_audit_timeout_s', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], true)
   e.custom_model = modelError(v)
   Object.assign(e, validateManager(v, 'repo'))
   const names = envFromForm(v.env_allow)
@@ -277,6 +281,8 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     brain_approval: v.brain_approval === 'everything' || v.brain_approval === 'decisions' ? v.brain_approval : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
+    phone_audit_max_routes: numValue(SPECS.phone_audit_max_routes, v.phone_audit_max_routes, base.phone_audit_max_routes),
+    phone_audit_timeout_s: numValue(SPECS.phone_audit_timeout_s, v.phone_audit_timeout_s, base.phone_audit_timeout_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     manager: managerFromRepoForm(v),

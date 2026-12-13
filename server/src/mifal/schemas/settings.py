@@ -65,6 +65,10 @@ class RuntimeSettings(BaseModel):
     brain_approval: Literal["everything", "decisions"] = "everything"
     #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
     worktree_keep_days: int = Field(3, ge=0, le=365)
+    #: before/after phone shots of the routes a change touches, for the UI and UX reviewers (docs/phone-audit.md): at most
+    #: this many routes per run (0 = no shots) and this many seconds for each side (before, after)
+    phone_audit_max_routes: int = Field(6, ge=0, le=50)
+    phone_audit_timeout_s: int = Field(240, ge=30, le=3600)
     #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
     shared_files: list[str] = Field(default_factory=list)
     #: files whose change makes the test map select everything (#255); globs, a name without `/` matches at any depth
@@ -359,6 +363,9 @@ class RepoSettings(BaseModel):
     brain_approval: Literal["everything", "decisions"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
+    #: routes per run with phone shots (0 = off) and seconds per side; None = the defaults, 6 and 240
+    phone_audit_max_routes: int | None = Field(None, ge=0, le=50)
+    phone_audit_timeout_s: int | None = Field(None, ge=30, le=3600)
     #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off
     idle_poll_interval_s: int | None = Field(None, ge=5, le=3600)
     #: files shared across the repo (globs); a change to one is listed under "Where to look"

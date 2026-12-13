@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
 import { onTrace } from '@/lib/api/events'
-import type { ChatSkillRef, RunChatMessage, RunDetail, StepDetail, TraceEntry } from '@/lib/api/types'
+import type { ChatSkillRef, PhoneShots, RunChatMessage, RunDetail, StepDetail, TraceEntry } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { mergeEntries } from './lib/trace'
 
@@ -44,6 +44,16 @@ export function useStepDetail(ticket: string, seq: number, id: string, enabled =
     queryFn: () => api.getStep(repo, ticket, seq, id),
     enabled,
     placeholderData: keepPreviousData,
+  })
+}
+
+export function usePhoneShots(ticket: string, seq: number, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<PhoneShots>({
+    queryKey: qk.phoneShots(repo, ticket, seq),
+    queryFn: () => api.getPhoneShots(repo, ticket, seq),
+    enabled,
+    staleTime: 30_000,
   })
 }
 
