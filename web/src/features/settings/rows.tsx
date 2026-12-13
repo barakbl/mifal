@@ -544,7 +544,7 @@ export function WebAccessRow({ values, set, errors }: { values: FormValues; set:
         />
         <div className="flex flex-wrap items-center gap-4 text-sm">
           {(['planner', 'coder'] as const).map((role) => (
-            <label key={role} className="flex h-10 items-center gap-2 md:h-9">
+            <label key={role} className="flex min-h-9 items-center gap-2">
               <Switch
                 data-testid={`settings-web-${role}`}
                 aria-label={`Web access for the ${role}`}
@@ -552,6 +552,7 @@ export function WebAccessRow({ values, set, errors }: { values: FormValues; set:
                 onCheckedChange={(next) => set(`web_${role}`, next ? 'on' : 'off')}
               />
               <span className="capitalize">{role}</span>
+              <span className="text-sm text-muted-foreground">{values[`web_${role}`] !== 'off' ? 'On' : 'Off'}</span>
             </label>
           ))}
         </div>

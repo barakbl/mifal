@@ -212,6 +212,28 @@ describe('inspector: reviewer web access', () => {
     expect(node()).toMatchObject({ allow_curl: false })
   })
 
+  it('shows "Run on" on a reviewer node, sets run_on and clears it (#739)', async () => {
+    const user = userEvent.setup()
+    const { node } = setupAgent('n_code', 'agent-reviewer.md')
+    const field = await screen.findByTestId('inspector-run-on')
+    expect(field).toHaveTextContent('Default for this reviewer')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'Every change' }))
+    expect(node()).toMatchObject({ run_on: 'every' })
+    await user.click(screen.getByTestId('inspector-run-on'))
+    await user.click(await screen.findByRole('option', { name: 'Changes the panel rule selects' }))
+    expect(node()).toMatchObject({ run_on: 'panel' })
+    await user.click(screen.getByTestId('inspector-run-on'))
+    await user.click(await screen.findByRole('option', { name: 'Default for this reviewer' }))
+    expect(node()).toMatchObject({ run_on: null })
+  })
+
+  it('hides "Run on" on a coder node (#739)', async () => {
+    setupAgent('n_code', 'agent-coder.md')
+    await screen.findByTestId('inspector-agent-select')
+    expect(screen.queryByTestId('inspector-run-on')).not.toBeInTheDocument()
+  })
+
   it('hides the switch on coder and planner nodes', async () => {
     setupAgent('n_code', 'agent-coder.md')
     await screen.findByTestId('inspector-agent-select')

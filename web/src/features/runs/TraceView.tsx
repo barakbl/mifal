@@ -45,7 +45,7 @@ function IdChip({ id }: { id: string }) {
   }
   return (
     <>
-      <button type="button" data-testid="trace-id" onClick={copy} title="Copy reference" aria-label={`Copy reference tr:${id}`} className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 py-1 font-mono text-[10.5px] text-muted-foreground/70 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:min-h-9">
+      <button type="button" data-testid="trace-id" onClick={copy} aria-label={`Copy reference tr:${id}`} className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 py-1 font-mono text-[10.5px] text-muted-foreground/70 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:min-h-9">
         tr:{id}<CopyIcon className="size-2.5" aria-hidden />
       </button>
       <span role="status" aria-live="polite" className="sr-only">{copied ? 'Reference copied' : ''}</span>
@@ -149,7 +149,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
             )}
             {result && (
               <div className="space-y-1">
-                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail-text' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? <> → <a href={`#tr-${use.id}`} data-testid="trace-ref" className="rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50">tr:{use.id}</a></> : null}</span>}</p>
+                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail-text' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? <> → <a href={`#tr-${use.id}`} data-testid="trace-ref" className="rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch-target-inline">tr:{use.id}</a></> : null}</span>}</p>
                 <ToolResultBody result={result} ctx={ctx} />
               </div>
             )}

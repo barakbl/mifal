@@ -43,6 +43,14 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
 - `autoFocus` must go through `useAutoFocus()` (desktop only): a field that grabs focus on render opens the keyboard on a phone. Focus on open only when the person opened the sheet to type in it (the typed-yes confirm, through `initialFocus`). `web/src/no-autofocus.test.ts` checks every component.
 - Browser check: `web/e2e/mobile-keyboard.spec.ts` (the `mobile` project) simulates the keyboard with a stubbed `visualViewport`; real iOS and Android behaviour is checked by hand.
 
+## Touch targets
+
+On a coarse pointer (`pointer: coarse`: phones and tablets in touch mode) every tappable control is at least 44 x 44 px.
+`web/src/index.css` enforces it for buttons, links, tabs, radios, summaries, selects and inputs. An inline link in a
+sentence takes the `touch-target-inline` class (an invisible 44 px hit area); a custom block control takes
+`touch-target`. Do not add `max-md:min-h-11`. `web/e2e/touch-targets.spec.ts` audits the main pages in the `mobile`
+project; its short allowlist is in `web/e2e/touch-audit.ts`.
+
 ## Labels and badges
 
 - "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).
@@ -50,6 +58,19 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
   header, the tab bar and the page always show the same number; the `attention` event refetches it.
 - Counts on a nav item (the Knowledge badge) stay visible. When the item is inside More, More shows a dot; a new
   toggle (Toggles is always inside More) also shows the dot on More.
+
+## Hints on a phone
+
+A native `title=` never shows on a touch screen, so information goes through `<Hint>` (`web/src/components/hint.tsx`). One pattern for the whole app:
+
+- **A tap does the element's own thing** (opens the card, follows the link, presses the button). A **long-press (about 450 ms)** shows the hint as a small popover. On a fine pointer the hint is a tooltip on hover and focus.
+- `<Hint focusable={false}>` is for anything inside a card, link, button or tab: badges, label chips, the time, the author, the tab-bar label, the triage chip. Only the long-press opens it, and the click that follows the lift is swallowed, so the card around it does not open. A short tap and a scroll (the finger moves more than 8 px) pass through untouched. On a board the card's drag sensor ignores a touch that starts on such a hint.
+- `<Hint>` (focusable, the default) is for a standalone piece of text, such as a truncated name, that has no action of its own: a tap opens the popover. `DisabledReason` works the same way for a disabled control.
+- An icon-only button keeps its name in `aria-label`. Wrap it in `Hint` too when it needs an explanation (the sort direction toggle).
+- Do not print an explanation as a muted line on every card (the umbrella and needs-a-workflow chips): the chip carries it as a hint.
+- If the information is needed to act, show it as text instead (an inline reason under a disabled button, a visible label).
+- `web/src/lib/no-info-title.test.ts` fails on a `title=` that does not repeat the element's `aria-label` or its visible text.
+- Browser check: `web/e2e/mobile-hints.spec.ts` (the `mobile` project): a tap on a label chip opens the card; a long-press shows the hint and leaves the card closed.
 
 ## Command palette
 

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
-import { DisabledReason, Hint } from '@/components/hint'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { DisabledReason, Hint, LONG_PRESS_MS } from '@/components/hint'
 
 const setPointer = (coarse: boolean) => {
   window.matchMedia = ((q: string) => ({
@@ -9,7 +9,7 @@ const setPointer = (coarse: boolean) => {
   })) as unknown as typeof window.matchMedia
 }
 const orig = window.matchMedia
-afterEach(() => { window.matchMedia = orig })
+afterEach(() => { window.matchMedia = orig; vi.useRealTimers() })
 
 describe('Hint', () => {
   it('opens a popover on tap on a touch screen', async () => {
@@ -29,14 +29,49 @@ describe('Hint', () => {
     expect(trigger).toHaveAttribute('tabindex', '0')
   })
 
-  it('leaves the tap to the parent link or button when not focusable', () => {
+  it('leaves a short tap to the parent link or button when not focusable', () => {
     setPointer(true)
+    vi.useFakeTimers()
     let clicked = false
     render(<button onClick={() => { clicked = true }}><Hint focusable={false} text="More">label</Hint></button>)
-    fireEvent.click(screen.getByText('label'))
+    const label = screen.getByText('label')
+    fireEvent.pointerDown(label, { pointerType: 'touch', clientX: 5, clientY: 5 })
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS - 100) })
+    fireEvent.pointerUp(label, { pointerType: 'touch' })
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS * 2) })
+    fireEvent.click(label)
     expect(clicked).toBe(true)
     expect(screen.queryByTestId('hint-popover')).toBeNull()
-    expect(document.querySelector('[role="button"][data-hint]')).toBeNull()
+  })
+
+  it('shows the hint on a long press and swallows the click that follows', () => {
+    setPointer(true)
+    vi.useFakeTimers()
+    let clicked = false
+    render(<button onClick={() => { clicked = true }}><Hint focusable={false} text="More">label</Hint></button>)
+    const label = screen.getByText('label')
+    fireEvent.pointerDown(label, { pointerType: 'touch', clientX: 5, clientY: 5 })
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS + 10) })
+    fireEvent.pointerUp(label, { pointerType: 'touch' })
+    fireEvent.click(label)
+    expect(clicked).toBe(false)
+    expect(screen.getByTestId('hint-popover')).toHaveTextContent('More')
+    // the next tap is not swallowed
+    fireEvent.pointerDown(label, { pointerType: 'touch', clientX: 5, clientY: 5 })
+    fireEvent.pointerUp(label, { pointerType: 'touch' })
+    fireEvent.click(label)
+    expect(clicked).toBe(true)
+  })
+
+  it('cancels the long press when the finger moves (a scroll)', () => {
+    setPointer(true)
+    vi.useFakeTimers()
+    render(<button><Hint focusable={false} text="More">label</Hint></button>)
+    const label = screen.getByText('label')
+    fireEvent.pointerDown(label, { pointerType: 'touch', clientX: 5, clientY: 5 })
+    fireEvent.pointerMove(label, { pointerType: 'touch', clientX: 5, clientY: 60 })
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS + 10) })
+    expect(screen.queryByTestId('hint-popover')).toBeNull()
   })
 
   it('renders children untouched without text', () => {

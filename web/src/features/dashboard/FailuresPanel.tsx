@@ -18,7 +18,7 @@ function InboxLine() {
   return (
     <p data-testid="dashboard-inbox-line" className="mb-4 text-sm text-muted-foreground">
       {n === null ? null : n === 0 ? 'Nothing needs you. ' : <><span className="font-medium text-foreground tabular-nums">{n}</span> {n === 1 ? 'thing needs' : 'things need'} you. </>}
-      <Link to="/inbox" className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Open the Inbox</Link>
+      <Link to="/inbox" className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 touch-target-inline">Open the Inbox</Link>
     </p>
   )
 }

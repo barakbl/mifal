@@ -274,14 +274,14 @@ export function StackSection({
 
 /** "on #N" on a stacked run's card; it replaces "Blocked by" while the run is stacked. */
 export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: number; on: number; url?: string | null; label?: string }) {
-  const cls = 'inline-flex min-h-5 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11'
+  const cls = 'inline-flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-xs font-medium text-brand ring-1 ring-brand/20 ring-inset hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
   const content = <><ArrowUpFromLineIcon className="size-3" aria-hidden /> {label} #{on}</>
   return (
-    <div data-testid={`stack-on-${cardNumber}`} className="flex px-3 pb-3 text-[11px]">
+    <div data-testid={`stack-on-${cardNumber}`} className="flex px-3 pb-3 text-xs">
       {url ? (
-        <a href={url} target="_blank" rel="noreferrer noopener" title={label === 'on' ? `Stacked on #${on}: its branch is the base of this run` : `Part of umbrella #${on}`} aria-label={label === 'on' ? `Stacked on #${on}` : `Umbrella #${on}`} className={cls}>
+        <Hint text={label === 'on' ? `Stacked on #${on}: its branch is the base of this run` : `Part of umbrella #${on}`} focusable={false}><a href={url} target="_blank" rel="noreferrer noopener" aria-label={label === 'on' ? `Stacked on #${on}` : `Umbrella #${on}`} className={cls}>
           {content}
-        </a>
+        </a></Hint>
       ) : (
         <Hint text={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`}><span className={cls}>{content}</span></Hint>
       )}

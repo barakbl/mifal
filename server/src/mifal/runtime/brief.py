@@ -19,13 +19,14 @@ from ..schemas import (
     BaselineRef,
     CheckRunResult,
     Finding,
+    PlannerOutput,
     RepoProfile,
     RunRecord,
     StepRecord,
     VerdictOutput,
     WorkflowGraph,
 )
-from .in_flight import InFlight, render as render_in_flight
+from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
 from . import context_report, finding_merge
@@ -139,6 +140,9 @@ class Brief:
     #: #714: the parts of the prompt, recorded by the builder as it assembled them (system prompt first); the executor
     #: reconciles them with the final text (`context_report.reconcile`)
     sections: list[PromptSection] = field(default_factory=list)
+    #: #739 (reviewers): the length of the part of `prompt` every reviewer of a round shares, up to "The change"; the rest
+    #: starts at "## Your role". 0 = not split. The SDK sends the two parts as two blocks, the first one cacheable
+    shared_len: int = 0
 
 
 #: several agents and checks run at once on one machine: a full test suite per agent oversubscribed every core
@@ -421,6 +425,14 @@ def _contract_planning() -> str:
         "lists the callers in the repo, and name what is removed in `x-mifal-removes` (for example `DELETE /api/x`) of the "
         "fragment. Leave `contracts` empty when the ticket changes no API."
     )
+
+
+_API_PATH_RE = re.compile(r"(?<![\w/])(?:server|web/src)/")
+
+
+def wants_api_inventory(issue_text: str) -> bool:
+    """#739: the planner gets "Current API and conventions" only when the issue names a `server/` or `web/src/` path."""
+    return _API_PATH_RE.search(issue_text) is not None
 
 
 def _contract_section(ctx: BriefContext) -> str:
@@ -943,11 +955,38 @@ def _finding_line(n: int, f: Finding) -> str:
     return f"{n}. **{f.severity}**{who}{where}{again}: {f.summary}{fix}{evidence}{checked}"
 
 
+def _reviewer_entry(ctx: BriefContext, step: StepRecord, head: str, short: str) -> tuple[str, str]:
+    """#739: an earlier step as a reviewer sees it: its summary and a link to its output, not the output. The plan is given
+    once, in the sections of the brief (decisions, contract, where to look); here only its risk and its overlaps."""
+    step_dir = ctx.run_dir / "steps" / step.id
+    if step.node_type == "review":
+        return f"{head}\n\n{_review_text(step)}", short
+    lines = [step.summary or step.status]
+    if step.role == "planner" and step.node_type == "agent":
+        if step.risk is not None:
+            note = f" — {step.risk.note.strip()}" if step.risk.note.strip() else ""
+            lines = [f"Risk: {step.risk.level}{note}"]
+        try:
+            planned = PlannerOutput.model_validate_json((step_dir / step.files.planner).read_text(encoding="utf-8")) if step.files.planner else None
+        except (OSError, ValueError):
+            planned = None
+        if planned is not None:
+            lines += [overlap_line(o) for o in planned.overlaps]
+    elif step.node_type == "check":
+        lines = [f"Status: **{step.outcome or step.status}** — {step.summary or ''}".rstrip(" —")]
+    link = next((p for p in (VERDICT_JSON, RESULT_JSON, OUTPUT_MD) if (step_dir / p).is_file()), None)
+    if link is not None:
+        lines.append(f"Full output: `{step_dir / link}`")
+    return f"{head}\n\n" + "\n".join(lines), short
+
+
 def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
     """(full text, short text) for one earlier step."""
     step_dir = ctx.run_dir / "steps" / step.id
     head = f"### {step.index:02d} {step.node_name}"
     short = f"{head}\n\n{step.summary or step.status} (details omitted)"
+    if ctx.role == "reviewer":
+        return _reviewer_entry(ctx, step, head, short)
     verdict_path = step_dir / VERDICT_JSON
     result_path = step_dir / RESULT_JSON
     output_path = step_dir / OUTPUT_MD
@@ -1419,7 +1458,11 @@ def build_brief(ctx: BriefContext) -> Brief:
     context_report.section(secs, "research", "Research findings", "research steps", research_text)
     for sid, title, src, text in (*shared_t, *tail_t):
         context_report.section(secs, sid, title, src, text)
-    return Brief(system_prompt=system, prompt=prompt, sections=secs)
+    shared = 0
+    if ctx.role == "reviewer" and tail:
+        head_text = "\n\n".join(head + (["## Progress so far\n\n" + "\n\n".join(full)] if full else []) + research + shared_end) + "\n\n"
+        shared = len(head_text) if prompt.startswith(head_text + tail[0]) else 0
+    return Brief(system_prompt=system, prompt=prompt, sections=secs, shared_len=shared)
 
 
 # ---- phase 5: research sub-agents (docs/research-review.md §4) — STUB: S2 implements -----------------

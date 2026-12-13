@@ -74,10 +74,10 @@ function Refs({ t, own = false }: { t: ToggleView; own?: boolean }) {
   return (
     <span className="inline-flex flex-wrap gap-1.5 font-mono text-xs">
       {t.ticket !== null && (own
-        ? <a data-testid="toggle-ticket" title="Ticket" href={`${MIFAL_GITHUB}/issues/${t.ticket}`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">#{t.ticket}</a>
+        ? <a data-testid="toggle-ticket" aria-label={`Ticket #${t.ticket}`} href={`${MIFAL_GITHUB}/issues/${t.ticket}`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">#{t.ticket}</a>
         : <Hint text={"Ticket"}><span data-testid="toggle-ticket">#{t.ticket}</span></Hint>)}
       {t.pr !== null && (own
-        ? <a data-testid="toggle-pr" title="Pull request" href={`${MIFAL_GITHUB}/pull/${t.pr}`} target="_blank" rel="noreferrer" className="text-muted-foreground underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">PR #{t.pr}</a>
+        ? <a data-testid="toggle-pr" href={`${MIFAL_GITHUB}/pull/${t.pr}`} target="_blank" rel="noreferrer" className="text-muted-foreground underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">PR #{t.pr}</a>
         : <Hint text={"Pull request"}><span data-testid="toggle-pr" className="text-muted-foreground">PR #{t.pr}</span></Hint>)}
     </span>
   )
@@ -112,12 +112,12 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
         <HistoryIcon /> History
       </Button>
       {removedFromCode(row) && (
-        <Button
+        <Hint text="The code no longer declares this toggle: delete it" focusable={false}><Button
           type="button" variant="outline" size="sm" data-testid={`toggle-delete-${id}`} className="max-md:h-11"
-          disabled={a.deleting === row.toggle.name} onClick={() => a.onDelete(row)} title="The code no longer declares this toggle: delete it"
+          disabled={a.deleting === row.toggle.name} onClick={() => a.onDelete(row)}
         >
           <TrashIcon /> {a.deleting === row.toggle.name ? 'Deleting…' : 'Delete'}
-        </Button>
+        </Button></Hint>
       )}
       {a.tickets[id] ? (
         <a
@@ -127,13 +127,12 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
           Cleanup ticket #{a.tickets[id].number}
         </a>
       ) : cleanupDue(row.toggle) && (
-        <Button
+        <Hint text="On for 14 days or more: open a ticket that removes the toggle and the old code path" focusable={false}><Button
           type="button" variant="outline" size="sm" data-testid={`toggle-cleanup-${id}`} className="max-md:h-11"
           disabled={a.cleaning === id} onClick={() => a.onCleanup(row)}
-          title="On for 14 days or more: open a ticket that removes the toggle and the old code path"
         >
           <TrashIcon /> {a.cleaning === id ? 'Creating…' : 'Create cleanup ticket'}
-        </Button>
+        </Button></Hint>
       )}
     </span>
   )
@@ -231,7 +230,7 @@ function MifalSection({ a, mobile, fresh }: { a: Actions; mobile: boolean; fresh
           <ul className="mt-1 space-y-0.5 text-sm">
             {added.map((r) => (
               <li key={r.toggle.name}>
-                <a href={`#${r.toggle.name}`} className="font-mono text-[13px] underline underline-offset-4 hover:text-brand">{r.toggle.name}</a>
+                <a href={`#${r.toggle.name}`} className="font-mono text-[13px] underline underline-offset-4 hover:text-brand touch-target-inline">{r.toggle.name}</a>
                 {r.toggle.description && <span className="text-muted-foreground"> · {r.toggle.description}</span>}
               </li>
             ))}

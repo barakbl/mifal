@@ -51,6 +51,7 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   runs specs               7-9
  *   onboarding / settings    10-12
  *   isolation / overview     13-16 (#16 is shown by dependencies.spec.ts: blocked by #12, never moved)
+ *   touch-targets.spec.ts    140 (mobile; a fake run for the run-page audit)
  *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
  *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
  *   design-studio.spec.ts    60    (added to the fake GitHub by the spec itself, not seeded here)

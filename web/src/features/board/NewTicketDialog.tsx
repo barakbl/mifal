@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAutoFocus } from '@/hooks/use-mobile'
-import { DisabledReason } from '@/components/hint'
+import { DisabledReason, Hint } from '@/components/hint'
 import { useComposerKeys } from '@/lib/composer-keys'
 import { ArrowLeftIcon, ArrowRightIcon, BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
 import {
@@ -604,17 +604,16 @@ export function NewTicketDialog({
             >
               <BotMessageSquareIcon /> Chat with planner
             </Button>
-            <Button
+            <Hint text="Open a shared whiteboard to sketch with the planner" focusable={false}><Button
               type="button"
               variant={boardOpen ? 'secondary' : 'ghost'}
               onClick={toggleBoard}
               data-testid="ticket-board-toggle"
               aria-pressed={boardOpen}
-              title="Open a shared whiteboard to sketch with the planner"
               className={cn('max-sm:h-11', step === 'board' && 'hidden')}
             >
               <PresentationIcon /> Whiteboard
-            </Button>
+            </Button></Hint>
             <div className="flex-1" />
             <Button type="button" variant="ghost" onClick={requestClose} disabled={busy} className="max-sm:h-11">
               Cancel
@@ -625,7 +624,6 @@ export function NewTicketDialog({
                 onClick={saveChanges}
                 disabled={!titleOk || !changed || busy}
                 data-testid="ticket-save-changes"
-                title={`${MOD_LABEL}+Enter`}
                 className="max-sm:h-11"
               >
                 {busy ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
@@ -637,7 +635,6 @@ export function NewTicketDialog({
                 onClick={chooseBoard}
                 disabled={!titleOk || busy}
                 data-testid="ticket-choose-board"
-                title={`${MOD_LABEL}+Enter`}
                 className="max-sm:h-11"
               >
                 Choose board <ArrowRightIcon />
@@ -647,18 +644,17 @@ export function NewTicketDialog({
                 <Button type="button" variant="ghost" onClick={() => setStep('form')} disabled={busy} data-testid="ticket-board-back" className="max-sm:h-11">
                   <ArrowLeftIcon /> Back
                 </Button>
-                <Button
+                <Hint text="Create it with no board: it waits on the Triage page with its suggestion" focusable={false}><Button
                   type="button"
                   variant="outline"
                   onClick={() => save(false, null)}
                   disabled={busy}
                   data-testid="ticket-save-untriaged"
-                  title="Create it with no board: it waits on the Triage page with its suggestion"
                   className="max-sm:h-11"
                 >
                   {busy && !(multi ? createMany.variables?.workflow : create.variables?.workflow) ? <LoaderCircleIcon className="animate-spin" /> : <ClockIcon />}
                   Save untriaged
-                </Button>
+                </Button></Hint>
                 <Button
                   type="button"
                   variant="outline"
@@ -675,7 +671,6 @@ export function NewTicketDialog({
                   onClick={requestStart}
                   disabled={!board || busy}
                   data-testid="ticket-save-start"
-                  title={`${MOD_LABEL}+Enter`}
                   className="max-sm:h-11"
                 >
                   {busy && (multi ? createMany.variables?.start : create.variables?.start) === true ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
@@ -1133,7 +1128,6 @@ function TaskTabs({
           variant="ghost"
           size="icon"
           aria-label={`Close ${taskLabel(activeTask, activeIndex)}`}
-          title="Close this task"
           disabled={disabled}
           onClick={() => onClose(activeTask.id)}
           data-testid="task-close"

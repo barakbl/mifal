@@ -100,7 +100,7 @@ function DefaultWorkflowRow({ repo, values, set }: { repo: string; values: FormV
       help={
         <>
           Takes issues that carry a trigger label several workflows listen for.{' '}
-          {workflows.isSuccess && active.length === 0 && <>No workflow is active yet. <Link className="underline underline-offset-2" to={repoPath(repo, '/workflows')}>Open workflows</Link>.</>}
+          {workflows.isSuccess && active.length === 0 && <>No workflow is active yet. <Link className="underline underline-offset-2 touch-target-inline" to={repoPath(repo, '/workflows')}>Open workflows</Link>.</>}
         </>
       }
     >

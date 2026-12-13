@@ -98,14 +98,13 @@ export function WorkflowTabs({ workflows, current, types }: {
                 tabIndex={selected || (!selectedKnown && i === 0) ? 0 : -1}
                 data-workflow={w.meta.id}
                 data-testid={`workflow-tab-${w.meta.id}`}
-                title={w.meta.description}
                 className={cn(
                   'relative inline-flex shrink-0 items-center gap-2 rounded-t-md px-3 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-md:min-h-11',
                   selected ? 'text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 )}
               >
                 <WorkflowTypeIcon type={types.get(w.meta.type)} />
-                <span className="max-w-40 truncate max-md:max-w-32">{w.meta.name}</span>
+                <Hint text={w.meta.description} focusable={false}><span className="max-w-40 truncate max-md:max-w-32">{w.meta.name}</span></Hint>
                 {n > 0 && (
                   <span
                     aria-hidden

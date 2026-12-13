@@ -1,4 +1,5 @@
 import { CrosshairIcon } from 'lucide-react'
+import { Hint } from '@/components/hint'
 import type { RoundNotes, WhereToLook as WhereToLookBlock } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { focusDiffFile } from './lib/diffFocus'
@@ -43,15 +44,14 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
   }
   const file = (path: string, label?: React.ReactNode) => (
     <li key={path} className="min-w-0">
-      <button
+      <Hint text={`Show ${path} in the diff`} focusable={false}><button
         type="button"
         onClick={() => open(path)}
         data-testid="wtl-file"
-        title={`Show ${path} in the diff`}
         className={cn('max-w-full rounded px-1 py-0.5 text-left font-mono text-xs break-all underline-offset-2 outline-none hover:bg-muted hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 max-md:flex max-md:min-h-11 max-md:w-full max-md:items-center')}
       >
         {label ?? path}
-      </button>
+      </button></Hint>
     </li>
   )
   const withDev = block.rounds.filter((r) => r.deviations.length > 0)

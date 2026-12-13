@@ -207,7 +207,6 @@ export function TopBar() {
           type="button"
           data-testid="workflow-details-button"
           aria-label={`${p.meta.name}: edit workflow details`}
-          title="Edit workflow details"
           onClick={() => p.setDetailsOpen(true)}
           className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
         >

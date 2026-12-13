@@ -103,7 +103,7 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
     <div data-testid="profile-env" className="px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="text-sm font-medium">Environment it needs</h3>
-        <Link to={`${repoPath(repo, '/settings')}#env`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">Manage in settings</Link>
+        <Link to={`${repoPath(repo, '/settings')}#env`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground touch-target-inline">Manage in settings</Link>
       </div>
       <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Environment variables">
         {profile.env.map((e) => {

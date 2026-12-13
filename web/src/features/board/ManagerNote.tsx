@@ -21,13 +21,12 @@ export function ManagerNote({ ticket, note, onUndo, undoing = null }: { ticket: 
   const [confirming, setConfirming] = useState(false)
   const to = `${repoPath(repo, '/manager')}${note.problemKey ? `?problem=${encodeURIComponent(note.problemKey)}` : ''}`
   return (
-    <div data-testid={`manager-note-${ticket}`} className="flex items-center gap-1 px-3 pb-3 text-[11px] leading-snug">
+    <div data-testid={`manager-note-${ticket}`} className="flex items-center gap-1 px-3 pb-3 text-xs leading-snug">
       <Link
         to={to}
-        title="Open in the manager log"
         aria-label={`${note.text}, open in the log`}
         className={cn(
-          'flex min-h-5 min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11',
+          'flex min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none',
           TONE[note.tone],
         )}
       >
@@ -46,7 +45,7 @@ export function ManagerNote({ ticket, note, onUndo, undoing = null }: { ticket: 
             if (mobile) setConfirming(true)
             else onUndo(note.undoId!)
           }}
-          className="inline-flex min-h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:min-h-11 max-md:px-3"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:px-3"
         >
           {undoing === note.undoId ? <Loader2Icon className="size-3 animate-spin" aria-hidden /> : <Undo2Icon className="size-3" aria-hidden />} Undo
         </button>

@@ -59,7 +59,7 @@ function EnvironmentDiagnosis({ review, linkSettings = false }: { review: StepRe
           <p className="text-xs text-muted-foreground">
             Allow them for agents and checks in{' '}
             {linkSettings ? (
-              <Link to={repoPath(repo, '/settings')} data-testid="review-env-settings" className="font-medium text-primary underline underline-offset-2">repo settings</Link>
+              <Link to={repoPath(repo, '/settings')} data-testid="review-env-settings" className="font-medium text-primary underline underline-offset-2 touch-target-inline">repo settings</Link>
             ) : 'repo settings'}
             , then retry the check.
           </p>

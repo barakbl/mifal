@@ -107,7 +107,7 @@ function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail[
           <Hint text={retro.error ?? 'The retro failed'}>
             <span className="text-xs text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error.length > 60 ? `${retro.error.slice(0, 60)}…` : retro.error})` : ''}</span>
           </Hint>
-          <Button type="button" size="xs" variant="outline" className="max-md:min-h-11" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
+          <Button type="button" size="xs" variant="outline" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
         </>
       )}
     </div>
@@ -199,7 +199,7 @@ export function RunHeader({
         <h1 className="text-lg leading-snug font-semibold tracking-tight break-words sm:text-xl">
           {isIssue && (
             r.issue?.url
-              ? <a href={r.issue.url} target="_blank" rel="noreferrer" className="mr-2 font-mono text-base font-medium text-muted-foreground hover:text-foreground hover:underline">#{r.ticket}</a>
+              ? <a href={r.issue.url} target="_blank" rel="noreferrer" className="mr-2 font-mono text-base font-medium text-muted-foreground hover:text-foreground hover:underline touch-target-inline">#{r.ticket}</a>
               : <span className="mr-2 font-mono text-base font-medium text-muted-foreground">#{r.ticket}</span>
           )}
           {title}

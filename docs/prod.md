@@ -62,7 +62,7 @@ responses, run files).
 ## Agent isolation
 
 `.mifal/prod/` is unreachable for agents: the tool guard denies Read, Write, Edit, Glob and Grep on any path under it
-(even through a read-only directory), the Bash guard denies any command that names `.mifal/prod`, and the folder is
+(even through a read-only directory), the Bash guard denies any command that names `.mifal/prod` or whose paths resolve into it (see "Agent isolation is best-effort for Bash"), and the folder is
 added to the repo's `.git/info/exclude` (`/.mifal/prod/`) when mifal sets up the repo's worktrees and when the
 Production section loads.
 
@@ -234,7 +234,7 @@ repo at a time (409 otherwise).
 
 ## Agent isolation is best-effort for Bash
 
-File tools (Read, Write, Edit, Glob, Grep) resolve the path and deny anything under `.mifal/prod/`. The Bash guard is a text check on the command: it denies `.mifal/prod`, climbing out of the worktree (`../..`, `cd ..`, `$PWD/..`) and globs under `.mifal/`. A determined shell command could still find another way, so for hard isolation keep secrets in `.mifal/.env` (not in `deploy.sh`) and run agents in a sandbox.
+File tools (Read, Write, Edit, Glob, Grep) resolve the path and deny anything under `.mifal/prod/`. The Bash guard (`runtime/bash_guard.py`, #717) tokenises the command and resolves paths instead of matching text. It follows the shell's working directory across calls (`cd` sticks) and resolves every `..` path against it, symlinks included: `cd ../web` from `server/` is fine, a path that leaves the worktree or reaches `.mifal/prod` / `.mifal/sandbox` is refused, and so is a `..` path it cannot resolve (variables, globs, `$PWD/..`, or after a `cd` it cannot follow: `cd $X`, `pushd`, a `cd` in a subshell or after `||`, a `cd` out of the worktree; an absolute `cd` into the worktree restores it). Text patterns still deny a named `.mifal/prod` and globs under `.mifal/`. The body of a quoted heredoc (`<<'EOF'`, for `cat >`, `tee`, `python3 -`) is data and is not scanned (so code inside `python3 - <<'EOF'` can still name `.mifal/prod` or call `gh`: a known gap, accepted to stop refusing source edits); the destination of the write is. A heredoc fed to a shell (`bash <<'EOF'`, `... | sh`), or whose marker sits inside a quoted string or comment, is scanned. `gh` and `git push` are refused as the command of a segment, also inside `bash -c "..."`, not as a word in an argument, so `git stash push` and `pytest tests/test_adapters_gh_cli.py` run. A refusal says to use an absolute path under the worktree or the Edit/Write tool. `scripts/replay_bash_guard.py` replays recorded Bash commands through the old and the new guard. A determined shell command could still find another way, so for hard isolation keep secrets in `.mifal/.env` (not in `deploy.sh`) and run agents in a sandbox.
 
 # Prod verify: how agents use it
 

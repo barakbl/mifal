@@ -58,10 +58,10 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
                   <span className="block font-medium break-words">{d.title}</span>
                   <span className="block text-xs break-words text-muted-foreground">{d.choice}</span>
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span data-testid="decision-risk" data-risk={d.risk} className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium capitalize ring-1 ring-inset', RISK_STYLE[d.risk].badge)}>{RISK_LABEL[d.risk]}</span>
-                    <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border ring-inset">{d.reversible ? 'Reversible' : 'Irreversible'}</span>
-                    {d.kind === 'product' && <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border ring-inset">Product</span>}
-                    {change && <span data-testid="decision-changed" className="inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/30 ring-inset">Coder changed this</span>}
+                    <span data-testid="decision-risk" data-risk={d.risk} className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-xs font-medium capitalize ring-1 ring-inset', RISK_STYLE[d.risk].badge)}>{RISK_LABEL[d.risk]}</span>
+                    <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">{d.reversible ? 'Reversible' : 'Irreversible'}</span>
+                    {d.kind === 'product' && <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">Product</span>}
+                    {change && <span data-testid="decision-changed" className="inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-xs font-medium text-status-warn-text ring-1 ring-status-warn/30 ring-inset">Coder changed this</span>}
                   </span>
                 </span>
               </button>
@@ -145,7 +145,7 @@ function Sources({ sources }: { sources: ResearchFinding['sources'] }) {
         <li key={`${s.url}-${i}`} className="flex min-w-0 items-start gap-1.5 text-xs">
           <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
           {safeUrl(s.url) ? (
-            <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-primary underline-offset-2 hover:underline">{s.title || s.url}</a>
+            <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-primary underline-offset-2 hover:underline touch-target-inline">{s.title || s.url}</a>
           ) : (
             <span className="min-w-0 break-all">{s.title || s.url}</span>
           )}
@@ -216,7 +216,7 @@ function AgentCard({ ticket, seq, step, agent, item, open, onToggle }: {
           <span className="line-clamp-2 text-sm font-medium break-words"><span className="mr-1.5 font-mono text-xs text-muted-foreground tabular-nums">{agent.index}.</span>{agent.question}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span>{STATUS_META[agent.status].label}</span>
-            {f && <span className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium ring-1 ring-inset', CONFIDENCE[f.confidence])} data-testid={`research-confidence-${agent.index}`}>{f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)} confidence</span>}
+            {f && <span className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-xs font-medium ring-1 ring-inset', CONFIDENCE[f.confidence])} data-testid={`research-confidence-${agent.index}`}>{f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)} confidence</span>}
             {f && <span>{f.sources.length} source{f.sources.length === 1 ? '' : 's'}</span>}
             {agent.duration_ms != null && <span className="font-mono tabular-nums">{formatDuration(agent.duration_ms)}</span>}
             {agent.cost_usd > 0 && <span className="font-mono tabular-nums">{formatCost(agent.cost_usd)}</span>}
@@ -280,7 +280,7 @@ export function ResearchView({ ticket, seq, step, items, loading }: { ticket: st
               setOpen((cur) => new Set(cur).add(a.index))
               window.setTimeout(() => document.getElementById(`agent-${step.id}-${a.index}`)?.scrollIntoView?.({ block: 'nearest' }), 0)
             }}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-card px-2 text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 max-md:h-9"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-card px-2 text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             {a.status === 'succeeded' ? <CheckIcon className="size-3 text-status-ok-text" aria-hidden /> : a.status === 'failed' ? <XIcon className="size-3 text-status-fail-text" aria-hidden /> : <StatusDot status={a.status} />}
             <span className="font-mono tabular-nums">{a.index}</span>

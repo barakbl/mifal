@@ -51,6 +51,18 @@ import {
 } from './lib'
 
 // The run view is owned elsewhere and heavy: load it when a run is opened.
+
+/** A touch that starts on a hint (`[data-long-press]`, see components/hint.tsx) is a long-press for the hint, not the start of a drag. */
+class CardTouchSensor extends TouchSensor {
+  static activators: typeof TouchSensor.activators = [{
+    eventName: 'onTouchStart',
+    handler: (e, options) => {
+      if (e.nativeEvent.target instanceof Element && e.nativeEvent.target.closest('[data-long-press]')) return false
+      return TouchSensor.activators[0].handler(e, options)
+    },
+  }]
+}
+
 const RunSheet = lazy(() => import('@/features/runs/RunSheet').then((m) => ({ default: m.RunSheet })))
 
 const RUN_PARAM = /^(explore|\d{1,9})\/(\d{1,6})$/
@@ -291,7 +303,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   // ---- drag & drop ------------------------------------------------------------------------------------------------
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
+    useSensor(CardTouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
     useSensor(KeyboardSensor, {
       keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
       coordinateGetter: keyboardCoordinates,

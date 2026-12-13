@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { Hint } from '@/components/hint'
 import { api } from '@/lib/api/client'
 import type { EntryHit } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -33,11 +34,13 @@ export function RefLink({ refId, className, testId = 'ref-link' }: { refId: stri
     }
   }
   return (
-    <button
-      type="button" data-testid={testId} disabled={state === 'busy'} onClick={() => void go()}
-      title={state === 'missing' ? 'Entry not found' : 'Open this entry'} className={cn(REF_CLS, state === 'missing' && 'line-through', className)}
-    >
-      {refId}{state === 'missing' && <span className="sr-only"> (entry not found)</span>}
-    </button>
+    <Hint text={state === 'missing' ? 'Entry not found' : 'Open this entry'} focusable={false}>
+      <button
+        type="button" data-testid={testId} disabled={state === 'busy'} onClick={() => void go()}
+        className={cn(REF_CLS, state === 'missing' && 'line-through', className)}
+      >
+        {refId}{state === 'missing' && <span className="sr-only"> (entry not found)</span>}
+      </button>
+    </Hint>
   )
 }

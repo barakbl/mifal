@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from ..schemas import RunRecord
+from ..schemas import Overlap, RunRecord
 from .paths import OUTPUT_MD, issue_branch
 
 log = logging.getLogger(__name__)
 
 IN_FLIGHT_CAP = 10
 FILES_CAP = 30  # files listed per ticket in the brief
+_FILES_SHOWN = 6  # files listed per ticket in the planner brief (one line each)
 _SUMMARY_LINES = 2
 _SUMMARY_CHARS = 240
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
@@ -134,6 +135,40 @@ def _run_summary(env: Any, run: RunRecord) -> list[str]:
     return summary_lines(_read(env.paths.step_dir(run.ticket, run.seq, step.id) / OUTPUT_MD))
 
 
+def overlap_line(o: Overlap) -> str:
+    """One line of the plan (and the PR body) for an overlap."""
+    files = ", ".join(f"`{f}`" for f in o.files[:5])
+    if o.kind == "same_change":
+        text = f"#{o.ticket} already does this" + (f": {o.note.strip()}" if o.note.strip() else "")
+    else:
+        text = f"May conflict with #{o.ticket}" + (f" in {files}" if files else "")
+        text += f": {o.note.strip()}" if o.note.strip() else ""
+    return f"- {text}"
+
+
+_WORD_RE = re.compile(r"[a-z0-9_.-]{4,}")
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(text.lower()))
+
+
+def overlapping(items: list[InFlight], issue_text: str) -> list[InFlight]:
+    """#739: the in-flight tickets that may touch this issue: one of their files (a folder or a file name) is named in
+    the issue, or their title shares a longer word with it. A ticket with no files known yet is kept by its title only."""
+    text = issue_text.lower()
+    words = _words(issue_text)
+    kept: list[InFlight] = []
+    for it in items:
+        parts = {seg.lower() for f in it.files for seg in f.split("/") if len(seg) >= 4}
+        parts |= {seg.rsplit(".", 1)[0] for seg in parts}
+        titled = any(len(w) >= 6 for w in _words(it.title) & words)
+        dirs = {f"{'/'.join(f.split('/')[:k])}/".lower() for f in it.files for k in range(1, f.count("/") + 1)}
+        if titled or parts & words or any(d in text for d in dirs) or any(f.lower() in text for f in it.files):
+            kept.append(it)
+    return kept
+
+
 def render(items: list[InFlight]) -> str:
     """The brief's `## In flight` section ("" = nothing in flight)."""
     if not items:
@@ -141,16 +176,11 @@ def render(items: list[InFlight]) -> str:
     out = [
         "## In flight",
         "",
-        "Other mifal tickets open right now (open PRs and runs in progress), newest first. Report any that overlap "
+        "Other mifal tickets open right now that may touch the same files, newest first. Report any that overlap "
         "this ticket in `overlaps` (see your step).",
     ]
     for it in items:
-        out += ["", f"### #{it.ticket} {it.title} ({'PR' if it.kind == 'pr' else 'run in progress'})"]
-        if it.files:
-            shown = ", ".join(f"`{f}`" for f in it.files[:FILES_CAP])
-            more = f" …and {len(it.files) - FILES_CAP} more" if len(it.files) > FILES_CAP else ""
-            out.append(f"Files: {shown}{more}")
-        else:
-            out.append("Files: none known yet")
-        out += [f"> {line}" for line in it.summary]
+        shown = ", ".join(f"`{f}`" for f in it.files[:_FILES_SHOWN]) or "files not known yet"
+        more = f" +{len(it.files) - _FILES_SHOWN}" if len(it.files) > _FILES_SHOWN else ""
+        out.append(f"- #{it.ticket} {it.title} ({'PR' if it.kind == 'pr' else 'run'}): {shown}{more}")
     return "\n".join(out)

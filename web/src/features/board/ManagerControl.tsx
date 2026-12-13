@@ -88,7 +88,7 @@ export function ManagerControl() {
         to={repoPath(repo, MANAGER_LOG_PATH)}
         data-testid="manager-status"
         title={managerStatusText(paused, waiting)}
-        className="inline-flex h-8 max-w-[6.5rem] shrink items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 sm:max-w-none"
+        className="inline-flex h-8 max-w-[6.5rem] shrink items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-none"
       >
         <span className="truncate">{managerStatusText(paused, waiting)}</span>
       </Link>
@@ -103,7 +103,7 @@ export function ManagerControl() {
                 aria-label={`Undo: ${last.text}`}
                 disabled={undo.isPending}
                 onClick={() => undo.mutate(last.id)}
-                className="h-8 max-md:size-11 max-md:px-0"
+                className="h-8 max-md:px-0"
               />
             }
           >
@@ -124,7 +124,7 @@ export function ManagerControl() {
               aria-label={paused ? 'Resume the manager' : 'Pause the manager'}
               disabled={pause.isPending}
               onClick={() => pause.mutate(!paused)}
-              className="h-8 max-md:size-11 max-md:px-0"
+              className="h-8 max-md:px-0"
             />
           }
         >

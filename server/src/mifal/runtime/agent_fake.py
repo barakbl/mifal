@@ -117,6 +117,8 @@ class FakeAgentRunner:
     def __init__(self, script_path: Path | None = None) -> None:
         self._defaults = dict(_DEFAULTS)
         self.images_seen: list[list[Path]] = []
+        #: #739: (node name, prompt, prompt_shared) of every request, so a test can compare what reviewers share
+        self.prompts_seen: list[tuple[str, str, int]] = []
         self._rules: list[dict[str, Any]] = []
         if script_path is not None:
             data = yamlio.load(script_path.read_text(encoding="utf-8")) or {}
@@ -126,6 +128,7 @@ class FakeAgentRunner:
             self._rules = [r for r in data.get("responses") or [] if isinstance(r, dict)]
 
     async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        self.prompts_seen.append((req.node_name, req.prompt, req.prompt_shared))
         if req.images:
             self.images_seen.append(list(req.images))
         plan = self._plan(req)

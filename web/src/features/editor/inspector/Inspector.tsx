@@ -256,7 +256,14 @@ function FeedbackTargetField({ node, patch, id }: { node: Extract<WorkflowNode, 
   )
 }
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; allow_curl?: boolean; paths?: string[] | null }) => void; idPrefix: string }) {
+const RUN_ON_DEFAULT = '__default__'
+const RUN_ON_ITEMS = [
+  { value: RUN_ON_DEFAULT, label: 'Default for this reviewer' },
+  { value: 'every', label: 'Every change' },
+  { value: 'panel', label: 'Changes the panel rule selects' },
+]
+
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; allow_curl?: boolean; paths?: string[] | null; run_on?: 'every' | 'panel' | null }) => void; idPrefix: string }) {
   const { readOnly } = useView()
   const repo = useRepoId()
   const agents = useAgents()
@@ -330,6 +337,24 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
             className="mt-0.5"
           />
         </div>
+      )}
+      {isReviewer && (
+        <Field label="Run on" htmlFor={`${idPrefix}-run-on`} hint="The panel rule skips a reviewer on a small, low-risk change outside the app (static site, docs, tests, config). Code and Security follow it by default; UI, UX and Docs run on every change. A ticket label review:<name> always runs the reviewer.">
+          <Select
+            value={node.run_on ?? RUN_ON_DEFAULT}
+            items={RUN_ON_ITEMS}
+            onValueChange={(v) => patch({ run_on: v === RUN_ON_DEFAULT ? null : (v as 'every' | 'panel') })}
+          >
+            <SelectTrigger id={`${idPrefix}-run-on`} data-testid="inspector-run-on" className="h-10 w-full md:h-8" disabled={readOnly}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {RUN_ON_ITEMS.map((i) => (
+                <SelectItem key={i.value} value={i.value} className="min-h-11 md:min-h-0">{i.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       )}
       {node.agent && (
         <section className="grid gap-1.5" aria-label="Prompt preview">
