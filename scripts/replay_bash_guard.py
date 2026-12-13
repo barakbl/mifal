@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 from mifal.runtime.agent_sdk import bash_check, curl_denial
-from mifal.runtime.bash_guard import UNKNOWN_CWD
+from mifal.runtime.bash_guard import UNKNOWN_CWD, strip_quoted_heredocs
 
 # -- the guard as it was before #717 (text matching) -------------------------------------------------
 _OLD_PUSH = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
@@ -66,10 +66,21 @@ def scratch_worktree(parent: Path, n: str) -> Path:
     return wt
 
 
+def touch_cd_targets(command: str, wt: Path, shell: Path | None) -> None:
+    """The directories a run created and then `cd`ed into are not in the scratch worktree: make them, so a `cd` that worked
+    in the real run works in the replay (under the shell's directory and under the worktree root)."""
+    for target in re.findall(r"\bcd\s+([\w./-]+)", command):
+        if target.startswith("/") or ".." in target.split("/"):
+            continue
+        for base in (shell if shell is not None and shell.is_dir() and wt in shell.parents else wt, wt):
+            (base / target).mkdir(parents=True, exist_ok=True)
+
+
 def independent_leak(command: str, wt: Path) -> str | None:
     """A `..` or `.mifal` word of an allowed command that resolves (from the worktree root and from every directory of
     the worktree) into prod or sandbox, or a `..` word that leaves the worktree from the root's subdirectories."""
     root = wt.resolve()
+    command = strip_quoted_heredocs(command)  # the body of a quoted heredoc is data: its destination stays checked
     dirs = [root] + [Path(p) for p, _, _ in os.walk(root) if ".git" not in p][:400]
     for word in re.split(r"[\s'\"=:,()<>|;&]+", command):
         if ".mifal" not in word and ".." not in word.split("/"):
@@ -108,18 +119,29 @@ def main() -> int:
     total = old_refused = new_refused = newly_allowed = newly_refused = 0
     leaks: list[str] = []
     kinds: dict[str, int] = {}
+    why: dict[str, int] = {}  # the new guard's refusals by reason
     with tempfile.TemporaryDirectory() as tmp:
         for i, trace in enumerate(traces):
             wt = scratch_worktree(Path(tmp) / str(i), "1")
             shell: Path | None = wt
+            lost = ""  # the command that made the shell's directory unknown
+            real_wt = str(trace.parents[4] / "worktree")  # `<runtime>/<n>/worktree`: the run's own worktree
             for cmd in commands(trace):
+                cmd = cmd.replace(real_wt, str(wt))  # its absolute paths name the scratch one now
                 total += 1
+                touch_cd_targets(cmd, wt, shell)
                 old = old_denial(cmd, wt)
                 new, after = bash_check(cmd, wt, shell_cwd=shell)
-                if new is None:
-                    shell = after if after is not UNKNOWN_CWD else UNKNOWN_CWD
+                if old is None and new is None:  # it ran in the real run: the shell is where the guard says it ends
+                    shell = after
+                    if shell is UNKNOWN_CWD and not lost:
+                        lost = cmd[:120]
+                    elif shell is not UNKNOWN_CWD:
+                        lost = ""
                 old_refused += old is not None
                 new_refused += new is not None
+                if new is not None:
+                    why[new[:48]] = why.get(new[:48], 0) + 1
                 if old is not None and new is None:
                     newly_allowed += 1
                     kinds[old] = kinds.get(old, 0) + 1
@@ -128,9 +150,10 @@ def main() -> int:
                         leaks.append(f"{trace}: {cmd[:200]!r}: {leak}")
                 elif old is None and new is not None:
                     newly_refused += 1
-                    print(f"newly refused: {cmd[:160]!r}: {new[:80]}")
+                    print(f"newly refused: {cmd[:160]!r}: {new[:60]}" + (f" [directory lost at {lost!r}]" if lost else ""))
     print(f"steps replayed: {len(traces)}; Bash commands: {total}")
     print(f"refused by the old guard: {old_refused}; by the new guard: {new_refused}")
+    print(f"new refusals by reason: {why}")
     print(f"newly allowed: {newly_allowed} (by the old reason: {kinds}); newly refused: {newly_refused}")
     print(f"newly allowed commands that reach a private path: {len(leaks)}")
     for leak in leaks:

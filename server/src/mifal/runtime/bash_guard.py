@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from pathlib import Path
 
 #: appended to a refusal so one refusal is enough for the agent to recover
@@ -28,7 +29,16 @@ GH_DENIAL = "The gh CLI is not allowed; the runtime talks to GitHub."
 _HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"])([A-Za-z_][\w.-]*)\2")
 _PIECE_SPLIT_RE = re.compile(r"[\s'\"=:,()<>|;&]+")
 _UNRESOLVABLE_RE = re.compile(r"[$`*?\[\]{}~]")
-_BACKGROUND_RE = re.compile(r"\|\||\||\(|\)|\{|`|(?<!&)&(?!&)")
+#: shell keywords that open a command (`then gh pr list`): skipped to find the command word
+_CONTROL_WORDS = frozenset(
+    {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "}", "time", "exec", "builtin", "coproc"}
+)
+#: commands that run another command given as an argument: `gh` / `git push` anywhere after them is refused
+_RUNNERS = frozenset(
+    {"timeout", "nice", "nohup", "env", "sudo", "doas", "command", "xargs", "find", "exec", "builtin", "watch", "ionice",
+     "stdbuf", "setsid", "time", "chroot", "ssh"}
+)
+_CURL_PUNCT = frozenset(";&|()")
 _GIT_VALUE_OPTIONS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
 )
@@ -43,32 +53,65 @@ def _agent_sdk():
     return agent_sdk
 
 
-def _runs_shell(prefix: str) -> bool:
-    """True when the command that owns a heredoc runs its body as shell (`bash <<'EOF'`), so the body is code."""
+def _runs_shell(text: str) -> bool:
+    """True when any command of `text` runs a shell (`bash`, `sh -s`, `eval`, `xargs`, `ssh`): a heredoc fed to it is code."""
     sdk = _agent_sdk()
     try:
-        segments, _ = sdk._curl_split(prefix, commenters="")
+        segments, _ = sdk._curl_split(text, commenters="")
     except ValueError:
         return True
-    for words, _ in reversed(segments):
-        found = sdk._command_word(words)
-        if found is not None:
-            return found[1] in sdk._SHELL_WRAPPERS or found[1] in ("ssh", "xargs")
+    for words, _ in segments:
+        found = sdk._command_word(_without_control(words))
+        if found is not None and (found[1] in sdk._SHELL_WRAPPERS or found[1] in ("ssh", "xargs")):
+            return True
     return False
+
+
+def _scan_line(line: str, quote: str | None) -> tuple[list[re.Match[str]], str | None]:
+    """The `<<'TAG'` markers of `line` that sit outside quotes and comments, and the quote still open at its end."""
+    markers: list[re.Match[str]] = []
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t;&|()"):
+            break
+        elif c == "<" and line[i - 1:i] != "<":
+            m = _HEREDOC_RE.match(line, i)
+            if m:
+                markers.append(m)
+                i = m.end()
+                continue
+        i += 1
+    return markers, quote
 
 
 def strip_quoted_heredocs(command: str) -> str:
     """`command` with the bodies of quoted heredocs (`<<'EOF'`, `<<-"EOF"`) removed, and their `<<'EOF'` markers: the body
     is data for `cat`, `tee`, `python3 -`, never expanded. The command line itself (the destination of the write) stays.
-    An unquoted heredoc expands, so it stays whole; so does one with no terminator line, and one run by a shell."""
+    An unquoted heredoc expands, so it stays whole; so does one with no terminator line, one whose marker sits inside a
+    quoted string or a comment (it is no heredoc), and one fed to a shell (`bash <<'EOF'`, `cat <<'EOF' | sh`): code."""
     lines = command.split("\n")
     out: list[str] = []
+    quote: str | None = None
     i = 0
     while i < len(lines):
         line = lines[i]
-        matches = list(_HEREDOC_RE.finditer(line))
-        if not matches or _runs_shell(line[: matches[0].start()]):
+        matches, quote_after = _scan_line(line, quote)
+        if not matches or quote_after is not None or _runs_shell(line[: matches[0].start()]) or _runs_shell(
+            _HEREDOC_RE.sub("", line[matches[0].start():])
+        ):
             out.append(line)
+            quote = quote_after
             i += 1
             continue
         j = i + 1
@@ -86,6 +129,55 @@ def strip_quoted_heredocs(command: str) -> str:
         out.append(line)  # unterminated: keep the text and scan it
         i += 1
     return "\n".join(out)
+
+
+def _without_control(words: list[str]) -> list[str]:
+    """`words` without the leading shell keywords (`then`, `do`, `{`, `!` ...)."""
+    k = 0
+    while k < len(words) and words[k] in _CONTROL_WORDS:
+        k += 1
+    return words[k:]
+
+
+def _segment_flow(text: str, count: int) -> list[bool] | None:
+    """Per segment of `_curl_split(text)`: True when a `cd` there may not change the shell's own directory (a subshell, a
+    pipe, a background job, or only run when the previous command failed). None when the segments cannot be aligned."""
+    try:
+        lexer = shlex.shlex(text.replace("\n", " ; ").replace("`", " ( "), posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    prev: list[str] = [""]
+    nxt: list[str] = [""]
+    depth: list[int] = [0]
+    level = 0
+    filled = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if tok and set(tok) <= _CURL_PUNCT:
+            level += tok.count("(")
+            level = max(0, level - tok.count(")"))
+            if filled:
+                nxt[-1] = tok
+                prev.append(tok)
+                nxt.append("")
+                depth.append(level)
+                filled = False
+            else:
+                prev[-1] = tok
+                depth[-1] = level
+        elif ">" in tok and set(tok) <= set("<>&"):
+            filled = True
+            i += 1 if i < len(tokens) else 0
+        else:
+            filled = True
+    if len(prev) != count:
+        return None
+    return [depth[k] > 0 or prev[k] in ("|", "||", "&", "(") or nxt[k] in ("|", "||", "&") for k in range(count)]
 
 
 def _git_subcommand(args: list[str]) -> str | None:
@@ -148,11 +240,13 @@ def command_denial(
         return None, None
     root = cwd.resolve() if cwd is not None else None
     sim: Path | None = shell_cwd if root is not None else None
-    uncertain = bool(_BACKGROUND_RE.search(text))
+    flow = _segment_flow(text, len(segments))
+    uncertain = False  # a cd ran that may not have changed the shell's own directory
     changed = False  # a cd, pushd or popd ran: the shell's directory after the command is the simulated one
     seen: list[Path | None] = [sim]  # every directory the command may run in (for subshells and `||`)
 
-    for words, redirects in segments:
+    for n, (all_words, redirects) in enumerate(segments):
+        words = _without_control(all_words)
         found = sdk._command_word(words)
         tool, idx = (found[1], found[0]) if found is not None else (None, 0)
         args = words[idx + 1:] if found is not None else []
@@ -161,6 +255,14 @@ def command_denial(
             return GH_DENIAL, None
         if tool == "git" and _git_subcommand(args) == "push":
             return PUSH_DENIAL, None
+        if tool in _RUNNERS or (words and words[0].rsplit("/", 1)[-1] in _RUNNERS):
+            # `timeout 5 gh ...`, `find . -exec gh {} \\;`: the command is an argument, so look at every word
+            for k, w in enumerate(words):
+                base = w.rsplit("/", 1)[-1]
+                if base == "gh":
+                    return GH_DENIAL, None
+                if base == "git" and _git_subcommand(words[k + 1:]) == "push":
+                    return PUSH_DENIAL, None
         if tool in sdk._SHELL_WRAPPERS and _depth < _MAX_DEPTH:
             for arg in args:
                 if arg.startswith("-"):
@@ -174,7 +276,7 @@ def command_denial(
 
         # paths: every `..` must resolve inside the worktree, every path must stay out of prod and sandbox
         bases = [b for b in seen if b is not None] if uncertain else ([sim] if sim is not None else [])
-        for raw in [*words, *redirects]:
+        for raw in [*all_words, *redirects]:
             for piece in _pieces(raw):
                 dotdot = _has_dotdot(piece)
                 if _UNRESOLVABLE_RE.search(piece):
@@ -204,6 +306,8 @@ def command_denial(
                         new = None  # a cd that fails leaves the shell where it was: unknown for us
             sim = new
             seen.append(sim)
+            if flow is None or flow[n]:
+                uncertain = True
 
     if not changed:
         return None, shell_cwd

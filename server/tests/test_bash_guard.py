@@ -65,10 +65,35 @@ def test_symlink_into_prod_denied(cmd: str, tree: Path) -> None:
     ("/usr/bin/gh pr list", "gh CLI"), ("sh -c 'cd web && gh pr view'", "gh CLI"), ("echo $(gh pr list)", "gh CLI"),
     ("bash <<'EOF'\ngh pr list\nEOF", "gh CLI"), ("cat <<EOF\n$(gh pr list)\nEOF", "gh CLI"),
     ("echo 'unterminated gh pr", "gh CLI"),
+    ("if true; then gh pr list; fi", "gh CLI"), ("for b in x; do git push origin $b; done", "git push"),
+    ("{ gh pr list; }", "gh CLI"), ("! gh pr list", "gh CLI"), ("timeout 30 gh pr list", "gh CLI"),
+    ("find . -exec gh {} \\;", "gh CLI"), ("while true; do gh x; done", "gh CLI"),
+    ("cat <<'EOF' | bash\ngh pr list\nEOF", "gh CLI"), ("cat <<'EOF' | sh -s\ngit push origin x\nEOF", "git push"),
+    ("echo \"<<'EOF'\"\ngh pr list\nEOF", "gh CLI"), ("echo hi # <<'EOF'\ngh pr list\nEOF", "gh CLI"),
 ])
 def test_gh_and_push_denied_as_commands(cmd: str, word: str, tree: Path) -> None:
     got = deny(cmd, tree)
     assert got is not None and word in got, cmd
+
+
+def test_private_path_behind_a_fake_heredoc_marker_is_denied(tree: Path) -> None:
+    got = deny(f"echo \"<<'EOF'\"\ncat {tree.parent.parent.parent}/.mifal/prod/secret\nEOF", tree)
+    assert got is not None and "private to the operator" in got
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd ../web && npm run lint 2>&1 | tail; ls ../docs", "cd ../web && npm test > /dev/null 2>&1; ls ../docs",
+    "cd ../web && (ls ..) && ls ../docs", "(cd ../web && ls); ls ../docs",
+])
+def test_pipe_or_redirect_after_cd_keeps_the_directory_known(cmd: str, tree: Path) -> None:
+    got = bash_check(cmd, tree, shell_cwd=tree / "server")
+    assert got[0] is None, cmd
+
+
+def test_a_cd_in_a_pipe_or_after_or_leaves_the_directory_unknown(tree: Path) -> None:
+    for cmd in ("cd ../web | cat", "false || cd ../web", "cd ../web &"):
+        reason, after = bash_check(cmd, tree, shell_cwd=tree / "server")
+        assert reason is None and after is UNKNOWN_CWD, cmd
 
 
 def test_unquoted_heredoc_is_scanned_quoted_one_is_not(tree: Path) -> None:
