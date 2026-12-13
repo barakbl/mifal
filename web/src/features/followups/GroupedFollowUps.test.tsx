@@ -17,6 +17,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       listRepos: vi.fn(), getFeatures: vi.fn(), listWorkflows: vi.fn(), listFollowUps: vi.fn(), closeFollowUp: vi.fn(),
       closeFollowUps: vi.fn(), ticketFromFollowUp: vi.fn(), ticketFromFollowUps: vi.fn(), checkFixedFollowUps: vi.fn(),
+      followUpTriageSummary: vi.fn(), listTriagedFollowUps: vi.fn(), reopenFollowUp: vi.fn(),
     },
   }
 })
@@ -53,6 +54,8 @@ describe('GroupedFollowUps (toggle on)', () => {
     vi.stubGlobal('localStorage', memoryStorage)
     stubMatchMedia()
     n = 0
+    m.followUpTriageSummary.mockResolvedValue({ duplicates_merged: 0, closed_removed: 0, closed_changed: 0, cleanup_tickets: 0, high_pending: 0 })
+    m.listTriagedFollowUps.mockResolvedValue([])
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
     m.getFeatures.mockResolvedValue(featuresOn('mifal-156-followups-grouped'))
     m.listWorkflows.mockResolvedValue([board('default', 'Default'), board('alpha', 'Alpha')])
@@ -183,6 +186,12 @@ describe('GroupedFollowUps (toggle on)', () => {
     expect(screen.queryByTestId('dialog-error')).toBeNull()
     expect(toast.error).not.toHaveBeenCalled()
     expect(m.ticketFromFollowUp).toHaveBeenCalledTimes(1)
+    const [, opts] = toast.warning.mock.calls[0]
+    expect(opts.description).toMatch(/ticket was created/)  // names the action that went through
+    expect(opts.action.label).toBe('Refresh')
+    const calls = m.listFollowUps.mock.calls.length
+    opts.action.onClick()
+    await waitFor(() => expect(m.listFollowUps.mock.calls.length).toBeGreaterThan(calls))
   })
 
   it('closes one item', async () => {
@@ -353,5 +362,50 @@ describe('GroupedFollowUps (toggle on)', () => {
     expect(await screen.findAllByTestId('follow-up')).toHaveLength(50)
     await userEvent.click(screen.getByTestId('ranked-show-more'))
     expect(screen.getAllByTestId('follow-up')).toHaveLength(100)
+  })
+
+  describe('triage strip', () => {
+    const summary = { duplicates_merged: 0, closed_removed: 0, closed_changed: 0, cleanup_tickets: 0, high_pending: 3 }
+    beforeEach(() => {
+      m.followUpTriageSummary.mockResolvedValue(summary)
+      m.listTriagedFollowUps.mockResolvedValue([])
+    })
+
+    it('the high-impact badge is a button that filters to high impact', async () => {
+      m.listFollowUps.mockResolvedValue([item({ impact: 'high' }), item({ impact: 'low' })])
+      renderPage()
+      await userEvent.click(await screen.findByTestId('high-pending'))
+      expect(screen.getByTestId('filter-impact-high')).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getAllByTestId('follow-up')).toHaveLength(1)
+    })
+
+    it('hides the badge in the Closed by triage view and shows the count on the button', async () => {
+      m.listFollowUps.mockResolvedValue([item()])
+      m.listTriagedFollowUps.mockResolvedValue([{ ...item(), status: 'closed', closed_reason: 'file removed' }])
+      renderPage('?triaged=1')
+      expect(await screen.findByTestId('triaged-count')).toHaveTextContent('1')
+      expect(screen.queryByTestId('high-pending')).toBeNull()
+    })
+
+    it('the empty text says how to get back, and the button leaves the view', async () => {
+      m.listFollowUps.mockResolvedValue([item()])
+      renderPage('?triaged=1')
+      const empty = await screen.findByTestId('triaged-empty')
+      expect(empty).toHaveTextContent('Turn off "Closed by triage"')
+      await userEvent.click(within(empty).getByRole('button', { name: 'Show pending' }))
+      expect(await screen.findAllByTestId('follow-up')).toHaveLength(1)
+    })
+
+    it('a triaged row shows the closed date and links to the PR and the run; reopening says where it went', async () => {
+      m.listFollowUps.mockResolvedValue([item()])
+      m.listTriagedFollowUps.mockResolvedValue([{ ...item({ pr_number: 12, pr_url: 'https://github.com/o/r/pull/12', ticket_title: 'Add login' }), status: 'closed', closed_reason: 'file removed', closed_at: '2026-03-04T05:06:07Z' }])
+      m.reopenFollowUp.mockResolvedValue(item())
+      renderPage('?triaged=1')
+      expect(await screen.findByTestId('closed-at')).toHaveTextContent(/Closed .*2026/)
+      expect(screen.getByTestId('triaged-source')).toHaveAttribute('href', 'https://github.com/o/r/pull/12')
+      expect(screen.getByTestId('triaged-run')).toHaveAttribute('href', '/r/widgets/runs/7/2')
+      await userEvent.click(screen.getByRole('button', { name: /reopen/i }))
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Reopened. It is back in the pending list'))
+    })
   })
 })

@@ -46,4 +46,11 @@ describe('ReviewersTable', () => {
     render(<ReviewersTable reviewers={[]} />)
     expect(screen.getByTestId('reviewers-empty')).toBeInTheDocument()
   })
+
+  it('the sideways scroll area is a named, focusable region and the table has a caption', () => {
+    render(<ReviewersTable reviewers={reviewers} />)
+    const region = screen.getByRole('region', { name: /reviewers table/i })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('table')).toHaveAccessibleName(/cost and accepted findings/i)
+  })
 })

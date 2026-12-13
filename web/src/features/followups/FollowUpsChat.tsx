@@ -14,7 +14,7 @@ import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BoardPicker, useBoard } from './Dialogs'
 import { useFollowUps, useFollowUpsChat } from './hooks'
-import { FixedList, PickCard } from './PickCard'
+import { FixedList, PickCard, type PickState } from './PickCard'
 
 /** True below the lg breakpoint (1024px): the chat is a sheet there, so the list keeps its width. */
 const useIsNarrow = () => useMediaQuery('(max-width: 1023px)')
@@ -31,6 +31,8 @@ interface Item {
   picks?: FollowUpPick[]
   fixed?: FollowUpFixed[]
   questions?: ChatQuestion[]
+  /** Per pick (by index): the created issue and whether its follow-ups are linked; kept here so a remount restores it. */
+  pickStates?: Record<number, PickState>
 }
 
 let nextId = 1
@@ -102,6 +104,8 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
       append({ id: nextId++, role: 'assistant', content: `Could not get an answer: ${e instanceof Error ? e.message : 'Unknown error'}`, error: true })
     }
   }
+  const onPickState = (itemId: number, n: number, patch: PickState) =>
+    setItems((cur) => cur.map((x) => (x.id === itemId ? { ...x, pickStates: { ...x.pickStates, [n]: { ...x.pickStates?.[n], ...patch } } } : x)))
   const sendText = (t: string): boolean => {
     const content = t.trim()
     if (!content || pending || full) return false
@@ -162,7 +166,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
             >
               {it.content}
             </p>
-            {it.picks?.map((p, n) => <PickCard key={`${p.source_ids.join('-')}-${n}`} pick={p} index={n} board={board.value} pendingIds={pendingIds} />)}
+            {it.picks?.map((p, n) => <PickCard key={`${p.source_ids.join('-')}-${n}`} pick={p} index={n} board={board.value} pendingIds={pendingIds} state={it.pickStates?.[n]} onState={(patch) => onPickState(it.id, n, patch)} />)}
             {it.fixed && it.fixed.length > 0 && <FixedList fixed={it.fixed} pendingIds={pendingIds} />}
             {it.questions && it.questions.length > 0 && i === lastIdx && (
               <QuestionCards questions={it.questions} disabled={pending} onSend={(t) => sendText(t)} />

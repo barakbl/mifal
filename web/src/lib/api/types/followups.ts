@@ -18,6 +18,8 @@ export interface FollowUp {
   seen?: number
   /** Triage closed it: "file removed" | "code changed since". */
   closed_reason?: string | null
+  /** When triage closed it (ISO); only set on triaged rows. */
+  closed_at?: string | null
 }
 /** What follow-up triage did in the last 7 days, and the high-impact items still pending. */
 export interface TriageSummary { duplicates_merged: number; closed_removed: number; closed_changed: number; cleanup_tickets: number; high_pending: number }

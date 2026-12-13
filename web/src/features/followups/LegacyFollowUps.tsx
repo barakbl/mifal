@@ -66,7 +66,7 @@ export default function LegacyFollowUps() {
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one, or close it." />
         <TriageStrip triaged={triaged} onTriaged={setTriaged} />
         {triaged ? (
-          <TriagedList />
+          <TriagedList onLeave={() => setTriaged(false)} />
         ) : query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
         ) : query.isPending ? (

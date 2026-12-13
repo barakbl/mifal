@@ -131,6 +131,7 @@ def _view(row: FollowUp, *, ticket_title: str | None = None, pr_url: str | None 
         file=row.file, line=row.line, pr_number=row.pr_number, workflow_id=row.workflow_id,
         ranked_by=row.ranked_by, group_ticket=row.group_ticket,  # type: ignore[arg-type]
         seen=row.seen or 1, closed_reason=row.closed_reason if row.closed_by == "triage" else None,
+        closed_at=row.closed_at.strftime("%Y-%m-%dT%H:%M:%SZ") if row.closed_by == "triage" and row.closed_at else None,
     )
 
 
