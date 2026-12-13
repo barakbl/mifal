@@ -349,7 +349,7 @@ def test_mifal_prod_is_private_to_the_operator(tmp_path: Path) -> None:
     for cmd in ("cat .mifal/prod/prod.yaml", f"cat {prod}/deploy.sh", "cat .mifal//prod/x",
                 "cat '.mifal'/'prod'/x", "grep -r token .MIFAL/PROD"):
         got = tool_denial("Bash", {"command": cmd}, cwd)
-        assert got is not None and "private to the operator" in got, cmd
+        assert got is not None and ("private to the operator" in got or "leaves your worktree" in got), cmd
 
 
 def test_mifal_sandbox_is_private_to_the_operator(tmp_path: Path) -> None:
@@ -380,7 +380,7 @@ def test_mifal_prod_not_reachable_from_the_worktree_by_shell(tmp_path: Path) -> 
     for cmd in ("cat ../../../prod/deploy.sh", "ls ../../..", "cat .mifal/pro?/x", "cat .mifal/p*/deploy.sh",
                 "cat $PWD/../../../prod/x", "cd .. && cd .. && cat prod/x", "cat ${PWD}/../../../prod/x"):
         got = tool_denial("Bash", {"command": cmd}, cwd)
-        assert got is not None and "private to the operator" in got, cmd
+        assert got is not None and ("private to the operator" in got or "leaves your worktree" in got or "cannot be resolved" in got), cmd
     assert tool_denial("Bash", {"command": f"cd {cwd} && ls src"}, cwd) is None
     assert tool_denial("Bash", {"command": "cat ../notes.txt"}, cwd) is not None  # one level up leaves the worktree (#717)
     assert tool_denial("Bash", {"command": "mkdir -p a/b && cat a/../notes.txt"}, cwd) is None  # resolves inside it

@@ -34,3 +34,4 @@ class RoundNotes(BaseModel):
     deviations: list[str] = Field(default_factory=list)
     unsure: list[str] = Field(default_factory=list)
     deviation_affects: dict[str, str] = Field(default_factory=dict)  # #740: deviation text -> the criterion it leaves undone
+    stubs: list[Stub] = Field(default_factory=list)  # the stand-ins this round declared (#2293)

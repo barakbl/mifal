@@ -238,10 +238,10 @@ def round_notes(steps: list[StepRecord]) -> list[RoundNotes]:
     return [
         RoundNotes(
             round=n, step=s.id, deviations=s.handoff.deviations, unsure=s.handoff.unsure,
-            deviation_affects=s.handoff.deviation_affects,
+            deviation_affects=s.handoff.deviation_affects, stubs=s.handoff.stubs,
         )
         for n, s in enumerate(ordered, 1)
-        if s.handoff is not None and (s.handoff.deviations or s.handoff.unsure)
+        if s.handoff is not None and (s.handoff.deviations or s.handoff.unsure or s.handoff.stubs)
     ]
 
 
@@ -278,6 +278,12 @@ def render_markdown(w: WhereToLook, *, markers: bool = True) -> str:
                         crit = r.deviation_affects.get(item) if kind == "deviations" else None
                         out.append(f"- {f'Round {r.round}: ' if many else ''}{item}{f' (affects: {crit})' if crit else ''}")
                 out.append("")
+        stubs = [s for r in w.rounds for s in r.stubs]
+        if stubs:
+            out += ["**Declared stubs** (stand-ins that wait on another ticket)", ""]
+            out += [
+                f"- {_code(s.file + (f':{s.line}' if s.line else ''))} waits on #{s.waits_on}: {s.what}" for s in stubs
+            ] + [""]
     if markers:
         return "\n".join([MARK_START, *out, MARK_END, ""])
     return "\n".join(out)

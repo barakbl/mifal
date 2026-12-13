@@ -364,6 +364,8 @@ def test_a_tunnel_that_cannot_open_is_a_failed_result(project, fake_ssh):
     fake_ssh.heal()
     try:
         assert res.status == "failed" and "tunnel exited" in res.summary and "Permission denied" in res.summary
+        assert res.logs_hint and "listens on port" in res.logs_hint and "is free" in res.logs_hint
+        assert any("The tunnel could not open" in line for line in lines)
     finally:
         sb.bring_down(project, target)
 

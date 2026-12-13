@@ -161,6 +161,28 @@ def test_an_umbrella_never_runs_and_ready_queues_its_open_sub_tickets_in_order(t
     asyncio.run(main())
 
 
+def test_ready_on_an_umbrella_tells_how_many_sub_tickets_it_queued(tmp_path):
+    from mifal.schemas import MoveIssueRequest
+
+    async def main():
+        h = make(tmp_path)
+        a, b = h.issue("a", labels=()), h.issue("b", labels=())
+        u = h.issue("umbrella", labels=())
+        h.gh.set_sub_issues(u, [a, b])
+        await h.rt.start()
+        await h.rt.sync_now()
+        await h.rt.move_issue(u, MoveIssueRequest(to="ready", workflow="default"))
+        assert h.rt.take_move_notice(u) == "Queued 2 of 2 sub-tickets"
+        assert h.rt.take_move_notice(u) is None  # said once
+        await h.run_to_idle()
+        await h.rt.move_issue(u, MoveIssueRequest(to="ready", workflow="default"))  # every one is done or running now
+        notice = h.rt.take_move_notice(u) or ""
+        assert notice.startswith("Queued 0 of ") and "running, done or claimed" in notice
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_moving_one_sub_ticket_to_ready_still_runs_it(tmp_path):
     async def main():
         h = make(tmp_path)
@@ -272,6 +294,7 @@ def test_the_umbrella_closes_once_with_one_summary_when_the_last_sub_ticket_clos
         text = summaries[0]
         assert "https://x/pull/7" in text and "merged" in text and "closed, not planned" in text
         assert "$1.25" in text and "1,000 in" in text and f"tidy #{a}" in text and "follow-ups" in text
+        assert "/follow-ups`" not in text and "Follow-ups in mifal" in text  # no code path GitHub cannot link
         await h.rt.stop()
 
     asyncio.run(main())

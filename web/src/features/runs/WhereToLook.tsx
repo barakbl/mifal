@@ -61,6 +61,7 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
   )
   const withDev = block.rounds.filter((r) => r.deviations.length > 0)
   const withUnsure = block.rounds.filter((r) => r.unsure.length > 0)
+  const stubs = block.rounds.flatMap((r) => r.stubs ?? [])
   const many = block.rounds.length > 1 || (block.rounds[0]?.round ?? 1) > 1
   const quiet = !block.outside_plan?.length && block.shared.length === 0 && block.tests_removed.length === 0 && block.rounds.length === 0
   return (
@@ -92,6 +93,17 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
           )}
           {withDev.length > 0 && <Group title="Deviations" testId="wtl-deviations"><Notes rounds={withDev} kind="deviations" many={many} /></Group>}
           {withUnsure.length > 0 && <Group title="Not verified" testId="wtl-unsure"><Notes rounds={withUnsure} kind="unsure" many={many} /></Group>}
+          {stubs.length > 0 && (
+            <Group title="Declared stubs" hint="stand-ins that wait on another ticket" testId="wtl-stubs">
+              <ul className="space-y-1 text-sm">
+                {stubs.map((s, i) => (
+                  <li key={i} className="min-w-0 break-words">
+                    <span className="font-mono text-xs break-all">{s.file}{s.line ? `:${s.line}` : ''}</span> waits on #{s.waits_on}: {s.what}
+                  </li>
+                ))}
+              </ul>
+            </Group>
+          )}
         </div>
       )}
     </section>

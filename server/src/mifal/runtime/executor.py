@@ -9,6 +9,7 @@ persisted (`run.json`, `step.json`, index row, SSE events).
 from __future__ import annotations
 
 import asyncio
+from contextlib import AbstractAsyncContextManager
 import hashlib
 import inspect
 import json
@@ -406,6 +407,12 @@ class ExecEnv:
     issue_clock: Callable[[], float] = time.monotonic
     #: serialises operations that mutate the shared repository (worktree add, fetch, push): git locks `.git/config`
     git_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: `Runtime.git`: takes `git_lock` and names the holder, so a rebase that waits can say what it waits for
+    git_hold: Callable[[str], AbstractAsyncContextManager[None]] | None = None
+
+    def git(self, holder: str) -> AbstractAsyncContextManager[None]:
+        """`async with env.git("fetching the base"):` the git lock, named while held (a plain lock without a runtime)."""
+        return self.git_hold(holder) if self.git_hold is not None else self.git_lock
     #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
     baseline: Any = None
     reverify: Callable[[bool], Awaitable[Any]] | None = None
@@ -785,7 +792,7 @@ class RunExecutor:
         assert r.issue is not None
         base = r.base_branch or self.env.settings.base_branch or (await self._gh(ports.github.repo)).default_branch
         branch = r.branch or issue_branch(r.issue.number)
-        async with self.env.git_lock:
+        async with self.env.git("fetching the base for a run"):
             await self._git(git.fetch, base)
             await self._git(git.fetch, branch)  # unlike feedback, a branch we cannot fetch is fatal
             await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", False)
@@ -817,7 +824,7 @@ class RunExecutor:
             assert r.issue is not None
             if r.stack_on is not None and r.kind in ("issue", "feedback"):
                 gone = issue_branch(r.stack_on)
-                async with self.env.git_lock:
+                async with self.env.git("checking a stacked base branch"):
                     still_there = await self._git(git.remote_branch_exists, gone)
                 if not still_there:  # the base merged and its branch is deleted: start on the base branch
                     self._event("info", f"Base #{r.stack_on} is gone ({gone} no longer exists): starting on the base branch")
@@ -829,7 +836,7 @@ class RunExecutor:
             else:
                 base = self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
             branch = issue_branch(r.issue.number)
-            async with self.env.git_lock:
+            async with self.env.git("fetching the base for a run"):
                 await self._git(git.fetch, base)
                 if r.kind == "feedback":
                     try:  # the PR branch may have moved on GitHub; best effort
@@ -896,7 +903,7 @@ class RunExecutor:
             assert r.issue is not None
             base = r.base_branch or self.env.settings.base_branch or "main"
             branch = r.branch or issue_branch(r.issue.number)
-            async with self.env.git_lock:
+            async with self.env.git("adding a worktree"):
                 await self._git(ports.git.ensure_worktree, self.worktree, branch, f"origin/{base}", False)
             self._load_issue()
             self.comment = StatusComment(
@@ -3598,7 +3605,7 @@ class RunExecutor:
         if split is not None and not split:
             n = len(step.base_failed_tests)
             step.failure_category = "preexisting"
-            step.summary = f"{n} test{'s' if n != 1 else ''} fail; all of them also fail on {self._base_label()}"
+            step.summary = f"{n} test{'s' if n != 1 else ''} fail; all of them also fail on {self._base_label(plain=True)}"
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             await self._report_base_red()
             return True
@@ -3662,9 +3669,11 @@ class RunExecutor:
             step.baseline.failed_tests = base_ids
         return new
 
-    def _base_label(self) -> str:
+    def _base_label(self, plain: bool = False) -> str:
+        """The base branch and sha; `plain` has no markdown backticks (the run page shows step.summary as text)."""
         r = self.record
-        return f"`{r.base_branch or 'the base branch'}` (`{(r.base_sha or '')[:7]}`)"
+        q = "" if plain else "`"
+        return f"{q}{r.base_branch or 'the base branch'}{q} ({q}{(r.base_sha or '')[:7]}{q})"
 
     async def _failed_ids_command(self, ids: list[str]) -> tuple[bool, str | None]:
         """#472: the test command narrowed to the failed ids that exist on the base commit (a test file the branch adds
@@ -3766,7 +3775,7 @@ class RunExecutor:
                 or r.stack_on is not None or r.kind not in ("issue", "feedback") or not self.worktree.exists()):
             return False
         try:
-            async with self.env.git_lock:
+            async with self.env.git("fetching the base"):
                 await asyncio.to_thread(git.fetch, base)
                 main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
                 if main_sha in r.main_merges:
@@ -3791,7 +3800,7 @@ class RunExecutor:
                 return False  # some of the failures are main's too: the baseline path handles them
         r.main_merges.append(main_sha)  # one try per main sha, whatever happens next
         try:
-            async with self.env.git_lock:
+            async with self.env.git("merging the base into a branch"):
                 conflicted = await asyncio.to_thread(git.merge_in, self.worktree, f"origin/{base}")
         except GitError as exc:
             self._event("warning", f"Could not merge {base} into the branch: {exc}", step=step.id)
@@ -4615,7 +4624,7 @@ class RunExecutor:
                           autonomy=await asyncio.to_thread(self._autonomy))
         if r.kind != "feedback":
             await self._refresh_where_to_look()
-        async with self.env.git_lock:
+        async with self.env.git("pushing a run"):
             result = await deliver(denv, r, r.issue.title, self._ci_pushed_head())
         if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":
             from ..risk_diff import effective
@@ -4669,7 +4678,7 @@ class RunExecutor:
         base = env.settings.base_branch or (await self._gh(gh.repo)).default_branch if gh is not None else (
             env.settings.base_branch or "main"
         )
-        async with env.git_lock:
+        async with env.git("fetching the base for a run"):
             await self._git(git.fetch, base)
             r.base_branch = base
             r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
@@ -4820,11 +4829,21 @@ class RunExecutor:
             self.redactor.write_text(
                 step_dir / VERIFY_PROGRESS_JSON, json.dumps([v.model_dump(mode="json") for v in results], indent=1))
 
+        # the live slot queue of the Run tests step: a long wait on a slot shows on the run page, not only in the log.
+        # The tracker starts with the first wait, so a step that never waits shows nothing new.
+        trackers: list[progress.Tracker] = []
+
+        def on_queue(ahead: int | None) -> None:
+            if not trackers:
+                trackers.append(progress.begin(
+                    self.env.project.root, r.ticket, r.seq, step.id, self.env.bus, self.redactor, waiting=True))
+            trackers[0].on_queue(ahead)
+
         slots = explorer.SlotConfig(
             slots_dir(self.env.project.home), self.env.settings.max_concurrent_checks,
             on_wait=lambda kind: self._event("info", f"{step.node_name}: {kind} is waiting for another check to finish",
                                              step=step.id),
-            on_acquired=on_acquired,
+            on_acquired=on_acquired, on_queue=on_queue,
         )
         call = explorer.verify(
             self.env.project, out, worktree, self.env.ports,
@@ -4833,7 +4852,11 @@ class RunExecutor:
             quarantined=quarantined, slots=slots, done=self._interrupted_verify_progress(step),
             on_result=save_progress,
         )
-        verified: list[VerifiedCommand] = await call if inspect.isawaitable(call) else call
+        try:
+            verified: list[VerifiedCommand] = await call if inspect.isawaitable(call) else call
+        finally:
+            if trackers:
+                progress.finish(self.env.project.root, r.ticket, r.seq, step.id)
         self.redactor.write_text(
             step_dir / VERIFY_JSON, json.dumps([v.model_dump(mode="json") for v in verified], indent=1)
         )

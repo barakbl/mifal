@@ -70,7 +70,7 @@ def test_the_seen_text_needs_a_ticket(tmp_path):
         rec = _rec(engine, n=i + 1, step=f"s{i}")
     assert rec.seen.text() == ""
     ep.set_ticket(engine, rec.signature, 77, T0)
-    assert ep.lookup(engine, "test", "Error: Cannot find module 'vite'", T0).text() == "Seen 3 times in 14 days · ticket #77"
+    assert ep.lookup(engine, "test", "Error: Cannot find module 'vite'", T0).text() == "Seen 3 times in 14 days · fix ticket #77 (in Backlog, not started)"
 
 
 def test_a_comment_is_due_once_a_day(tmp_path):

@@ -8,7 +8,7 @@ from typing import Any, Literal
 from . import net_gate, net_mutant_run, net_reach
 from .config import Project
 from .net_loop import ChildInfo
-from .net_service import NetService
+from .net_service import NetError, NetService
 from .runtime.runindex import RunIndex, now_iso
 from .schemas import Mutant
 
@@ -70,7 +70,12 @@ class HubLoopEnv:
 
     def run_mutants(self, mutants: list[Mutant]) -> list[Mutant]:
         """Judge each mutant by running the net's `harness_command` on a throwaway copy of the repo."""
-        return net_mutant_run.judge(self.project.root, self._harness_command(), mutants)
+        try:
+            command = self._harness_command()
+        except NetError as exc:  # a bad net config: the gauge stays "not available", the tick goes on
+            log.info("mutants not available: %s", exc)
+            return []
+        return net_mutant_run.judge(self.project.root, command, mutants)
 
     def _harness_command(self) -> str:
         return NetService(self.project, self.github)._config().harness_command

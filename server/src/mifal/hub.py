@@ -214,6 +214,8 @@ def _inspect(raw: str, rows: list[RepoRow], ignore: str | None = None) -> PathIn
         out.error = f"{_display(path)} is not a git repository"
     elif root != path:
         out.error = f"{_display(path)} is inside the git repository {_display(root)}; add that folder instead"
+    else:
+        out.error = old_layout_problem(path)
     return out
 
 
@@ -480,9 +482,10 @@ class Hub:
         git = ports.git
         base = await asyncio.to_thread(base_branch_of, ctx.project, ports.github)
         lock = getattr(runtime, "git_lock", None)
+        named = getattr(runtime, "git", None)
         try:
             if isinstance(lock, asyncio.Lock):  # a run may be fetching or adding a worktree right now
-                async with lock:
+                async with (named("fetching the base after a profile refresh") if callable(named) else lock):
                     await asyncio.to_thread(git.fetch, base)
             else:
                 await asyncio.to_thread(git.fetch, base)

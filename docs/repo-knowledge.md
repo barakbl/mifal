@@ -41,6 +41,8 @@ Status: contract. Builds on docs/phase2.md (runtime), docs/workflows.md and docs
   values are redacted everywhere.
 - Baseline checks run on the base commit and are cached per commit. The coder is told which failures were already
   there.
+- When the agent commits its own work in a step, mifal records that commit (the diff is from the agent's own commit, and
+  the event says "(the agent's own commit)") instead of making a commit for the step.
 
 Owners: **S1** = runtime core, **S2** = profile, checks, explorer and baseline, **S3** = knowledge, API, settings
 and hub, **W1** = Knowledge page and settings UI, **W2** = editor, runs and review UI.

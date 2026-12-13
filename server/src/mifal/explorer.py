@@ -731,6 +731,8 @@ class SlotConfig:
     limit: int
     on_wait: Callable[[str], None] | None = None
     on_acquired: Callable[[float], None] | None = None
+    #: `on_queue(ahead)` while a command waits for a slot (the live queue of the run page); `None` once it holds one
+    on_queue: Callable[[int | None], None] | None = None
 
 
 async def verify(
@@ -820,6 +822,7 @@ async def verify(
             request.use_slot = kind not in UNSLOTTED_KINDS
             request.on_wait = (lambda k=kind: slots.on_wait(k)) if slots.on_wait else None
             request.on_acquired = slots.on_acquired
+            request.on_queue = slots.on_queue
         res = await ports.checks.run(request)
         m = _EXIT_CODE_RE.search(res.summary)
         exit_code = int(m.group(1)) if m else (127 if res.category == "environment" else res.exit_code)

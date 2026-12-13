@@ -385,6 +385,25 @@ def _state_of(rt: Runtime, ticket: int) -> str | None:
         return None
 
 
+def with_cancel_notes(rt: Runtime, row: ManagerProblemRow, decision: dict[str, Any]) -> dict[str, Any]:
+    """A `close_issue` option on a ticket whose run is queued, running or waiting cancels that run first: its `why`
+    says so, whatever the model wrote (the label alone can read as a plain "Close")."""
+    options = list(decision.get("options") or [])
+    if row.ticket is None or not any(o.get("action") == "close_issue" for o in options):
+        return decision
+    state = _state_of(rt, row.ticket)
+    if state not in actions.ACTIVE_STATUSES:
+        return decision
+    note = f"(cancels the {state} run first)"
+    out = dict(decision)
+    out["options"] = [
+        {**o, "why": f"{str(o.get('why') or '').rstrip()} {note}".strip()}
+        if o.get("action") == "close_issue" and note not in str(o.get("why") or "") else o
+        for o in options
+    ]
+    return out
+
+
 def without_inapplicable(rt: Runtime, row: ManagerProblemRow, decision: dict[str, Any]) -> dict[str, Any]:
     """The decision without the options whose action the ticket's latest run state refuses (a close on a waiting run
     used to answer 409). Like `without_off_actions`: `recommended` follows its option, or points at the first one left
@@ -542,7 +561,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
     }
     if decision is not None:
-        data.update(without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json"))))
+        data.update(with_cancel_notes(rt, row, without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json")))))
         text = decision.analysis
     else:
         data["error"] = error

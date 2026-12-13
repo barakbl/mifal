@@ -33,8 +33,9 @@ _NO_RESULT = "Check printed no valid JSON result"
 _ARG_TOO_LONG = "Argument list too long"
 _NO_RESULT_ARG_TOO_LONG = (
     "Check printed no valid JSON result: its script passed all of its output to python3 as one argument, "
-    f"which is longer than the system allows ('{_ARG_TOO_LONG}'). Regenerate the check script "
-    "(new scripts cap the output) or cap the output in this one."
+    f"which is longer than the system allows ('{_ARG_TOO_LONG}'). mifal does not change the repo's own script: "
+    "delete the script in .mifal/checks/ and re-run the explorer to regenerate it (new scripts cap the output), "
+    "or cap the output in this one."
 )
 
 

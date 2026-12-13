@@ -224,6 +224,8 @@ export interface FlakeBudget {
 
 export interface Board {
   repo: string | null
+  /** only in the answer to a move: what it did besides moving the card ("Queued 3 of 5 sub-tickets") */
+  notice?: string | null
   /** phase 4: the workflow this board belongs to and its active version */
   workflow: string | null
   workflow_version: number | null

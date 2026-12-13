@@ -125,7 +125,7 @@ from .requests import (
     take_requests,
     write_request,
 )
-from .issue_watch import overlap_choice, ticket_changed_choice
+from .issue_watch import overlap_choice_read, ticket_changed_choice_read, with_read_as
 from .not_done import not_done_choice
 from .runindex import (
     _iso_dt,
@@ -326,6 +326,7 @@ class Runtime:
         self._git_lock = asyncio.Lock()
         #: who holds the git lock now (set by `git()`, for the merge stage's "Waiting for the git lock (...)")
         self.git_holder: str | None = None
+        self._move_notices: dict[int, str] = {}
         self._bg: set[asyncio.Task[None]] = set()
         #: merge stages (`merge_stage.py`): issue number -> its task (None between queueing and spawning). Queued from
         #: the merge manager's worker thread, so guarded, and spawned on the runtime's own event loop
@@ -422,6 +423,10 @@ class Runtime:
             return
         base_red.store(self.engine, sha, ids)
         await base_red.report(self.engine, self.ports.github, self, sha, ids)
+
+    def take_move_notice(self, number: int) -> str | None:
+        """What the last move of #number has to tell the person (an umbrella's "Queued 3 of 5 sub-tickets"), once."""
+        return self._move_notices.pop(number, None)
 
     @property
     def git_lock(self) -> asyncio.Lock:
@@ -1182,11 +1187,21 @@ class Runtime:
         }
         procs = await asyncio.to_thread(leftovers.scan, None, None, root)
         fresh = self.leftover_watcher.tick(now, procs, running)
+        auto_stop = False
+        if fresh:
+            try:
+                from .manager import levels
+
+                mgr = load_manager(self.project)
+                auto_stop = mgr.enabled and levels.level_of(mgr, "stop_processes") == "auto"
+            except Exception:  # noqa: BLE001 - a bad manager config must not hide the warning
+                log.exception("could not read the board manager level of stop_processes")
         for r in fresh:
             try:
                 append_event(
                     self.paths, r.ticket, r.seq, "warning",
-                    f"A process of {r.step} runs on its own and uses {r.cpu:.0f}% CPU: pid {r.pid}, `{leftovers.short(r.command)}`",
+                    f"A process of {r.step} runs on its own and uses {r.cpu:.0f}% CPU: pid {r.pid}, `{leftovers.short(r.command)}`"
+                    + (". The board manager will stop it." if auto_stop else ""),
                     step=r.step, pid=r.pid,
                 )
             except Exception:  # noqa: BLE001
@@ -2452,7 +2467,7 @@ class Runtime:
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
+            issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, git_hold=self.git, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
             flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,
@@ -2515,7 +2530,8 @@ class Runtime:
                 if latest is not None and is_finished(latest.status):
                     await self._replace_guard(number, req.confirm_replace or req.keep_pr)  # raises before any label changes
             if umbrella_mod.is_umbrella_issue(self, number):  # an umbrella never runs: it queues its sub-tickets
-                await umbrella_mod.start(self, gh, number, workflow_id, trigger)
+                started = await umbrella_mod.start(self, gh, number, workflow_id, trigger)
+                self._move_notices[number] = started.notice()
                 self.bus.board()
                 return workflow_id
             node = load_settings(self.project).node_name
@@ -2738,9 +2754,11 @@ class Runtime:
             if review.kind == "not_done":  # a GitHub reply is free text: map it to one of the choices
                 answers = [self._not_done_pick(answers, source)]
             elif review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices
-                answers = [ticket_changed_choice(answers[0] if answers else "", note)]
+                choice, inferred = ticket_changed_choice_read(answers[0] if answers else "", note)
+                answers, note = [choice], with_read_as(note, choice, inferred)
             elif review.kind == "overlap":  # drop / wait / go, the same way
-                answers = [overlap_choice(answers[0] if answers else "", note)]
+                choice, inferred = overlap_choice_read(answers[0] if answers else "", note)
+                answers, note = [choice], with_read_as(note, choice, inferred)
             review.answers, review.note = answers, note
             if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
                 web_req.validate_choices(record, req.web_choices)

@@ -139,6 +139,19 @@ def test_verify_keeps_the_commands_an_interrupted_attempt_finished(tmp_path):
     assert {r.kind: r.status for r in res} == {"test": "pass", "lint": "pass"} and seen == [1, 2]
 
 
+def test_verify_passes_the_slot_queue_callback_to_the_slotted_checks(tmp_path):
+    h = harness(tmp_path)
+    spy = Spy()
+    queue: list[int | None] = []
+    slots = explorer.SlotConfig(tmp_path / "locks", 2, on_queue=queue.append)
+    run(explorer.verify(h.project, detected(test="echo tests", lint="echo lint"), tmp_path, _Ports(spy), {},
+                        tmp_path / "step", 60, mode="verify", slots=slots))
+    test_req = spy.calls[0]
+    assert test_req.on_queue is not None
+    test_req.on_queue(2)
+    assert queue == [2]
+
+
 def test_the_verify_test_check_waits_for_a_slot_when_two_are_busy(tmp_path):
     async def main():
         h = harness(tmp_path)

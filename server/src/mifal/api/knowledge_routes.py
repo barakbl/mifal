@@ -92,9 +92,10 @@ async def open_pr(request: Request) -> KnowledgePrResult:
         )
     base = await asyncio.to_thread(repo_base.base_branch_of, ctx.project, ports.github)
     lock = getattr(ctx.runtime, "git_lock", None)
+    named = getattr(ctx.runtime, "git", None)
     try:
         if isinstance(lock, asyncio.Lock):  # fetch + worktree: never concurrently with a run's git work
-            async with lock:
+            async with (named("opening the CLAUDE.md PR") if callable(named) else lock):
                 result = await asyncio.to_thread(
                     claude_md.open_claude_md_pr, ctx.project, ports.git, ports.github, base, entries,
                 )

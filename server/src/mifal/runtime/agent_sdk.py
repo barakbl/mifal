@@ -607,7 +607,8 @@ def image_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, scratch:
     out = f"{scratch}/{path.stem}.png" if scratch is not None else f"<a scratch folder>/{path.stem}.png"
     return (
         f"this image is {size // 1024} KB, too large to read (limit {IMAGE_READ_LIMIT_BYTES // 1024} KB); make a smaller "
-        f"copy first: `mkdir -p {scratch or '<scratch>'} && sips -Z 1200 {raw} --out {out}`, then Read that"
+        f"copy first: `mkdir -p {scratch or '<scratch>'} && sips -Z 1200 {raw} --out {out}` (macOS), or where sips is missing "
+        f"`convert {raw} -resize 1200x1200 {out}` (ImageMagick), then Read that"
     )
 
 
