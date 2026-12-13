@@ -673,6 +673,13 @@ def _design_shots(ctx: BriefContext) -> str:
     ]), 8 * 1024)
 
 
+def _phone_section(ctx: BriefContext) -> str:
+    """The UI and UX reviewers' phone contact sheet of the pages the diff touches (#735); see `phone_audit`."""
+    from .. import phone_audit
+
+    return phone_audit.reviewer_section(ctx.worktree, ctx.run_dir, ctx.review_diff, ctx.step.agent, ctx.role)
+
+
 def _flow_map_section(ctx: BriefContext) -> str:
     """The reviewers' flow map of a design ticket with owned transitions (`## Flows this ticket wires`), the ticket's
     own marked. "" for any other ticket; a design without `flows.json` is one line, never a failure."""
@@ -1404,6 +1411,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("where_to_look", "Where to look", "runtime", ctx.where_to_look.strip()),
             ("stubs", "Stubs", "runtime", ctx.stubs.strip()),
             ("design", "Design", "runtime", _design_section(ctx)),
+            ("phone", "Phone audit", "runtime", _phone_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = [("diff", "Diff under review", "git diff", change)]

@@ -231,6 +231,70 @@ jobs:
           if [ -s ../stability-comment.md ]; then gh pr comment "$PR" --body-file ../stability-comment.md; fi
         working-directory: server
 
+  phone-audit:
+    # Every router page at 360, 390 and 768 px in light and dark (docs/phone-audit.md): sideways scroll, 44 px targets,
+    # clipped text, the tab bar, console errors. Screenshots, report.json and a contact sheet are the artifact
+    # `phone-audit`. Not required at first (merge_manager.OPTIONAL_CHECKS); to make it required see docs/phone-audit.md.
+    name: phone-audit
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: web
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Run the phone audit
+        run: npx playwright test --project=phone-audit --reporter=line,./e2e/phone-audit-reporter.ts
+        working-directory: web
+      - name: Upload the contact sheet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-audit
+          path: web/e2e/__phone__/
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Comment on the PR
+        # A fork's token is read-only, so the step is skipped there.
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/phone_audit_comment.py web/e2e/__phone__/report.json "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts" "$HEAD_SHA" > phone-audit-comment.md
+          # One marked comment per PR, edited on each push (not a new one each time).
+          if [ -s phone-audit-comment.md ]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '[.[] | select(.body | startswith("<!-- mifal:phone-audit -->"))] | last | .id // empty')
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@phone-audit-comment.md
+            else
+              gh pr comment "$PR" --body-file phone-audit-comment.md
+            fi
+          fi
+
   web:
     name: web (${{ matrix.shard }})
     needs: changes

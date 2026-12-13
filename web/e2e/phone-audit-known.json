@@ -1,0 +1,825 @@
+{
+ "_comment": "Known phone-audit failures (docs/phone-audit.md): one entry per route, size, theme and rule, with the number of violations accepted. More fails; fewer (or none) makes the entry stale and fails until it is lowered or removed.",
+ "known": [
+  {
+   "route": "/",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 9,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/factories",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "360",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "360",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "390",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "390",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "768",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "768",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "console error"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "tab bar missing"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "sideways scroll (sideways-scroll ticket)"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/settings",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/settings",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/settings",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/settings",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/workflows",
+   "size": "360",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/workflows",
+   "size": "360",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/workflows",
+   "size": "390",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/workflows",
+   "size": "390",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  }
+ ]
+}

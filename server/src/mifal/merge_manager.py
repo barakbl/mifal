@@ -429,7 +429,8 @@ QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantine
 
 
 STABILITY_CHECK = "stability"  # the changed tests run repeatedly (ci.yml, docs/flaky-tests.md): a warning, never a gate
-OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK})
+PHONE_AUDIT_CHECK = "phone-audit"  # the phone audit of web PRs (ci.yml, docs/phone-audit.md): not a gate until its known list is short
+OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK, PHONE_AUDIT_CHECK})
 
 
 def counted(checks: list[GhCheck]) -> list[GhCheck]:

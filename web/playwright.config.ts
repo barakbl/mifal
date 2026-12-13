@@ -3,6 +3,8 @@ import path from 'node:path'
 import { E2E_AGENT, E2E_BRAIN_DIR, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT, E2E_TOGGLES_DB, E2E_TOGGLES_PORT, E2E_TOGGLES_TOKEN } from './e2e/global-setup'
 
 const webDist = path.resolve(process.cwd(), 'dist')
+// `mifal phone-audit --url ...`: audit a running app instead of the throwaway e2e server (no seed, no ratchet)
+const liveUrl = process.env.PHONE_AUDIT_URL
 
 export default defineConfig({
   testDir: './e2e',
@@ -11,13 +13,13 @@ export default defineConfig({
   workers: process.env.CI ? 2 : 3,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [['list'], ['html', { open: 'never' }], ['./e2e/phone-audit-reporter.ts']],
   use: {
-    baseURL: `http://127.0.0.1:${E2E_PORT}`,
+    baseURL: liveUrl ?? `http://127.0.0.1:${E2E_PORT}`,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
-  webServer: [
+  webServer: liveUrl ? [] : [
   {
     // Build the UI, then serve it from a fresh isolated home with two registered repos.
     command: `node e2e/prepare.ts && npm run build && cd ../server && uv run mifal serve --home "${E2E_HOME}" --no-open --port ${E2E_PORT}`,
@@ -53,7 +55,14 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
-      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints|-overflow)?|site|touch-targets)\.spec\.ts/,
+      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints|-overflow)?|site|touch-targets|phone-audit)\.spec\.ts/,
+    },
+    {
+      // The phone audit (docs/phone-audit.md): sizes and themes are set per test; CI runs it on web PRs.
+      name: 'phone-audit',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /phone-audit\.spec\.ts/,
+      retries: 0,
     },
     {
       name: 'mobile',

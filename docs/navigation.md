@@ -27,9 +27,8 @@ One row that never wraps, at any width from 1024 px up, on every page (one width
 
 Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area inset.
 
-- In a repo: **Inbox, Repos, Board, Dashboard, More**. The Inbox tab carries the same count as the header. The current page's tab, or More, is highlighted.
-- **More** opens a bottom sheet with the rest in the same order as the desktop menu, plus Knowledge and Follow-ups first:
-  Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings, then All repos: Toggles, Skills, Global settings. Choosing an item closes
+- In a repo: **Inbox, Triage, Board, Dashboard, More**. The Inbox tab carries the same count as the header, Triage the untriaged count. The current page's tab, or More, is highlighted.
+- **More** opens a bottom sheet: Repos, Daily, Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings, then Toggles, Skills and Global settings (`tabBarNav` in `app-nav.tsx` is the truth). Choosing an item closes
   the sheet; Esc closes it and focus returns to the tab.
 - Outside a repo: Inbox, Repos, Dashboard, Toggles and More, holding "Back to <last repo>" (when there is a last repo),
   Skills and Global settings.
@@ -42,6 +41,17 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
 - Bottom sheets and drawers offset with `bottom-[var(--kb-inset,0px)]` and cap their height from `--vvh`. `MobileTabBar` publishes its real height as `--tabbar-h` (Daily live uses it) and hides while the keyboard is open.
 - `autoFocus` must go through `useAutoFocus()` (desktop only): a field that grabs focus on render opens the keyboard on a phone. Focus on open only when the person opened the sheet to type in it (the typed-yes confirm, through `initialFocus`). `web/src/no-autofocus.test.ts` checks every component.
 - Browser check: `web/e2e/mobile-keyboard.spec.ts` (the `mobile` project) simulates the keyboard with a stubbed `visualViewport`; real iOS and Android behaviour is checked by hand.
+
+## Phone rules
+
+What every page must satisfy below `md`; `docs/phone-audit.md` checks the first three on every page, at 360, 390 and 768 px, in light and dark.
+
+- **44 x 44 px targets**: every visible control (link, button, input, select, tab, switch) is at least 44 x 44 px on touch sizes. A smaller visible glyph gets a larger hit area (padding, `max-md:h-11`), not a smaller control.
+- **No sideways page scroll**: `documentElement.scrollWidth` never exceeds `clientWidth`. Long text wraps (`break-words`, `min-w-0` on flex children) or is cut with an ellipsis and a way to read it; wide content (tables, code, the graph canvas) scrolls inside its own container.
+- **No text cut by `overflow: hidden`** without an ellipsis or a way to see all of it.
+- **The tab bar** shows on every page that is not a focus view (pages with their own mobile chrome set it in `phone-routes.json`).
+- **Hints**: there is no hover on a phone, so a tooltip is never the only place for information. Put the text on the page, or behind a tap (`docs/phone-audit.md` lists the pages that need review).
+- **Keyboard**: see "On-screen keyboard" above. On touch, Return in a chat composer is a new line and the send button sends; with a fine pointer Enter sends and Shift+Enter is a new line.
 
 ## Touch targets
 

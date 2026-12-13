@@ -130,3 +130,5 @@ Artifacts are `artifacts/<pass>/<check>/{screenshot.png,trace.zip,har.json}`. Th
 ## Tests
 
 `server/tests/test_smoke.py` runs everything against a fake service on a random local port (`smoke_fake_service.py`). The browser tests are skipped when the driver or Chromium is missing.
+
+The phone audit (every page at 360, 390 and 768 px, light and dark) is a separate e2e project: `docs/phone-audit.md`.

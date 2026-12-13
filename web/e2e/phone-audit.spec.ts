@@ -1,0 +1,101 @@
+// The phone audit (docs/phone-audit.md, issue #735): every router page at 360, 390 and 768 px, light and dark.
+// Per page, size and theme: no sideways scroll, no control under 44 x 44 px, no text cut without an ellipsis, the tab
+// bar where it belongs, no console errors. Screenshots, report.json and the contact sheet land in e2e/__phone__/.
+// A violation that is not in phone-audit-known.json fails the test; the reporter (phone-audit-reporter.ts) fails the
+// run for a known entry that no longer happens. With PHONE_AUDIT_URL the audit only reports (no seed, no ratchet).
+import fs from 'node:fs'
+import path from 'node:path'
+import { expect, request as pwRequest, test, type Page } from '@playwright/test'
+import {
+  SIZES, THEMES, TARGET_ALLOW, caseId, checkTabBar, ignoredConsole, judge, loadKnown, loadRoutes, measureClipped,
+  measureSideways, measureTabBar, measureTargets, slug, type Result, type Violation,
+} from './phone-audit-rules'
+import { PHONE_DIR, RESULTS_DIR } from './phone-report'
+import { mockContent, seed, type Seeded } from './phone-seed'
+
+const LIVE = !!process.env.PHONE_AUDIT_URL
+const ONLY = (process.env.PHONE_AUDIT_ROUTES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+const ROUTES = loadRoutes().filter((r) => ONLY.length === 0 || ONLY.includes(r.pattern))
+const KNOWN = LIVE ? [] : loadKnown()
+const SEED_FILE = path.join(PHONE_DIR, 'seed.json')
+
+let seeded: Seeded = { dailyId: null, notes: [] }
+
+test.beforeAll(async ({ baseURL }) => {
+  if (LIVE) return
+  test.setTimeout(300_000) // the seed waits for a fake run
+  fs.mkdirSync(PHONE_DIR, { recursive: true })
+  // two workers: the first one seeds, the other waits for its seed file (a poll with a deadline, never a fixed sleep)
+  let fd: number | null = null
+  try { fd = fs.openSync(SEED_FILE + '.lock', 'wx') } catch { fd = null }
+  if (fd !== null) {
+    const ctx = await pwRequest.newContext({ baseURL })
+    try {
+      seeded = await seed(ctx)
+    } catch (e) {
+      // the other worker must not wait for a seed that never comes: it gets the cause as a note instead
+      seeded = { dailyId: null, notes: [`the seed failed: ${e instanceof Error ? e.message : String(e)}`] }
+    } finally {
+      fs.writeFileSync(SEED_FILE, JSON.stringify(seeded))
+      await ctx.dispose()
+      fs.closeSync(fd)
+    }
+  } else {
+    await expect.poll(() => fs.existsSync(SEED_FILE), { timeout: 180_000 }).toBe(true)
+    seeded = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')) as Seeded
+  }
+})
+
+async function settle(page: Page) {
+  await page.waitForLoadState('networkidle').catch(() => undefined)
+  await page.evaluate(() => document.fonts.ready)
+  // the loading fallbacks of every lazy page are gone
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 }).catch(() => undefined)
+}
+
+for (const size of SIZES) {
+  for (const theme of THEMES) {
+    test.describe(`${size.name} ${theme}`, () => {
+      test.use({ viewport: { width: size.width, height: size.height }, colorScheme: theme, hasTouch: size.touch, isMobile: size.width < 768 })
+
+      for (const route of ROUTES) {
+        test(`${route.pattern}`, async ({ page }) => {
+          const errors: string[] = []
+          page.on('console', (m) => { if (m.type() === 'error' && !ignoredConsole(m.text())) errors.push(m.text()) })
+          page.on('pageerror', (e) => { if (!ignoredConsole(e.message)) errors.push(e.message) })
+
+          const url = route.url.replace('{daily}', seeded.dailyId ?? 'missing')
+          const violations: Violation[] = []
+          if (!LIVE) await mockContent(page, route.pattern)
+          const resp = await page.goto(url, { waitUntil: 'domcontentloaded' })
+          if (!resp || resp.status() >= 500) violations.push({ rule: 'load', detail: `the page answered ${resp?.status() ?? 'nothing'}` })
+          await settle(page)
+
+          const measured = [
+            ...(await page.evaluate(measureSideways)),
+            ...(size.touch ? await page.evaluate(measureTargets, TARGET_ALLOW.map((a) => a.selector)) : []),
+            ...(await page.evaluate(measureClipped)),
+          ]
+          for (const m of measured) violations.push({ rule: m.rule, detail: m.detail })
+          violations.push(...checkTabBar(route, size.width, await page.evaluate(measureTabBar)))
+          for (const e of errors.slice(0, 3)) violations.push({ rule: 'console-error', detail: e.slice(0, 200) })
+
+          const shot = path.join(route.area, `${slug(route.pattern)}-${size.name}-${theme}.png`)
+          fs.mkdirSync(path.join(PHONE_DIR, route.area), { recursive: true })
+          await page.screenshot({ path: path.join(PHONE_DIR, shot), fullPage: true })
+
+          const result: Result = { route: route.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot }
+          fs.mkdirSync(RESULTS_DIR, { recursive: true })
+          fs.writeFileSync(path.join(RESULTS_DIR, `${slug(route.pattern)}-${size.name}-${theme}.json`), JSON.stringify([result]))
+
+          const { failures } = judge([result], KNOWN)
+          if (LIVE) {
+            test.info().annotations.push(...violations.map((v) => ({ type: caseId(route.pattern, size.name, theme, v.rule), description: v.detail })))
+            return
+          }
+          expect(failures, failures.join('\n')).toEqual([])
+        })
+      }
+    })
+  }
+}
