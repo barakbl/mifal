@@ -11,7 +11,7 @@ import {
   measureSideways, measureTabBar, measureTargets, slug, type Result, type Violation,
 } from './phone-audit-rules'
 import { PHONE_DIR, RESULTS_DIR } from './phone-report'
-import { seed, type Seeded } from './phone-seed'
+import { mockContent, seed, type Seeded } from './phone-seed'
 
 const LIVE = !!process.env.PHONE_AUDIT_URL
 const ONLY = (process.env.PHONE_AUDIT_ROUTES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
@@ -32,8 +32,11 @@ test.beforeAll(async ({ baseURL }) => {
     const ctx = await pwRequest.newContext({ baseURL })
     try {
       seeded = await seed(ctx)
-      fs.writeFileSync(SEED_FILE, JSON.stringify(seeded))
+    } catch (e) {
+      // the other worker must not wait for a seed that never comes: it gets the cause as a note instead
+      seeded = { dailyId: null, notes: [`the seed failed: ${e instanceof Error ? e.message : String(e)}`] }
     } finally {
+      fs.writeFileSync(SEED_FILE, JSON.stringify(seeded))
       await ctx.dispose()
       fs.closeSync(fd)
     }
@@ -63,6 +66,7 @@ for (const size of SIZES) {
 
           const url = route.url.replace('{daily}', seeded.dailyId ?? 'missing')
           const violations: Violation[] = []
+          if (!LIVE) await mockContent(page, route.pattern)
           const resp = await page.goto(url, { waitUntil: 'domcontentloaded' })
           if (!resp || resp.status() >= 500) violations.push({ rule: 'load', detail: `the page answered ${resp?.status() ?? 'nothing'}` })
           await settle(page)

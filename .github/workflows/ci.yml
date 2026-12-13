@@ -265,7 +265,7 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: web
       - name: Run the phone audit
-        run: npx playwright test --project=phone-audit --reporter=line
+        run: npx playwright test --project=phone-audit --reporter=line,./e2e/phone-audit-reporter.ts
         working-directory: web
       - name: Upload the contact sheet
         if: always()

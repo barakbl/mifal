@@ -88,6 +88,8 @@ export function measureTargets(allow: string[]): Measured[] {
   const seen = new Set<string>()
   for (const el of document.querySelectorAll<HTMLElement>(sel)) {
     if (allow.some((a) => el.matches(a) || el.closest(a))) continue
+    // a control inside another control (a hint span in a tab-bar link) is part of that target, which is measured itself
+    if (el.parentElement?.closest(sel)) continue
     const cs = getComputedStyle(el)
     if (cs.visibility === 'hidden' || cs.display === 'none' || cs.pointerEvents === 'none') continue
     if ((el as HTMLButtonElement).disabled) continue
@@ -172,34 +174,45 @@ export function ignoredConsole(text: string): boolean {
 
 export const caseId = (route: string, size: string, theme: string, rule: string) => `${route} | ${size} | ${theme} | ${rule}`
 
-/** A known failure: it is reported, not failed on, and must be removed when it stops (the ratchet). */
-export interface Known { route: string; size: string; theme: string; rule: Rule; reason: string; ticket?: number }
+/**
+ * A known failure: one route, size, theme and rule, with how many violations are accepted (`count`). It is reported,
+ * not failed on; more violations than `count` fail; fewer (or none) make the entry stale and fail until it is lowered
+ * or removed, so a fix ticket must update this file (the ratchet).
+ */
+export interface Known { route: string; size: string; theme: string; rule: Rule; count: number; reason: string; ticket?: number }
 
 export interface Judged { failures: string[]; known: string[]; stale: string[] }
 
-/**
- * The ratchet: a violation that is not in `known` fails; a known entry that did not happen (and whose page was
- * visited) fails as stale ("remove it"); a known one that did happen is only reported. `*` matches any size or theme.
- */
 export function judge(results: Result[], known: Known[]): Judged {
-  const hit = new Set<number>()
   const failures: string[] = []
   const knownHits: string[] = []
+  const stale: string[] = []
+  const byCase = new Map<string, Known>(known.map((k) => [caseId(k.route, k.size, k.theme, k.rule), k]))
+  const seen = new Set<string>()
+  const visited = new Set(results.map((r) => `${r.route} | ${r.size} | ${r.theme}`))
   for (const r of results) {
-    for (const v of r.violations) {
-      const idx = known.findIndex((k) => k.route === r.route && k.rule === v.rule && (k.size === '*' || k.size === r.size) && (k.theme === '*' || k.theme === r.theme))
-      const line = `${caseId(r.route, r.size, r.theme, v.rule)}: ${v.detail}`
-      if (idx >= 0) { hit.add(idx); knownHits.push(line) } else failures.push(line)
+    for (const rule of RULES) {
+      const vs = r.violations.filter((v) => v.rule === rule)
+      const id = caseId(r.route, r.size, r.theme, rule)
+      const k = byCase.get(id)
+      if (k) seen.add(id)
+      if (vs.length === 0) continue
+      const allowed = k?.count ?? 0
+      vs.forEach((v, i) => {
+        const line = `${id}: ${v.detail}`
+        // the first `allowed` are the known ones; the rest are new
+        if (i < allowed) knownHits.push(line)
+        else failures.push(k ? `${line} (new: ${vs.length} violations, ${allowed} known)` : line)
+      })
     }
   }
-  const visited = new Set(results.map((r) => `${r.route}|${r.size}|${r.theme}`))
-  const stale = known
-    .map((k, i) => ({ k, i }))
-    .filter(({ k, i }) => !hit.has(i) && [...visited].some((v) => {
-      const [route, size, theme] = v.split('|')
-      return route === k.route && (k.size === '*' || k.size === size) && (k.theme === '*' || k.theme === theme)
-    }))
-    .map(({ k }) => `${caseId(k.route, k.size, k.theme, k.rule)} no longer fails: remove it from phone-audit-known.json (${k.reason})`)
+  for (const k of known) {
+    const id = caseId(k.route, k.size, k.theme, k.rule)
+    if (!seen.has(id) || !visited.has(`${k.route} | ${k.size} | ${k.theme}`)) continue
+    const now = results.find((r) => r.route === k.route && r.size === k.size && r.theme === k.theme)!.violations.filter((v) => v.rule === k.rule).length
+    if (now === 0) stale.push(`${id} no longer fails: remove it from phone-audit-known.json (${k.reason})`)
+    else if (now < k.count) stale.push(`${id} has ${now} violation(s), fewer than the ${k.count} known: lower its count in phone-audit-known.json (${k.reason})`)
+  }
   return { failures, known: knownHits, stale }
 }
 

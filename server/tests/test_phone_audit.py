@@ -97,10 +97,10 @@ def test_run_audit_passes_the_url_and_routes_and_reads_the_failures(tmp_path):
     web = _web(tmp_path)
     out = web / "e2e" / "__phone__"
     out.mkdir()
-    (out / "report.json").write_text(json.dumps({"judged": {"failures": ["/r/:repo | 360 | light | sideways-scroll: 622"], "stale": []}, "results": []}))
     seen = {}
 
     def runner(cmd, cwd, env):
+        (out / "report.json").write_text(json.dumps({"judged": {"failures": ["/r/:repo | 360 | light | sideways-scroll: 622"], "stale": []}, "results": []}))
         seen.update(cmd=cmd, cwd=cwd, url=env.get("PHONE_AUDIT_URL"), routes=env.get("PHONE_AUDIT_ROUTES"))
         return SimpleNamespace(returncode=1)
 
@@ -113,10 +113,24 @@ def test_a_live_run_lists_every_violation(tmp_path):
     web = _web(tmp_path)
     out = web / "e2e" / "__phone__"
     out.mkdir()
-    (out / "report.json").write_text(json.dumps({"judged": None, "results": [
-        {"route": "/inbox", "size": "390", "theme": "dark", "violations": [{"rule": "touch-target", "detail": "a 30x30"}]}]}))
-    res = phone_audit.run_audit(web, url="http://127.0.0.1:8765", runner=lambda *a, **k: SimpleNamespace(returncode=0))
+
+    def runner(*a, **k):
+        (out / "report.json").write_text(json.dumps({"judged": None, "results": [
+            {"route": "/inbox", "size": "390", "theme": "dark", "violations": [{"rule": "touch-target", "detail": "a 30x30"}]}]}))
+        return SimpleNamespace(returncode=0)
+
+    res = phone_audit.run_audit(web, url="http://127.0.0.1:8765", runner=runner)
     assert res.failures == ["/inbox | 390 | dark | touch-target: a 30x30"]
+
+
+def test_an_old_report_never_stands_in_for_a_run_that_wrote_none(tmp_path):
+    web = _web(tmp_path)
+    out = web / "e2e" / "__phone__"
+    out.mkdir()
+    (out / "report.json").write_text(json.dumps({"judged": {"failures": ["old"], "stale": []}, "results": []}))
+    (out / "contact-sheet.html").write_text("old")
+    res = phone_audit.run_audit(web, url="http://127.0.0.1:1", runner=lambda *a, **k: SimpleNamespace(returncode=1))
+    assert res.code == 1 and res.failures == [] and not res.report.exists() and not (out / "contact-sheet.html").exists()
 
 
 def test_cli_exit_codes_and_no_open(tmp_path, monkeypatch):

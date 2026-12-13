@@ -131,8 +131,11 @@ def run_audit(
         env["PHONE_AUDIT_URL"] = url
     if routes:
         env["PHONE_AUDIT_ROUTES"] = ",".join(routes)
-    proc = runner(["npx", "playwright", "test", "--project=phone-audit", "--reporter=line"], cwd=web, env=env)
     report = web / "e2e" / "__phone__" / "report.json"
+    # an earlier run's results must never pass for this run's: a run that dies early leaves no report
+    for stale in (report, report.with_name("contact-sheet.html"), report.with_name("areas.md")):
+        stale.unlink(missing_ok=True)
+    proc = runner(["npx", "playwright", "test", "--project=phone-audit", "--reporter=line,./e2e/phone-audit-reporter.ts"], cwd=web, env=env)
     failures = failures_of(report, live=bool(url)) if report.is_file() else []
     return AuditResult(code=proc.returncode, report=report, failures=failures)
 

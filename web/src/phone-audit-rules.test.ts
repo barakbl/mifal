@@ -33,9 +33,10 @@ describe('console allowlist', () => {
 })
 
 describe('the ratchet', () => {
-  const known: Known[] = [{ route: route.pattern, size: '360', theme: '*', rule: 'sideways-scroll', reason: 'board 674 px', ticket: 729 }]
+  const known: Known[] = [{ route: route.pattern, size: '360', theme: 'light', rule: 'sideways-scroll', count: 1, reason: 'board 674 px', ticket: 729 }]
+  const sw = { rule: 'sideways-scroll' as const, detail: '674 > 360' }
   it('reports a known failure without failing', () => {
-    const j = judge([result({ violations: [{ rule: 'sideways-scroll', detail: '674 > 360' }] })], known)
+    const j = judge([result({ violations: [sw] })], known)
     expect(j.failures).toEqual([])
     expect(j.known).toHaveLength(1)
     expect(j.stale).toEqual([])
@@ -44,9 +45,19 @@ describe('the ratchet', () => {
     const j = judge([result({ size: '390', theme: 'dark', violations: [{ rule: 'touch-target', detail: 'button is 30 x 30 px' }] })], known)
     expect(j.failures).toEqual([`${route.pattern} | 390 | dark | touch-target: button is 30 x 30 px`])
   })
-  it('fails a known entry that no longer happens (remove it), only for pages that were visited', () => {
+  it('fails a known rule on another size or theme, and one more violation than the count', () => {
+    expect(judge([result({ size: '390', violations: [sw] })], known).failures).toHaveLength(1)
+    expect(judge([result({ theme: 'dark', violations: [sw] })], known).failures).toHaveLength(1)
+    const j = judge([result({ violations: [sw, { rule: 'sideways-scroll', detail: 'another' }] })], known)
+    expect(j.known).toHaveLength(1)
+    expect(j.failures).toEqual([expect.stringContaining('another (new: 2 violations, 1 known)')])
+  })
+  it('fails a known entry that no longer happens (remove it) or has fewer violations (lower it), only for visited cases', () => {
     expect(judge([result()], known).stale[0]).toMatch(/no longer fails: remove it/)
+    const two = [{ ...known[0], count: 2 }]
+    expect(judge([result({ violations: [sw] })], two).stale[0]).toMatch(/lower its count/)
     expect(judge([result({ size: '390' })], known).stale).toEqual([]) // 360 was not visited
+    expect(judge([result({ theme: 'dark' })], known).stale).toEqual([])
     expect(judge([result({ route: '/other' })], known).stale).toEqual([])
   })
 })

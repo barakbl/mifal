@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import type { FullResult, Reporter, Suite } from '@playwright/test/reporter'
 import { judge, loadKnown } from './phone-audit-rules'
-import { PHONE_DIR, RESULTS_DIR, readResults, writeReport } from './phone-report'
+import { PHONE_DIR, RESULTS_DIR, readResults, readSeedNotes, writeReport } from './phone-report'
 
 export default class PhoneAuditReporter implements Reporter {
   private audit = false
@@ -11,7 +11,7 @@ export default class PhoneAuditReporter implements Reporter {
     this.audit = suite.allTests().some((t) => /phone-audit\.spec\.ts$/.test(t.location.file))
     if (this.audit) {
       fs.rmSync(RESULTS_DIR, { recursive: true, force: true })
-      for (const f of ['seed.json', 'seed.json.lock']) fs.rmSync(`${PHONE_DIR}/${f}`, { force: true })
+      for (const f of ['seed.json', 'seed.json.lock', 'report.json', 'areas.md', 'contact-sheet.html']) fs.rmSync(`${PHONE_DIR}/${f}`, { force: true })
     }
   }
   async onEnd(result: FullResult): Promise<{ status: FullResult['status'] } | undefined> {
@@ -20,8 +20,9 @@ export default class PhoneAuditReporter implements Reporter {
     if (results.length === 0) return undefined
     const live = !!process.env.PHONE_AUDIT_URL
     const judged = live ? null : judge(results, loadKnown())
-    writeReport(results, judged)
-    const out = [`phone audit: ${results.length} page views; report: ${PHONE_DIR}/contact-sheet.html`]
+    const notes = readSeedNotes()
+    writeReport(results, judged, undefined, notes)
+    const out = [`phone audit: ${results.length} page views; report: ${PHONE_DIR}/contact-sheet.html`, ...notes.map((n) => `  seed note: ${n}`)]
     if (judged) {
       out.push(`  known failures still happening: ${judged.known.length}`)
       for (const s of judged.stale) out.push(`  STALE ${s}`)
