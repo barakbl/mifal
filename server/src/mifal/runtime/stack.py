@@ -405,7 +405,7 @@ class Stacker:
             return check_slot(None, 1)  # no test command: no test can run, so take no slot
         return check_slot(
             slots_dir(rt.project.home), load_settings(rt.project).max_concurrent_checks,
-            lambda: self._event(rec, "info", "Waiting for a free check slot: the tests of the changed files run after the rebase, and which tests run is known only then"),
+            lambda: self._event(rec, "info", "Waiting for another check to finish: the tests of the changed files run after the rebase"),
         )
 
     async def _targeted_failure(self, rec: RunRecord, base_ref: str) -> str | None:
