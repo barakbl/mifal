@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from .agents import MAX_PLANNER_QUESTIONS
+from .web import WebChoice
 
 
 SEND_BACK_NOTE_MAX = 5000
@@ -25,6 +26,7 @@ class SendBackRequest(BaseModel):
 class AnswerReviewRequest(BaseModel):
     answers: list[str] = Field(default_factory=list, max_length=MAX_PLANNER_QUESTIONS)
     note: str = Field("", max_length=8000)
+    web_choices: list[WebChoice] = Field(default_factory=list, max_length=50)  # #713: hosts on the plan screen
 
 
 class CloseReviewRequest(BaseModel):

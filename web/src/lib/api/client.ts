@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
@@ -304,6 +304,9 @@ export const api = {
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),
+  /** #713: answer the open web access requests of the issue's run (Allow for this run / Always allow / Deny) */
+  answerWebAccess: (repo: string, n: number, body: WebAnswerRequest) =>
+    req<{ ticket: string; seq: number; status: string }>('POST', r(repo, `/issues/${n}/web-access`), body),
   /** phase 5: "Close: nothing to do" — ends the waiting run without a PR and closes the GitHub issue */
   closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),

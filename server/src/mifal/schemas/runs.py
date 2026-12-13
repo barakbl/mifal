@@ -15,6 +15,7 @@ from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
 from .stubs import Handoff, Stub
 from .verify_sandbox import SandboxStage
+from .web import WebRunState, WebReviewState
 from .settings import RuntimeLimits
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
@@ -130,7 +131,7 @@ class RetroRecord(BaseModel):
     finished_at: str | None = None
 
 
-class StepReview(BaseModel):
+class StepReview(WebReviewState):
     """`StepRecord.review` and `review.json` of a User review step."""
 
     kind: ReviewKind
@@ -388,9 +389,8 @@ class VerifyInfo(BaseModel):
     manual: bool = False
 
 
-class RunRecord(BaseModel):
+class RunRecord(WebRunState):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
-
     schema_version: Literal[1] = 1
     ticket: str
     seq: int

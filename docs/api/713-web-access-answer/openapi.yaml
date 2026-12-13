@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Web access answer
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/issues/{number}/web-access:
+    post:
+      summary: Answer the open web access requests of a run (live hold or parked step)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  items:
+                    type: object
+                    required: [host, choice]
+                    properties:
+                      host: {type: string}
+                      choice: {type: string, enum: [run, always, deny]}
+                      pattern: {type: [string, 'null'], description: '*.suffix of host, for choice always'}
+            examples:
+              allow:
+                value: {answers: [{host: www.hot.net.il, choice: always, pattern: '*.hot.net.il'}, {host: example.org, choice: run}]}
+      responses:
+        '200':
+          description: The run after the answer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: {type: string}
+                  seq: {type: integer}
+                  status: {type: string}
+              examples:
+                ok:
+                  value: {ticket: '713', seq: 1, status: running}
+        '404':
+          description: No such issue or run
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              examples:
+                missing: {value: {detail: Issue not found}}
+        '409':
+          description: Nothing waits for web access
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              examples:
+                none: {value: {detail: No web access request is open}}
+        '422':
+          description: Bad host or pattern
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              examples:
+                bad: {value: {detail: Pattern must be *. plus a suffix of the host}}

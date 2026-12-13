@@ -77,6 +77,7 @@ from ..schemas import (
     ReusedTest,
     StepRecord,
     StepReview,
+    WebChoice,
     StepStatus,
     TokenUsage,
     VerdictOutput,
@@ -124,6 +125,7 @@ from .envcheck import classify_base, classify_failure
 from .bus import Bus
 from . import spec_review
 from . import web_access as web_access_mod
+from . import web_requests as web_req
 from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -584,6 +586,8 @@ class RunExecutor:
         #: #398: the Claude usage limit paused the run: when it resumes, and the failure a research agent met meanwhile
         self._usage_until: datetime | None = None
         self._usage_failure: RunFailure | None = None
+        #: #713: the brokers of the agent steps running now (an answer from the UI wakes their held calls)
+        self._web_brokers: list[web_req.WebBroker] = []
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -658,6 +662,7 @@ class RunExecutor:
             else:
                 self._begin_resumed()
             watcher = asyncio.create_task(self._watch())
+            self._drop_stale_web_holds()
             await self._finish_answered()
             if r.kind not in ("explore", "review") and await self._run_inline(self._setup_phase()):
                 await self._park()
@@ -910,6 +915,13 @@ class RunExecutor:
             if r.waiting_step == step.id:
                 r.waiting_step = None
             self._finish_step(step, "succeeded")
+            if review.kind == "web_access":  # the parked agent step goes on, resuming its session; never traverse an edge
+                self._apply_web_choices(review)
+                r.frontier.append(Activation(node_id=review.target or "", parents=[step.id]))
+                self._save()
+                continue
+            if review.web_choices:  # the hosts on the plan screen
+                self._apply_web_choices(review)
             if review.kind == "ticket_changed":  # the held reviewers go on, or the planner starts again
                 self._answer_ticket_changed(step, review)
                 continue
@@ -1507,6 +1519,10 @@ class RunExecutor:
             raise
         except RunFailure as f:
             f.step = f.step or step.id
+            if f.reason == "web_parked" and step.status == "running":  # #713: not failed: the run waits for the owner
+                self._finish_step(step, "interrupted")
+                await self._web_park(step)
+                return
             if step.status == "running":
                 if f.reason == "usage_limit":  # paused, not failed: the step starts again when the limit is over
                     self._finish_step(step, "cancelled")
@@ -2390,16 +2406,27 @@ class RunExecutor:
             on_line = lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n)  # noqa: E731
         writer = TraceWriter(step_dir, self.redactor, on_line)
         web = self._web_access(role)
+        broker: web_req.WebBroker | None = None
+        if web is not None and web.ask and not web.open and agent is None:  # #713: an unknown host is asked for
+            broker = web_req.WebBroker(
+                lambda: self.record, self._save, self._event, web, role=role, step_id=step.id, node_id=step.node_id,
+                node_name=node_name, config_path=self.env.project.config_path,
+            )
+            self._web_brokers.append(broker)
+        resume_id = r.web_sessions.pop(step.node_id, None) if broker is not None else None  # the step parked on a host
 
         sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
 
-        async def once(note: str) -> AgentResult:
+        async def once(note: str, resume: str | None = None) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
-            if not sent:
-                sent.append(len(brief.system_prompt) + len(PROMPT_SEPARATOR) + len(brief.prompt))
-            self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
+            if resume:  # the session already holds the brief: tell it what the owner answered
+                prompt = self._web_resume_prompt()
+            else:
+                if not sent:
+                    sent.append(len(brief.system_prompt) + len(PROMPT_SEPARATOR) + len(brief.prompt))
+                self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
             if agent is None:
                 step.files.prompt = PROMPT_MD
@@ -2413,7 +2440,7 @@ class RunExecutor:
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(role, step), read_dirs=self._read_dirs(),
-                web_hosts=list(web.domains) if web is not None else None,
+                web=web, web_asker=broker, resume_session=resume,
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -2429,9 +2456,13 @@ class RunExecutor:
 
         try:
             start = writer.lines
-            result = await once("")
-            parsed = parse(result.structured) if schema and result.status == "ok" else None
-            if schema and result.status == "ok" and parsed is None:
+            result = await once("", resume_id)
+            if resume_id and result.status == "error" and not result.num_turns:  # the session is gone: run the step again
+                self._event("info", f"{node_name} could not resume its session; the step runs again", step=step.id)
+                result = await once(self._web_resume_note())
+            parked = broker is not None and bool(broker.pending())  # the hold ran out: the step ends, the run waits
+            parsed = parse(result.structured) if schema and result.status == "ok" and not parked else None
+            if schema and result.status == "ok" and parsed is None and not parked:
                 self._event("info", f"{node_name} returned no valid structured result; retrying once")
                 start = writer.lines
                 result = _merge_results(result, await once(retry_note))
@@ -2457,10 +2488,19 @@ class RunExecutor:
                 step.depth, step.shallow = measured, measured.shallow
         finally:
             writer.close()
+            if broker is not None:
+                broker.close()
+                self._web_brokers.remove(broker)
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
         self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
+        if broker is not None and broker.pending():  # #713: no answer within the hold: the run waits for the owner
+            if result.session_id:
+                r.web_sessions[step.node_id] = result.session_id
+            hosts = ", ".join(q.host for q in broker.pending())
+            step.summary = f"Waiting for the owner to allow {hosts}"
+            raise RunFailure("web_parked", step.summary, step.id)
         if web is not None:  # #709: a fetch the guard refused for its host is a stop for the person, never a silent skip
             refused = web_access_mod.read_refusals(step_dir)
             if refused:
@@ -2912,6 +2952,7 @@ class RunExecutor:
         self.record.risk = plan.risk
         self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
+        self._note_plan_hosts(step, plan.plan_md)
         return _PLANNER_OUTCOMES[plan.next]
 
     def _autonomy(self) -> int:
@@ -3158,8 +3199,8 @@ class RunExecutor:
             ))
             result, finding = await self._call_agent(
                 step, brief=brief, role="researcher", meta=meta, cwd=self.worktree, schema=RESEARCH_SCHEMA,
-                parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl, brain=has_brain),
-                disallowed=denied_tools_for("researcher", allow_curl=node.allow_curl),
+                parse=_parse_research, agent=agent, tools=research_tools(node.allow_curl, brain=has_brain, web=self._web_access("researcher")),
+                disallowed=denied_tools_for("researcher", allow_curl=node.allow_curl, web=self._web_access("researcher")),
                 brain_shown=self._brain_shown(brain_ctx),
             )
             step_dir = self.paths.step_dir(r.ticket, r.seq, step.id) / agent.dir
@@ -3213,6 +3254,8 @@ class RunExecutor:
             question_items=list(planner.questions) if planner and kind == "questions" else [],
             source_step=parent.id if parent else None, instructions=node.instructions,
         )
+        if kind == "approval":  # #713: the hosts the plan asked for, answered with the plan
+            review.web_hosts = [q.model_copy() for q in web_req.open_requests(r) if q.source == "plan"]
         await self._wait_for_answer(step, review, render_review_md(review, source_text))
         return "answered"
 
@@ -3248,7 +3291,7 @@ class RunExecutor:
         step.review = review
         step.summary = "Waiting for your answer"
         gh = env.ports.github
-        if gh is not None and r.issue is not None and r.kind != "explore" and review.kind not in ("studio", "net"):  # no reply thread
+        if gh is not None and r.issue is not None and r.kind != "explore" and review.kind not in ("studio", "net", "web_access"):  # no reply thread
             posted_at = now_iso()
             try:
                 review.comment_id = await asyncio.to_thread(
@@ -4003,6 +4046,85 @@ class RunExecutor:
         except Exception as exc:  # noqa: BLE001 - the run must not fail because of the ticket
             log.warning("could not note the environment problem of %s: %s", target, exc)
             return None
+
+    def _drop_stale_web_holds(self) -> None:
+        """#713: a call held when the server stopped has no one waiting for it any more; its open request goes, unless the
+        run is parked at a "Web access" step (that one is answered on the screen)."""
+        r = self.record
+        if any(s.status == "waiting" and s.review is not None and s.review.kind == "web_access" for s in r.steps):
+            return
+        stale = [q for q in r.web_requests if q.status == "open" and q.source == "hook"]
+        if stale:
+            r.web_requests = [q for q in r.web_requests if q not in stale]
+            self._event("info", "Dropped web access requests left open by a stopped run: " + ", ".join(q.host for q in stale))
+
+    async def _web_park(self, step: StepRecord) -> None:
+        """#713: the agent step ended on a host nobody answered in time: a synthetic "Web access" step waits with the
+        open requests. The answer re-queues the agent node, which resumes the agent's session."""
+        r = self.record
+        asked = web_req.open_requests(r)
+        ws = self._new_step(Activation(node_id=step.node_id, parents=[step.id]), ("review", "Web access", None, None))
+        review = StepReview(kind="web_access", source_step=step.id, target=step.node_id, web_hosts=[q.model_copy() for q in asked])
+        await self._wait_for_answer(ws, review, web_req.render_park_md(asked))
+
+    def _web_resume_prompt(self) -> str:
+        """What a resumed session is told: the owner answered; carry on where it stopped."""
+        return (
+            "The owner answered your web access request." + self._web_resume_note()
+            + "\n\nCarry on from where you stopped. A denied host stays denied: do not try to reach it another way, "
+            "and list what you could not verify in your handoff."
+        )
+
+    def _web_resume_note(self) -> str:
+        r = self.record
+        parts = []
+        if r.web_hosts:
+            parts.append("Allowed for this run: " + ", ".join(r.web_hosts) + ".")
+        if r.web_denied:
+            parts.append("The owner denied: " + ", ".join(r.web_denied) + ".")
+        return ("\n\n" + " ".join(parts)) if parts else ""
+
+    def answer_web(self, choices: list[WebChoice]) -> list[web_req.WebHostRequest]:
+        """#713: the owner answered open requests of the running step: apply them and wake the held calls."""
+        done = web_req.apply_choices(self.record, choices, config_path=self.env.project.config_path, ticket=self.record.ticket)
+        self._event("info", "Web access answered: " + ", ".join(f"{q.host} {q.status}" for q in done))
+        self._save()
+        for b in list(self._web_brokers):
+            b.release(done)
+        return done
+
+    def _apply_web_choices(self, review: StepReview) -> None:
+        """Apply the choices that came with a review answer (the plan screen, or the parked Web access step)."""
+        if not review.web_choices:
+            return
+        try:
+            done = web_req.apply_choices(
+                self.record, review.web_choices, config_path=self.env.project.config_path, ticket=self.record.ticket,
+            )
+        except web_req.WebAnswerError as exc:
+            self._event("warning", f"Web access answer not applied: {exc}", step=review.source_step)
+            return
+        self._event("info", "Web access answered: " + ", ".join(f"{q.host} {q.status}" for q in done))
+
+    def _note_plan_hosts(self, step: StepRecord, plan_md: str) -> None:
+        """#713: the hosts the plan lists under "Web access needed" that are not allowed yet become open requests: the
+        plan-approval screen shows them, or (no review) the owner sees them in attention while the Coder starts."""
+        web = self._web_access("coder")
+        if web is None or not web.ask:
+            return
+        r = self.record
+        known = web.with_hosts(list(r.web_hosts))
+        for host, why in web_access_mod.parse_plan_hosts(plan_md):
+            if known.host_allowed(host) or host in r.web_denied:
+                continue
+            before = len(r.web_requests)
+            web_req.add_request(
+                r, host, url=host, role="planner", step_id=step.id, node_id=step.node_id, node_name=step.node_name,
+                reason=why, source="plan",
+            )
+            if len(r.web_requests) != before:
+                self._event("info", f"The plan needs to read {host}", kind="web.request", host=host, step=step.id)
+        self._save()
 
     async def _environment_review(self, target: str, failed: StepRecord | None, diagnosis: str, env_needed: list[str]) -> None:
         step = self._new_step(

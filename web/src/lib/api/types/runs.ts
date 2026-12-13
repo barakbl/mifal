@@ -1,6 +1,6 @@
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
-import type { DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview } from './review'
+import type { DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
 import type { RuntimeLimits } from './runtime'
 import type { Effort, Outcome } from './workflow'
 
@@ -184,6 +184,10 @@ export interface RunRecord {
   net_frozen?: boolean
   wait_reason?: 'usage_limit' | null
   wait_until?: string | null
+  /** #713: the hosts agents asked for, and the ones allowed (`web_hosts`) or denied for this run */
+  web_requests?: WebHostRequest[]
+  web_hosts?: string[]
+  web_denied?: string[]
   /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
   waited_ms?: number
   waiting_since?: string | null

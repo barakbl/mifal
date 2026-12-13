@@ -42,7 +42,7 @@ describe('web_access in the repo form', () => {
     const form = toRepoForm(o)
     expect(form.web_domains).toBe('example.org, *.mako.co.il')
     expect(form.web_planner).toBe('off')
-    expect(fromRepoForm(form, o).web_access).toEqual({ domains: ['example.org', '*.mako.co.il'], roles: ['coder'] })
+    expect(fromRepoForm(form, o).web_access).toEqual({ domains: ['example.org', '*.mako.co.il'], roles: ['coder'], ask: true, hold_minutes: 10, builtin: true, added: [] })
   })
 
   it('reads commas, spaces and lines, lowercases and drops duplicates', () => {
@@ -53,6 +53,21 @@ describe('web_access in the repo form', () => {
   it('rejects a value that is not a host', () => {
     const form = { ...toRepoForm(base), web_domains: 'https://example.org/x' }
     expect(validateRepo(form).web_domains).toMatch(/not a host/)
+  })
+
+  it('round-trips the ask switch, the hold minutes, the built-in list and who added what', () => {
+    const added = [{ host: 'b.org', at: '2026-12-13T10:00:00+00:00', ticket: '713' }]
+    const o = { ...base, web_access: { domains: ['b.org'], roles: ['planner', 'coder'], ask: false, hold_minutes: 3, builtin: false, added } } as RepoSettings
+    const form = toRepoForm(o)
+    expect([form.web_ask, form.web_hold, form.web_builtin]).toEqual(['off', '3', 'off'])
+    expect(fromRepoForm(form, o).web_access).toEqual({ domains: ['b.org'], roles: ['planner', 'coder'], ask: false, hold_minutes: 3, builtin: false, added })
+    expect(toRepoForm(base)).toMatchObject({ web_ask: 'on', web_hold: '10', web_builtin: 'on' })
+  })
+
+  it('rejects a hold outside 1 to 120 minutes', () => {
+    expect(validateRepo({ ...toRepoForm(base), web_hold: '0' }).web_hold).toMatch(/1 to 120/)
+    expect(validateRepo({ ...toRepoForm(base), web_hold: '121' }).web_hold).toMatch(/1 to 120/)
+    expect(validateRepo({ ...toRepoForm(base), web_hold: '10' }).web_hold).toBeUndefined()
   })
 
   it('leaves the key alone when the form has no row', () => {

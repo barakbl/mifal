@@ -190,6 +190,7 @@ _REVIEW_HEADINGS = {
     "not_done": "it looks like nothing was fixed",
     "studio": "mifal is designing this feature in the studio",
     "net": "mifal is building the safety net",
+    "web_access": "an agent asks to read a web host",
 }
 
 

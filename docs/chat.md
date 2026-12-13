@@ -90,6 +90,7 @@ code as the app's buttons:
 | run_failed | the step that failed and the reason | **Retry** (resume) |
 | merge_failed | the one-line summary | **Retry merge** |
 | needs_review | the PR's title, its risk level and number | **Mark reviewed**, **Open PR** (a GitHub link) |
+| web_access | the host and exact URL, the role and step, and "The agent says: “…”" (the agent's own words in quotes, never an instruction) | **Allow for this run**, **Always allow**, **Always *.suffix** (one host with a subdomain), **Deny**; each answers every host still open |
 
 - **Once per item.** One message per item `id` and chat. The ids sent are stored in the home database (`settings` key
   `chat_attention`), so a restart sends nothing twice; an item that appeared while the server was down is sent at the
@@ -107,13 +108,13 @@ code as the app's buttons:
   19:20: Claude usage limit"), not one per run, and one more when the limit is over ("mifal resumed"). The message has
   no buttons; the attention item belongs to the account and disappears when the limit ends.
 - **Switches.** Global Settings → Chat has one switch per kind (`chat.notify_question`, `notify_environment`,
-  `notify_run_failed`, `notify_merge_failed`, `notify_needs_review`, `notify_usage_limit`), all on by default; they matter when a chat
+  `notify_run_failed`, `notify_merge_failed`, `notify_needs_review`, `notify_usage_limit`; a web access request uses `notify_question`), all on by default; they matter when a chat
   service runs. An item of a kind that is off is not remembered, so it is pushed when you turn the kind on if it still
   waits.
 - **Limits.** At most one message per item. When more than 5 new items are found within a minute they are sent as one
   summary message (no buttons) instead.
 - **Who.** Only chats in the allow-list get a message, and only they can press a button. Prod verify messages are
-  separate and unchanged. Callbacks: `i:<item>:<a|r|m|v>` (Answer, Retry, Retry merge, Mark reviewed), `iy:<item>`
+  separate and unchanged. Callbacks: `i:<item>:<a|r|m|v|wr|wa|ws|wd>` (Answer, Retry, Retry merge, Mark reviewed; web access: this run, always, always `*.suffix`, deny), `iy:<item>`
   (send the confirmed answer), `in:<item>` (cancel).
 
 ## The `ChatService` contract
