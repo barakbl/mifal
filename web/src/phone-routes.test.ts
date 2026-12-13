@@ -59,4 +59,11 @@ describe('phone audit route list', () => {
   it('points featureDirs at folders that exist', () => {
     for (const r of list.routes) for (const d of r.featureDirs) expect(fs.existsSync(path.join(__dirname, '../..', d)), `${r.pattern}: ${d}`).toBe(true)
   })
+
+  it('has known failures only for routes in the list (no dead entries such as "*")', () => {
+    const known = JSON.parse(fs.readFileSync(path.join(__dirname, '../e2e/phone-audit-known.json'), 'utf8')) as { known: { route: string }[] }
+    const have = new Set(list.routes.map((r) => r.pattern))
+    const dead = known.known.map((k) => k.route).filter((r) => !have.has(r))
+    expect(dead, `phone-audit-known.json routes not in phone-routes.json: ${[...new Set(dead)].join(', ')}`).toEqual([])
+  })
 })

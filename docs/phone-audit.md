@@ -55,6 +55,8 @@ of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_
 The UI and UX reviewers' brief has a `## Phone audit` section when the diff touches a feature folder of a route: the contact-sheet images of those
 pages at 360 and 390 px, light and dark, `before` and `after` (`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`). When the folders
 are not there, the section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not
-checked in a browser. Generating the before/after shots automatically in a run is not done yet.
+checked in a browser. Generating the before/after shots automatically in a run is not done yet (deferred: a follow-up ticket; `mifal phone-audit --route <pattern>` makes them by hand).
+
+Not reproduced yet by the seed: the Daily day separator and the Follow-ups Ask button of the sideways-scroll ticket (#729). The board (622 px) and Knowledge (625 px) overflow, with widths that differ from the ticket's 674 and 600 px. Run chips are covered by the run-page route. Add them to `phone-seed.ts` (`mockContent`) when #729 lands, so the audit shows them fixed.
 
 The phone rules the audit enforces are in `docs/navigation.md` ("Phone rules").
