@@ -206,7 +206,7 @@ export function RunHeader({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
           {merge
-            ? <span data-testid="run-merge-status" data-merge={merge.kind}><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
+            ? <span data-testid="run-merge-status" data-merge={merge.kind} className="inline-flex max-w-full min-w-0 break-words [&>*]:max-w-full [&>*]:whitespace-normal"><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
             : <StatusBadge status={r.status} />}
           {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
           {wf && (

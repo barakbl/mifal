@@ -117,6 +117,18 @@ describe('DailyStartPage', () => {
     expect(await screen.findByTestId('daily-participants')).toBeInTheDocument()
   })
 
+  it('puts each separator after its item, so a wrapped line never starts with a dot', async () => {
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap() })
+    renderPage()
+    const line = await screen.findByTestId('daily-recap-line')
+    const items = [...line.querySelectorAll(':scope > span')].filter((el) => el.querySelector('button'))
+    expect(items.length).toBeGreaterThan(1)
+    items.forEach((el, i) => {
+      const dot = [...el.children].find((c) => c.textContent === '·')
+      expect(dot, `item ${i}`).toBe(i < items.length - 1 ? el.lastElementChild : undefined)
+    })
+  })
+
   it('shows the "Since last daily" line with counts that open their tickets', async () => {
     m.dailyPreview.mockResolvedValue({ ...READY, recap: recap() })
     renderPage()
