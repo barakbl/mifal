@@ -44,7 +44,9 @@ export function WebAccessBanner({ record }: { record: RunRecord }) {
   })
   const live = record.status === 'running' || record.status === 'queued'
   if (!live || open.length === 0 || number === undefined) return null
-  const until = holdUntil(open)
+  const held = holdUntil(open)
+  // hide the line once the (default) hold time has passed: a past time would mislead
+  const until = held && held.getTime() > Date.now() ? held : null
   const answered = open.every((q) => picks[q.host] !== undefined)
   const sent = sentKey === key
   return (
@@ -52,7 +54,7 @@ export function WebAccessBanner({ record }: { record: RunRecord }) {
       <h2 className="flex items-center gap-2 text-sm font-semibold"><GlobeIcon className="size-4" aria-hidden /> An agent asks to read {open.length === 1 ? 'a web host' : `${open.length} web hosts`}</h2>
       {until && (
         <p className="text-xs text-muted-foreground" data-testid="web-access-hold">
-          The agent’s call waits until {until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, then the step pauses until you answer.
+          The agent’s call waits until about {until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (the default hold; the repo setting may differ), then the step pauses until you answer.
         </p>
       )}
       <WebHostChoices hosts={open} picks={picks} onChange={setPicks} disabled={send.isPending || sent} />

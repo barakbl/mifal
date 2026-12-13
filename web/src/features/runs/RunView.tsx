@@ -123,8 +123,8 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
     if (!detail) return []
     const merge = mergeHeaderState(detail.record, detail.merge_stages, board.data)
     const verifySeq = board.data?.cards.find((c) => c.number === Number(detail.record.ticket))?.verify?.seq
-    return buildMergeStages(detail.record, merge, board.data).map((s) => (s.id === 'verify' ? { ...s, canOpen: verifySeq != null } : s))
-  }, [detail, board.data])
+    return buildMergeStages(detail.record, merge, board.data).map((s) => (s.id === 'verify' ? { ...s, canOpen: verifySeq != null } : s.id === 'merge' ? { ...s, canOpen: hasMerge } : s))
+  }, [detail, board.data, hasMerge])
   const gotoStage = useCallback((id: 'merge' | 'verify') => {
     if (id === 'merge') { scrollToMerge(); return }
     const seq = board.data?.cards.find((c) => c.number === Number(detail?.record.ticket))?.verify?.seq

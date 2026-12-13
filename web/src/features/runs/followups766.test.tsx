@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +35,15 @@ describe('FlowStrip stages', () => {
     const chip = screen.getByTestId('flow-stage')
     expect(chip).toHaveAttribute('aria-disabled', 'true')
     expect(chip).toHaveAttribute('title', 'Prod verify has not started yet')
+    await userEvent.click(chip)
+    expect(onStage).not.toHaveBeenCalled()
+  })
+
+  it('a Merge chip with no Merge section yet is muted too', async () => {
+    const onStage = vi.fn()
+    render(<FlowStrip columns={cols as never} status="succeeded" onSelect={() => {}} stages={[stage({ id: 'merge', name: 'Merge', canOpen: false })]} onStage={onStage} />)
+    const chip = screen.getByTestId('flow-stage')
+    expect(chip).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(chip)
     expect(onStage).not.toHaveBeenCalled()
   })
@@ -147,9 +156,19 @@ describe('WebAccessBanner', () => {
     expect(m.answerWebAccess).toHaveBeenCalledTimes(1)
   })
 
-  it('says how long the call is held', () => {
-    renderBanner(record([req('a.example.org')]))
-    expect(screen.getByTestId('web-access-hold')).toHaveTextContent(/waits until .*then the step pauses/)
+  it('says how long the call is held, and hides the line once that time has passed', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-13T10:05:00Z'))
+      renderBanner(record([req('a.example.org')]))
+      expect(screen.getByTestId('web-access-hold')).toHaveTextContent(/waits until about .*then the step pauses/)
+      cleanup()
+      vi.setSystemTime(new Date('2026-12-13T10:30:00Z'))
+      renderBanner(record([req('a.example.org')]))
+      expect(screen.queryByTestId('web-access-hold')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
     expect(holdUntil([{ source: 'hook', created_at: '2026-12-13T10:00:00Z' }])?.toISOString()).toBe('2026-12-13T10:10:00.000Z')
     expect(holdUntil([{ source: 'plan', created_at: '2026-12-13T10:00:00Z' }])).toBeNull()
   })
