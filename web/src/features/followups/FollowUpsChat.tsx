@@ -273,7 +273,7 @@ export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
             <MessageSquareIcon /> Ask
           </Button>
           <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
-            <DrawerContent data-testid="followups-chat-panel" className="h-[85dvh] max-h-[85dvh]">
+            <DrawerContent data-testid="followups-chat-panel" className="h-[min(85dvh,calc(var(--vvh,100dvh)*0.85))] max-h-[calc(var(--vvh,100dvh)*0.85)] data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]!">
               <DrawerHeader className="flex-row items-center pb-1 text-left">
                 <div className="min-w-0 flex-1">
                   <DrawerTitle>Ask about follow-ups</DrawerTitle>

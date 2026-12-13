@@ -125,7 +125,7 @@ export function CommandPalette() {
   if (isMobile) {
     return (
       <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
-        <DrawerContent className="h-[calc(100dvh-1.5rem)]! pb-[env(safe-area-inset-bottom)]">
+        <DrawerContent className="h-[calc(var(--vvh,100dvh)-1.5rem)]! data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! pb-[env(safe-area-inset-bottom)]">
           <DrawerTitle className="sr-only">Command palette</DrawerTitle>
           <DrawerDescription className="sr-only">Search for a command to run</DrawerDescription>
           <CommandRoot {...rootProps} className="min-h-0 flex-1 rounded-none! bg-transparent">

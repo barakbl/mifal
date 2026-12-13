@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { Link, useSearchParams } from 'react-router'
 import { ArrowRightIcon, CheckCheckIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -265,6 +266,7 @@ export function ReviewForm(props: ReviewFormProps) {
 function ReviewFormBody({
   number, ticket, seq, stepId, commentUrl, layout = 'sheet', onDone, onReturnToBacklog, review, output,
 }: ReviewFormProps & { review: StepReview; output: string | null }) {
+  const autoFocusOk = useAutoFocus()
   const repo = useRepoId()
   const key = draftKey(repo, ticket, seq, stepId)
   const questions = review.kind === 'questions' ? review.questions : []
@@ -459,7 +461,7 @@ function ReviewFormBody({
             <label htmlFor={`${formId}-close-note`} className="text-xs font-medium text-muted-foreground">Comment on the issue (optional)</label>
             <Textarea
               id={`${formId}-close-note`}
-              autoFocus
+              autoFocus={autoFocusOk}
               value={closeNote}
               onChange={(e) => setCloseNote(e.target.value)}
               placeholder="Closed from mifal: nothing to do"
@@ -478,7 +480,7 @@ function ReviewFormBody({
             <CheckIcon /> {close.isPending ? 'Closing…' : 'Close issue'}
           </Button>
         ) : (
-          <Button variant="destructive" className="max-md:h-11" autoFocus onClick={() => void returnToBacklog()} disabled={busy} data-testid="confirm-backlog">
+          <Button variant="destructive" className="max-md:h-11" autoFocus={autoFocusOk} onClick={() => void returnToBacklog()} disabled={busy} data-testid="confirm-backlog">
             <InboxIcon /> {backlog.isPending ? 'Returning…' : 'Return to backlog'}
           </Button>
         )}

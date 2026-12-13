@@ -1,5 +1,6 @@
 // Approve a screen: every state's thumbnail (360 px and desktop) first, so the person approves what they see. A single
 // state can still be overridden as "not needed" (a reason, as the shot override has it).
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -13,6 +14,7 @@ export function ApproveDialog({ number, option, version, screen, busy, onOverrid
   onOverride?: (screen: string, state: string, reason: string | null) => void
   onApprove: () => void; onClose: () => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const repo = useRepoId()
   const [open, setOpen] = useState<string | null>(null)
   const [reason, setReason] = useState('')
@@ -43,7 +45,7 @@ export function ApproveDialog({ number, option, version, screen, busy, onOverrid
                 )}
                 {onOverride && open === name && (
                   <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onOverride(screen.screen, st.state, reason.trim()); setOpen(null) } }}>
-                    <Input value={reason} maxLength={200} aria-label={`Why ${name} needs no screenshot`} placeholder="Why no screenshot is needed" className="min-w-0 flex-1 max-md:h-11" autoFocus onChange={(e) => setReason(e.target.value)} />
+                    <Input value={reason} maxLength={200} aria-label={`Why ${name} needs no screenshot`} placeholder="Why no screenshot is needed" className="min-w-0 flex-1 max-md:h-11" autoFocus={autoFocusOk} onChange={(e) => setReason(e.target.value)} />
                     <Button type="submit" size="sm" className="max-md:h-11" disabled={busy || !reason.trim()}>Save</Button>
                     <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => setOpen(null)}>Cancel</Button>
                   </form>

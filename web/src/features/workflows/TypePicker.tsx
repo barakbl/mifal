@@ -1,4 +1,5 @@
 // Shared by the New workflow dialog ("+ New type…") and the Workflow types settings: name, icon grid, color swatches.
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useId, useRef, type KeyboardEvent } from 'react'
 import { CheckIcon } from 'lucide-react'
 import { Input } from '@/components/ui/input'
@@ -103,6 +104,7 @@ export function TypeFields({ value, onChange, nameError, autoFocus, testIdPrefix
   autoFocus?: boolean
   testIdPrefix?: string
 }) {
+  const autoFocusOk = useAutoFocus()
   const uid = useId()
   return (
     <div className="grid gap-4">
@@ -114,7 +116,7 @@ export function TypeFields({ value, onChange, nameError, autoFocus, testIdPrefix
             id={`${uid}-name`}
             data-testid={`${testIdPrefix}-name`}
             value={value.name}
-            autoFocus={autoFocus}
+            autoFocus={autoFocusOk && autoFocus}
             autoComplete="off"
             maxLength={40}
             placeholder="Bug fixing"

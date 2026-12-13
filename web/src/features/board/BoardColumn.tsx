@@ -1,4 +1,5 @@
 import { Hint } from '@/components/hint'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { createContext, memo, useContext, useMemo, useState } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import {
@@ -277,11 +278,12 @@ export const BoardColumnView = memo(function BoardColumnView({
 
 /** Query input row under the Backlog header (shown once the search toggle is on or a query exists). */
 function BacklogSearch({ filter, onChange }: { filter: BacklogFilter; onChange: (f: BacklogFilter) => void }) {
+  const autoFocusOk = useAutoFocus()
   return (
     <div className="px-2 pb-2">
       <Input
         type="search"
-        autoFocus={filter.query === ''}
+        autoFocus={autoFocusOk && (filter.query === '')}
         value={filter.query}
         onChange={(e) => onChange({ ...filter, query: e.target.value })}
         placeholder="Search title or #number"

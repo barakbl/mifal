@@ -1,5 +1,6 @@
 // The small box next to the element picked in the focus view's inspector: a note and two actions. Ask puts the element into
 // a chat message; Request change makes an `approved` item on the changes list at that element.
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { Hint } from '@/components/hint'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageCircleQuestionIcon, MapPinIcon, XIcon } from 'lucide-react'
@@ -20,6 +21,7 @@ export function InspectorBox({ click, frame, docked, busy, canRequest, onAsk, on
   onRequest: (text: string) => void
   onClose: () => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const [text, setText] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
@@ -50,7 +52,7 @@ export function InspectorBox({ click, frame, docked, busy, canRequest, onAsk, on
         <Button variant="ghost" size="icon" className="-mt-1 -mr-1 size-8 max-md:size-11" aria-label="Close" data-testid="inspector-close" onClick={onClose}><XIcon /></Button>
       </div>
       <Textarea
-        autoFocus aria-label="Your note" data-testid="inspector-text" value={text} rows={2} maxLength={1000}
+        autoFocus={autoFocusOk} aria-label="Your note" data-testid="inspector-text" value={text} rows={2} maxLength={1000}
         placeholder="A question, or what should change here…" onChange={(e) => setText(e.target.value)}
       />
       <div className="flex flex-wrap justify-end gap-2">

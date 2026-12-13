@@ -1,6 +1,7 @@
 // The review controls of one demo version (the findings themselves are items on the changes list, ChangesPanel.tsx): the
 // Review button, the progress, the round's counts, mifal's own warnings about the demo build, the states with no
 // screenshot, and what blocks "Finish design" (only blocking findings do).
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useState } from 'react'
 import { CheckCircle2Icon, CircleAlertIcon, Loader2Icon, ScanEyeIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,7 @@ function MissingShots({
   gate: FinishGate; editable: boolean; busy: boolean; retaking: boolean; asking: boolean; asked: boolean; paused: boolean
   onRetake: () => void; onAskDesigner: (names: string[]) => void; onOverride: (screen: string, state: string, reason: string | null) => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const missing = gate.missing_shots ?? []
   const overrides = Object.entries(gate.overrides ?? {})
   const [open, setOpen] = useState<string | null>(null)
@@ -45,7 +47,7 @@ function MissingShots({
                     >
                       <Input
                         value={reason} maxLength={200} aria-label={`Why ${name} needs no screenshot`} placeholder="Why no screenshot is needed"
-                        className="min-w-0 flex-1 max-md:h-11" data-testid="override-reason" autoFocus onChange={(e) => setReason(e.target.value)}
+                        className="min-w-0 flex-1 max-md:h-11" data-testid="override-reason" autoFocus={autoFocusOk} onChange={(e) => setReason(e.target.value)}
                       />
                       <Button type="submit" size="sm" className="max-md:h-11" data-testid="override-save" disabled={busy || !reason.trim()}>Override</Button>
                       <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => setOpen(null)}>Cancel</Button>

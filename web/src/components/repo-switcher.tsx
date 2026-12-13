@@ -15,7 +15,7 @@ import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { tildify } from '@/features/repos/lib'
 import { WorkflowCountChips } from '@/features/workflows/WorkflowCountChips'
 import { MOD_LABEL, useHotkey } from '@/hooks/use-hotkey'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { useIsMobile, useAutoFocus } from '@/hooks/use-mobile'
 import type { RepoSummary } from '@/lib/api/types'
 import { repoPageOf, repoPagePath, useCurrentRepo, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -101,6 +101,7 @@ function SwitcherBody({ repos, loading, currentId, onPick, onAll, onAdd }: {
   onAll: () => void
   onAdd: () => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const search = useRepoSwitcher((st) => st.search)
   const setSearch = useRepoSwitcher((st) => st.setSearch)
   // We filter and order the list ourselves (`shouldFilter={false}`) and control the highlighted item: cmdk's own
@@ -141,7 +142,7 @@ function SwitcherBody({ repos, loading, currentId, onPick, onAll, onAdd }: {
       className="rounded-none! bg-transparent p-0"
       loop
     >
-      <CommandInput placeholder="Search repos…" aria-label="Search repos" data-testid="repo-switcher-input" autoFocus value={search} onValueChange={onSearch} />
+      <CommandInput placeholder="Search repos…" aria-label="Search repos" data-testid="repo-switcher-input" autoFocus={autoFocusOk} value={search} onValueChange={onSearch} />
       <CommandList className="max-h-[min(22rem,60dvh)] max-md:max-h-none max-md:flex-1" aria-label="Repos">
         {loading && <p role="status" aria-busy="true" data-testid="repo-switcher-loading" className="py-6 text-center text-sm text-muted-foreground">Loading repos…</p>}
         {noMatch && <p role="status" data-testid="repo-switcher-empty" className="py-6 text-center text-sm">No repo matches.</p>}
@@ -248,7 +249,7 @@ export function RepoSwitcher({ className }: { className?: string }) {
           {triggerContent}
         </button>
         <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
-          <DrawerContent className="h-[calc(100dvh-1.5rem)]! pb-[env(safe-area-inset-bottom)]">
+          <DrawerContent className="h-[calc(var(--vvh,100dvh)-1.5rem)]! data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! pb-[env(safe-area-inset-bottom)]">
             <DrawerTitle className="px-4 pt-1 pb-2 text-base font-semibold">Switch repo</DrawerTitle>
             <DrawerDescription className="sr-only">Search your repos, switch to one, or add a new repo</DrawerDescription>
             <div className="flex min-h-0 flex-1 flex-col px-2">{body}</div>

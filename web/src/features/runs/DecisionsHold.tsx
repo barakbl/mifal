@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, HourglassIcon, PencilIcon, SendIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -18,6 +19,7 @@ export function plannerStep(steps: StepRecord[]): StepRecord | null {
 
 /** One decision: its choice, and Change, which opens the alternatives as buttons plus an "Other" field. */
 function HeldDecision({ decision, busy, onChange }: { decision: Decision; busy: boolean; onChange: (choice: string, note: string) => void }) {
+  const autoFocusOk = useAutoFocus()
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState('')
   const [other, setOther] = useState(false)
@@ -67,7 +69,7 @@ function HeldDecision({ decision, busy, onChange }: { decision: Decision; busy: 
           </div>
           {other && (
             <Textarea
-              autoFocus value={choice} onChange={(e) => setChoice(e.target.value)} placeholder="Your choice"
+              autoFocus={autoFocusOk} value={choice} onChange={(e) => setChoice(e.target.value)} placeholder="Your choice"
               aria-label="Your choice" data-testid={`other-${decision.id}`} className="max-h-40 min-h-16 bg-background md:text-sm"
             />
           )}

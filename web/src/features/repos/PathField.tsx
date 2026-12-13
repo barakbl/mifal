@@ -1,4 +1,5 @@
 import { Hint } from '@/components/hint'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -60,6 +61,7 @@ interface PathFieldProps {
 
 /** Path input with live directory autocomplete (↑↓ move, Tab/→ complete + "/", Enter pick, Esc close). */
 export function PathField({ value, onChange, id, autoFocus, invalid, describedBy, placeholder = '~/dev/my-project', testId }: PathFieldProps) {
+  const autoFocusOk = useAutoFocus()
   const uid = useId()
   const listId = `${uid}-list`
   const [focused, setFocused] = useState(false)
@@ -142,7 +144,7 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           value={value}
-          autoFocus={autoFocus}
+          autoFocus={autoFocusOk && autoFocus}
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"

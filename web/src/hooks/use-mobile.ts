@@ -4,3 +4,11 @@ import { useMediaQuery } from '@/lib/media'
 export function useIsMobile(): boolean {
   return useMediaQuery('(max-width: 767px)')
 }
+
+/**
+ * `autoFocus` for a field that opens the keyboard on a phone: true on desktop only. On a phone, focus moves in
+ * only when the person opened the sheet to type in it (see `ConfirmSheet`'s `initialFocus`).
+ */
+export function useAutoFocus(): boolean {
+  return !useIsMobile()
+}

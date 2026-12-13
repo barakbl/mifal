@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import type { BrainRefusal, BrainRefusalCode } from '@/lib/api/types'
 
 export const REFUSAL_LABEL: Record<BrainRefusalCode, string> = {
@@ -18,6 +19,7 @@ export const refusalReady = (r: BrainRefusal | undefined): r is BrainRefusal => 
 export function ReasonPicker({ id, value, onChange, label = 'Why not?' }: {
   id: string; value: BrainRefusal | undefined; onChange: (v: BrainRefusal) => void; label?: string
 }) {
+  const autoFocusOk = useAutoFocus()
   return (
     <div className="mt-3" data-testid="reason-picker">
       <p id={`${id}-label`} className="text-xs font-medium">
@@ -42,7 +44,7 @@ export function ReasonPicker({ id, value, onChange, label = 'Why not?' }: {
       </div>
       {value?.code === 'other' && (
         <input
-          type="text" value={value.text} maxLength={300} aria-label="Why not? (a line of text)" data-testid="reason-text" autoFocus
+          type="text" value={value.text} maxLength={300} aria-label="Why not? (a line of text)" data-testid="reason-text" autoFocus={autoFocusOk}
           onChange={(e) => onChange({ code: 'other', text: e.target.value })} placeholder="What is wrong with it?"
           className="mt-2 block h-9 w-full rounded-lg border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
         />

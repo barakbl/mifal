@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { DisabledReason } from '@/components/hint'
 import { useComposerKeys } from '@/lib/composer-keys'
 import { ArrowLeftIcon, ArrowRightIcon, BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
@@ -767,6 +768,7 @@ function TicketForm({
   toggle?: ToggleMode
   onToggle?: (mode: ToggleMode) => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const set = <K extends keyof TicketDraft>(key: K, value: TicketDraft[K]) => onChange({ ...draft, [key]: value })
   const rows = useRef<(HTMLInputElement | null)[]>([])
   const setFocusRow = (i: number) => requestAnimationFrame(() => rows.current[i]?.focus()) // after the row renders
@@ -795,7 +797,7 @@ function TicketForm({
         <Input
           id="ticket-title"
           data-testid="ticket-title"
-          autoFocus
+          autoFocus={autoFocusOk}
           value={draft.title}
           maxLength={MAX_TITLE}
           disabled={disabled}
