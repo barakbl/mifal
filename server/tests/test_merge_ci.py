@@ -128,15 +128,15 @@ def test_a_changed_test_that_failed_the_stability_job_gets_a_line_in_the_stage(l
     assert fake(live).get_pr(pr).state == "merged"  # a warning only
 
 
-def test_three_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_fourth_adds_a_comment(live, waits):
-    for number, run in ((81, 801), (82, 802), (83, 803), (84, 804)):
+def test_two_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_third_adds_a_comment(live, waits):
+    for number, run in ((81, 801), (82, 802), (83, 803)):
         pr = running(live, number, run)
         fake(live).set_run_report(run, merge_ci.RERUN_TEXT, json.dumps(  # a fix ticket needs a failure text
             {"nodeid": TEST_RACE, "when": "call", "longrepr": "assert 1 == 2"}) + "\n")
         start(live, number)
         green(live, pr)
         wait_for_stages(live)
-        if number in (81, 82):
+        if number == 81:
             assert fix_tickets(live) == []
     tickets = fix_tickets(live)
     assert len(tickets) == 1
@@ -145,11 +145,11 @@ def test_three_flakes_in_a_week_open_one_low_priority_fix_ticket_and_a_fourth_ad
     body = fake(live).get_issue(t.number).body
     assert "docs/flaky-tests.md" in body and "PR #" in body
     row = flaky.get(engine(live), TEST_RACE)
-    assert row.count == 4 and row.fix_ticket == t.number
+    assert row.count == 3 and row.fix_ticket == t.number
     # claimed for the board's workflow with low priority (it runs now only because no other task waits)
     card = board_card(live, t.number)
     assert card["workflow_id"] == "default" and card["low_priority"] is True
-    # the fourth flake commented on the open ticket instead of opening another
+    # the third flake commented on the open ticket instead of opening another
     assert any("flaked again" in c for c in fake(live).comment_bodies(t.number))
 
 

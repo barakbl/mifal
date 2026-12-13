@@ -36,17 +36,16 @@ def test_same_report_twice_is_one_occurrence(engine):
     assert not again.added and again.row.count == 1
 
 
-def test_three_flakes_in_a_week_are_due_a_fix_ticket_once(engine):
+def test_two_flakes_in_a_week_are_due_a_fix_ticket_once(engine):
     rec(engine, "a1", at=T0)
-    rec(engine, "b2", at=T0 + timedelta(days=1))
-    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0 + timedelta(days=1))
+    assert not flaky.fix_ticket_due(flaky.get(engine, TID), T0)
     rec(engine, "c3", at=T0 + timedelta(days=2))
     assert flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))
     assert not flaky.claim_fix_ticket(engine, TID, T0 + timedelta(days=2))  # claimed: no second ticket
     flaky.set_fix_ticket(engine, TID, 55)
     rec(engine, "d4", at=T0 + timedelta(days=3))
     row = flaky.get(engine, TID)
-    assert row.fix_ticket == 55 and row.count == 4 and not flaky.fix_ticket_due(row, T0 + timedelta(days=3))
+    assert row.fix_ticket == 55 and row.count == 3 and not flaky.fix_ticket_due(row, T0 + timedelta(days=3))
 
 
 def test_flakes_more_than_a_week_apart_do_not_open_a_ticket(engine):
@@ -160,13 +159,14 @@ def test_a_local_source_stores_the_run_step_and_commit(engine, source):
 def test_a_check_and_a_repair_on_one_commit_are_two_occurrences_but_a_repeat_is_not(engine):
     assert local(engine, "check").added and local(engine, "repair").added
     assert not local(engine, "check").added
-    assert flaky.get(engine, TID).count == 2
+    row = flaky.get(engine, TID)
+    assert len(flaky.occurrences(row)) == 2 and row.count == 1  # one run: one count
 
 
 def test_local_flakes_count_towards_the_fix_ticket_but_not_the_quarantine(engine):
     local(engine, "check", head="l1", at=T0)
-    local(engine, "repair", head="l2", at=T0 + timedelta(days=1))
-    local(engine, "base", head="l3", at=T0 + timedelta(days=1))
+    flaky.record_flake(engine, TID, pr=None, head="l3", run_url="", source="base", now=T0 + timedelta(days=1),
+                       run="13/1", excerpt="E   assert 1 == 2")  # a second run
     row = flaky.get(engine, TID)
     assert flaky.fix_ticket_due(row, T0 + timedelta(days=2))
     assert not flaky.quarantine_due(row, T0 + timedelta(days=2))
@@ -194,7 +194,7 @@ def test_the_fix_ticket_body_says_where_a_local_flake_came_from(engine):
 # ---- any source, overloaded runs, the clean-up (#383) -------------------------------------------------------------
 
 
-def test_three_local_occurrences_in_seven_days_open_one_low_priority_fix_ticket(tmp_path):
+def test_two_local_runs_in_seven_days_open_one_low_priority_fix_ticket(tmp_path):
     import asyncio
 
     from mifal import flaky_tickets
@@ -203,8 +203,8 @@ def test_three_local_occurrences_in_seven_days_open_one_low_priority_fix_ticket(
 
     engine = make_engine(tmp_path / "t.sqlite")
     create_tables(engine)
-    for i in range(3):
-        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run="1/1", step="s",
+    for i in range(2):
+        flaky.record_flake(engine, TID, pr=None, head=f"h{i}", run_url="", source="check", run=f"{i}/1", step="s",
                            excerpt="E   assert 1 == 2")
     hub = FakeGitHub()
     opened = asyncio.run(flaky_tickets.open_due(engine, hub, None, [TID]))
@@ -308,3 +308,59 @@ def test_a_dormant_row_is_ignored_by_known_flaky_quarantine_and_fix_tickets(engi
     assert flaky.known_flaky(engine, [TID], now) == {}
     assert not flaky.quarantine_due(row, now) and not flaky.fix_ticket_due(row, now)
     assert flaky.quarantine(engine, TID) is False
+
+
+def rec_run(engine, run, source="check", at=T0, excerpt="E   assert 1 == 2", load=False, test=TID):
+    return flaky.record_flake(engine, test, pr=None, head="base1", run_url="", source=source, now=at, run=run,
+                              step=f"s-{source}", excerpt=excerpt, load=load)
+
+
+def test_one_run_counts_once_whatever_the_source(engine):
+    rec_run(engine, "5/1", "repair")
+    rec_run(engine, "5/1", "check")
+    row = flaky.get(engine, TID)
+    assert len(flaky.occurrences(row)) == 2 and row.count == 1
+    assert flaky.runs_seen(row, T0) == 1 and not flaky.fix_ticket_due(row, T0)
+    rec_run(engine, "6/1", "check", at=T0 + timedelta(days=1))
+    row = flaky.get(engine, TID)
+    assert row.count == 2 and flaky.runs_seen(row, T0 + timedelta(days=1)) == 2
+    assert flaky.fix_ticket_due(row, T0 + timedelta(days=1))
+
+
+def test_ci_retry_and_rerun_of_one_head_count_once(engine):
+    rec(engine, "a1", source="retry")
+    rec(engine, "a1", source="rerun")
+    row = flaky.get(engine, TID)
+    assert row.count == 1 and flaky.runs_seen(row, T0) == 1
+
+
+def test_a_load_occurrence_is_shown_but_does_not_count(engine):
+    rec_run(engine, "5/1", load=True)
+    rec_run(engine, "6/1", load=True, source="repair")
+    row = flaky.get(engine, TID)
+    assert row.count == 0 and flaky.runs_seen(row, T0) == 0 and flaky.load_runs(row, T0) == 2
+    assert not flaky.fix_ticket_due(row, T0)
+    again = rec_run(engine, "5/1")  # the same occurrence repeats with fewer runs going: it counts
+    assert again.added
+    row = flaky.get(engine, TID)
+    assert row.count == 1 and flaky.runs_seen(row, T0) == 1 and flaky.load_runs(row, T0) == 1
+    rec_run(engine, "7/1", at=T0 + timedelta(hours=1))
+    assert flaky.fix_ticket_due(flaky.get(engine, TID), T0 + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("TimeoutError: condition not met", True), ("Failed: Timeout >120.0s", True),
+    ("engine did not become idle", True), ("assert 1 == 2", False), ("", False)])
+def test_is_timeout(text, expected):
+    assert flaky.is_timeout(text) is expected
+
+
+def test_the_view_gives_the_runs_and_the_runs_under_load(engine):
+    from mifal.api.flaky_routes import view
+
+    rec_run(engine, "5/1", "repair")
+    rec_run(engine, "5/1", "check")
+    rec_run(engine, "6/1", "check", load=True)
+    v = view(flaky.get(engine, TID), T0)
+    assert (v.runs, v.load_runs) == (1, 1)
+    assert [o.load for o in v.occurrences] == [True, False, False]

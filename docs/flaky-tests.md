@@ -69,7 +69,20 @@ recognised by this comparison; it counts as a base failure only if it happened t
 The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last seen, count, state, the quarantine time, the
 fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, the failure text, how it was seen: `retry`, `rerun` or
 `quarantine-job` in CI; `nightly` from the flake hunt; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step; `base` from a base-commit run). States: `active`, `quarantined`, `dormant`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
-**Flaky tests** panel on the repo's Logs page lists it: test, state, count, last seen, days in quarantine, fix ticket.
+**Flaky tests** panel on the repo's Logs page lists it: test, state, **Seen in N runs** (the occurrences are in the row's detail), last seen, days in quarantine, fix ticket.
+
+**One run counts once (#726).** `count` and the fix-ticket rule count distinct runs, not occurrences: occurrences with the
+same run (`<ticket>/<seq>`) are one, whatever the source (`check`, `repair`, a rerun step, the run's base check), and CI
+occurrences count once per PR head. Each stays in the occurrences list. So a Repair verdict and the rerun of one run give
+Seen in 1 run and open no fix ticket; two different runs within 7 days do. A timeout (`TimeoutError`, pytest-timeout, "did
+not become idle") of a local run recorded while 3 or more runs execute checks (`LOAD_RUNS`) is saved with `load: true`: it
+shows in the detail and as "(N under load)" in the Seen-in count, but does not count towards the fix ticket. The same
+occurrence recorded again with fewer than 3 runs going counts normally.
+
+**The 7-10 Dec cleanup (#726).** A second one-time pass (setting `flaky_registry_cleaned_726`) removes the `base`
+occurrences with no failure text dated 7 Dec 00:00 UTC to 10 Dec 13:28 UTC (the merge of #615: the 30 records of 7 Dec
+16:00 fell before the #614 window), then recomputes counts from the distinct runs left and deletes the rows left empty.
+It is idempotent.
 The panel also shows **Seen in** for each test (CI, Local check or Repair) and the **Last source** of its newest occurrence.
 It opens on **Active** and has a button per state with its count (active, quarantined, dormant, fixed); a dormant row is
 dimmed and says "not seen since <date>". The panel is hidden while the registry is empty.
@@ -112,6 +125,11 @@ retry and rerun, the main rerun, the Tests step and Repair, the nightly hunt) no
 - **No failure text, no ticket.** A fix ticket needs at least one occurrence with a failure text: without it the Coder has
   nothing to work with. The base run keeps the first run's failure text for this. A flake of a local check has none unless
   another source recorded one.
+- **Bursts per run and per window (#726).** The guard keeps a 30-minute log (`BURST_WINDOW`, setting `flaky_burst_log`) of
+  the tests of every local source (`base`, `check`, `repair`, `main`). More than 10 distinct tests from **one run**
+  (`RUN_BURST`), across calls and steps, or more than 20 distinct tests from **all local sources** (`WINDOW_BURST`), is an
+  environment problem too: the same handling (nothing recorded, one `warning` event, the one notice). Twelve tests from
+  twelve different runs in a day trip nothing. A call that trips is still logged, so the next call of the burst trips too.
 - **Burst limit.** At most 3 fix tickets (`MAX_TICKETS_PER_HOUR`) open per hour per repo. A test that is due beyond that
   stays due and is held; the same notice is raised. The next flake of it after the hour opens it.
 
@@ -130,7 +148,8 @@ whole check runs. A quarantined test is still deselected, as before. If the reru
 are recorded. If it fails, or one failing test is unknown, the usual path follows (Repair, Coder, or the question), and
 the question names the known flaky tests. One rerun per check per run, the same limit as the Repair flake verdict.
 
-Local occurrences count towards the fix ticket (2 within 7 days), which opens at the next CI flake of that test. They
+Local occurrences count towards the fix ticket (2 runs within 7 days; a run counts once, so its Repair verdict and its
+rerun are one; a timeout recorded under load is tagged and does not count), which opens at the next CI flake of that test. They
 never count towards the quarantine, which keeps needing two CI runs that failed both attempts.
 
 ### The GitHub CI node's re-run (#393)
@@ -275,7 +294,7 @@ Coder's rules and in the reviewer's brief (`seeds/agents`).
 - **A really red base.** The ids that failed twice are stored for that commit. Every run on it passes its Tests step as
   `preexisting` for exactly those ids: no Coder, no Repair, no question. One ticket "main is red: ..." goes to the top of
   Ready and one `base_red` item shows in the inbox, however many runs hit it.
-- **Fix tickets.** Three flakes in 7 days, from any source (CI, a local check, a repair step, a base run), open the fix ticket.
+- **Fix tickets.** Flakes in two runs within 7 days (one run counts once), from any source (CI, a local check, a repair step, a base run), open the fix ticket.
 - **Overloaded runs.** A check that retries more than 10 tests, or fails with `ENOSPC` or a timeout, records one warning
   and no flake per test. The registry was cleaned once: only rows with 2 or more occurrences on 2 or more days stayed.
 - **Restack.** The targeted tests after a restack run once more when they fail; a second failure shows on the card.

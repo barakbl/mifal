@@ -521,3 +521,59 @@ def test_the_tick_cleans_the_registry_once_and_retires_dormant_tests_once_a_day(
         assert flaky.get(h.engine, "t.py::false2") is not None  # the cleanup ran once only
 
     run(main())
+
+
+def test_the_726_cleanup_removes_the_leftover_base_burst_once(tmp_path):
+    from mifal.runtime.engine import FLAKY_CLEANED_726
+    from mifal.settings import get_setting
+
+    async def main():
+        h = Harness(tmp_path)
+        burst = datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc)  # before the #614 window, no failure text
+        for i in range(30):
+            flaky.record_flake(h.engine, f"t.py::b{i}", pr=None, head="b1", run_url="", source="base", now=burst)
+        flaky.record_flake(h.engine, "t.py::real", pr=None, head="r1", run_url="", source="retry", now=burst, excerpt="E boom")
+        flaky.record_flake(h.engine, "t.py::real", pr=None, head="b1", run_url="", source="base", now=burst)
+
+        await h.rt.flaky_tick()
+        assert get_setting(h.engine, FLAKY_CLEANED_726)
+        assert [r.test_id for r in flaky.list_all(h.engine)] == ["t.py::real"]
+        real = flaky.get(h.engine, "t.py::real")
+        assert len(flaky.occurrences(real)) == 1 and real.count == 1
+        before = [(r.test_id, r.count, r.occurrences_json) for r in flaky.list_all(h.engine)]
+        again = await asyncio.to_thread(
+            flaky.cleanup_base_incident, h.engine, lambda _n: False,
+            windows=((flaky.INCIDENT_726_START, flaky.INCIDENT_726_END),), recompute=True)
+        assert again["occurrences_removed"] == 0 and again["rows_deleted"] == 0
+        assert [(r.test_id, r.count, r.occurrences_json) for r in flaky.list_all(h.engine)] == before
+
+    run(main())
+
+
+def test_a_timeout_flake_is_tagged_load_when_three_runs_execute_checks(tmp_path):
+    xml = ('<testsuite><testcase classname="tests.test_x" name="test_a"><failure message="TimeoutError: did not become idle"/>'
+           '</testcase><testcase classname="tests.test_x" name="test_a"/></testsuite>')
+
+    async def one(sub, others):
+        h = _local_harness(tmp_path / sub, {"run-tests.sh": ["pass"]})
+        original = h.checks.run
+
+        async def run_and_report(req):
+            (req.step_dir / "junit.xml").write_text(xml)
+            return await original(req)
+
+        h.checks.run = run_and_report  # type: ignore[method-assign]
+        h.rt.checking_runs = lambda: set(others)  # type: ignore[method-assign]
+        await h.rt.start()
+        h.issue()
+        await h.run_to_idle()
+        occ = flaky.occurrences(flaky.get(h.engine, "tests/test_x.py::test_a"))
+        row = flaky.get(h.engine, "tests/test_x.py::test_a")
+        await h.rt.stop()
+        return occ, row
+
+    occ, row = run(one("busy", {"90/1", "91/1"}))  # two others + this run = 3
+    assert len(occ) == 1 and occ[0]["load"] is True and "TimeoutError" in occ[0]["excerpt"]
+    assert row.count == 0 and not flaky.fix_ticket_due(row)
+    occ, row = run(one("quiet", {"90/1"}))
+    assert len(occ) == 1 and not occ[0].get("load") and row.count == 1

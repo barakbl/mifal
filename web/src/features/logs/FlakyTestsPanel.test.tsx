@@ -12,7 +12,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const row = (over: Partial<FlakyTest>): FlakyTest => ({
-  test_id: 'tests/test_a.py::test_race', state: 'active', count: 2, first_seen: '2026-11-20T10:00:00Z', last_seen: '2026-11-26T10:00:00Z',
+  test_id: 'tests/test_a.py::test_race', state: 'active', count: 2, runs: 2, load_runs: 0, first_seen: '2026-11-20T10:00:00Z', last_seen: '2026-11-26T10:00:00Z',
   quarantined_at: null, days_quarantined: null, overdue: false, fix_ticket: null, quarantine_passes: 0, occurrences: [], ...over,
 })
 
@@ -47,6 +47,17 @@ describe('FlakyTestsPanel', () => {
     expect(rows[0]).toHaveTextContent('9 days')
     expect(rows[0]).toHaveTextContent('#41')
     expect(screen.getAllByRole('link', { name: '#41' })[0]).toHaveAttribute('href', '/r/widgets?issue=41')
+  })
+
+  it('says Seen in N runs, with the runs seen under load, and lists the occurrences', async () => {
+    m.listFlakyTests.mockResolvedValue([row({ runs: 2, load_runs: 1, occurrences: [
+      { pr: null, head: 'abc', run_url: '', date: '2026-11-26T10:00:00Z', source: 'check', both_attempts_failed: false, run: '5/1', step: '04-run-tests', excerpt: '', load: true },
+    ] })])
+    renderPanel()
+    const r = (await screen.findAllByTestId('flaky-row'))[0]
+    expect(screen.getByTestId('flaky-runs')).toHaveTextContent('Seen in 2 runs (1 under load)')
+    expect(r).toHaveTextContent('run 5/1')
+    expect(r).toHaveTextContent('under load')
   })
 
   it('opens on Active, counts every state and filters by the chosen one', async () => {

@@ -151,13 +151,13 @@ def test_flakes_on_commits_older_than_the_merged_fix_do_not_count(engine, hub):
     flaky.mark_fixed(engine, 5, FIX)
     for i in range(3):  # it flakes again: a new episode, but the two old ones are still on file
         flaky.record_flake(engine, TID, pr=None, head=f"new{i}", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
-    # only two of the five recorded flakes are on commits that contain the fix
-    git = FakeGit({(FIX, "new0"), (FIX, "new1")})
+    # only one of the recorded flakes is on a commit that contains the fix (two are needed)
+    git = FakeGit({(FIX, "new0")})
     assert run(flaky_tickets.open_due(engine, hub, rt(git), [TID])) == []
-    assert flaky.get(engine, TID).count == 2 and hub.list_open_issues() == []
-    # the third one contains the fix too: now it is due
-    flaky.record_flake(engine, TID, pr=None, head="new2", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
-    git.pairs.add((FIX, "new2"))
+    assert hub.list_open_issues() == []
+    # the second one contains the fix too: now it is due
+    flaky.record_flake(engine, TID, pr=None, head="new3", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
+    git.pairs.add((FIX, "new3"))
     assert run(flaky_tickets.open_due(engine, hub, rt(git), [TID])) == [TID]
 
 
