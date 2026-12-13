@@ -196,7 +196,10 @@ describe('the busy states', () => {
     m.proposeDesignSplit.mockReturnValue(d.promise)
     const user = fake()
     renderPage()
-    await user.click(await screen.findByTestId('finish-design'))
+    await screen.findByTestId('finish-design')
+    // the page has been open a while before Finish is pressed: the timer must still start at 0
+    act(() => { vi.advanceTimersByTime(60_000) })
+    await user.click(screen.getByTestId('finish-design'))
     const loading = await screen.findByTestId('finish-loading')
     expect(loading).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByTestId('finish-drafting')).toHaveTextContent('usually 15-30 s')

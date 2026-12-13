@@ -18,9 +18,10 @@ import { useFinishDesign, useProposeSplit } from './hooks'
 /** Whole seconds since `active` became true (0 while it is false). */
 function useElapsed(active: boolean): number {
   const now = useNow(active)
-  // the start is taken from the clock of the render in which `active` turned on (no effect, so no extra render and no lag)
+  // the start is the real clock of the render in which `active` turned on, not `now` (which is stale while idle);
+  // until the first tick `now` is older than the start, so the clamp below shows 0
   const [start, setStart] = useState<number | null>(null)
-  if (active && start === null) setStart(now)
+  if (active && start === null) setStart(Date.now())
   else if (!active && start !== null) setStart(null)
   return start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000))
 }

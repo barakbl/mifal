@@ -114,6 +114,16 @@ describe('OpenQuestions', () => {
     expect(screen.getByTestId('question-save-0')).toHaveTextContent('Save answer')
   })
 
+  it('shows the pending state and the error on the saved question only', async () => {
+    m.getBrief.mockResolvedValue({ ...approved, markdown: '# T\n\n## Open questions\n- Which colour?\n- Which font?\n' })
+    m.saveAnswers.mockRejectedValue(new Error('bad_answer: too long'))
+    view(<OpenQuestions number={9} />)
+    await userEvent.type(await screen.findByTestId('question-answer-0'), 'Blue')
+    await userEvent.click(screen.getByTestId('question-save-0'))
+    expect(await screen.findByTestId('question-error-0')).toBeInTheDocument()
+    expect(screen.queryByTestId('question-error-1')).toBeNull()
+  })
+
   it('can be linked to, and its checkbox has an accent and a focus style', async () => {
     m.getBrief.mockResolvedValue(approved)
     view(<OpenQuestions number={9} />)

@@ -59,6 +59,8 @@ export function OpenQuestions({ number }: { number: number }) {
   const brief = useBrief(number)
   const save = useSaveAnswers(number)
   const questions = parseQuestions(brief.data?.markdown ?? '')
+  // the one question the last save was for: only its row shows the pending state or the error
+  const savedQuestion = save.variables?.answers[0]?.question
   if (!brief.data?.approved || questions.length === 0) return null
   const left = questions.filter((q) => q.answer === null).length
   return (
@@ -72,7 +74,9 @@ export function OpenQuestions({ number }: { number: number }) {
       <ul className="space-y-2">
         {questions.map((q, i) => (
           <QuestionRow
-            key={`${q.question}:${q.answer ?? ''}`} index={i} question={q.question} answer={q.answer} saving={save.isPending} error={save.error instanceof Error ? save.error.message : save.error ? 'The answer could not be saved.' : null}
+            key={`${q.question}:${q.answer ?? ''}`} index={i} question={q.question} answer={q.answer}
+            saving={save.isPending && savedQuestion === q.question}
+            error={savedQuestion === q.question ? (save.error instanceof Error ? save.error.message : save.error ? 'The answer could not be saved.' : null) : null}
             onSave={(a) => save.mutate({ answers: [a] })}
           />
         ))}
