@@ -385,20 +385,22 @@ the run has a Coder step. If any signal fires, the run **parks for the person**:
 
 | # | Signal |
 |---|---|
-| 1 | The latest Coder handoff has `deviations` or `unsure` items. An empty or missing handoff does not park. Every item parks: the gate cannot tell which ones are about the core ask. |
+| 1 | The latest Coder handoff has a deviation that touches the ask: one with `affects_criterion` set (`deviations: [{text, affects_criterion}]`; a plain string means `null`), or one that names an item of the ticket's own lists as not done (a follow-up id like `[2429]`, or a checklist line of the issue body, matched by id or exact line, never fuzzy). Other deviations and every `unsure` item (doubts) never park: the PR description lists them under "Deviations" and "Not verified", and the run page shows them in "Where to look". |
 | 2 | The Coder's output, or the PR description (without its `## Plan` section), says an acceptance criterion is "not applicable", "doesn't apply" or "not met". |
 | 3 | The ticket asks for a fix (title or labels: fix, bug, broken, regression) and the diff touches only tests and docs. A ticket without those words ("Add tests for X") never trips this. Tests are `tests/` and `test_*` / `*_test.*` / `*.test.*` files; docs are `docs/` and README / CHANGELOG style files, not every `.md`. |
 | 4 | The plan had a "nothing to fix" branch and the Coder took it (said so, or changed only tests and docs). |
 
 The reasons are shown on the board card (the first one under the Review badge), in the review form on the run page, in
-the review comment on GitHub and in the status comment ("it looks like nothing was fixed").
+the review comment on GitHub and in the status comment. The headline follows the reason: a park from signals 1-2 says
+"Some of the ask may be missing"; "It looks like nothing was fixed" is only for signals 3-4 (`review.nothing_fixed`).
 
 The person chooses in the mifal UI. A GitHub reply (anyone can write one) never merges or closes: whatever it says, it
 sends the run back to the Coder with the text as the note. Only an exact `coder` or `planner` picks that node:
 
 - **Merge anyway** (`merge`): the run goes on to the End node. The gate does not ask again for this run.
 - **Send back with a note** (`coder` or `planner`): that node runs again with the note and the reasons, and the gate
-  looks at the new round.
+  looks at the new round. Without a note, the parked items are the note: "Finish these, or explain why each can't be
+  done". The Planner is also told the work is already on the branch and not to plan from scratch.
 - **Close as won't fix** (`wontfix`): the PR is closed, and the issue is closed as `not_planned` with the note as the
   comment. The run ends as succeeded.
 - **Return to backlog** (`backlog`): the PR is closed with a comment, the issue stays open and goes back to its
@@ -483,8 +485,9 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
     anywhere. `null` means the plan named no files. The runtime's part of the Planner brief asks for it, so repos whose
     agent files were seeded earlier get the request too.
   - **Coder output.** The Coder's final answer may end with a fenced block `mifal-handoff` holding JSON
-    `{"deviations": [...], "unsure": [...]}`: what it did differently from the plan (and why), and what it could not
-    check or is not confident about. Both lists are optional. No block, bad JSON, a wrong shape or an empty block
+    `{"deviations": [{"text": ..., "affects_criterion": null}], "unsure": [...]}`: what it did differently from the
+    plan (and why; a plain string is a deviation with `affects_criterion: null`, #740), and what it could not check or
+    is not confident about. Both lists are optional. The PR description shows them as "Deviations" and "Not verified". No block, bad JSON, a wrong shape or an empty block
     is not an error: the step succeeds, nothing is stored (`StepRecord.handoff` stays null) and the text stays in
     `output.md`. Lists are capped (12 entries of 400 characters). The brief's step contract asks for the block.
   - **Computed by the runtime** (no agent), from `git diff --name-status` of the whole run against the base, after

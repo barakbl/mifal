@@ -111,10 +111,15 @@ function Overlap({ review, choice, onChoose, disabled }: { review: StepReview; c
   )
 }
 
-/** "It looks like nothing was fixed": the reasons, then the five choices (same radio cards as the overlap review). */
+function notDoneHeadline(review: StepReview): string {
+  return review.nothing_fixed ? 'It looks like nothing was fixed' : 'Some of the ask may be missing'
+}
+
+/** "Some of the ask may be missing" (or "It looks like nothing was fixed", signals 3-4): the reasons, then the five choices (same radio cards as the overlap review). */
 function NotDone({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
     <div className="space-y-4" data-testid="review-not-done">
+      <p className="text-sm font-medium" data-testid="review-not-done-headline">{notDoneHeadline(review)}</p>
       <section aria-label="Why it looks unfinished" className="space-y-1.5">
         <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Why it looks unfinished</h3>
         <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">

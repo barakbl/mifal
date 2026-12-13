@@ -24,7 +24,7 @@ function Notes({ rounds, kind, many }: { rounds: RoundNotes[]; kind: 'deviations
       {rounds.flatMap((r) => r[kind].map((item, i) => (
         <li key={`${r.round}-${i}`} className="flex min-w-0 gap-2">
           {many && <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10.5px] leading-5 font-medium text-muted-foreground">Round {r.round}</span>}
-          <span className="min-w-0 break-words">{item}</span>
+          <span className="min-w-0 break-words">{item}{kind === 'deviations' && r.deviation_affects?.[item] ? <span className="text-muted-foreground"> (affects: {r.deviation_affects[item]})</span> : null}</span>
         </li>
       )))}
     </ul>
@@ -85,8 +85,8 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
               </ul>
             </Group>
           )}
-          {withDev.length > 0 && <Group title="Where the Coder deviated from the plan" testId="wtl-deviations"><Notes rounds={withDev} kind="deviations" many={many} /></Group>}
-          {withUnsure.length > 0 && <Group title="What the Coder is unsure about" testId="wtl-unsure"><Notes rounds={withUnsure} kind="unsure" many={many} /></Group>}
+          {withDev.length > 0 && <Group title="Deviations" testId="wtl-deviations"><Notes rounds={withDev} kind="deviations" many={many} /></Group>}
+          {withUnsure.length > 0 && <Group title="Not verified" testId="wtl-unsure"><Notes rounds={withUnsure} kind="unsure" many={many} /></Group>}
         </div>
       )}
     </section>

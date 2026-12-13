@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mifal.runtime.not_done import detect, is_test_or_doc, not_done_choice, set_issue_link, strip_plan
+from mifal.runtime.not_done import detect, is_test_or_doc, not_done_choice, nothing_fixed, set_issue_link, strip_plan
+from mifal.runtime.where_to_look import parse_handoff
 from mifal.schemas.stubs import Handoff
 
 
@@ -17,10 +18,71 @@ def test_a_clean_run_has_no_reasons_and_an_empty_handoff_does_not_park():
     assert run(handoff=Handoff()) == []
 
 
-def test_handoff_deviations_and_doubts_park():
-    why = run(handoff=Handoff(deviations=["Skipped the live probe"]))
-    assert len(why) == 1 and "Skipped the live probe" in why[0]
-    assert "doubt" in run(handoff=Handoff(unsure=["is the site up?"]))[0]
+BODY = "Do these:\n\n- [2429] the card\n- [2430] the form\n\n- [ ] Resize the composers on mobile\n- [x] Short\n"
+
+
+def test_doubts_never_park_and_a_plain_deviation_does_not():
+    assert run(handoff=Handoff(unsure=["is the site up?"]), issue_body=BODY) == []
+    assert run(handoff=Handoff(deviations=["Skipped the live probe"]), issue_body=BODY) == []
+    assert run(handoff=Handoff(deviations=["Skipped the live probe"])) == []
+
+
+def test_a_deviation_that_affects_a_criterion_parks():
+    h = Handoff(deviations=["Skipped the live probe"], deviation_affects={"Skipped the live probe": "2"})
+    why = run(handoff=h)
+    assert len(why) == 1 and "Skipped the live probe" in why[0] and "criterion 2" in why[0]
+    assert not nothing_fixed(why)
+
+
+def test_a_deviation_naming_a_ticket_item_parks_by_id_or_exact_line_only():
+    assert len(run(handoff=Handoff(deviations=["Did not do [2429]: no API"]), issue_body=BODY)) == 1
+    assert len(run(handoff=Handoff(deviations=["Left out: Resize the composers on mobile"]), issue_body=BODY)) == 1
+    assert run(handoff=Handoff(deviations=["Did not do [9999]"]), issue_body=BODY) == []  # not in the ticket's list
+    assert run(handoff=Handoff(deviations=["Did not do 2429"]), issue_body=BODY) == []  # no brackets
+    assert run(handoff=Handoff(deviations=["Left out: resize composers on mobile"]), issue_body=BODY) == []  # not exact
+    assert run(handoff=Handoff(deviations=["Short"]), issue_body=BODY) == []  # a line under 8 characters is not matched
+
+
+def test_nothing_fixed_is_only_for_signals_3_and_4():
+    assert nothing_fixed(run(files=["tests/test_a.py"]))
+    plan = "(A) fix it, or (B) there is nothing to fix"
+    assert nothing_fixed(run(title="Update the page", plan_md=plan, coder_output="There is nothing to fix."))
+    assert not nothing_fixed(run(coder_output="Criterion 2 doesn't apply."))
+    assert not nothing_fixed([])
+
+
+def _block(payload: str) -> str:
+    return f"Done.\n\n```mifal-handoff\n{payload}\n```\n"
+
+
+def test_the_handoff_takes_plain_and_object_deviations():
+    h = parse_handoff(_block('{"deviations": ["plain", {"text": "obj", "affects_criterion": null}, '
+                             '{"text": "crit", "affects_criterion": 3}, {"text": "named", "affects_criterion": "Resize it"}]}'))
+    assert h is not None and h.deviations == ["plain", "obj", "crit", "named"]
+    assert h.deviation_affects == {"crit": "3", "named": "Resize it"}
+    assert parse_handoff(_block('{"deviations": [{"affects_criterion": 1}]}')) is None  # no text
+    assert parse_handoff(_block('{"deviations": [5]}')) is None
+
+
+# the four parks of #740, replayed (handoffs shortened from the runs)
+def test_replay_734_and_722_pass_730_parks_on_its_skipped_items_only():
+    r734 = Handoff(deviations=["spec uses process.cwd() instead of __dirname"],
+                   unsure=["couldn't view the screenshots", "screenshots not committed"])
+    r722a = Handoff(deviations=["removed a native title because the no-info-title test forbids it"],
+                    unsure=["CI excerpt empty", "full server suite not run"])
+    r722b = Handoff(deviations=["removed a native title because the no-info-title test forbids it"],
+                    unsure=["full suite not run locally; CI passed"])
+    for h in (r734, r722a, r722b):
+        assert run(handoff=h, title="Polish the page") == []
+    skipped = ["composers not resized", "UnreachedBox key unchanged"]
+    r730 = Handoff(
+        deviations=[*skipped, "uses a flex gap instead of margin", "kept the old test id"],
+        unsure=["real iOS not tested", "screenshots not captured", "mobile layout unchecked"],
+        deviation_affects={s: "2" for s in skipped},
+    )
+    why = run(handoff=r730, title="Polish the page")
+    assert len(why) == 2 and all(any(s in w for w in why) for s in skipped)
+    assert not nothing_fixed(why)
 
 
 def test_a_criterion_that_does_not_apply_or_is_not_met_parks():

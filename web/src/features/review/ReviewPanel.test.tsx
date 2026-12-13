@@ -266,6 +266,16 @@ describe('not done review', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
+  it('names the reason in the headline: some of the ask may be missing', async () => {
+    open(notDone())
+    expect(await screen.findByTestId('review-not-done-headline')).toHaveTextContent('Some of the ask may be missing')
+  })
+
+  it('says nothing was fixed when signal 3 or 4 fired', async () => {
+    open(notDone({ nothing_fixed: true }))
+    expect(await screen.findByTestId('review-not-done-headline')).toHaveTextContent('It looks like nothing was fixed')
+  })
+
   it('shows the reasons and the chosen option once answered', async () => {
     open(notDone({ answers: ['merge'], answered_at: '2026-11-30T10:00:00Z' }))
     const answer = await screen.findByTestId('review-not-done-answer')
