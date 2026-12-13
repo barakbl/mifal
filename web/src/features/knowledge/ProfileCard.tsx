@@ -9,11 +9,11 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from '@/features/runs/common'
 import { api, qk } from '@/lib/api/client'
-import type { CommandStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { CommandStatus, PartCommand, PartSource, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 import { formatDuration, formatRelative } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { useExploreActions, useProfile } from './hooks'
+import { useCoverageActions, useExploreActions, useProfile } from './hooks'
 import { commandRows, explorePath, profileBadge, sha7, STATUS_LABEL, type CommandRow, type ProfileBadge } from './lib'
 
 const STATUS_ICON: Record<CommandStatus, { icon: LucideIcon; cls: string }> = {
@@ -132,6 +132,100 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
   )
 }
 
+const SOURCE_TONE: Record<PartSource, string> = {
+  repo: 'bg-status-ok/10 text-status-ok-text ring-status-ok/25',
+  baseline: 'bg-brand/10 text-brand ring-brand/25',
+  none: 'bg-muted text-muted-foreground ring-border',
+}
+const SOURCE_HINT: Record<PartSource, string> = {
+  repo: 'The repo’s own command',
+  baseline: 'A zero-config command mifal adds in the check script',
+  none: 'Not checked',
+}
+const COVERAGE_KINDS = ['lint', 'typecheck', 'test'] as const
+
+/** Part × kind: which command checks each part of the repo, and where it comes from (`repo`, `baseline`, `none`). */
+function CoverageTable({ parts }: { parts: PartCommand[] }) {
+  const keys = [...new Set(parts.map((r) => `${r.part}\u0000${r.language}`))]
+  const cell = (key: string, kind: PartCommand['kind']) => {
+    const [part, language] = key.split('\u0000')
+    return parts.find((r) => r.part === part && r.language === language && r.kind === kind)
+  }
+  return (
+    <div data-testid="profile-coverage" className="px-4 py-3 sm:px-5">
+      <h3 className="text-sm font-medium">What each check covers</h3>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[22rem] border-separate border-spacing-y-1 text-left text-sm">
+          <thead>
+            <tr className="text-xs text-muted-foreground">
+              <th scope="col" className="pr-3 font-medium">Part</th>
+              {COVERAGE_KINDS.map((k) => <th key={k} scope="col" className="px-1.5 font-medium capitalize">{k}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {keys.map((key) => {
+              const [part, language] = key.split('\u0000')
+              return (
+                <tr key={key} data-testid={`coverage-${part}-${language}`}>
+                  <th scope="row" className="pr-3 font-normal">
+                    <span className="font-mono text-[12px]">{part}</span> <span className="text-xs text-muted-foreground">{language}</span>
+                  </th>
+                  {COVERAGE_KINDS.map((k) => {
+                    const c = cell(key, k)
+                    const src: PartSource = c?.source ?? 'none'
+                    return (
+                      <td key={k} className="px-1.5">
+                        <Hint text={c?.command || c?.note || SOURCE_HINT[src]}>
+                          <span data-testid={`coverage-${part}-${language}-${k}`} data-source={src} className={cn('inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium ring-1 ring-inset', SOURCE_TONE[src])}>{src}</span>
+                        </Hint>
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+/** The coverage notice and the owner-edited check scripts waiting for a decision (the Inbox items link here). */
+function CoverageNotes({ profile }: { profile: RepoProfile }) {
+  const { accept, dismiss, dismissNotice } = useCoverageActions()
+  const notice = profile.coverage_notice
+  const updates = profile.pending_check_updates ?? []
+  const showNotice = notice != null && !notice.dismissed && notice.notes.length > 0
+  if (!showNotice && updates.length === 0) return null
+  return (
+    <div data-testid="profile-coverage-notes" className="space-y-3 px-4 py-3 sm:px-5">
+      {showNotice && (
+        <div role="status" data-testid="coverage-notice" className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <ul className="min-w-0 flex-1 list-disc space-y-1 pl-4 text-sm text-muted-foreground">
+            {notice.notes.map((n) => <li key={n}>{n}</li>)}
+          </ul>
+          <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => dismissNotice.mutate()} disabled={dismissNotice.isPending}>Got it</Button>
+        </div>
+      )}
+      {updates.map((u) => (
+        <div key={u.id} data-testid={`check-update-${u.id}`} className="rounded-lg border bg-muted/30 p-3">
+          <p className="text-sm"><strong className="font-medium">You edited <code className="font-mono text-[12px]">{u.path}</code>.</strong>{' '}
+            <span className="text-muted-foreground">mifal kept it. The new version checks every part of the repo.</span></p>
+          <details className="mt-1.5 text-xs">
+            <summary className="cursor-pointer text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">Show the diff</summary>
+            <pre className="mt-1 max-h-64 max-w-full overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11.5px] leading-snug">{u.diff}</pre>
+          </details>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button type="button" size="sm" className="max-md:h-10" data-testid={`check-update-accept-${u.id}`} onClick={() => accept.mutate(u.id)} disabled={accept.isPending || dismiss.isPending}>Use the new version</Button>
+            <Button type="button" size="sm" variant="outline" className="max-md:h-10" data-testid={`check-update-keep-${u.id}`} onClick={() => dismiss.mutate(u.id)} disabled={accept.isPending || dismiss.isPending}>Keep mine</Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Actions({ view, className }: { view: RepoProfileView; className?: string }) {
   const run = useExploreActions()
   const busy = view.verifying || run.isPending
@@ -241,6 +335,8 @@ function ProfileBody({ view }: { view: RepoProfileView }) {
       <ul aria-label="Commands" className="divide-y">
         {commandRows(p).map((row) => <CommandLine key={row.key} row={row} />)}
       </ul>
+      {(p.parts?.length ?? 0) > 0 && <CoverageTable parts={p.parts ?? []} />}
+      <CoverageNotes profile={p} />
       <EnvRow profile={p} />
     </div>
   )

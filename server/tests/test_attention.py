@@ -267,6 +267,44 @@ def test_setup_items_for_profile_and_sync_error(client, ctx):
     assert not [i for i in items(client, "setup") if "Sync stopped" in i["summary"]]
 
 
+def test_coverage_notice_is_one_item_and_goes_when_dismissed(client, ctx):
+    from mifal.profile import dismiss_coverage_notice
+    from mifal.schemas import CoverageNotice
+
+    notice = CoverageNotice(id="coverage-1", notes=["server/ (Python) has no linter configured: the Lint step uses ruff's pyflakes rules"])
+    save_profile(ctx.project, RepoProfile(status="verified", verified_at=ago(1), coverage_notice=notice))
+    [item] = [i for i in items(client, "setup") if "coverage" in i["summary"].lower()]
+    assert "server/ (Python) has no linter configured" in item["summary"] and item["action"] == "fix_setup"
+    assert dismiss_coverage_notice(ctx.project)
+    assert not [i for i in items(client, "setup") if "coverage" in i["summary"].lower()]
+
+
+def test_pending_check_update_is_an_item_until_dismissed(client, ctx):
+    from mifal import profile as profile_mod
+
+    prof = RepoProfile(status="verified", verified_at=ago(1))
+    profile_mod.write_check_script(ctx.project, "mine-lint.sh", "#!/bin/bash\necho mine\n")
+    profile_mod.queue_check_update(ctx.project, prof, "lint", "mine-lint.sh", "old", "new")
+    save_profile(ctx.project, prof)
+    [item] = [i for i in items(client, "setup") if "mine-lint.sh" in i["summary"]]
+    assert item["action"] == "fix_setup"
+    assert client.post("/api/repos/test/checks/updates/dismiss", params={"id": "mine-lint.sh"}).status_code == 200
+    assert not [i for i in items(client, "setup") if "mine-lint.sh" in i["summary"]]
+    assert client.post("/api/repos/test/checks/updates/dismiss", params={"id": "mine-lint.sh"}).status_code == 404
+
+
+def test_accept_route_writes_the_new_script(client, ctx):
+    from mifal import profile as profile_mod
+
+    prof = RepoProfile(status="verified", verified_at=ago(1))
+    profile_mod.write_check_script(ctx.project, "mine-lint.sh", "#!/bin/bash\necho mine\n")
+    profile_mod.queue_check_update(ctx.project, prof, "lint", "mine-lint.sh", "old", "#!/bin/bash\necho new\n")
+    save_profile(ctx.project, prof)
+    res = client.post("/api/repos/test/checks/updates/accept", params={"id": "mine-lint.sh"})
+    assert res.status_code == 200 and res.json()["profile"]["pending_check_updates"] == []
+    assert (ctx.project.checks_dir / "mine-lint.sh").read_text() == "#!/bin/bash\necho new\n"
+
+
 # ---- the list as a whole -------------------------------------------------------------------------
 
 

@@ -9,6 +9,7 @@ from .agents import EnvVarNote
 from .board import WorkflowCounts
 from .checks import CommandStatus
 from .common import ProfileStatus, RepoId
+from .coverage import CoverageNotice, PartCommand, PartResult, PendingCheckUpdate
 from .runs import PrRef, RunRef, RunSummary
 from .runtime import RuntimeStatus
 from .workflow import CheckKind
@@ -24,6 +25,8 @@ class VerifiedCommand(BaseModel):
     check_path: str | None = None  # .mifal/checks/<path>; None for install
     confidence: Literal["high", "medium", "low"] = "medium"
     note: str = ""
+    #: #797: what the per-part check script reported for each part when it was verified
+    parts_result: list[PartResult] = Field(default_factory=list)
 
 
 class RepoProfile(BaseModel):
@@ -43,6 +46,10 @@ class RepoProfile(BaseModel):
     #: #404: a setup change that needed no re-verify (CI flags or lockfile versions only), until the next verify
     setup_note: str = ""
     setup_note_at: str | None = None
+    #: #797: part x kind coverage (lint, typecheck, test per part of the repo), `source` repo | baseline | none
+    parts: list[PartCommand] = Field(default_factory=list)
+    coverage_notice: CoverageNotice | None = None
+    pending_check_updates: list[PendingCheckUpdate] = Field(default_factory=list)
 
 
 class RepoProfileView(BaseModel):

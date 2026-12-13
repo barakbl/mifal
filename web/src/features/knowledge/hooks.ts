@@ -9,6 +9,34 @@ export function useProfile() {
   return useQuery({ queryKey: qk.profile(repo), queryFn: () => api.getProfile(repo) })
 }
 
+/** Accept or dismiss the new per-part version of a check script the owner edited, or the coverage notice (#797). */
+export function useCoverageActions() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  const settle = () => {
+    void qc.invalidateQueries({ queryKey: qk.profile(repo) })
+    void qc.invalidateQueries({ queryKey: qk.attention })
+  }
+  const accept = useMutation({
+    mutationFn: (id: string) => api.acceptCheckUpdate(repo, id),
+    onSuccess: () => toast.success('Check updated', { description: 'The new version covers every part of the repo.' }),
+    onError: (e) => toast.error('Could not update the check', { description: errMsg(e) }),
+    onSettled: settle,
+  })
+  const dismiss = useMutation({
+    mutationFn: (id: string) => api.dismissCheckUpdate(repo, id),
+    onSuccess: () => toast.success('Kept your version'),
+    onError: (e) => toast.error('Could not dismiss', { description: errMsg(e) }),
+    onSettled: settle,
+  })
+  const dismissNotice = useMutation({
+    mutationFn: () => api.dismissCoverageNotice(repo),
+    onError: (e) => toast.error('Could not dismiss', { description: errMsg(e) }),
+    onSettled: settle,
+  })
+  return { accept, dismiss, dismissNotice }
+}
+
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : undefined)
 
 export function useBrain() {

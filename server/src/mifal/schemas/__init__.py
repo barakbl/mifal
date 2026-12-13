@@ -97,6 +97,7 @@ from .prod import (
     TogglesSetupReveal, TogglesSetupRevealRequest, TogglesSetupStateName, TogglesSetupTicket,
     TogglesSetupView,
 )
+from .coverage import CoverageNotice, PartCommand, PartKind, PartResult, PartSource, PendingCheckUpdate
 from .repos import (
     AddRepoRequest, AddRepoResult, EnvCandidate, ExploreRequest, KnowledgePrResult, LastRepoRequest,
     PathCompletion, PathEntry, PathInspection, RepoConflict, RepoCounts, RepoList, RepoProfile,
@@ -248,7 +249,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",

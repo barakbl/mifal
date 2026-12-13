@@ -528,6 +528,11 @@ export const api = {
 
   // ---- per repo: phase 6 (docs/repo-knowledge.md)
   getProfile: (repo: string) => req<RepoProfileView>('GET', r(repo, '/profile')),
+  acceptCheckUpdate: (repo: string, id: string) =>
+    req<RepoProfileView>('POST', r(repo, `/checks/updates/accept?id=${encodeURIComponent(id)}`)),
+  dismissCheckUpdate: (repo: string, id: string) =>
+    req<RepoProfileView>('POST', r(repo, `/checks/updates/dismiss?id=${encodeURIComponent(id)}`)),
+  dismissCoverageNotice: (repo: string) => req<RepoProfileView>('POST', r(repo, '/checks/coverage/dismiss')),
   /** names only; values never leave the server */
   listEnvCandidates: (repo: string) => req<EnvCandidate[]>('GET', r(repo, '/env')),
   getLogs: (repo: string, p: LogsParams = {}) => {

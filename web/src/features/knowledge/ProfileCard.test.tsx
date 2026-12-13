@@ -9,7 +9,7 @@ import { cmd, profile, profileView } from './testData'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getProfile: vi.fn(), listEnvCandidates: vi.fn(), explore: vi.fn() } }
+  return { ...mod, api: { getProfile: vi.fn(), listEnvCandidates: vi.fn(), explore: vi.fn(), acceptCheckUpdate: vi.fn(), dismissCheckUpdate: vi.fn(), dismissCoverageNotice: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -106,5 +106,57 @@ describe('ProfileCard', () => {
     expect(err).toHaveTextContent('nope')
     await userEvent.click(within(err).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('profile-status')).toHaveTextContent('Verified')
+  })
+
+  describe('per-part coverage', () => {
+    const row = (part: string, language: string, kind: 'lint' | 'typecheck' | 'test', source: 'repo' | 'baseline' | 'none') =>
+      ({ part, language, kind, command: source === 'none' ? '' : 'x', confidence: 'medium' as const, source, note: '' })
+    const parts = [
+      row('web', 'TypeScript', 'lint', 'repo'), row('web', 'TypeScript', 'typecheck', 'repo'), row('web', 'TypeScript', 'test', 'repo'),
+      row('server', 'Python', 'lint', 'baseline'), row('server', 'Python', 'typecheck', 'none'), row('server', 'Python', 'test', 'repo'),
+    ]
+
+    it('shows the part by kind table with the source of each command', async () => {
+      m.getProfile.mockResolvedValue(profileView({ profile: profile({ parts }) }))
+      renderCard()
+      expect(await screen.findByTestId('profile-coverage')).toBeInTheDocument()
+      expect(screen.getByTestId('coverage-server-Python-lint')).toHaveAttribute('data-source', 'baseline')
+      expect(screen.getByTestId('coverage-server-Python-typecheck')).toHaveAttribute('data-source', 'none')
+      expect(screen.getByTestId('coverage-web-TypeScript-lint')).toHaveTextContent('repo')
+    })
+
+    it('shows no table for a profile from before parts existed', async () => {
+      renderCard()
+      await screen.findByTestId('profile-status')
+      expect(screen.queryByTestId('profile-coverage')).not.toBeInTheDocument()
+    })
+
+    it('shows the notice once and dismisses it', async () => {
+      const user = userEvent.setup()
+      m.getProfile.mockResolvedValue(profileView({ profile: profile({
+        parts, coverage_notice: { id: 'c1', dismissed: false, notes: ['server/ (Python) has no linter configured: the Lint step uses ruff’s pyflakes rules'] },
+      }) }))
+      m.dismissCoverageNotice.mockResolvedValue(profileView())
+      renderCard()
+      expect(await screen.findByTestId('coverage-notice')).toHaveTextContent('server/ (Python) has no linter configured')
+      await user.click(screen.getByRole('button', { name: 'Got it' }))
+      await waitFor(() => expect(m.dismissCoverageNotice).toHaveBeenCalled())
+    })
+
+    it('offers the new version of an edited script: accept or keep mine', async () => {
+      const user = userEvent.setup()
+      const update = { id: 'w-lint.sh', path: 'w-lint.sh', kind: 'lint', new_text_path: '.mifal/context/check-updates/w-lint.sh', diff: '+uvx ruff check' }
+      m.getProfile.mockResolvedValue(profileView({ profile: profile({ pending_check_updates: [update] }) }))
+      m.acceptCheckUpdate.mockResolvedValue(profileView())
+      m.dismissCheckUpdate.mockResolvedValue(profileView())
+      renderCard()
+      const box = await screen.findByTestId('check-update-w-lint.sh')
+      expect(box).toHaveTextContent('You edited w-lint.sh')
+      expect(box).toHaveTextContent('+uvx ruff check')
+      await user.click(screen.getByTestId('check-update-accept-w-lint.sh'))
+      await waitFor(() => expect(m.acceptCheckUpdate).toHaveBeenCalledWith('widgets', 'w-lint.sh'))
+      await user.click(screen.getByTestId('check-update-keep-w-lint.sh'))
+      await waitFor(() => expect(m.dismissCheckUpdate).toHaveBeenCalledWith('widgets', 'w-lint.sh'))
+    })
   })
 })

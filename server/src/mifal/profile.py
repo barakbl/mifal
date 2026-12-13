@@ -23,7 +23,10 @@ from .checks import scan_checks
 from .config import Project
 from .db import Check
 from .runtime.paths import slugify
-from .schemas import CheckKind, CheckSource, RepoProfile, RuntimeLimits, VerifiedCommand, WorkflowGraph
+from .schemas import (
+    CheckKind, CheckSource, CoverageNotice, PendingCheckUpdate, RepoProfile, RuntimeLimits, VerifiedCommand,
+    WorkflowGraph,
+)
 from .util import atomic_write, utc_now_iso
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -56,6 +59,9 @@ CONTRACT_NODE_MARKER = "contract-node"  # .mifal/.migrations/contract-node (#624
 CONTRACT_NODE_NOTE = "Added the Contract tests step"
 NET_NODES_MARKER = "net-nodes"  # .mifal/.migrations/net-nodes (#693): the Net first and Safety net check steps were added once
 NET_NODES_NOTE = "Added the Net first and Safety net check steps"
+
+CHECK_PARTS_MARKER = "check-parts"  # .mifal/.migrations/check-parts (#797): lint and typecheck scripts cover every part once
+UPDATES_DIR = "check-updates"  # under .mifal/context/: the new text of a check script the owner edited
 
 log = logging.getLogger("mifal.profile")
 
@@ -587,4 +593,134 @@ def migrate_manager(project: Project) -> list[str]:
     marker.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(marker.parent / ".gitignore", "*\n")
     atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+# --------------------------------------------------------------------------------------------
+# per-part checks (#797): regenerated scripts, owner edits kept as pending updates
+# --------------------------------------------------------------------------------------------
+
+
+def _update_file(project: Project, rel: str) -> Path:
+    return project.mifal_dir / "context" / UPDATES_DIR / rel.replace("/", "__")
+
+
+def queue_check_update(project: Project, prof: RepoProfile, kind: str, rel: str, old_text: str, new_text: str) -> None:
+    """Keep the owner's edited script `rel` as it is; park the new generated text and its diff on `prof` (the caller
+    saves the profile). Replaces an earlier pending update of the same script."""
+    f = _update_file(project, rel)
+    atomic_write(f, new_text)
+    diff = "".join(difflib.unified_diff(
+        old_text.splitlines(keepends=True), new_text.splitlines(keepends=True), fromfile=f"a/{rel}", tofile=f"b/{rel}",
+    ))
+    entry = PendingCheckUpdate(id=rel, path=rel, kind=kind, new_text_path=f.relative_to(project.root).as_posix(), diff=diff)
+    prof.pending_check_updates = [e for e in prof.pending_check_updates if e.path != rel] + [entry]
+
+
+def drop_check_update(project: Project, prof: RepoProfile, rel: str) -> None:
+    prof.pending_check_updates = [e for e in prof.pending_check_updates if e.path != rel]
+    _update_file(project, rel).unlink(missing_ok=True)
+
+
+def accept_check_update(project: Project, session: Session, update_id: str) -> bool:
+    """Write the parked text over the owner's script (the old one stays in `.history/`). False when there is no such update."""
+    prof = load_profile(project)
+    entry = next((e for e in prof.pending_check_updates if e.id == update_id), None) if prof else None
+    if prof is None or entry is None:
+        return False
+    text = _update_file(project, entry.path).read_text(encoding="utf-8")
+    write_check_script(project, entry.path, text)
+    drop_check_update(project, prof, entry.path)
+    save_profile(project, prof)
+    scan_checks(project, session)
+    return True
+
+
+def dismiss_check_update(project: Project, update_id: str) -> bool:
+    """Forget a pending update; the owner's script stays as it is."""
+    prof = load_profile(project)
+    entry = next((e for e in prof.pending_check_updates if e.id == update_id), None) if prof else None
+    if prof is None or entry is None:
+        return False
+    drop_check_update(project, prof, entry.path)
+    save_profile(project, prof)
+    return True
+
+
+def set_coverage_notice(prof: RepoProfile, notes: list[str]) -> None:
+    """The one Inbox notice about parts with no linter or tests. The same notes again keep the owner's dismissal; changed
+    notes make a new notice."""
+    if not notes:
+        prof.coverage_notice = None
+        return
+    nid = "coverage-" + hashlib.sha1("\n".join(notes).encode()).hexdigest()[:10]  # noqa: S324 - an id, not a secret
+    if prof.coverage_notice is not None and prof.coverage_notice.id == nid:
+        return
+    prof.coverage_notice = CoverageNotice(id=nid, notes=notes)
+
+
+def dismiss_coverage_notice(project: Project) -> bool:
+    prof = load_profile(project)
+    if prof is None or prof.coverage_notice is None:
+        return False
+    prof.coverage_notice = prof.coverage_notice.model_copy(update={"dismissed": True})
+    save_profile(project, prof)
+    return True
+
+
+def migrate_check_parts(project: Project) -> list[str]:
+    """Once (marker `check-parts`): the lint and typecheck scripts of the profile are regenerated with the per-part
+    coverage. A script the explorer wrote and nobody edited is replaced (old copy in `.history/`); an edited one is kept
+    and the new text waits as a pending update (an Inbox item). No agent run: the parts come from the files on disk."""
+    marker = project.mifal_dir / ".migrations" / CHECK_PARTS_MARKER
+    if marker.exists():
+        return []
+    notes: list[str] = []
+    prof = load_profile(project)
+    if prof is not None:
+        try:
+            notes = _regenerate_parts(project, prof)
+        except Exception:  # noqa: BLE001 - a failed migration must not stop the runtime; it is tried again at the next start
+            log.exception("check parts migration failed")
+            return []
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker.parent / ".gitignore", "*\n")
+    atomic_write(marker, utc_now_iso() + "\n")
+    return notes
+
+
+def _regenerate_parts(project: Project, prof: RepoProfile) -> list[str]:
+    from . import parts as parts_mod
+    from .explorer import check_script, is_generated_script, repo_name
+    from .schemas import DetectedCommand
+
+    commands = {
+        k: DetectedCommand(command=c.command, confidence=c.confidence)
+        for k, c in prof.commands.items() if c.command.strip()
+    }
+    rows = parts_mod.plan_coverage(project.root, commands)
+    repo = repo_name(project)
+    notes: list[str] = []
+    for kind in ("lint", "typecheck"):
+        cmd = prof.commands.get(kind)
+        if cmd is None or not cmd.check_path or cmd.check_path in GENERIC_CHECKS.values():
+            continue
+        if not parts_mod.needs_parts_script(rows, kind):
+            continue
+        path = project.checks_dir / cmd.check_path
+        if not path.is_file():
+            continue
+        old = path.read_text(encoding="utf-8", errors="replace")
+        new = check_script(kind, cmd.command, repo, rows)
+        if old == new:
+            continue
+        if is_generated_script(kind, old, repo):
+            write_check_script(project, cmd.check_path, new)
+            notes.append(f"{cmd.check_path}: the {kind} check covers every part of the repo")
+        else:
+            queue_check_update(project, prof, kind, cmd.check_path, old, new)
+            notes.append(f"{cmd.check_path}: edited by hand, kept; the per-part version waits to be accepted")
+    prof.parts = rows
+    set_coverage_notice(prof, parts_mod.coverage_notes(rows))
+    save_profile(project, prof)
     return notes

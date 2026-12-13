@@ -214,6 +214,54 @@ suite.
      drafts are untouched.
   - It returns a human list of what changed, which is logged as an event.
 
+### Every part of the repo (#797)
+
+A repo with several parts or languages gets Lint and Typecheck for **every** part, not only the one the explorer's agent
+found a command for. `server/src/mifal/parts.py` finds the parts deterministically (it reads files, never runs a command):
+a folder with its own manifest (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, up to two folders deep) and the
+loose `scripts/*.py` / `scripts/*.sh`. For each part and kind (`lint`, `typecheck`, `test`) it picks one command:
+
+| Source | Meaning |
+|---|---|
+| `repo` | the repo's own: the agent's command for that folder (`cd web && npm run lint`), or a script in the part's manifest |
+| `baseline` | a zero-config command inside the generated check script, no change to the repo |
+| `none` | not checked (the profile says so) |
+
+Baselines (lint, typecheck): Python `uvx ruff check --select F <part>` (pyflakes rules: undefined names, unused imports,
+redefinitions), or `uv run ruff check` when the part configures ruff; JavaScript/TypeScript `npx oxlint` and, for
+TypeScript with no typecheck script, `npx tsc --noEmit -p tsconfig.json`; Go `go vet ./...`; Rust `cargo clippy`; Shell
+`shellcheck` when it is installed. Python gets a type check only when the part configures mypy or pyright; otherwise the
+table says "Python: no type checker". Tests have no baseline: a part with no test command is `none`.
+
+The generated `lint` and `typecheck` scripts (the per-part template, `check_parts.py`) run each part's command in its folder
+and report per part (`details.parts`):
+
+- **Changed files decide what runs.** With `MIFAL_CHANGED_FILES`, a part whose files the diff does not touch is skipped;
+  without it everything runs. When nothing runs the result is `status: pass` with `details.skipped: true` and the summary
+  `skipped: no code changed (docs only)`: a skip is never worded as "clean". Otherwise the summary says what was covered:
+  `web: clean · Python (server, scripts): 3 files clean · skipped: ...`.
+- **A baseline linter fails only on the diff.** Its findings (`path:line`) in files the diff changed fail the step, naming the
+  file and line; findings in other files are counted ("12 findings in files the diff did not change, not counted"). A repo
+  command (`source: repo`) and a baseline typecheck are decided by their exit code, as before. Exit code 127 stays an
+  `environment` failure; `MIFAL_LINT_CMD` / `MIFAL_TYPECHECK_CMD` still replace everything with one command.
+- **Probe mode.** The explorer's verify sets `MIFAL_COVERAGE_PROBE=1`: every part runs, a baseline never fails, and the findings
+  already on main are counted into `VerifiedCommand.parts_result`.
+
+A repo with one part that has a command of its own keeps the plain single-command script. The test script is always the
+plain one: its JUnit report and test selection depend on it.
+
+The profile keeps the table (`profile.parts`, shown on the Knowledge page and in `repo.md` under "Check coverage") and one
+**coverage notice** after exploring ("server/ (Python) has no linter configured: the Lint step uses ruff's pyflakes rules";
+parts with no tests): one Inbox item (setup), not one per run. It returns only when its notes change.
+
+**Existing repos, no manual step.** Once per repo (`check-parts` migration at runtime start) and on every re-explore, the
+lint and typecheck scripts are regenerated with the per-part coverage. A script's own checksum line tells one the explorer
+wrote (replaced; the old copy goes to `.mifal/checks/.history/`) from one a person edited (its text no longer matches). An
+edited script is **kept**: the new text is parked in `.mifal/context/check-updates/` and `profile.pending_check_updates`
+holds it with its diff: one Inbox item, with "Use the new version" and "Keep mine" on the profile card
+(`POST /api/repos/{repo}/checks/updates/{accept,dismiss}?id=<script>`). Once a repo configures ruff (or mypy/pyright) the next
+re-explore switches the step to `uv run ruff check`.
+
 ### Local tests: near the change or everything (#302)
 
 The repo setting `local_tests` ("Local tests" on the repo settings page) is `everything` (the default: a test check runs

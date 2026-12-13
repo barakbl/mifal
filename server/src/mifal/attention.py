@@ -325,10 +325,10 @@ def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     out: list[AttentionItem] = []
     link = repo_link(ctx.id, "/settings")
 
-    def add(reason: str, summary: str) -> None:
+    def add(reason: str, summary: str, to: str | None = None) -> None:
         out.append(AttentionItem(
             id=_id("setup", ctx.id, reason), kind="setup", repo=ctx.id, repo_name=name, summary=summary,
-            action="fix_setup", link=link,
+            action="fix_setup", link=to or link,
         ))
 
     status = ctx.runtime.status() if ctx.runtime is not None else None
@@ -340,6 +340,14 @@ def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     profile = profile_mod.load_profile(ctx.project)
     if profile is None or profile.verified_at is None:
         add("profile", "mifal hasn't verified how to run this repo yet")
+    if profile is not None:
+        notice = profile.coverage_notice
+        if notice is not None and not notice.dismissed and notice.notes:
+            add(notice.id, "Check coverage: " + "; ".join(notice.notes), repo_link(ctx.id, "/knowledge"))
+        for update in profile.pending_check_updates:
+            add(f"check_update:{update.id}", f"You edited the {update.kind} check ({update.path}): "
+                "the new version covers every part of the repo. Review the diff and accept it, or keep yours",
+                repo_link(ctx.id, "/knowledge"))
     return out
 
 
