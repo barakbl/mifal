@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FlaskConicalIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { Hint } from '@/components/hint'
 import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
 import type { FlakyState, FlakyTest } from '@/lib/api/types'
@@ -155,7 +156,7 @@ export function FlakyTestsPanel() {
             <tr>
               <th scope="col" className="px-4 py-2 font-medium">Test</th>
               <th scope="col" className="px-3 py-2 font-medium">State</th>
-              <th scope="col" className="px-3 py-2 font-medium" title="Runs in the last 7 days">Seen in runs</th>
+              <th scope="col" className="px-3 py-2 font-medium"><Hint text="Runs in the last 7 days">Seen in runs</Hint></th>
               <th scope="col" className="px-3 py-2 font-medium">Source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
@@ -168,7 +169,7 @@ export function FlakyTestsPanel() {
               <tr key={t.test_id} data-testid="flaky-row" className={dim(t)}>
                 <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /><Occurrences t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
-                <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs" title="Runs in the last 7 days">{seenRuns(t)}</td>
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs"><Hint text="Runs in the last 7 days">{seenRuns(t)}</Hint></td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-last-source">{lastSource(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{lastSeen(t)}</td>
