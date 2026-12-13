@@ -69,9 +69,11 @@ function ItemCard({ repo, dailyId, item }: { repo: string; dailyId: number; item
           pending={busy}
           testId="daily-item-confirm"
           confirmTestId="daily-item-confirm-yes"
-          onCancel={() => setConfirming(null)}
+          onCancel={() => { setError(null); setConfirming(null) }}
           onConfirm={() => confirming && send({ action: confirming }, () => setConfirming(null))}
-        />
+        >
+          {error && confirming ? <p role="alert" className="text-sm text-destructive" data-testid="daily-item-confirm-error">{error}</p> : null}
+        </ConfirmSheet>
       )}
       {item.status === 'proposed' && (
         <TicketPicker
