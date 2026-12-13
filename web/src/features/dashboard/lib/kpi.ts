@@ -1,6 +1,7 @@
 // KPI deltas and formatting. A delta compares the current window with the previous one; whether "up" is good depends
 // on the metric (lower cost is good).
 import type { DashKpiWindow, TokenUsage } from '@/lib/api/types'
+import { totalTokens } from '@/lib/format-run'
 
 export type Direction = 'up' | 'down' | 'flat' | 'new' | 'none'
 export type Tone = 'good' | 'bad' | 'neutral'
@@ -41,7 +42,7 @@ export function successBreakdown(k: Pick<DashKpiWindow, 'succeeded' | 'failed' |
   return `✓ ${k.succeeded} succeeded · ✕ ${k.failed} failed · ⊘ ${k.cancelled} cancelled`
 }
 
-export const totalTokens = (t: TokenUsage) => t.input + t.output + t.cache_read + t.cache_write
+export { totalTokens }
 
 export interface TokenShare { key: 'input' | 'output' | 'cache_write' | 'cache_read'; label: string; value: number; pct: number }
 /** The four token kinds with their share of the total (all 0 when there are no tokens). */

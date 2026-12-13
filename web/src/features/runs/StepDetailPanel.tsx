@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import type { ContextReport, DecisionChange, StepRecord } from '@/lib/api/types'
-import { formatCacheTokens, formatTokens } from '@/lib/format-run'
+import { formatTokenSummary, totalTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
 import { CheckStepInfo } from './CheckInfo'
@@ -133,9 +133,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
   if (step.model) meta.push(step.model)
   if (step.effort) meta.push(`effort ${step.effort}`)
   if (step.num_turns != null) meta.push(`${step.num_turns} turns`)
-  if (step.tokens.input + step.tokens.output > 0) meta.push(`${formatTokens(step.tokens.input)} in · ${formatTokens(step.tokens.output)} out`)
-  const cache = formatCacheTokens(step.tokens)
-  if (cache) meta.push(cache)
+  if (totalTokens(step.tokens) > 0) meta.push(formatTokenSummary(step.tokens))
   if (step.check_path) meta.push(step.check_path)
 
   return (

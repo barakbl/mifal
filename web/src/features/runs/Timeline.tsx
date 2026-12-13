@@ -6,7 +6,7 @@ import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import { useStepProgress } from '@/lib/api/stepProgress'
 import type { DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord } from '@/lib/api/types'
-import { elapsedMs, formatCost, formatCacheTokens, formatDuration, useNow } from '@/lib/format-run'
+import { elapsedMs, formatCost, formatTokenSummary, totalTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
@@ -201,7 +201,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {step.cost_usd > 0 && <Hint focusable={false} text={formatCacheTokens(step.tokens) || undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={formatCacheTokens(step.tokens) ? `${formatCost(step.cost_usd)}, ${formatCacheTokens(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
+              {step.cost_usd > 0 && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>
