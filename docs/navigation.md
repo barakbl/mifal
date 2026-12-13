@@ -34,6 +34,15 @@ Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area ins
 - Outside a repo: Inbox, Repos, Dashboard, Toggles and More, holding "Back to <last repo>" (when there is a last repo),
   Skills and Global settings.
 
+## On-screen keyboard (phones)
+
+iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composers size from the visual viewport instead.
+
+- `useVisualViewport()` (mounted once in `RootLayout`) sets `--vvh` (visual viewport height) and `--kb-inset` (how much of the bottom the keyboard covers) on `<html>`, and `data-keyboard="open"` while it is up. It also scrolls a focused field into view. Without `visualViewport` nothing is set and the CSS falls back to `100dvh` and `0px`.
+- Bottom sheets and drawers offset with `bottom-[var(--kb-inset,0px)]` and cap their height from `--vvh`. `MobileTabBar` publishes its real height as `--tabbar-h` (Daily live uses it) and hides while the keyboard is open.
+- `autoFocus` must go through `useAutoFocus()` (desktop only): a field that grabs focus on render opens the keyboard on a phone. Focus on open only when the person opened the sheet to type in it (the typed-yes confirm, through `initialFocus`). `web/src/no-autofocus.test.ts` checks every component.
+- Browser check: `web/e2e/mobile-keyboard.spec.ts` (the `mobile` project) simulates the keyboard with a stubbed `visualViewport`; real iOS and Android behaviour is checked by hand.
+
 ## Labels and badges
 
 - "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).

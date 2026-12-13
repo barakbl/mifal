@@ -89,6 +89,36 @@ test.describe('the on-screen keyboard (mobile)', () => {
     await expectAboveKeyboard(page, composer)
   })
 
+  test('a long drawer scrolls inside and stays above the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 })
+    // many candidates, so the Import drawer is taller than the screen
+    const candidates = Array.from({ length: 12 }, (_, i) => ({ path: `/skills/s${i}`, name: `skill-${i}`, description: 'A skill', already_imported: null, origin: 'user' }))
+    await page.route(/\/api\/skills\/import\/preview$/, (r) => r.fulfill({ json: { candidates, ref: null, sha: null, notes: [] } }))
+    await page.goto('/skills')
+    await page.getByTestId('skills-import').click()
+    const dialog = page.getByTestId('import-dialog')
+    await expect(dialog).toBeVisible()
+    await page.getByLabel('GitHub URL').fill('https://github.com/o/r')
+    await page.getByRole('button', { name: 'List skills' }).click()
+    await expect(page.getByTestId('import-candidates')).toBeVisible()
+    await openKeyboard(page)
+    const input = page.getByLabel('GitHub URL')
+    await input.focus()
+    // the drawer's own scroller (the dialog's parent) scrolls, and the drawer's bottom edge is above the keyboard
+    const scroller = dialog.locator('xpath=..')
+    expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await expectAboveKeyboard(page, input)
+    const last = page.getByLabel('skill-11')
+    await last.scrollIntoViewIfNeeded()
+    await expectAboveKeyboard(page, last)
+    const drawer = page.getByRole('dialog')
+    await expect.poll(async () => {
+      const box = await drawer.boundingBox()
+      const vvh = await page.evaluate(() => window.visualViewport!.height)
+      return !!box && box.y + box.height <= vvh + 1
+    }).toBe(true)
+  })
+
   test('a chat composer stays above the keyboard', async ({ page }) => {
     // the chat panel is behind a feature toggle: serve it on
     await page.route(/\/api\/features$/, (r) => r.fulfill({

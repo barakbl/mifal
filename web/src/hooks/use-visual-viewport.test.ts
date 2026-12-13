@@ -11,6 +11,8 @@ describe('keyboardInset', () => {
   it('is what the visual viewport leaves of the layout viewport, never negative', () => {
     expect(keyboardInset(800, { height: 500, offsetTop: 0 })).toBe(300)
     expect(keyboardInset(800, { height: 500, offsetTop: 40 })).toBe(260)
+    // iOS scrolled the visual viewport down 200px: the keyboard covers only the 100px below its bottom edge
+    expect(keyboardInset(800, { height: 500, offsetTop: 200 })).toBe(100)
     expect(keyboardInset(800, { height: 800, offsetTop: 0 })).toBe(0)
     expect(keyboardInset(800, { height: 820, offsetTop: 0 })).toBe(0)
   })

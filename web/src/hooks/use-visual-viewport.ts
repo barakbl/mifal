@@ -5,7 +5,11 @@ export const KEYBOARD_MIN_INSET = 120
 
 type VV = Pick<VisualViewport, 'height' | 'offsetTop'>
 
-/** How much of the bottom of the layout viewport the on-screen keyboard (or any browser UI) covers, in px. */
+/**
+ * How much of the bottom of the layout viewport the on-screen keyboard (or any browser UI) covers, in px.
+ * `offsetTop` is subtracted: iOS scrolls the visual viewport down inside the layout viewport, and a fixed element is laid
+ * out against the layout viewport, so only the part below the visual viewport's bottom edge is covered.
+ */
 export function keyboardInset(innerHeight: number, vv: VV): number {
   return Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))
 }

@@ -4,23 +4,34 @@ import { describe, expect, it } from 'vitest'
 
 // #730: a field that takes focus when it renders opens the keyboard on a phone (page load, list rows). These components
 // gate it with `useAutoFocus()` (desktop only); the typed-yes confirm moves focus itself, through `initialFocus`.
-const GATED = [
-  'features/design/ApproveDialog.tsx', 'features/design/ReviewStatus.tsx', 'features/design/InspectorBox.tsx', 'features/design/ChangesPanel.tsx',
-  'features/design/UnreachedBox.tsx', 'features/repos/AddRepoDialog.tsx', 'features/repos/RenameRepoDialog.tsx', 'features/repos/PathField.tsx',
-  'features/board/NewTicketDialog.tsx', 'features/board/BoardColumn.tsx', 'features/workflows/NewWorkflowDialog.tsx', 'features/workflows/TypePicker.tsx',
-  'features/review/ReviewForm.tsx', 'features/review/QuestionOptions.tsx', 'features/runs/DecisionsHold.tsx', 'features/editor/panels/PublishDialog.tsx',
-  'features/knowledge/ReasonPicker.tsx', 'features/skills/ImportDialog.tsx', 'components/repo-switcher.tsx',
-]
+// Files allowed to pass a bare `autoFocus`: BrainReview (the Cancel button of a discard confirm the person just tapped) and
+// the call sites that hand it to PathField / TypeFields, which gate it.
+const ALLOWED_BARE = new Set([
+  'features/knowledge/BrainReview.tsx', 'features/repos/RelocateRepoDialog.tsx', 'features/settings/WorkflowTypesSection.tsx',
+])
 const src = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8')
 
+function tsxFiles(dir: string): string[] {
+  return fs.readdirSync(path.join(__dirname, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    if (e.isDirectory()) return tsxFiles(rel)
+    return e.name.endsWith('.tsx') && !/\.test\.tsx$/.test(e.name) ? [rel] : []
+  })
+}
+
+const bareLines = (text: string) => text.split('\n')
+  .filter((l) => !/autoFocus\?: boolean/.test(l) && !/\bautoFocus,|\bautoFocus \}/.test(l)) // a prop declaration or destructuring
+  .filter((l) => /\bautoFocus\b/.test(l.replace(/autoFocus=\{(autoFocusOk( && [^}]+)?|false)\}?/g, '')))
+
 describe('no autoFocus on a phone', () => {
-  it.each(GATED)('%s only uses autoFocus through useAutoFocus()', (f) => {
+  const files = tsxFiles('')
+  it('finds the components', () => { expect(files.length).toBeGreaterThan(100) })
+
+  it.each(files)('%s only uses autoFocus through useAutoFocus()', (f) => {
     const text = src(f)
-    const bare = text.split('\n')
-      .filter((l) => !/autoFocus\?: boolean/.test(l) && !/\bautoFocus,|\bautoFocus \}/.test(l)) // a prop declaration or destructuring
-      .filter((l) => /\bautoFocus\b/.test(l.replace(/autoFocus=\{autoFocusOk( && autoFocus)?/g, '')))
-    expect(bare).toEqual([])
-    expect(text).toContain('useAutoFocus')
+    if (!/\bautoFocus\b/.test(text) || ALLOWED_BARE.has(f)) return
+    expect(bareLines(text)).toEqual([])
+    if (/autoFocus=\{autoFocusOk/.test(text)) expect(text).toContain('useAutoFocus')
   })
 
   it('the skill notes form focuses on open (a tap), not through autoFocus', () => {
