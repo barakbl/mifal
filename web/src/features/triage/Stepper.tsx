@@ -11,7 +11,6 @@ export function Stepper({ step, values, onPick }: { step: Step; values: Record<S
             type="button"
             aria-current={step === s ? 'step' : undefined}
             aria-label={`${STEP_LABEL[s]}: ${values[s]}, step ${i + 1} of ${STEPS.length}`}
-            title={values[s]}
             data-testid={`triage-step-${s}`}
             onClick={() => onPick(s)}
             className={cn(

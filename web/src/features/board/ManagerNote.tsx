@@ -24,7 +24,6 @@ export function ManagerNote({ ticket, note, onUndo, undoing = null }: { ticket: 
     <div data-testid={`manager-note-${ticket}`} className="flex items-center gap-1 px-3 pb-3 text-[11px] leading-snug">
       <Link
         to={to}
-        title="Open in the manager log"
         aria-label={`${note.text}, open in the log`}
         className={cn(
           'flex min-h-5 min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11',

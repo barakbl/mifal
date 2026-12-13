@@ -51,6 +51,19 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
 - Counts on a nav item (the Knowledge badge) stay visible. When the item is inside More, More shows a dot; a new
   toggle (Toggles is always inside More) also shows the dot on More.
 
+## Hints on a phone
+
+A native `title=` never shows on a touch screen, so information goes through `<Hint>` (`web/src/components/hint.tsx`). One pattern for the whole app:
+
+- **A tap does the element's own thing** (opens the card, follows the link, presses the button). A **long-press (about 450 ms)** shows the hint as a small popover. On a fine pointer the hint is a tooltip on hover and focus.
+- `<Hint focusable={false}>` is for anything inside a card, link, button or tab: badges, label chips, the time, the author, the tab-bar label, the triage chip. Only the long-press opens it, and the click that follows the lift is swallowed, so the card around it does not open. A short tap and a scroll (the finger moves more than 8 px) pass through untouched. On a board the card's drag sensor ignores a touch that starts on such a hint.
+- `<Hint>` (focusable, the default) is for a standalone piece of text, such as a truncated name, that has no action of its own: a tap opens the popover. `DisabledReason` works the same way for a disabled control.
+- An icon-only button keeps its name in `aria-label`. Wrap it in `Hint` too when it needs an explanation (the sort direction toggle).
+- Do not print an explanation as a muted line on every card (the umbrella and needs-a-workflow chips): the chip carries it as a hint.
+- If the information is needed to act, show it as text instead (an inline reason under a disabled button, a visible label).
+- `web/src/lib/no-info-title.test.ts` fails on a `title=` that does not repeat the element's `aria-label` or its visible text.
+- Browser check: `web/e2e/mobile-hints.spec.ts` (the `mobile` project): a tap on a label chip opens the card; a long-press shows the hint and leaves the card closed.
+
 ## Command palette
 
 `paletteNav` lists every destination: Go to Inbox, Board, Dashboard, Knowledge, Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings,

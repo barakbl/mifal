@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Hint } from '@/components/hint'
 import { EllipsisIcon, SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -56,15 +57,15 @@ export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps
       <div className="flex flex-wrap items-center gap-1.5">
         {inline.map((s) => (
           <span key={s.id} className="inline-flex items-center" data-testid={`skill-${s.id}`}>
-            <Button
+            <Hint text={s.purpose || undefined} focusable={false}><Button
               type="button" variant="outline" size="sm" disabled={disabled} onClick={() => start(s)}
-              title={s.purpose || undefined} className="rounded-r-none max-md:min-h-11 pointer-coarse:min-h-11"
+              className="rounded-r-none max-md:min-h-11 pointer-coarse:min-h-11"
             >
               <SkillIcon name={s.icon} /> <span className="max-w-[12rem] truncate">{s.label}</span>
-            </Button>
+            </Button></Hint>
             <Button
               type="button" variant="outline" size="sm" disabled={disabled} onClick={() => openNotes(s)}
-              aria-label={`${s.label} with notes`} title="with notes" className="-ml-px rounded-l-none px-1.5 max-md:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              aria-label={`${s.label} with notes`} className="-ml-px rounded-l-none px-1.5 max-md:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             >
               <EllipsisIcon />
             </Button>
@@ -131,7 +132,7 @@ function SkillMenu({ skills, open, onOpenChange, disabled, onStart, onNotes }: {
                 <span className="min-w-0"><span className="block truncate font-medium">{s.label}</span>
                   {s.purpose && <span className="block truncate text-xs text-muted-foreground">{s.purpose}</span>}</span>
               </button>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`${s.label} with notes`} title="with notes" onClick={() => onNotes(s)} className="max-md:size-11">
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={`${s.label} with notes`} onClick={() => onNotes(s)} className="max-md:size-11">
                 <EllipsisIcon />
               </Button>
             </li>
