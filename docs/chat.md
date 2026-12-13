@@ -148,7 +148,7 @@ receive cursor, survive network errors (back off and retry) and never log creden
 1. Implement `ChatService` in `chat/<name>.py`.
 2. Register a factory in `chat/manager.py`: `register_service("<name>", factory)`. The factory gets the merged env
    mapping and returns the service, or `None` when it cannot run (for example no token).
-3. Add `<name>_enabled: bool = False` to `ChatSettings` in `schemas.py` (and the types in `web/src/lib/api/types.ts`).
+3. Add `<name>_enabled: bool = False` to `ChatSettings` in `schemas/settings.py` (and the types in `web/src/lib/api/types.ts`).
 4. Add its token and allow-list env var names to `_TOKEN_ENV` / `_ALLOWED_ENV` in `manager.py`, and a row in
    `web/src/features/settings/ChatSection.tsx`.
 

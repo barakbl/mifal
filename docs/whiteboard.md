@@ -31,5 +31,5 @@ Sending a chat message is the turn boundary. The board is session state, like th
 2. On send, add `board: {elements: summarizeBoard(elements), image_png_b64}` to the request (`needsImage()` says whether a
    PNG is useful; `ref.current.exportPng()` makes it).
 3. On the reply, `setBotOps({id: ++n, ops: res.board_ops})`.
-4. On the server, reuse `BoardPayload`/`BoardOp` from `schemas.py` and `_board_lines`, `_decode_png`, `_clean_ops` from
+4. On the server, reuse `BoardPayload`/`BoardOp` from `schemas/chat.py` and `_board_lines`, `_decode_png`, `_clean_ops` from
    `draft_chat.py`, and tell the agent about the board in its system prompt.

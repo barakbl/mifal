@@ -4,10 +4,9 @@
 `python -m mifal serve --no-open --home H --host X --port P` **without `--reload`**, so a `git pull` or an editor save
 never restarts the server in the middle of a run, and [self-update](self-update.md) works.
 
-`mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
-
-
 Other platforms print "not supported yet" and the plain command (`mifal serve --no-open`).
+
+`mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
 
 ## Install
 

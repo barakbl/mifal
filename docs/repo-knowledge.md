@@ -47,7 +47,7 @@ and hub, **W1** = Knowledge page and settings UI, **W2** = editor, runs and revi
 
 ## 1. Repo profile (S2)
 
-`.mifal/context/profile.json` holds a `RepoProfile` (schemas.py), which says how this repo runs.
+`.mifal/context/profile.json` holds a `RepoProfile` (`schemas/repos.py`), which says how this repo runs.
 
 - **Read and write:** `profile.load_profile(project) -> RepoProfile | None` and `profile.save_profile(project, p)`.
   Writes are atomic and redact values of allowed env vars.

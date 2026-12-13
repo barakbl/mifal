@@ -4,6 +4,7 @@
 
 `mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
 
+A command's runtime imports must be listed in `[project]` dependencies in `server/pyproject.toml`; `server/tests/test_runtime_dependencies.py` checks the install.
 
 ## Boards, triage and merged tickets
 

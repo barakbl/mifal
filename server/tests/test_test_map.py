@@ -171,3 +171,4 @@ def test_replay_cli_prints_the_table(tmp_path, capsys):
     assert replay.main(["--map", str(tmp_path / "map.json"), "--prs", str(tmp_path / "prs.json")]) == 0
     out = capsys.readouterr().out
     assert "| #7 | 1 | 0 | 0 |" in out and "count each test file the same" in out
+    assert "selects every test, so those rows read 100%" in out

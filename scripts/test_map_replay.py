@@ -117,6 +117,7 @@ def main(argv: list[str]) -> int:
           f"({len(tmap['tests'])} test files).")
     if not weighed:
         print("No usable JUnit time for every test file: the '% time' columns count each test file the same.")
+    print("A changed test helper, or a source file the map has never seen, selects every test, so those rows read 100%.")
     print()
     print(render(rows))
     return 0

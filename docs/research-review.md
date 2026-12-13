@@ -340,6 +340,6 @@ Coder ─no_changes→ Verify task (review) ─answered→ Start          (a fre
 | W2 board and runs | `web/src/features/board/**`, `web/src/features/runs/**`, new `web/src/features/review/**` |
 | W3 workflows and settings | `web/src/features/workflows/**`, `web/src/features/settings/**`, `web/src/components/**` (shared bits) |
 
-The contract files are `schemas.py`, `web/src/lib/api/{types,client,events}.ts` and this doc. They are written
+The contract files are `schemas/`, `web/src/lib/api/{types,client,events}.ts` and this doc. They are written
 first and changed only by the coordinator. Interfaces between S1, S2 and S3 are the function signatures named
 above.

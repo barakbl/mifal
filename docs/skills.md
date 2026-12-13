@@ -282,7 +282,7 @@ Rollback: turn the setting off (sessions are ignored and ended on their next mes
 
 ## API
 
-All under `/api` (see `api/global_routes.py`; types in `schemas.py` and `web/src/lib/api/types.ts`):
+All under `/api` (see `api/global_routes.py`; types in `schemas/` and `web/src/lib/api/types.ts`):
 
 | Call | Does |
 |---|---|
