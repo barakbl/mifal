@@ -208,6 +208,10 @@ class FlakeBudget(BaseModel):
     share: float = 0.0  # retried / pushes, 0..1
     active: int = 0  # flaky tests that flaked in the last 7 days and are not quarantined or fixed
     banner: bool = False  # above 2% or above 5 tests
+    max_share: float = 0.02  # the limits the server uses, so the board never hard-codes them
+    max_active: int = 5
+    over_share: bool = False  # which limit was crossed
+    over_active: bool = False
 
 
 class DiskBanner(BaseModel):

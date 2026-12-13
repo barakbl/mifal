@@ -213,6 +213,11 @@ export interface FlakeBudget {
   /** flaky tests that flaked in the last 7 days and are not quarantined or fixed */
   active: number
   banner: boolean
+  /** the server's limits and which one was crossed (absent from an older server) */
+  max_share?: number
+  max_active?: number
+  over_share?: boolean
+  over_active?: boolean
 }
 
 export interface Board {

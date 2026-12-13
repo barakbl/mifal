@@ -33,6 +33,7 @@ export function RestartButton() {
   const update = useQuery({ queryKey: qk.update, queryFn: api.getUpdate, staleTime: 30_000, retry: false })
   const repos = useQuery({ queryKey: qk.repos, queryFn: api.listRepos, staleTime: 5_000 })
   const running = repos.data?.running_total ?? 0
+  const merging = update.data?.merging ?? 0
   const go = useMutation({
     mutationFn: () => api.applyUpdate(false, true),
     onSuccess: (s) => { qc.setQueryData(qk.update, s); setOpen(false) },
@@ -56,9 +57,9 @@ export function RestartButton() {
           <AlertDialogHeader>
             <AlertDialogTitle>Restart mifal on the latest main?</AlertDialogTitle>
             <AlertDialogDescription data-testid="restart-dialog-text">
-              {running > 0
-                ? `${running} running ${running === 1 ? 'task' : 'tasks'} will be stopped and resume after the restart. `
-                : 'No tasks are running. '}
+              {running > 0 && `${running} running ${running === 1 ? 'task' : 'tasks'} will be stopped and resume after the restart. `}
+              {merging > 0 && `${merging} PR ${merging === 1 ? 'merge' : 'merges'} in progress will be stopped; each is retried once automatically after the restart. `}
+              {running === 0 && merging === 0 && 'No tasks are running. '}
               mifal pulls main, rebuilds the UI and restarts; this page reloads by itself when the new version is up.
             </AlertDialogDescription>
           </AlertDialogHeader>

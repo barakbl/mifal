@@ -199,6 +199,9 @@ describe('InboxPage kinds', () => {
     const row = within(await screen.findByTestId('inbox-row'))
     expect(row.getByTestId('inbox-info')).toHaveTextContent('Waiting until 14:30')
     expect(row.queryByTestId('inbox-action')).toBeNull()
+    expect(row.queryByRole('link')).toBeNull()
+    expect(row.queryByRole('button')).toBeNull()
+    expect(row.queryByText(/#\d+/)).toBeNull() // no issue number to show
   })
 
   it('the Answer link points at the question on the run page; links carry the ticket in their name', async () => {

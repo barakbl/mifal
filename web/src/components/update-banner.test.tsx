@@ -31,8 +31,8 @@ const show = (s: UpdateState) => {
 
 describe('bannerModel', () => {
   it('names a running merge stage next to the runs', () => {
-    expect(bannerModel({ ...base, status: 'waiting', running: 1, merging: 1 })?.title).toBe('update waits for 1 running run and 1 merge')
-    expect(bannerModel({ ...base, status: 'waiting', running: 0, merging: 2 })?.title).toBe('update waits for 2 merges')
+    expect(bannerModel({ ...base, status: 'waiting', running: 1, merging: 1 })?.title).toBe('update waits for 1 running run and 1 PR merge')
+    expect(bannerModel({ ...base, status: 'waiting', running: 0, merging: 2 })?.title).toBe('update waits for 2 PR merges')
   })
 
   it('shows nothing when up to date, unavailable, or a done update that needs no reload', () => {

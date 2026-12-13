@@ -54,7 +54,7 @@ def counted(engine: Engine, sha: str) -> bool:
 
 
 def compute(engine: Engine, now: datetime | None = None) -> dict[str, Any]:
-    """`{pushes, retried, share, active, banner}` for the board; `share` is 0..1 and 0 without a push in the window."""
+    """`{pushes, retried, share, active, banner, max_share, max_active, over_share, over_active}` for the board; `share` is 0..1 and 0 without a push in the window."""
     now = now or _now()
     pushes = retried = 0
     for p in _load(engine)["pushes"].values():
@@ -67,5 +67,7 @@ def compute(engine: Engine, now: datetime | None = None) -> dict[str, Any]:
             retried += 1 if p.get("retried") else 0
     active = sum(1 for r in flaky.list_all(engine) if r.state == "active" and flaky._recent(r, now) >= 1)
     share = retried / pushes if pushes else 0.0
+    over_share, over_active = share > MAX_SHARE, active > MAX_ACTIVE
     return {"pushes": pushes, "retried": retried, "share": round(share, 4), "active": active,
-            "banner": share > MAX_SHARE or active > MAX_ACTIVE}
+            "banner": over_share or over_active, "max_share": MAX_SHARE, "max_active": MAX_ACTIVE,
+            "over_share": over_share, "over_active": over_active}

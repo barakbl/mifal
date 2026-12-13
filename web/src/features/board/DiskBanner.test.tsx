@@ -24,6 +24,11 @@ describe('DiskBanner', () => {
     expect(screen.getByTestId('disk-banner')).toHaveTextContent('Waiting for disk space: 4.2 GB free, needs 10 GB')
   })
 
+  it('says what to do and how long the wait lasts', () => {
+    renderBanners(LOW)
+    expect(screen.getByTestId('disk-banner')).toHaveTextContent('Free up disk space; this checks every minute.')
+  })
+
   it('is absent when space is fine', () => {
     renderBanners(null)
     expect(screen.queryByTestId('disk-banner')).toBeNull()

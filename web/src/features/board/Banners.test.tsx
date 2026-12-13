@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RUNTIME, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -99,7 +99,7 @@ describe('QuarantineBanner', () => {
     renderWith(2)
     const banner = await screen.findByTestId('quarantine-banner')
     expect(banner).toHaveTextContent('2 tests quarantined for over 7 days')
-    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs')
+    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs#flaky-tests')
   })
 
   it('says "1 test" for one', async () => {
@@ -118,17 +118,45 @@ describe('FlakeBudgetBanner', () => {
   const renderWith = (budget: { pushes: number; retried: number; share: number; active: number; banner: boolean }) =>
     renderApp(<BoardBanners runtime={RUNTIME} flakeBudget={budget} />, { path: '/r/widgets/w/default', route: '/r/:repo/w/:workflow' })
 
-  it('says how many main pushes needed a retry and how many tests are active, and links to the registry', async () => {
+  it('still reads from a payload without limits (an older server)', async () => {
     renderWith({ pushes: 40, retried: 3, share: 0.075, active: 6, banner: true })
     const banner = await screen.findByTestId('flake-budget-banner')
     expect(banner).toHaveTextContent('7.5% of main pushes in 7 days needed a retry')
-    expect(banner).toHaveTextContent('6 active tests')
-    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs')
+    expect(banner).toHaveTextContent('6 active flaky tests')
+    expect(screen.getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs#flaky-tests')
   })
 
   it('shows nothing inside the budget', async () => {
     renderWith({ pushes: 40, retried: 0, share: 0, active: 1, banner: false })
     await screen.findByTestId('verify-banner')
     expect(screen.queryByTestId('flake-budget-banner')).toBeNull()
+  })
+})
+
+describe('FlakeBudgetBanner', () => {
+  const budget = { pushes: 50, retried: 0, share: 0, active: 6, banner: true, max_share: 0.02, max_active: 5, over_share: false, over_active: true }
+  const render = (b: typeof budget) =>
+    renderApp(<BoardBanners runtime={{ ...RUNTIME, has_profile: true }} flakeBudget={b} quarantineOverdue={1} />, { path: '/r/widgets/w/default', route: '/r/:repo/w/:workflow' })
+
+  it('leads with the active count when only it is over, with the server limit, and never says 0%', () => {
+    render(budget)
+    const t = screen.getByTestId('flake-budget-banner')
+    expect(t).toHaveTextContent('6 active flaky tests; the limit is 5.')
+    expect(t.textContent?.indexOf('6 active')).toBeLessThan(t.textContent?.indexOf('main pushes') ?? 0)
+  })
+
+  it('leads with the share when it is the limit that was crossed, using the limits from the payload', () => {
+    render({ ...budget, share: 0.034, active: 2, max_share: 0.03, max_active: 9, over_share: true, over_active: false })
+    const t = screen.getByTestId('flake-budget-banner')
+    expect(t).toHaveTextContent('3.4% of main pushes in 7 days needed a retry; the limit is 3%.')
+    expect(t).toHaveTextContent('2 active flaky tests (limit 9)')
+    expect(t).not.toHaveTextContent('2%')
+  })
+
+  it('links to the flaky panel on the Logs page, like the quarantine banner', () => {
+    render(budget)
+    for (const id of ['flake-budget-banner', 'quarantine-banner']) {
+      expect(within(screen.getByTestId(id)).getByRole('link', { name: 'Flaky tests' })).toHaveAttribute('href', '/r/widgets/logs#flaky-tests')
+    }
   })
 })

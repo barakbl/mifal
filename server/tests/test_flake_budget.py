@@ -25,7 +25,10 @@ def active(h, n: int) -> None:
 
 def test_the_share_counts_only_the_last_seven_days_and_the_banner_needs_more_than_two_percent(tmp_path) -> None:
     h = Harness(tmp_path)
-    assert flake_budget.compute(h.engine, NOW) == {"pushes": 0, "retried": 0, "share": 0.0, "active": 0, "banner": False}
+    assert flake_budget.compute(h.engine, NOW) == {
+        "pushes": 0, "retried": 0, "share": 0.0, "active": 0, "banner": False,
+        "max_share": flake_budget.MAX_SHARE, "max_active": flake_budget.MAX_ACTIVE, "over_share": False, "over_active": False,
+    }
     for n in range(50):
         push(h, n, retried=(n == 0))
     push(h, 100, True, age_days=9)  # too old
@@ -76,3 +79,13 @@ def test_the_board_payload_carries_the_budget(live) -> None:
     board = live.get(f"{R}/workflows/default/board").json()
     assert board["flake_budget"]["banner"] is True and board["flake_budget"]["active"] == 6
     assert board["flake_budget"]["pushes"] == 1 and board["flake_budget"]["share"] == 1.0
+
+
+def test_the_budget_says_which_limit_was_crossed(tmp_path) -> None:
+    h = Harness(tmp_path)
+    active(h, 6)
+    got = flake_budget.compute(h.engine, NOW)
+    assert (got["over_active"], got["over_share"], got["banner"]) == (True, False, True)
+    push(h, 1, True)
+    got = flake_budget.compute(h.engine, NOW)
+    assert (got["over_active"], got["over_share"]) == (True, True)

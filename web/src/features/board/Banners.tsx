@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CompassIcon, LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,6 +11,7 @@ import {
 import { usePauseResume } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
 import type { BaseHealth, DiskBanner as DiskBannerInfo, FlakeBudget, RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import { formatRelative, useNow } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useOverrideBaseHealth, useRerunBaseHealth } from './merge'
@@ -118,7 +119,7 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
       <Banner
         tone="warn"
         icon={<TriangleAlertIcon className="size-4" />}
-        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
+        action={<Link to={repoPath(repo, '/logs#flaky-tests')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
       >
         <strong className="font-medium">{overdue} {overdue === 1 ? 'test' : 'tests'} quarantined for over 7 days.</strong>{' '}
         <span className="text-muted-foreground">Its fix {overdue === 1 ? 'ticket is' : 'tickets are'} at the top of Ready.</span>
@@ -127,22 +128,46 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
   )
 }
 
-/** "Flaky tests: 3% of main pushes in 7 days needed a retry · 6 active": the flake budget (2% of pushes, 5 tests) is spent. */
+/** What crossed the flake budget, from the server's limits ("6 active flaky tests; the limit is 5"). Never "0% of pushes". */
+export function flakeBudgetText(b: FlakeBudget): { title: string; detail: string } {
+  const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
+  const tests = (n: number) => `${n} active flaky ${n === 1 ? 'test' : 'tests'}`
+  const share = `${percent(b.share)} of main pushes in 7 days needed a retry`
+  const maxShare = b.max_share != null ? `; the limit is ${percent(b.max_share)}` : ''
+  const maxActive = b.max_active != null ? `; the limit is ${b.max_active}` : ''
+  const overShare = b.over_share ?? (b.share > 0 && b.active <= (b.max_active ?? Infinity))
+  const overActive = b.over_active ?? (b.max_active != null && b.active > b.max_active)
+  if (overActive && !overShare) return { title: `${tests(b.active)}${maxActive}.`, detail: `${share}${b.max_share != null ? ` (limit ${percent(b.max_share)})` : ''}.` }
+  if (overShare && !overActive) return { title: `${share}${maxShare}.`, detail: `${tests(b.active)}${b.max_active != null ? ` (limit ${b.max_active})` : ''}.` }
+  return { title: `${share}${maxShare}.`, detail: `${tests(b.active)}${maxActive}.` }
+}
+
+/** "Flaky tests: 6 active flaky tests; the limit is 5": the flake budget is spent; the limits come from the server. */
 export function FlakeBudgetBanner({ budget }: { budget: FlakeBudget | null | undefined }) {
   const repo = useRepoId()
   if (!budget || !budget.banner) return null
-  const percent = Math.round(budget.share * 1000) / 10
+  const text = flakeBudgetText(budget)
   return (
     <div data-testid="flake-budget-banner" className="flex flex-col gap-2">
       <Banner
         tone="warn"
         icon={<TriangleAlertIcon className="size-4" />}
-        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
+        action={<Link to={repoPath(repo, '/logs#flaky-tests')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
       >
-        <strong className="font-medium">Flaky tests: {percent}% of main pushes in 7 days needed a retry.</strong>{' '}
-        <span className="text-muted-foreground">{budget.active} active {budget.active === 1 ? 'test' : 'tests'}; the budget is 2% and 5 tests.</span>
+        <strong className="font-medium">Flaky tests: {text.title}</strong>{' '}
+        <span className="text-muted-foreground">{text.detail}</span>
       </Banner>
     </div>
+  )
+}
+
+function CheckNames({ names }: { names: string[] }) {
+  return (
+    <>
+      {names.map((n, i) => (
+        <span key={n}>{i > 0 && ', '}<code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{n}</code></span>
+      ))}
+    </>
   )
 }
 
@@ -152,6 +177,10 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
   const [confirm, setConfirm] = useState(false)
   const override = useOverrideBaseHealth(workflow)
   const rerun = useRerunBaseHealth(workflow)
+  const now = useNow(!!health?.paused, 30_000)
+  // the toast is gone in seconds: keep the failure on the banner until the next click
+  const [failure, setFailure] = useState<string | null>(null)
+  useEffect(() => { setFailure(null) }, [health?.sha])
   if (!health) return null
   if (!health.paused && health.note) {
     return (
@@ -163,8 +192,15 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
     )
   }
   if (!health.paused) return null
-  const what = health.checks_failed.length ? health.checks_failed.map((n) => `\`${n}\``).join(', ') : 'CI'
   const branch = health.branch || 'main'
+  const names = health.checks_failed
+  const rechecking = health.state === 'running'
+  const rerunning = !health.settled
+  const checked = health.checked_at && !Number.isNaN(Date.parse(health.checked_at)) ? formatRelative(health.checked_at, now) : null
+  const act = (run: (opts: { onSuccess: () => void; onError: (e: Error) => void }) => void) => {
+    setFailure(null)
+    run({ onSuccess: () => setFailure(null), onError: (e) => setFailure(e.message) })
+  }
   return (
     <div data-testid="base-red-banner" className="flex flex-col gap-2">
       <Banner
@@ -178,8 +214,8 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
               </a>
             )}
             {health.settled && (
-              <Button size="sm" variant="outline" disabled={rerun.isPending} onClick={() => rerun.mutate()} data-testid="base-red-rerun">
-                Re-run failed jobs
+              <Button size="sm" variant="outline" disabled={rerun.isPending} onClick={() => act((o) => rerun.mutate(undefined, o))} data-testid="base-red-rerun">
+                {rerun.isPending ? <><LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> Re-running…</> : 'Re-run failed jobs'}
               </Button>
             )}
             <Button size="sm" variant="outline" disabled={override.isPending} onClick={() => setConfirm(true)} data-testid="base-red-override">
@@ -188,8 +224,15 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
           </div>
         }
       >
-        <strong className="font-medium break-words">Merging is paused: {what} failed on {branch} ({health.short_sha})</strong>{' '}
+        <strong className="font-medium break-words">
+          {rechecking
+            ? <>{branch} is being re-checked{names.length > 0 && <> (failed before: <CheckNames names={names} />)</>} ({health.short_sha})</>
+            : <>Merging is paused: {names.length ? <CheckNames names={names} /> : 'CI'} failed on {branch} ({health.short_sha})</>}
+        </strong>{' '}
         <span className="text-muted-foreground">Waiting tasks resume when {branch} is green again.</span>
+        {rerunning && <span className="block text-muted-foreground" data-testid="base-red-rerunning">mifal is re-running the failed jobs; no need to merge anyway yet.</span>}
+        {checked && <span className="block text-xs text-muted-foreground" data-testid="base-red-checked">Checked {checked}</span>}
+        {failure && <span role="alert" className="mt-1 block text-status-fail-text break-words" data-testid="base-red-error">{failure}</span>}
       </Banner>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent data-testid="base-red-confirm">
@@ -201,7 +244,7 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" data-testid="base-red-confirm-go" onClick={() => override.mutate(health.sha)}>
+            <AlertDialogAction variant="destructive" data-testid="base-red-confirm-go" onClick={() => act((o) => override.mutate(health.sha, o))}>
               Merge anyway
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -218,7 +261,7 @@ export function DiskBanner({ disk }: { disk: DiskBannerInfo | null | undefined }
     <div data-testid="disk-banner">
       <Banner tone="warn" icon={<TriangleAlertIcon className="size-4" />}>
         <strong className="font-medium break-words">{disk.reason}</strong>{' '}
-        <span className="text-muted-foreground">Runs, checks and merges start again when space is free.</span>
+        <span className="text-muted-foreground">Runs, checks and merges start again when space is free. Free up disk space; this checks every minute.</span>
       </Banner>
     </div>
   )

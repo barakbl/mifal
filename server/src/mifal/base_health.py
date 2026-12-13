@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.engine import Engine
@@ -174,6 +175,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
         health.paused = not health.overridden
     elif health.state == "running" and mine.get("reruns"):
         health.paused = not health.overridden  # our own rerun of this commit is running: it is still red until it ends
+    health.checked_at = datetime.now(timezone.utc).isoformat()
     with mm._store_lock:
         data = _load(engine)
         data["snapshot"] = health.model_dump()

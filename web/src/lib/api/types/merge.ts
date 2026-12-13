@@ -18,6 +18,8 @@ export interface BaseHealth {
   note?: string
   /** red, its run complete and no rerun is coming */
   settled?: boolean
+  /** when the snapshot was read (ISO, UTC); absent from an older server */
+  checked_at?: string
 }
 
 export type MergeOutcomeKind =
