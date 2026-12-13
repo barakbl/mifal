@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders } from '@/features/runs/testUtils'
 import { api } from '@/lib/api/client'
@@ -41,5 +42,14 @@ describe('ContextPanel', () => {
     getRepoContext.mockResolvedValue({ ...stats, roles: [], sections: [] })
     renderWithProviders(<ContextPanel repo="test" />)
     expect(await screen.findByTestId('context-panel-empty')).toBeInTheDocument()
+  })
+  it('says it could not load, and Retry fetches again', async () => {
+    getRepoContext.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(stats)
+    renderWithProviders(<ContextPanel repo="test" />)
+    const err = await screen.findByTestId('context-panel-error')
+    expect(err).toHaveTextContent('Could not load context')
+    await userEvent.click(within(err).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('context-roles')).toBeInTheDocument()
+    expect(getRepoContext).toHaveBeenCalledTimes(2)
   })
 })

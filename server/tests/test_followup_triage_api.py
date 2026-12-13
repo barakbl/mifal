@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
@@ -37,6 +39,15 @@ def seed(c, summary, **kw) -> int:
         s.commit()
         s.refresh(row)
         return row.id
+
+
+def test_triaged_rows_carry_the_closing_date(client):
+    gone = seed(client, "gone", status="closed", closed_by="triage", closed_reason="file removed",
+                closed_at=datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC))
+    by_hand = seed(client, "by hand", status="closed", closed_at=datetime(2026, 3, 5, tzinfo=UTC))
+    triaged = client.get(f"{R}/follow-ups?status=triaged").json()
+    assert [(v["id"], v["closed_at"]) for v in triaged] == [(gone, "2026-03-04T05:06:07Z")]
+    assert by_hand and client.post(f"{R}/follow-ups/{gone}/reopen").json()["closed_at"] is None
 
 
 def test_triaged_filter_lists_closed_rows_with_the_reason_and_reopen_restores_them(client):

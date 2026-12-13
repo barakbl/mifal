@@ -26,8 +26,9 @@ export function ReviewersTable({ reviewers }: Props) {
       {reviewers.length === 0 ? (
         <PanelEmpty testid="reviewers-empty">No review sessions in this window.</PanelEmpty>
       ) : (
-        <div data-testid="reviewers-scroll" className="-mx-3 overflow-x-auto sm:-mx-4">
+        <div data-testid="reviewers-scroll" role="region" tabIndex={0} aria-label="Reviewers table, scrolls sideways" className="-mx-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring sm:-mx-4">
           <table data-testid="reviewers-table" className="w-full min-w-[44rem] border-collapse text-sm">
+            <caption className="sr-only">Reviewers: cost and accepted findings</caption>
             <thead>
               <tr className="border-b">
                 <th scope="col" className={cn(head, sticky, 'text-left')}>Reviewer</th>

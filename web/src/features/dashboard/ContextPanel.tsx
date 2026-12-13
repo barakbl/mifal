@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
 import { api, qk } from '@/lib/api/client'
 import { formatK } from '@/features/runs/lib/context'
 import { PanelEmpty, PanelShell } from './PanelShell'
@@ -7,12 +8,16 @@ import { Sparkline } from './Sparkline'
 /** The repo view of context (#714): median starting context and peak by role over the last 30 days, and each prompt section's size over time. */
 export function ContextPanel({ repo }: { repo: string }) {
   const q = useQuery({ queryKey: qk.repoContext(repo), queryFn: () => api.getRepoContext(repo), staleTime: 60_000 })
-  if (q.isError) return null
   const d = q.data
   const growing = d ? d.sections.filter((s) => s.points.length > 1).sort((a, b) => b.median - a.median).slice(0, 8) : []
   return (
     <PanelShell title="Agent context" hint={`Medians over the last ${d?.days ?? 30} days · tokens are estimates`} testid="context-panel" className="md:col-span-2 xl:col-span-3">
-      {q.isPending ? (
+      {q.isError ? (
+        <PanelEmpty testid="context-panel-error">
+          <span role="alert">Could not load context. </span>
+          <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => void q.refetch()} disabled={q.isFetching}>Retry</Button>
+        </PanelEmpty>
+      ) : q.isPending ? (
         <div className="h-24 animate-pulse rounded-lg bg-muted/50" aria-busy="true" aria-label="Loading" />
       ) : d && d.roles.length === 0 ? (
         <PanelEmpty testid="context-panel-empty">No context data yet. It appears after an agent step finishes.</PanelEmpty>

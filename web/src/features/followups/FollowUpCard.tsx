@@ -20,7 +20,7 @@ export function ImpactBadge({ impact }: { impact: string | null }) {
   return <Badge className={cn('border-transparent', IMPACT_STYLE[impact])} data-testid="impact-badge" data-impact={impact}>{IMPACT_LABEL[impact] ?? impact}</Badge>
 }
 
-function when(iso: string): string {
+export function when(iso: string): string {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }

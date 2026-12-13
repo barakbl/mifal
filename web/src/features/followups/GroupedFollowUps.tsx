@@ -93,7 +93,7 @@ export default function GroupedFollowUps() {
   }
 
   /** Locks only the items the action touches, runs it, refreshes the list, then unlocks them. Errors propagate. */
-  const locking = useCallback(async (ids: number[], task: () => Promise<void>) => {
+  const locking = useCallback(async (ids: number[], task: () => Promise<void>, what = 'The action went through') => {
     setLocked((l) => new Set([...l, ...ids]))
     try {
       await task()
@@ -103,7 +103,13 @@ export default function GroupedFollowUps() {
         await ops.refresh()
       } catch {
         // the action itself went through: a failed refresh must not turn it into a failure
-        toast.warning('List not refreshed', { description: 'The action went through; reload the page to see the current list.' })
+        toast.warning('List not refreshed', {
+          description: `${what}, but the list could not be refreshed.`,
+          action: {
+            label: 'Refresh',
+            onClick: () => { ops.refresh().catch((e) => toast.error('Could not refresh the list', { description: message(e) })) },
+          },
+        })
       }
       setLocked((l) => new Set([...l].filter((id) => !ids.includes(id))))
       // the card that held focus is gone: keep keyboard users on the page instead of the document body
@@ -111,9 +117,9 @@ export default function GroupedFollowUps() {
     }
   }, [ops])
   /** Like `locking`, but a failure is a toast (the action has no dialog to keep open). */
-  const run = useCallback(async (ids: number[], task: () => Promise<void>, failed: string) => {
+  const run = useCallback(async (ids: number[], task: () => Promise<void>, failed: string, what?: string) => {
     try {
-      await locking(ids, task)
+      await locking(ids, task, what)
     } catch (e) {
       const text = message(e)
       toast.error(failed, { description: /already/.test(text) ? `${text}. The list was refreshed; try again.` : text })
@@ -127,12 +133,12 @@ export default function GroupedFollowUps() {
     setSelected((s) => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id) } return n })
   }, [])
   const onClose = useCallback((item: FollowUp) => {
-    void run([item.id], async () => { await ops.close(item.id); toast.success('Closed') }, 'Could not close it')
+    void run([item.id], async () => { await ops.close(item.id); toast.success('Closed') }, 'Could not close it', 'Closed it')
   }, [run, ops])
   const onCreate = useCallback((item: FollowUp) => setCreateFor(item), [])
 
   const closeIds = (ids: number[]) => {
-    void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length}`) }, 'Could not close them')
+    void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length}`) }, 'Could not close them', `Closed ${ids.length} items`)
   }
   const closeSelected = () => {
     const ids = chosen.map((i) => i.id).filter((id) => !locked.has(id))
@@ -164,9 +170,9 @@ export default function GroupedFollowUps() {
       <SiteHeader />
       <main ref={mainRef} tabIndex={-1} className={cn('mx-auto max-w-4xl px-4 py-8 outline-none sm:px-6 sm:py-10', chosen.length > 0 ? 'pb-48 md:pb-28' : 'pb-28 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]')}>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one or several, or close them." />
-        <TriageStrip triaged={triaged} onTriaged={setTriaged} />
+        <TriageStrip triaged={triaged} onTriaged={setTriaged} onHigh={() => setFilters({ ...NO_FILTERS, impact: ['high'] })} />
         {triaged ? (
-          <TriagedList />
+          <TriagedList onLeave={() => setTriaged(false)} />
         ) : query.isError ? (
           <LoadError title="Could not load the follow-ups" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
         ) : query.isPending ? (
@@ -234,7 +240,7 @@ export default function GroupedFollowUps() {
           onCancel={() => setCreateFor(null)}
           onCreate={async (workflow) => {
             const item = createFor
-            await locking([item.id], async () => created(await ops.ticket(item.id, workflow)))
+            await locking([item.id], async () => created(await ops.ticket(item.id, workflow)), 'The ticket was created')
             setCreateFor(null)
           }}
         />
@@ -245,7 +251,7 @@ export default function GroupedFollowUps() {
           onCancel={() => setMerging(null)}
           onCreate={async ({ title, body, workflow }) => {
             const ids = merging.map((i) => i.id)
-            await locking(ids, async () => created(await ops.ticketFromMany({ ids, title, body, workflow })))
+            await locking(ids, async () => created(await ops.ticketFromMany({ ids, title, body, workflow })), 'The ticket was created')
             setMerging(null)
           }}
         />
@@ -264,7 +270,7 @@ export default function GroupedFollowUps() {
           onCancel={() => setFixed(null)}
           onConfirm={(ids) => {
             setFixed(null)
-            void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length} already fixed`) }, 'Could not close them')
+            void run(ids, async () => { await ops.closeMany(ids); toast.success(`Closed ${ids.length} already fixed`) }, 'Could not close them', `Closed ${ids.length} fixed items`)
           }}
         />
       )}

@@ -13,10 +13,18 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** One of the picks of "Top 5 worth doing". Create makes the issue from the drafted text on the chosen board (in Ready)
  *  and then links every source follow-up to it. The new issue number is kept, so a failed link is retried without
  *  creating a second issue. */
-export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPick; index: number; board: string | null; pendingIds: Set<number> | null }) {
+export interface PickState { created?: { number: number; url: string }; linked?: boolean }
+
+export function PickCard({ pick, index, board, pendingIds, state, onState }: {
+  pick: FollowUpPick; index: number; board: string | null; pendingIds: Set<number> | null
+  /** What the chat kept of this pick, so a remount shows "Created #N" again; `onState` hands it changes. */
+  state?: PickState; onState?: (patch: PickState) => void
+}) {
   const ops = useFollowUpOps()
-  const [created, setCreated] = useState<{ number: number; url: string } | null>(null)
-  const [linked, setLinked] = useState(false)
+  const [created, setCreatedLocal] = useState<{ number: number; url: string } | null>(state?.created ?? null)
+  const [linked, setLinkedLocal] = useState(state?.linked ?? false)
+  const setCreated = (c: { number: number; url: string }) => { setCreatedLocal(c); onState?.({ created: c }) }
+  const setLinked = (l: boolean) => { setLinkedLocal(l); onState?.({ linked: l }) }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState(false)

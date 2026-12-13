@@ -115,8 +115,9 @@ describe('FollowUpsPage', () => {
 
     it('lists what triage closed with the reason and reopens one', async () => {
       m.listFollowUps.mockResolvedValue([item(1, 'Rename the helper')])
-      m.listTriagedFollowUps.mockResolvedValueOnce([{ ...item(5, 'Old finding'), status: 'closed', closed_reason: 'file removed', seen: 2 }]).mockResolvedValue([])
-      m.reopenFollowUp.mockResolvedValue({ ...item(5, 'Old finding') })
+      let reopened = false  // the strip's count also reads the list, so the answer follows the reopen, not the call order
+      m.listTriagedFollowUps.mockImplementation(async () => (reopened ? [] : [{ ...item(5, 'Old finding'), status: 'closed', closed_reason: 'file removed', seen: 2 }]))
+      m.reopenFollowUp.mockImplementation(async () => { reopened = true; return item(5, 'Old finding') })
       renderPage()
       await userEvent.click(await screen.findByTestId('filter-triaged'))
       expect(await screen.findByTestId('closed-reason')).toHaveTextContent('file removed')

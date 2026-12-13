@@ -39,6 +39,7 @@ class FollowUpView(BaseModel):
     file_url: str | None = None  # `file:line` on GitHub at the PR's head commit; None when the head is unknown
     seen: int = 1  # how many runs reported this same finding
     closed_reason: str | None = None  # triage: "file removed" | "code changed since"
+    closed_at: str | None = None  # triage: when it closed it (ISO)
 
 
 class CreateFollowUpTicketRequest(BaseModel):
