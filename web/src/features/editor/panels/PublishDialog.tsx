@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { Loader2, TriangleAlert } from 'lucide-react'
 import type { ValidationIssue } from '@/lib/api/types'
 import { ResponsiveModal } from '@/components/responsive-modal'
@@ -29,6 +30,7 @@ function changeSummary(d: ReturnType<typeof diffGraphs>): string {
 
 /** Save = publish a new immutable version. Optional note, optional "Activate now"; 422s show up inline. */
 export function PublishDialog() {
+  const autoFocusOk = useAutoFocus()
   const p = usePersistence()
   const actions = useEditorActions()
   const graph = useEditor((s) => s.graph)
@@ -96,7 +98,7 @@ export function PublishDialog() {
             maxLength={NOTE_MAX}
             rows={3}
             placeholder="What changed in this version?"
-            autoFocus
+            autoFocus={autoFocusOk}
             onChange={(e) => setNote(e.target.value)}
           />
         </div>

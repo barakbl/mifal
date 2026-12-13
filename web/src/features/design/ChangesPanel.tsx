@@ -2,6 +2,7 @@
 // Your own pins, chat suggestions and the UI / UX review findings are items on it; each is approved, rejected (a one-line
 // reason, written into the brief) or carried to dev. Filter by source, severity, screen and status; an item jumps the demo
 // to its screen and state.
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { Hint } from '@/components/hint'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, Undo2Icon, XIcon } from 'lucide-react'
@@ -35,6 +36,7 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
   click: PinClick; saving: boolean; onSave: (text: string, bring?: string) => void; onCancel: () => void
   bringChoices: { id: string; label: string }[]
 }) {
+  const autoFocusOk = useAutoFocus()
   const [text, setText] = useState('')
   const [bring, setBring] = useState('')
   const ref = useRef<HTMLDivElement>(null)
@@ -46,7 +48,7 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
         New change on <code className="break-all font-mono">{click.label || click.selector}</code>
       </Hint></p>
       <Textarea
-        autoFocus data-testid="pin-draft-text" aria-label="Change request" value={text} maxLength={1000} rows={3}
+        autoFocus={autoFocusOk} data-testid="pin-draft-text" aria-label="Change request" value={text} maxLength={1000} rows={3}
         placeholder="What should change here?" onChange={(e) => setText(e.target.value)}
       />
       {bringChoices.length > 0 && <BringSelect value={bring} choices={bringChoices} onChange={setBring} />}
@@ -63,6 +65,7 @@ function Draft({ click, saving, onSave, onCancel, bringChoices }: {
 function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
   id: string; label: string; confirm: string; busy: boolean; onSubmit: (reason: string) => void; onCancel: () => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const [reason, setReason] = useState('')
   const ok = validReason(reason)
   const submit = () => { if (ok) onSubmit(reason.trim()) }
@@ -70,7 +73,7 @@ function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
     <div className="space-y-2">
       <label htmlFor={`why-${id}`} className="text-xs font-medium">{label}</label>
       <Input
-        id={`why-${id}`} data-testid={`reject-reason-${id}`} autoFocus value={reason} maxLength={200} className="max-md:h-11"
+        id={`why-${id}`} data-testid={`reject-reason-${id}`} autoFocus={autoFocusOk} value={reason} maxLength={200} className="max-md:h-11"
         onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
       />
       <div className="flex justify-end gap-2">

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { CheckIcon, PencilIcon } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import type { PlannerQuestion } from '@/lib/api/types'
@@ -22,6 +23,7 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
   disabled?: boolean
   labelledBy: string
 }) {
+  const autoFocusOk = useAutoFocus()
   const options = item?.options ?? []
   const rec = recommendedOption(item)
   const matches = options.some((o) => o.label === answer)
@@ -87,7 +89,7 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
           aria-labelledby={labelledBy}
           placeholder={options.length > 0 ? 'Your own answer' : 'Your answer'}
           disabled={disabled}
-          autoFocus={options.length > 0 && other && !matches && answer === ''}
+          autoFocus={autoFocusOk && (options.length > 0 && other && !matches && answer === '')}
           data-testid={`answer-${index}`}
           className="max-h-64 min-h-16 bg-background md:text-sm"
         />

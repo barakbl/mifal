@@ -47,7 +47,7 @@ export default function DailyLivePage() {
   const status = live.state.status
   const over = isDailyFinal(status) || status === 'summarizing'
   return (
-    <div className="flex h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))] flex-col md:h-dvh" data-testid="daily-live">
+    <div className="flex h-[calc(var(--vvh,100dvh)-var(--tabbar-h,0px))] flex-col md:h-dvh" data-testid="daily-live">
       <SiteHeader />
       <div className="flex min-h-11 shrink-0 items-center gap-2 border-b px-4 py-1.5">
         <Button variant="ghost" size="icon" aria-label="Back to Daily" className="max-md:size-11" onClick={() => navigate(back)}><ArrowLeftIcon /></Button>

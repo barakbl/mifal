@@ -1,5 +1,6 @@
 // The box over a demo version: the states the screenshot pass could not reach in the live page (#664). It lists nothing
 // before the shots were taken (or without Chromium), and each line has what the page showed instead.
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useState } from 'react'
 import { TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ export function UnreachedBox({
   meta: DesignVersion | undefined; editable: boolean; busy: boolean; asking: boolean
   onOverride: (screen: string, state: string, reason: string) => void; onAskDesigner: (names: string[]) => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const [open, setOpen] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const missing = meta?.shots_checked ? meta.unreached : []
@@ -45,7 +47,7 @@ export function UnreachedBox({
                 >
                   <Input
                     value={reason} maxLength={200} aria-label={`Why ${name} needs no screenshot`} placeholder="Why no screenshot is needed"
-                    className="min-w-0 flex-1 max-md:h-11" data-testid="unreached-reason" autoFocus onChange={(e) => setReason(e.target.value)}
+                    className="min-w-0 flex-1 max-md:h-11" data-testid="unreached-reason" autoFocus={autoFocusOk} onChange={(e) => setReason(e.target.value)}
                   />
                   <Button type="submit" size="sm" className="max-md:h-11" data-testid="unreached-override-save" disabled={busy || !reason.trim()}>Override</Button>
                   <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => setOpen(null)}>Cancel</Button>

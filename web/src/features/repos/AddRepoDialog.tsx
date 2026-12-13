@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircleIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
@@ -34,6 +35,7 @@ export function validateRepoId(id: string): string | null {
 }
 
 function AddRepoForm({ onClose }: { onClose: () => void }) {
+  const autoFocusOk = useAutoFocus()
   const uid = useId()
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -79,7 +81,7 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
           id={`${uid}-path`}
           testId="add-repo-path"
           value={path}
-          autoFocus
+          autoFocus={autoFocusOk}
           onChange={(v) => { setPath(v); setServerError(null) }}
         />
       </div>

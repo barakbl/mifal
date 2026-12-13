@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Hint } from '@/components/hint'
 import { Link, useLocation } from 'react-router'
 import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, useTriageCount, usePendingKnowledge } from '@/components/app-nav'
@@ -28,13 +29,27 @@ export function MobileTabBar() {
   const pending = usePendingKnowledge(repo)
   const inbox = useInboxCount()
   const triage = useTriageCount()
-  if (hasOwnMobileChrome(pathname)) return null
+  const navRef = useRef<HTMLElement>(null)
+  const hidden = hasOwnMobileChrome(pathname)
+  // publish the bar's real height (safe area included) so a full-height page sizes from it, not from a constant
+  useEffect(() => {
+    const root = document.documentElement
+    const el = navRef.current
+    if (hidden || !el || typeof ResizeObserver === 'undefined') { root.style.removeProperty('--tabbar-h'); return }
+    const publish = () => root.style.setProperty('--tabbar-h', `${Math.round(el.getBoundingClientRect().height)}px`)
+    publish()
+    const ro = new ResizeObserver(publish)
+    ro.observe(el)
+    return () => { ro.disconnect(); root.style.removeProperty('--tabbar-h') }
+  }, [hidden])
+  if (hidden) return null
   const { tabs, sheet } = tabBarNav(repo, last, pending, inbox, triage)
   return (
     <nav
+      ref={navRef}
       aria-label="Primary"
       data-testid="mobile-tab-bar"
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/80 md:hidden [[data-keyboard=open]_&]:hidden"
     >
       <ul className="mx-auto grid h-14 max-w-md grid-cols-5">
         {tabs.map((item) => {

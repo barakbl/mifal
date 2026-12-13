@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircleIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { validateRepoId } from './AddRepoDialog'
 
 function RenameForm({ repo, onClose }: { repo: RepoSummary; onClose: () => void }) {
+  const autoFocusOk = useAutoFocus()
   const uid = useId()
   const qc = useQueryClient()
   const [name, setName] = useState(repo.name)
@@ -44,7 +46,7 @@ function RenameForm({ repo, onClose }: { repo: RepoSummary; onClose: () => void 
     >
       <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-name`} className="text-sm font-medium">Name</label>
-        <Input id={`${uid}-name`} data-testid="rename-name" autoFocus value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} className="h-10 text-[15px] md:h-9 md:text-sm" />
+        <Input id={`${uid}-name`} data-testid="rename-name" autoFocus={autoFocusOk} value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} className="h-10 text-[15px] md:h-9 md:text-sm" />
       </div>
       <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-id`} className="text-sm font-medium">Id</label>

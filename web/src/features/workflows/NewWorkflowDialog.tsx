@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, DownloadIcon, FileIcon, LoaderCircleIcon, PlusIcon, SparklesIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
@@ -92,6 +93,7 @@ const SOURCES: { value: StartFrom; title: string; text: string; icon: typeof Fil
 ]
 
 function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkflowOptions; onClose: () => void }) {
+  const autoFocusOk = useAutoFocus()
   const uid = useId()
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -231,7 +233,7 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
           id={`${uid}-name`}
           data-testid="new-workflow-name"
           value={name}
-          autoFocus
+          autoFocus={autoFocusOk}
           autoComplete="off"
           maxLength={MAX_NAME + 20}
           placeholder="Bug triage"
@@ -313,7 +315,7 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
               value={typeDraft}
               onChange={(v) => { setTypeDraft(v); setTypeError(null) }}
               nameError={typeError}
-              autoFocus
+              autoFocus={autoFocusOk}
               testIdPrefix="new-type"
             />
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

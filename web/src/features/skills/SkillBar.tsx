@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { EllipsisIcon, SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,6 +29,9 @@ export interface SkillBarProps {
 export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps) {
   const mobile = useIsMobile()
   const [notesFor, setNotesFor] = useState<Skill | null>(null)
+  const notesRef = useRef<HTMLTextAreaElement>(null)
+  // the form opens after a tap on "with notes": the person asked to type, so focus moves in (not on page load)
+  useEffect(() => { if (notesFor) notesRef.current?.focus() }, [notesFor])
   const [notes, setNotes] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   if (skills.length === 0) return null
@@ -80,7 +83,7 @@ export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps
         >
           <label className="text-xs font-medium text-muted-foreground" htmlFor="skill-notes-input">Notes for {notesFor.label}</label>
           <Textarea
-            id="skill-notes-input" autoFocus rows={2} maxLength={MAX_SKILL_NOTES} value={notes}
+            id="skill-notes-input" ref={notesRef} rows={2} maxLength={MAX_SKILL_NOTES} value={notes}
             onChange={(e) => setNotes(e.target.value)} placeholder="Anything the skill should know (optional)"
             className="max-h-32 min-h-14 resize-none"
           />

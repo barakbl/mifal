@@ -22,6 +22,7 @@ import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
 import { KnowledgeCommands } from '@/features/knowledge/KnowledgeCommands'
 import { HttpError } from '@/lib/api/client'
+import { useVisualViewport } from '@/hooks/use-visual-viewport'
 import { useServerEvents } from '@/lib/api/events'
 import { cn } from '@/lib/utils'
 
@@ -68,6 +69,7 @@ const queryClient = new QueryClient({
 
 function RootLayout() {
   useServerEvents()
+  useVisualViewport()
   const { pathname } = useLocation()
   return (
     <>

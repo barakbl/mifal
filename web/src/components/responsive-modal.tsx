@@ -20,7 +20,7 @@ export function ResponsiveModal({ open, onOpenChange, title, description, wide, 
   if (isMobile) {
     return (
       <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
-        <DrawerContent className="pb-[env(safe-area-inset-bottom)]">
+        <DrawerContent className="data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! max-h-[calc(var(--vvh,100dvh)-1.5rem)] pb-[env(safe-area-inset-bottom)]">
           <DrawerHeader className="pt-2 text-left">
             <DrawerTitle className="text-lg">{title}</DrawerTitle>
             {description && <DrawerDescription>{description}</DrawerDescription>}
@@ -32,7 +32,7 @@ export function ResponsiveModal({ open, onOpenChange, title, description, wide, 
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={wide ? 'max-h-[90dvh] gap-5 overflow-y-auto p-5 sm:max-w-2xl' : 'gap-5 p-5 sm:max-w-md'}>
+      <DialogContent className={wide ? 'max-h-[90dvh] gap-5 overflow-y-auto p-5 sm:max-w-2xl' : 'max-h-[90dvh] gap-5 overflow-y-auto p-5 sm:max-w-md'}>
         <DialogHeader>
           <DialogTitle className="text-base">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

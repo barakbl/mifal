@@ -1,6 +1,7 @@
 import { Hint } from '@/components/hint'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { CheckCircle2Icon, DownloadIcon, Loader2Icon, SearchIcon, TriangleAlertIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDebounced } from '@/features/repos/PathField'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
@@ -58,6 +59,7 @@ function Picker({ preview, picked, setPicked, disabled }: {
 const hubMeta = (r: SkillHubResult) => [r.author && `by ${r.author}`, r.source_name, r.version && `v${r.version}`].filter(Boolean).join(' · ')
 
 function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (slug: string) => void; picking: string | null }) {
+  const autoFocusOk = useAutoFocus()
   const [text, setText] = useState('')
   const q = useDebounced(text.trim(), 300)
   const search = useHubSearch(q)
@@ -65,7 +67,7 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
   const short = q.length < HUB_MIN_QUERY
   return (
     <div className="space-y-3" data-testid="hub-search">
-      <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search skills-hub.ai" aria-label="Search skills-hub.ai" className="max-md:h-11" autoFocus disabled={disabled} />
+      <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search skills-hub.ai" aria-label="Search skills-hub.ai" className="max-md:h-11" autoFocus={autoFocusOk} disabled={disabled} />
       {short && <p className="text-sm text-muted-foreground" data-testid="hub-hint">Type at least {HUB_MIN_QUERY} characters to search skills-hub.ai.</p>}
       {!short && (typing || search.isFetching) && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite" data-testid="hub-loading"><Loader2Icon className="size-4 animate-spin" /> Searching…</p>
@@ -107,8 +109,11 @@ function HubSearch({ disabled, onPick, picking }: { disabled: boolean; onPick: (
 }
 
 function Result({ result }: { result: SkillImportResult }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // the result can sit below a tall list on a short phone screen: bring it into view
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
   return (
-    <div className="space-y-3" data-testid="import-result" role="status">
+    <div ref={ref} className="space-y-3" data-testid="import-result" role="status">
       {result.imported.length > 0 && (
         <p className="flex items-start gap-2 text-sm"><CheckCircle2Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600" />
           Imported {result.imported.map((s) => s.label).join(', ')}. They stay inactive until you add them to a scope.</p>
@@ -126,6 +131,7 @@ function Result({ result }: { result: SkillImportResult }) {
 }
 
 export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const autoFocusOk = useAutoFocus()
   const [tab, setTab] = useState<Tab>('github')
   const [url, setUrl] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -155,6 +161,8 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   }, [open])
 
   const busy = importM.isPending
+  const errRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (importM.isError) errRef.current?.scrollIntoView?.({ block: 'nearest' }) }, [importM.isError])
   const preview = previewM.data
   const switchTab = (next: Tab) => { if (!busy) { setTab(next); setSource(null); setPicked(new Set()); resetPreview(); importM.reset() } }
 
@@ -173,7 +181,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (url.trim()) list({ kind: 'github', url: url.trim() }) }}>
             <Input
               value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/repo/tree/main/skills"
-              aria-label="GitHub URL" disabled={busy} className="max-md:h-11" autoFocus
+              aria-label="GitHub URL" disabled={busy} className="max-md:h-11" autoFocus={autoFocusOk}
             />
             <Button type="submit" className="max-md:h-11" disabled={!url.trim() || previewM.isPending || busy}>
               {previewM.isPending ? <Loader2Icon className="animate-spin" /> : <SearchIcon />} List skills
@@ -197,7 +205,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           </p>
         )}
         {importM.isError && (
-          <p role="alert" data-testid="import-error" className="flex items-start gap-2 text-sm text-destructive"><TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />{importM.error.message}</p>
+          <p role="alert" ref={errRef} data-testid="import-error" className="flex items-start gap-2 text-sm text-destructive"><TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />{importM.error.message}</p>
         )}
         {importM.data && <Result result={importM.data} />}
 
