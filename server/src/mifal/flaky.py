@@ -18,7 +18,7 @@ from .db import FlakyTest, IssueRow
 
 WINDOW = timedelta(days=7)  # flakes this recent count towards a fix ticket or a quarantine
 DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the board warns
-FLAKES_FOR_TICKET = 3  # flakes within 7 days, from any source, that open a fix ticket
+FLAKES_FOR_TICKET = 2  # runs (or CI heads) within 7 days, from any source, that open a fix ticket
 FAILS_FOR_QUARANTINE = 2  # CI runs within 7 days where both attempts failed, then passed on a rerun
 OVERLOAD_RETRIES = 10  # a check that retries more tests than this ran on an overloaded machine: it teaches nothing
 EMPTY_TEXT_SUSPECT = OVERLOAD_RETRIES // 2  # more flakes than this at once with no failure text: suspect, an environment problem
@@ -29,6 +29,19 @@ EXCERPT_CAP = 4000  # the failure text kept on one occurrence
 # The 7-8 Dec 2026 incident: base runs under launchd's 256-file limit failed in bulk and passed on retry (#614).
 INCIDENT_START = datetime(2026, 12, 7, 18, 57, tzinfo=timezone.utc)
 INCIDENT_END = datetime(2026, 12, 9, 1, 33, tzinfo=timezone.utc)
+# The leftover burst of #726: `base` records with no failure text from 7 Dec 00:00 UTC to the merge of #615.
+INCIDENT_726_START = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+INCIDENT_726_END = datetime(2026, 12, 10, 13, 28, tzinfo=timezone.utc)
+RUN_BURST = 10  # more distinct tests than this from one run within BURST_WINDOW: an environment problem (#726)
+WINDOW_BURST = 20  # more distinct tests than this from all local sources within BURST_WINDOW: the same
+BURST_WINDOW = timedelta(minutes=30)
+LOAD_RUNS = 3  # runs executing checks at once: a timeout recorded meanwhile is tagged `load`, not counted
+TIMEOUT_MARKERS = ("TimeoutError", "Timeout >", "did not become idle", "timed out")
+
+
+def is_timeout(text: str) -> bool:
+    """The failure text is a timeout (`TimeoutError`, pytest-timeout, an engine-idle wait)."""
+    return any(m in (text or "") for m in TIMEOUT_MARKERS)
 
 
 def clean_id(test_id: str) -> str:
@@ -61,16 +74,42 @@ def occurrences(row: FlakyTest) -> list[dict[str, Any]]:
     return [o for o in raw if isinstance(o, dict)] if isinstance(raw, list) else []
 
 
-def _recent(row: FlakyTest, now: datetime, *, both_failed: bool = False) -> int:
-    n = 0
+def occurrence_key(o: dict[str, Any]) -> str:
+    """What an occurrence counts as: its run (`<ticket>/<seq>`) whatever the source, else the PR head (CI)."""
+    run = str(o.get("run") or "")
+    return run if run else f"{o.get('pr') or ''}:{o.get('head') or ''}"
+
+
+def _recent_keys(row: FlakyTest, now: datetime, *, both_failed: bool = False, load: bool = False) -> set[str]:
+    """Keys of the recent occurrences: those not tagged `load`, or (`load=True`) all of them."""
+    keys: set[str] = set()
     for o in occurrences(row):
-        try:
-            when = _aware(datetime.fromisoformat(str(o.get("date"))))
-        except ValueError:
+        when = _when(o)
+        if when is None or now - when > WINDOW:
             continue
-        if now - when <= WINDOW and (not both_failed or o.get("both_attempts_failed")):
-            n += 1
-    return n
+        if (both_failed and not o.get("both_attempts_failed")) or (o.get("load") and not load):
+            continue
+        keys.add(occurrence_key(o))
+    return keys
+
+
+def _recent(row: FlakyTest, now: datetime, *, both_failed: bool = False, load: bool = False) -> int:
+    return len(_recent_keys(row, now, both_failed=both_failed, load=load))
+
+
+def runs_seen(row: FlakyTest, now: datetime | None = None) -> int:
+    """Distinct runs (CI: heads) within 7 days that count towards a fix ticket (not the ones tagged `load`)."""
+    return _recent(row, now or _now())
+
+
+def load_runs(row: FlakyTest, now: datetime | None = None) -> int:
+    """Distinct runs within 7 days seen only under load: shown, not counted."""
+    now = now or _now()
+    return len(_recent_keys(row, now, load=True) - _recent_keys(row, now))
+
+
+def _counted(occ: list[dict[str, Any]]) -> set[str]:
+    return {occurrence_key(o) for o in occ if not o.get("load")}
 
 
 @dataclass(frozen=True)
@@ -83,10 +122,13 @@ class Recorded:
 def record_flake(
     engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
     both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "", how: str = "", excerpt: str = "",
+    load: bool = False,
 ) -> Recorded:
     """Record that `test_id` failed and then passed on `head` (the commit). Idempotent per (head, source). `source`: `retry`
     (the in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job` from CI; `check` (a local test
-    check) or `repair` (a Repair step's flake verdict), with the `run` (`<ticket>/<seq>`) and `step` they came from."""
+    check) or `repair` (a Repair step's flake verdict), with the `run` (`<ticket>/<seq>`) and `step` they came from.
+    `count` is the number of distinct runs (CI: heads) that count; a `load` occurrence (a timeout while several runs
+    executed checks) is kept but not counted, until the same occurrence is recorded again without `load`."""
     now = now or _now()
     with Session(engine, expire_on_commit=False) as s:
         row = s.get(FlakyTest, test_id)
@@ -97,14 +139,30 @@ def record_flake(
             row.state, row.count, row.fix_ticket, row.quarantined_at = "active", 0, None, None
             row.quarantine_passes, row.ready_noted, row.escalated = 0, False, False
         occ = occurrences(row)
-        if any(o.get("head") == head and o.get("source") == source for o in occ):
+        same = next((o for o in occ if o.get("head") == head and o.get("source") == source
+                      and (o.get("run") or "") == run), None)
+        if same is not None:
+            if same.get("load") and not load:  # it repeats without the load: it counts now
+                before = _counted(occ)
+                same.pop("load", None)
+                if occurrence_key(same) not in before:
+                    row.count += 1
+                row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
+                s.add(row)
+                s.commit()
+                return Recorded(row, added=True, new=False)
             return Recorded(row, added=False, new=False)
-        occ.append({"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
+        before = _counted(occ)
+        entry = {"pr": pr, "head": head, "run_url": run_url, "date": now.isoformat(), "source": source,
                     "both_attempts_failed": both_attempts_failed, "run": run, "step": step,
                     "how": how or source,
-                    "excerpt": excerpt[-EXCERPT_CAP:]})
+                    "excerpt": excerpt[-EXCERPT_CAP:]}
+        if load:
+            entry["load"] = True
+        occ.append(entry)
         row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
-        row.count += 1
+        if not load and occurrence_key(entry) not in before:
+            row.count += 1
         row.last_seen = now
         s.add(row)
         s.commit()
@@ -119,7 +177,7 @@ def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None
     with Session(engine, expire_on_commit=False) as s:
         for tid in test_ids:
             row = s.get(FlakyTest, clean_id(tid))
-            if row is not None and row.state == "active" and _recent(row, now) >= 1:
+            if row is not None and row.state == "active" and _recent(row, now, load=True) >= 1:
                 out[tid] = row
     return out
 
@@ -145,7 +203,7 @@ def has_text(row: FlakyTest) -> bool:
 
 
 def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
-    """Three flakes within 7 days, from any source, no open fix ticket, and a failure text on one of them."""
+    """Two runs within 7 days, from any source (one run counts once), no open fix ticket, and a failure text on one of them."""
     return (row.state not in ("fixed", "dormant") and row.fix_ticket is None
             and _recent(row, now or _now()) >= FLAKES_FOR_TICKET and has_text(row))
 
@@ -172,9 +230,11 @@ def _when(o: dict[str, Any]) -> datetime | None:
         return None
 
 
-def cleanup_base_incident(engine: Engine, not_planned: Callable[[int], bool], now: datetime | None = None) -> dict[str, int]:
+def cleanup_base_incident(engine: Engine, not_planned: Callable[[int], bool], now: datetime | None = None, *,
+                          windows: tuple[tuple[datetime, datetime], ...] = ((INCIDENT_START, INCIDENT_END),),
+                          recompute: bool = False) -> dict[str, int]:
     """One-time cleanup (#614): drop the `base` occurrences with an empty excerpt dated inside the 7-8 Dec incident
-    window, delete the rows left empty, recompute `count`/`first_seen`/`last_seen` of the others and clear the fix-ticket
+    window (`windows`; #726 adds the 7-10 Dec one, with `recompute`: `count` is then the distinct runs left), delete the rows left empty, recompute `count`/`first_seen`/`last_seen` of the others and clear the fix-ticket
     link of a row whose ticket was closed as not planned (`not_planned(number)`), so a real flake can open a new one.
     Idempotent. Returns the counts."""
     out = {"occurrences_removed": 0, "rows_deleted": 0, "rows_recomputed": 0, "links_cleared": 0}
@@ -186,7 +246,7 @@ def cleanup_base_incident(engine: Engine, not_planned: Callable[[int], bool], no
             for o in occ:
                 when = _when(o)
                 incident = (o.get("source") == "base" and not o.get("excerpt") and when is not None
-                            and INCIDENT_START <= when <= INCIDENT_END)
+                            and any(a <= when <= b for a, b in windows))
                 if not incident:
                     kept.append(o)
             removed = len(occ) - len(kept)
@@ -202,6 +262,10 @@ def cleanup_base_incident(engine: Engine, not_planned: Callable[[int], bool], no
                 if dates:
                     row.first_seen, row.last_seen = min(dates), max(dates)
                 out["rows_recomputed"] += 1
+            if recompute and (removed or row.count != len(_counted(kept))):
+                if not removed:
+                    out["rows_recomputed"] += 1
+                row.count = len(_counted(kept))
             if row.fix_ticket and row.state != "fixed":
                 if row.fix_ticket not in verdicts:
                     verdicts[row.fix_ticket] = bool(not_planned(row.fix_ticket))
@@ -220,7 +284,7 @@ def retire_dormant(engine: Engine, ticket_open: Callable[[int], bool], now: date
     gone: list[str] = []
     with Session(engine) as s:
         for row in s.exec(select(FlakyTest).where(FlakyTest.state == "active")).all():
-            if _recent(row, now) > 0 or row.fix_ticket == 0 or (row.fix_ticket and ticket_open(row.fix_ticket)):
+            if _recent(row, now, load=True) > 0 or row.fix_ticket == 0 or (row.fix_ticket and ticket_open(row.fix_ticket)):
                 continue
             row.state = "dormant"
             s.add(row)
@@ -398,13 +462,14 @@ def occurrence_lines(row: FlakyTest) -> list[str]:
         link = f" · [CI run]({o['run_url']})" if o.get("run_url") else ""
         source = SOURCE_TEXT.get(str(o.get("source")), o.get("source"))
         where = f" · run {o['run']}" + (f" step {o['step']}" if o.get("step") else "") if o.get("run") else ""
-        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{link}")
+        load = " · under load" if o.get("load") else ""
+        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{load}{link}")
     return lines
 
 
 def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> str:
     lines = [
-        f"The test `{row.test_id}` failed and then passed on the same commit {row.count} times; mifal opened this "
+        f"The test `{row.test_id}` failed and then passed on the same commit in {runs_seen(row)} runs; mifal opened this "
         "ticket automatically.", "",
         "Find the cause (a race, shared state, a timing or ordering assumption) and fix the test or the code. Do not "
         "delete the test or skip it. How mifal handles flaky tests: `docs/flaky-tests.md`.", "",
@@ -423,7 +488,7 @@ def brain_note(row: FlakyTest) -> tuple[str, str]:
     title = f"Flaky test {row.test_id}"
     body = (f"The test `{row.test_id}` is flaky: it failed and then passed on the same commit in CI. mifal records it in "
             "its flaky-test registry. A failure of this test on a PR may not be the PR's fault; a rerun of the CI job "
-            "may pass. After three flakes in a week a fix ticket opens, and a test that fails often is quarantined "
+            "may pass. After flakes in two runs in a week a fix ticket opens, and a test that fails often is quarantined "
             "(`@pytest.mark.quarantine`, run apart from the required `test` job). Do not delete or skip it: fix the "
             "cause. See `docs/flaky-tests.md`.")
     return title, body

@@ -21,6 +21,8 @@ from .settings import get_setting, set_setting
 log = logging.getLogger("mifal.flaky")
 
 NOTICE_KEY = "flaky_env_notice"  # {"id", "at", "text", "count"}
+BURST_LOG_KEY = "flaky_burst_log"  # [{"at", "run", "id"}] of the local flakes of the last 30 minutes (#726)
+LOCAL_SOURCES = ("base", "check", "repair", "main")
 BURST_KEY = "flaky_ticket_burst"  # [iso time a fix ticket was opened, within the last hour]
 NOTICE_WINDOW = timedelta(hours=1)  # a second trip within this updates the notice
 NOTICE_SHOWN = timedelta(hours=24)
@@ -68,8 +70,20 @@ def current_notice(engine: Engine, now: datetime | None = None) -> dict[str, Any
     return cur if at is not None and now - at < NOTICE_SHOWN else None
 
 
+def _log_local(engine: Engine, run: str, ids: list[str], now: datetime) -> tuple[int, int]:
+    """Log `ids` of `run` and return (distinct tests of this run, distinct tests of all local sources) in the last 30
+    minutes, so a burst split across calls or steps adds up."""
+    raw = get_setting(engine, BURST_LOG_KEY, [])
+    kept = [e for e in raw if isinstance(e, dict) and (w := _when(e.get("at"))) is not None
+            and now - w < flaky.BURST_WINDOW] if isinstance(raw, list) else []
+    kept += [{"at": now.isoformat(), "run": run, "id": i} for i in ids]
+    set_setting(engine, BURST_LOG_KEY, kept)
+    in_run = {e.get("id") for e in kept if run and e.get("run") == run}
+    return len(in_run), len({e.get("id") for e in kept})
+
+
 def admit(engine: Engine, source: str, head: str, ids: list[str], *, error: str | None = None,
-          excerpts: dict[str, str] | None = None, retried: int | None = None, now: datetime | None = None,
+          excerpts: dict[str, str] | None = None, retried: int | None = None, now: datetime | None = None, run: str = "",
           on_change: Callable[[], None] | None = None, event: Callable[[str, str], None] | None = None) -> list[str]:
     """The ids that may be recorded as flakes: all of them, or none when the run looks like an environment problem
     (more than `OVERLOAD_RETRIES` tests, a full-disk or timeout error, or mass failures with no failure text)."""
@@ -77,21 +91,30 @@ def admit(engine: Engine, source: str, head: str, ids: list[str], *, error: str 
         return ids
     n = retried if retried is not None else len(ids)
     empty = sum(1 for i in ids if not (excerpts or {}).get(i, "").strip()) if excerpts is not None else 0
-    if not (flaky.overloaded(n, error) or empty > flaky.EMPTY_TEXT_SUSPECT):
+    now = now or _now()
+    reason = ""
+    if source in LOCAL_SOURCES:  # the log counts even a call that trips: the next call of the burst trips too
+        in_run, in_window = _log_local(engine, run, ids, now)
+        if in_run > flaky.RUN_BURST:
+            reason = f"{in_run} distinct tests from run {run} within 30 minutes"
+        elif in_window > flaky.WINDOW_BURST:
+            reason = f"{in_window} distinct tests from local runs within 30 minutes"
+    if not (reason or flaky.overloaded(n, error) or empty > flaky.EMPTY_TEXT_SUSPECT):
         return ids
     first = (error or next((v for v in (excerpts or {}).values() if v.strip()), "") or "").strip().splitlines()
     first_error = first[0][:200] if first else "no failure text"
     word = SOURCE_WORD.get(source, source)
     message = (f"Ignored {n} flaky tests from a {word} on {head[:7]}: treated as an environment problem "
-               f"(first error: {first_error})")
+               f"({reason or 'first error: ' + first_error})")
     log.warning("flaky: %s", message)
     if event is not None:
         try:
             event("warning", message)
         except Exception:  # noqa: BLE001
             log.exception("could not log the flaky guard event")
-    notice(engine, f"A {word} on {head[:7]} had {n} tests fail and then pass: treated as an environment problem, not "
-                   f"flakes. {CHECK}", now, n, on_change)
+    what = f"had {n} tests fail and then pass" + (f" ({reason})" if reason else "")
+    notice(engine, f"A {word} on {head[:7]} {what}: treated as an environment problem, not flakes. {CHECK}", now, n,
+           on_change)
     return []
 
 

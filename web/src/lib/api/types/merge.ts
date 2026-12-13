@@ -128,12 +128,18 @@ export interface FlakyOccurrence {
   step?: string
   /** The failure text of the failed attempt (at most 4,000 characters); empty when none was kept. */
   excerpt?: string
+  /** A timeout recorded while 3 or more runs executed checks: shown, not counted towards a fix ticket. */
+  load?: boolean
 }
 /** One row of the flaky-test registry (docs/flaky-tests.md). */
 export interface FlakyTest {
   test_id: string
   state: FlakyState
   count: number
+  /** Distinct runs (CI: heads) within 7 days that count towards a fix ticket. */
+  runs: number
+  /** Distinct runs within 7 days seen only under load (not counted). */
+  load_runs: number
   first_seen: string
   last_seen: string
   quarantined_at: string | null

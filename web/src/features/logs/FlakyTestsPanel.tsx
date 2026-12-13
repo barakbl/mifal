@@ -66,6 +66,29 @@ function FailureText({ t }: { t: FlakyTest }) {
   )
 }
 
+/** "Seen in 2 runs (1 under load)": one run counts once, whatever the sources. */
+function seenRuns(t: FlakyTest): string {
+  const base = `Seen in ${t.runs} ${t.runs === 1 ? 'run' : 'runs'}`
+  return t.load_runs > 0 ? `${base} (${t.load_runs} under load)` : base
+}
+
+/** The occurrences of a row: date, source, run and step; a load one is marked. */
+function Occurrences({ t }: { t: FlakyTest }) {
+  if (t.occurrences.length === 0) return null
+  return (
+    <details data-testid="flaky-occurrences" className="mt-1 font-sans">
+      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Occurrences ({t.occurrences.length})</summary>
+      <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+        {t.occurrences.map((o, i) => (
+          <li key={`${o.date}-${o.source}-${i}`}>
+            {day(o.date)} · {SOURCE_LABEL[o.source] ?? 'CI'}{o.run ? ` · run ${o.run}` : ''}{o.step ? ` · ${o.step}` : ''}{o.load ? ' · under load' : ''}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function State({ t }: { t: FlakyTest }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -132,7 +155,7 @@ export function FlakyTestsPanel() {
             <tr>
               <th scope="col" className="px-4 py-2 font-medium">Test</th>
               <th scope="col" className="px-3 py-2 font-medium">State</th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">Count</th>
+              <th scope="col" className="px-3 py-2 font-medium">Runs</th>
               <th scope="col" className="px-3 py-2 font-medium">Seen in</th>
               <th scope="col" className="px-3 py-2 font-medium">Last source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
@@ -143,9 +166,9 @@ export function FlakyTestsPanel() {
           <tbody className="divide-y">
             {rows.map((t) => (
               <tr key={t.test_id} data-testid="flaky-row" className={dim(t)}>
-                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /></td>
+                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /><Occurrences t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
-                <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs">{seenRuns(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-last-source">{lastSource(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{lastSeen(t)}</td>
@@ -162,8 +185,9 @@ export function FlakyTestsPanel() {
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
             <FailureText t={t} />
+            <Occurrences t={t} />
             <span className="text-xs text-muted-foreground">
-              {t.count}× · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
+              {seenRuns(t)} · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}

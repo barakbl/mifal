@@ -414,6 +414,8 @@ class ExecEnv:
     flake_tickets: Callable[[list[str]], Awaitable[Any]] | None = None
     #: #383: `Runtime.report_base_red(sha, test ids)` opens the one "main is red" ticket of a base commit
     base_red: Callable[[str, list[str]], Awaitable[Any]] | None = None
+    #: #726: `Runtime.checking_runs()`: the `<ticket>/<seq>` of the runs executing a check now (None: unknown, no load tag)
+    checking_runs: Callable[[], set[str]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -2212,7 +2214,37 @@ class RunExecutor:
         cmds = targeted_tests.build_node_commands(command.command, self._rerun_ids[node_id], quarantined)
         return targeted_tests.join_commands(cmds) if cmds else None
 
-    async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str) -> None:
+    def _flake_excerpts(self, steps: list[StepRecord], ids: list[str]) -> dict[str, str]:
+        """The failure text of each of `ids` in the JUnit files of `steps` (empty where there is none)."""
+        out: dict[str, str] = {}
+        for st in steps:
+            report = self.paths.step_dir(self.record.ticket, self.record.seq, st.id) / JUNIT_FILE
+            try:
+                xml = report.read_bytes() if report.is_file() else b""
+                for i in ids:
+                    if i not in out and xml:
+                        text = junit.failure_text(xml, [i])
+                        if text.strip():
+                            out[i] = junit.excerpt(text)
+            except (OSError, ValueError) as exc:
+                log.info("no failure text in %s: %s", report, exc)
+        return out
+
+    def _under_load(self, text: str) -> bool:
+        """A timeout recorded while 3 or more runs execute checks: the machine was busy, not the test at fault (#726)."""
+        from .. import flaky
+
+        if not flaky.is_timeout(text) or self.env.checking_runs is None:
+            return False
+        try:
+            runs = set(self.env.checking_runs())
+        except Exception:  # noqa: BLE001 - unknown load: count it
+            return False
+        runs.add(f"{self.record.ticket}/{self.record.seq}")
+        return len(runs) >= flaky.LOAD_RUNS
+
+    async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str,
+                                   text_from: list[StepRecord] | None = None) -> None:
         """Record `ids` in the flaky-test registry as seen in a local check or repair (#243). Never raises: the registry
         is a side record, and a failure to write it must not fail the run."""
         from .. import flaky, flaky_guard
@@ -2224,13 +2256,15 @@ class RunExecutor:
         # The registry dedups per (head, source): without a commit, key on the base sha or the run so flakes still count.
         head = await self._head_sha() or r.base_sha or f"{r.ticket}/{r.seq}"
         try:
+            text = await asyncio.to_thread(self._flake_excerpts, text_from or [step], ids)
             ids = await asyncio.to_thread(
                 flaky_guard.admit, self.env.engine, source, head, ids, on_change=self.env.bus.attention,
-                event=lambda kind, msg: self._event(kind, msg, step=step.id))
+                run=f"{r.ticket}/{r.seq}", event=lambda kind, msg: self._event(kind, msg, step=step.id))
             for tid in ids:
                 await asyncio.to_thread(
                     flaky.record_flake, self.env.engine, tid, pr=r.pr.number if r.pr else None, head=head, run_url="",
-                    source=source, run=f"{r.ticket}/{r.seq}", step=step.id,
+                    source=source, run=f"{r.ticket}/{r.seq}", step=step.id, excerpt=text.get(tid, ""),
+                    load=self._under_load(text.get(tid, "")),
                 )
             if self.env.flake_tickets is not None:
                 await self.env.flake_tickets(ids)
@@ -2262,14 +2296,16 @@ class RunExecutor:
             head = await self._head_sha() or self.record.base_sha or f"{self.record.ticket}/{self.record.seq}"
             await asyncio.to_thread(
                 flaky_guard.admit, self.env.engine, "check", head, ids, error=result.error, on_change=self.env.bus.attention,
-                event=lambda kind, msg: self._event(kind, msg, step=step.id))
+                run=f"{self.record.ticket}/{self.record.seq}", event=lambda kind, msg: self._event(kind, msg, step=step.id))
             return
         first_id = self.record.flake_reruns.get(step.node_id)
+        text_from = [step]
         if result.status == "pass" and first_id and first_id != step.id and step.node_name.endswith(RERUN_SUFFIX):
             first = next((x for x in self.record.steps if x.id == first_id), None)
             if first is not None:
                 ids += first.flaky_known or self._failing_ids_of(first)
-        await self._record_local_flakes(step, ids, "check")
+                text_from.append(first)
+        await self._record_local_flakes(step, ids, "check", text_from)
 
     def _narrows_tests(self) -> bool:
         """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
@@ -3954,7 +3990,7 @@ class RunExecutor:
                     and target not in r.flake_reruns):
                 # a flake: nothing to fix, run the same check once more instead of asking a person
                 r.flake_reruns[target] = failed.id
-                await self._record_local_flakes(repair, self._failing_ids_of(failed), "repair")
+                await self._record_local_flakes(repair, self._failing_ids_of(failed), "repair", [failed])
                 r.frontier.append(Activation(node_id=target, parents=[repair.id], rerun="flake"))
                 self._event("info", f"Rerunning {failed.node_name} once: the repair classed the failure as a flake",
                             step=repair.id)

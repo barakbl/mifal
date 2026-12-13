@@ -236,6 +236,7 @@ class NotWaiting(LookupError):
 
 
 FLAKY_CLEANED = "flaky_registry_cleaned_614"  # the one-time cleanup of the 7-8 Dec base-run records ran
+FLAKY_CLEANED_726 = "flaky_registry_cleaned_726"  # the second one: the 7-10 Dec base records with no text (#726)
 
 
 class Runtime:
@@ -406,7 +407,7 @@ class Runtime:
             self._spawn_side_job(base_red.report(self.engine, self.ports.github, self, sha, ids))
 
     async def open_flake_tickets(self, ids: list[str]) -> None:
-        """Open the fix ticket of every test that is due one (3 flakes in 7 days, from any source). Never raises."""
+        """Open the fix ticket of every test that is due one (flakes in 2 runs within 7 days, from any source). Never raises."""
         from .. import flaky_tickets
 
         try:
@@ -1168,6 +1169,11 @@ class Runtime:
                     log.exception("leftover watch failed")
             await asyncio.sleep(LEFTOVER_POLL_S)
 
+    def checking_runs(self) -> set[str]:
+        """The `<ticket>/<seq>` of the runs executing a check step now (#726: load tag of a timeout flake)."""
+        return {f"{ex.record.ticket}/{ex.record.seq}" for ex in self._executors.values()
+                if any(s.status == "running" and s.check_kind is not None for s in ex.record.steps)}
+
     async def _leftover_tick(self, now: float) -> None:
         root = str(self.project.root)
         running = {
@@ -1276,7 +1282,7 @@ class Runtime:
         (the occurrence cleanup is idempotent)."""
         from .. import flaky
 
-        if get_setting(self.engine, FLAKY_CLEANED):
+        if get_setting(self.engine, FLAKY_CLEANED_726) and get_setting(self.engine, FLAKY_CLEANED):
             return
         hub = self.ports.github
         failed = False
@@ -1295,9 +1301,18 @@ class Runtime:
                 cache[number] = bool(issue is not None and issue.state == "closed" and issue.state_reason == "not_planned")
             return cache[number]
 
-        res = await asyncio.to_thread(flaky.cleanup_base_incident, self.engine, not_planned)
-        if not failed:
-            set_setting(self.engine, FLAKY_CLEANED, True)
+        if not get_setting(self.engine, FLAKY_CLEANED):
+            res = await asyncio.to_thread(flaky.cleanup_base_incident, self.engine, not_planned)
+            if not failed:
+                set_setting(self.engine, FLAKY_CLEANED, True)
+        else:
+            res = {"occurrences_removed": 0, "rows_deleted": 0, "rows_recomputed": 0, "links_cleared": 0}
+        if not get_setting(self.engine, FLAKY_CLEANED_726):
+            res2 = await asyncio.to_thread(
+                flaky.cleanup_base_incident, self.engine, lambda _n: False,
+                windows=((flaky.INCIDENT_726_START, flaky.INCIDENT_726_END),), recompute=True)
+            set_setting(self.engine, FLAKY_CLEANED_726, True)
+            res = {k: res[k] + res2[k] for k in res}
         log.info("flaky-test registry cleanup: %d occurrences removed, %d rows deleted, %d rows recomputed, %d links cleared%s",
                  res["occurrences_removed"], res["rows_deleted"], res["rows_recomputed"], res["links_cleared"],
                  " (will retry the links)" if failed else "")
@@ -2440,7 +2455,7 @@ class Runtime:
             issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, baseline=self.baseline, reverify=self.maybe_reverify,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
-            flake_tickets=self.open_flake_tickets, base_red=self.report_base_red,
+            flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,
         )
 
     def _claim_reverify(self, target: str) -> bool:

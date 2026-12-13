@@ -1,6 +1,6 @@
 """The "Fix flaky test" ticket, opened from any source of a flake (#383): CI, a local check, a Repair step or a base run.
 
-`flaky.py` is DB-only and says when a ticket is due (3 flakes in 7 days, from any source); this module opens it."""
+`flaky.py` is DB-only and says when a ticket is due (flakes in 2 runs within 7 days, from any source); this module opens it."""
 
 from __future__ import annotations
 

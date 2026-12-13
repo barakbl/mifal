@@ -90,6 +90,7 @@ class FlakyOccurrence(BaseModel):
     step: str = ""
     both_attempts_failed: bool = False
     excerpt: str = ""  # the failure text of the failed attempt (at most 4,000 characters)
+    load: bool = False  # a timeout recorded while 3 or more runs executed checks: shown, not counted (#726)
 
 
 class FlakyTestView(BaseModel):
@@ -98,6 +99,8 @@ class FlakyTestView(BaseModel):
     test_id: str
     state: Literal["active", "quarantined", "dormant", "fixed"]
     count: int
+    runs: int = 0  # distinct runs (CI: heads) within 7 days that count towards a fix ticket
+    load_runs: int = 0  # distinct runs within 7 days seen only under load (not counted)
     first_seen: str
     last_seen: str
     quarantined_at: str | None = None
