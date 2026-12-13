@@ -191,7 +191,7 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
                     Planner <LevelBadge level={i.planner_level} /> Diff <LevelBadge level={i.diff_level} testId={`risk-preview-diff-${i.number}`} />
                     {i.source === 'missing'
                       ? <span>no diff stored</span>
-                      : <span className="min-w-0 break-words" title={i.reasons.length > 1 ? i.reasons.map((r) => r.text).join('\n') : undefined}>
+                      : <span className="min-w-0 break-words">
                           {i.reasons[0]?.text ?? 'nothing to flag'}
                           {i.reasons.length > 1 && <span data-testid={`risk-preview-more-${i.number}`} className="ml-1 text-muted-foreground">+{i.reasons.length - 1} more</span>}
                         </span>}

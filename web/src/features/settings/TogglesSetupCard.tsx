@@ -68,7 +68,7 @@ function CopyToken({ repo, which, label, name }: { repo: string; which: 'admin' 
       {fallback !== null ? (
         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
           <Input
-            readOnly autoFocus value={fallback} data-testid={`toggles-fallback-${which}`} aria-label={`${label} value, shown once`}
+            readOnly ref={(el) => el?.focus()} value={fallback} data-testid={`toggles-fallback-${which}`} aria-label={`${label} value, shown once`}
             className="h-11 min-w-0 flex-1 font-mono sm:h-9" onFocus={(e) => e.currentTarget.select()}
           />
           <Button type="button" variant="ghost" size="sm" data-testid={`toggles-fallback-done-${which}`} className="max-md:h-11" onClick={() => setFallback(null)}>Done</Button>
