@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
@@ -16,8 +16,8 @@ const row = (over: Partial<FlakyTest>): FlakyTest => ({
   quarantined_at: null, days_quarantined: null, overdue: false, fix_ticket: null, quarantine_passes: 0, occurrences: [], ...over,
 })
 
-function renderPanel() {
-  return renderApp(<FlakyTestsPanel />, { path: '/r/widgets/logs', route: '/r/:repo/logs' })
+function renderPanel(hash = '') {
+  return renderApp(<FlakyTestsPanel />, { path: `/r/widgets/logs${hash}`, route: '/r/:repo/logs' })
 }
 
 describe('FlakyTestsPanel', () => {
@@ -25,6 +25,24 @@ describe('FlakyTestsPanel', () => {
     vi.clearAllMocks()
     stubMatchMedia()
     m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+  })
+
+  it('has the id the board banners link to and focuses its heading when the link has the hash', async () => {
+    m.listFlakyTests.mockResolvedValue([row({})])
+    const scroll = vi.fn()
+    window.HTMLElement.prototype.scrollIntoView = scroll
+    renderPanel('#flaky-tests')
+    const panel = await screen.findByTestId('flaky-panel')
+    expect(panel).toHaveAttribute('id', 'flaky-tests')
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Flaky tests' })).toHaveFocus())
+    expect(scroll).toHaveBeenCalled()
+  })
+
+  it('does not take focus without the hash', async () => {
+    m.listFlakyTests.mockResolvedValue([row({})])
+    renderPanel()
+    await screen.findByTestId('flaky-panel')
+    expect(screen.getByRole('heading', { name: 'Flaky tests' })).not.toHaveFocus()
   })
 
   it('lists the registry with state, count, days in quarantine and the fix ticket', async () => {

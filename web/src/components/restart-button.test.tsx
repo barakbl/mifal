@@ -53,3 +53,28 @@ describe('RestartButton', () => {
     expect(screen.getByTestId('restart-now')).toBeDisabled()
   })
 })
+
+describe('RestartButton dialog text', () => {
+  async function dialogText(update: Partial<UpdateState>, running: number) {
+    m.getUpdate.mockResolvedValue({ ...base, ...update })
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null, running_total: running, max_concurrent_total: 5 })
+    renderApp(<RestartButton />)
+    const btn = await screen.findByTestId('restart-now')
+    await waitFor(() => expect(btn).toBeEnabled())
+    await waitFor(() => expect(m.listRepos).toHaveBeenCalled())
+    await userEvent.click(btn)
+    return screen.findByTestId('restart-dialog-text')
+  }
+
+  it('says that a running merge is stopped and retried once', async () => {
+    const text = await dialogText({ merging: 1 }, 0)
+    await waitFor(() => expect(text).toHaveTextContent('1 PR merge in progress will be stopped; each is retried once automatically after the restart.'))
+    expect(text).not.toHaveTextContent('No tasks are running.')
+  })
+
+  it('says "No tasks are running." only when nothing runs and nothing merges', async () => {
+    const text = await dialogText({ merging: 0 }, 0)
+    await waitFor(() => expect(text).toHaveTextContent('No tasks are running.'))
+    expect(text).not.toHaveTextContent('retried')
+  })
+})

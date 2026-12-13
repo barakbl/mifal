@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { FlaskConicalIcon } from 'lucide-react'
-import { useState } from 'react'
-import { Link } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router'
 import { Hint } from '@/components/hint'
 import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
@@ -115,6 +115,15 @@ export function FlakyTestsPanel() {
   const query = useQuery({ queryKey: qk.flakyTests(repo), queryFn: () => api.listFlakyTests(repo), staleTime: 15_000 })
   const [all, setAll] = useState(false)
   const [state, setState] = useState<FlakyState>('active')
+  // the board's banners link to /logs#flaky-tests: the panel loads async, so scroll to it and focus its heading once it is there
+  const { hash } = useLocation()
+  const title = useRef<HTMLHeadingElement>(null)
+  const ready = (query.data?.length ?? 0) > 0
+  useEffect(() => {
+    if (hash !== '#flaky-tests' || !ready) return
+    title.current?.scrollIntoView?.({ block: 'start' })
+    title.current?.focus({ preventScroll: true })
+  }, [hash, ready])
   if (query.isError) {
     return (
       <div className="mb-8">
@@ -130,8 +139,8 @@ export function FlakyTestsPanel() {
   const rows = all ? shown : shown.slice(0, VISIBLE)
   const dim = (t: FlakyTest) => (t.state === 'dormant' ? 'opacity-60' : undefined)
   return (
-    <section data-testid="flaky-panel" aria-labelledby="flaky-title" className="mb-8">
-      <h2 id="flaky-title" className="mb-1 flex items-center gap-2 text-base font-semibold">
+    <section id="flaky-tests" data-testid="flaky-panel" aria-labelledby="flaky-title" className="mb-8 scroll-mt-20">
+      <h2 id="flaky-title" ref={title} tabIndex={-1} className="mb-1 outline-none flex items-center gap-2 text-base font-semibold">
         <FlaskConicalIcon className="size-4 text-muted-foreground" aria-hidden /> Flaky tests
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">

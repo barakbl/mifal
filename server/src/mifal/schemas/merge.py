@@ -94,6 +94,8 @@ class BaseHealth(BaseModel):
     note: str = ""
     #: red, its run complete and no rerun is coming (used up, refused or `auto_ci_recovery` off): a person has to act
     settled: bool = False
+    #: when the snapshot was read (ISO, UTC); empty on a snapshot saved by an older server
+    checked_at: str = ""
 
 
 class BaseHealthOverride(BaseModel):

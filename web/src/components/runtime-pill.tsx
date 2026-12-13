@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import {
-  CircleDotDashedIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
+  CircleDotDashedIcon, GaugeIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
   RefreshCwIcon, SettingsIcon, TriangleAlertIcon, WorkflowIcon, type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Hint } from '@/components/hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePauseResume, useRuntime, useSyncNow } from '@/hooks/use-runtime'
@@ -41,15 +42,16 @@ export function pillModel(s: RuntimeStatus): PillModel {
   if (s.idle && active === 0 && s.poll_every_s) {
     return {
       kind: 'idle', label: `Idle: syncing every ${formatEvery(s.poll_every_s)}`, short: 'Idle',
-      tone: 'text-status-ok-text bg-status-ok/10 ring-status-ok/25', dot: 'bg-status-ok',
+      tone: 'text-muted-foreground bg-muted ring-border', dot: 'bg-muted-foreground/60',
     }
   }
+  if (active === 0) {
+    const word = s.idle ? 'Idle' : 'Running'
+    return { kind: 'idle', label: word, short: word, tone: 'text-muted-foreground bg-muted ring-border', dot: 'bg-muted-foreground/60' }
+  }
   return {
-    kind: active > 0 ? 'running' : 'idle',
-    label: active > 0 ? `Running · ${active} active` : 'Running',
-    short: active > 0 ? `${active} active` : 'Running',
-    tone: 'text-status-ok-text bg-status-ok/10 ring-status-ok/25',
-    dot: 'bg-status-ok',
+    kind: 'running', label: `Running · ${active} active`, short: `${active} active`,
+    tone: 'text-status-ok-text bg-status-ok/10 ring-status-ok/25', dot: 'bg-status-ok',
   }
 }
 
@@ -92,7 +94,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
   return (
     <div className="flex flex-col gap-1" data-testid="runtime-popover">
       <p className="px-1 pb-1 text-sm" data-testid="runtime-summary">
-        <span className="font-semibold">{STATE_TITLE[status.state]}</span>
+        <span className="font-semibold">{status.state === 'running' && status.idle && status.running === 0 ? 'Idle' : STATE_TITLE[status.state]}</span>
         <span className="text-muted-foreground"> · {stateDetail(status)}</span>
       </p>
       <Row icon={WorkflowIcon} label="Active workflows">
@@ -118,10 +120,13 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
         )}
       </Row>
       {status.github_calls_1h != null && (
-        <Row icon={RefreshCwIcon} label="GitHub API">
-          <span data-testid="runtime-github-api">
-            {status.github_calls_1h} calls/h · {status.github_not_modified_pct ?? 0}% not modified
-            {status.github_remaining != null ? ` · ${status.github_remaining} left` : ''}
+        <Row icon={GaugeIcon} label="GitHub API">
+          <span data-testid="runtime-github-api" className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+            <Hint text="GitHub API calls in the last hour">{status.github_calls_1h} calls/h</Hint>
+            {status.github_calls_1h > 0 && (
+              <Hint text="Share of calls answered 304 Not Modified (cheap: they do not count against the rate limit)">{status.github_not_modified_pct ?? 0}% not modified</Hint>
+            )}
+            {status.github_remaining != null && <Hint text="Rate limit left in the current window">{status.github_remaining} left</Hint>}
           </span>
         </Row>
       )}
@@ -176,6 +181,7 @@ export function RuntimePill({ className }: { className?: string }) {
         data-testid="runtime-pill"
         data-state-kind={m.kind}
         aria-label={`Runtime: ${m.label}`}
+        title={m.label}
         onClick={
           m.kind === 'setup'
             ? (e) => {

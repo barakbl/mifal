@@ -3,6 +3,8 @@ and "Merge anyway" (fake GitHub; nothing touches the real ~/.mifal)."""
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 from sqlmodel import Session
 from api_helpers import R, ctx_of
@@ -65,6 +67,14 @@ def test_read_states(live, state, expected):
     if expected == "red":
         assert h.checks_failed == ["test"] and h.run_id == 77
         assert h.run_url == "https://github.com/acme/widgets/actions/runs/77"
+
+
+def test_the_snapshot_says_when_main_was_read(live):
+    set_base(live, "failure")
+    engine = ctx_of(live).engine
+    assert base_health.evaluate(fake(live), engine, MergeRules()).checked_at
+    snap = base_health.snapshot(engine)
+    assert snap is not None and datetime.fromisoformat(snap.checked_at).tzinfo is not None
 
 
 def test_read_ignores_the_quarantine_check(live):
