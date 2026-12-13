@@ -8,8 +8,8 @@ import type { AnswerItem } from '@/lib/api/types'
 import { useBrief, useSaveAnswers } from './hooks'
 import { CODER_DECIDES, coderDecides, parseQuestions } from './questions'
 
-function QuestionRow({ index, question, answer, saving, onSave }: {
-  index: number; question: string; answer: string | null; saving: boolean; onSave: (a: AnswerItem) => void
+function QuestionRow({ index, question, answer, saving, error, onSave }: {
+  index: number; question: string; answer: string | null; saving: boolean; error?: string | null; onSave: (a: AnswerItem) => void
 }) {
   const decided = coderDecides(answer)
   const [text, setText] = useState(decided === null ? answer ?? '' : '')
@@ -22,7 +22,10 @@ function QuestionRow({ index, question, answer, saving, onSave }: {
     <li data-testid={`question-${index}`} className="space-y-2 rounded-lg bg-muted/30 p-3">
       <p className="break-words text-sm font-medium">{question}</p>
       <label data-testid={`question-coder-label-${index}`} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
-        <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} data-testid={`question-coder-${index}`} />
+        <input
+          type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} data-testid={`question-coder-${index}`}
+          className="size-4 accent-[var(--brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        />
         <span>{CODER_DECIDES}</span>
       </label>
       {coder ? (
@@ -41,12 +44,13 @@ function QuestionRow({ index, question, answer, saving, onSave }: {
           size="sm" className="max-md:h-11" data-testid={`question-save-${index}`} disabled={!ready || !changed || saving}
           onClick={() => onSave({ question, answer: coder ? '' : text.trim(), coder_decides: coder, constraint: coder ? constraint.trim() : '' })}
         >
-          Save answer
+          {saving ? 'Saving…' : 'Save answer'}
         </Button>
         {answer !== null && !changed && (
           <span data-testid={`question-done-${index}`} className="flex items-center gap-1 text-xs text-status-ok-text"><CheckIcon className="size-3.5" aria-hidden /> Answered</span>
         )}
       </div>
+      {error && <p role="alert" data-testid={`question-error-${index}`} className="text-sm text-status-fail-text">{error}</p>}
     </li>
   )
 }
@@ -58,7 +62,7 @@ export function OpenQuestions({ number }: { number: number }) {
   if (!brief.data?.approved || questions.length === 0) return null
   const left = questions.filter((q) => q.answer === null).length
   return (
-    <section aria-label="Open questions" data-testid="open-questions" className="space-y-3 rounded-xl border p-4">
+    <section id="open-questions" aria-label="Open questions" data-testid="open-questions" className="scroll-mt-20 space-y-3 rounded-xl border p-4">
       <div>
         <h2 className="text-sm font-medium">Open questions</h2>
         <p className="text-xs text-muted-foreground" data-testid="open-questions-left">
@@ -68,7 +72,7 @@ export function OpenQuestions({ number }: { number: number }) {
       <ul className="space-y-2">
         {questions.map((q, i) => (
           <QuestionRow
-            key={`${q.question}:${q.answer ?? ''}`} index={i} question={q.question} answer={q.answer} saving={save.isPending}
+            key={`${q.question}:${q.answer ?? ''}`} index={i} question={q.question} answer={q.answer} saving={save.isPending} error={save.error instanceof Error ? save.error.message : save.error ? 'The answer could not be saved.' : null}
             onSave={(a) => save.mutate({ answers: [a] })}
           />
         ))}

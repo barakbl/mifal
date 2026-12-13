@@ -525,7 +525,23 @@ def design_acceptance_state(number: IssueParam, request: Request) -> dict:
     """The design acceptance of a design umbrella: its state, the flows and findings of the last round."""
     from .. import design_acceptance
 
-    return design_acceptance.state(_runtime(request), number) or {}
+    rt = _runtime(request)
+    data = design_acceptance.state(rt, number)
+    if not data:
+        return {}
+    # the screenshots are files on this machine: the web page shows them through the route below
+    return {**data, "files": design_acceptance.screenshot_files(rt, number)}
+
+
+@router.get("/issues/{number}/design-acceptance/screenshots/{name:path}")
+def design_acceptance_screenshot(number: IssueParam, name: str, request: Request) -> FileResponse:
+    """One screenshot of the last acceptance round (png / jpg inside its folder only)."""
+    from .. import design_acceptance
+
+    path = design_acceptance.screenshot_path(_runtime(request), number, name)
+    if path is None:
+        raise HTTPException(404, "file not found")
+    return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg")
 
 
 @router.post("/issues/{number}/design-acceptance/accept", status_code=204)

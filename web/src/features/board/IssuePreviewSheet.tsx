@@ -7,6 +7,7 @@ import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AcceptancePanel } from '@/features/design/AcceptancePanel'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { api, qk } from '@/lib/api/client'
@@ -120,6 +121,7 @@ export function IssuePreviewSheet({
                         : `Starts ${data.sub_tickets?.filter((t) => t.state === 'open').length ?? 0} sub-tickets in order. Each stacks on the one it depends on, so reviews run ahead of merges.`}
                     </p>
                   )}
+                  {data.state === 'open' && <AcceptancePanel number={number} open={open} />}
                   {data.state === 'closed' && data.summary_url && (
                     <a href={data.summary_url} target="_blank" rel="noreferrer noopener" data-testid="issue-sheet-summary" className="inline-flex w-fit items-center gap-1 text-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
                       <ExternalLinkIcon className="size-3.5" aria-hidden /> Summary comment

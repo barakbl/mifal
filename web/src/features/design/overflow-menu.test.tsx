@@ -26,6 +26,11 @@ describe('OverflowMenu', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
+  it('takes a label, so the menus of one page can be told apart', () => {
+    render(<OverflowMenu label="Design actions" testId="a" items={[{ id: 'x', label: 'X', onSelect: () => {} }]} />)
+    expect(screen.getByTestId('a')).toHaveAccessibleName('Design actions')
+  })
+
   it('renders nothing without actions', () => {
     const { container } = render(<OverflowMenu items={[]} />)
     expect(container).toBeEmptyDOMElement()

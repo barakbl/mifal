@@ -57,7 +57,7 @@ export function directionsValid(drafts: DirectionDraft[]): boolean {
 export function bringChoices(
   plan: OptionsPlan | undefined | null, current: string, built: ReadonlySet<string>,
 ): { id: string; label: string }[] {
-  return activeOptions(plan).filter((o) => o.id !== current && built.has(o.id)).map((o) => ({ id: o.id, label: `Option ${o.id.toUpperCase()}` }))
+  return activeOptions(plan).filter((o) => o.id !== current && built.has(o.id)).map((o) => ({ id: o.id, label: optionLabel(o) }))
 }
 
 export type OptionJobState = 'building' | 'failed' | 'idle'

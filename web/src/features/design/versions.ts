@@ -34,3 +34,7 @@ export function versionLabel(v: Pick<DesignVersion, 'id' | 'kind' | 'from_versio
   const what = v.kind === 'restore' ? `restored from ${v.from_version ?? '?'}` : v.kind === 'apply' ? 'changes applied' : 'built'
   return `${v.id} · ${what}`
 }
+
+/** The look of a version select (the canvas and the compare view share it): focus ring and a tall touch target on a phone. */
+export const VERSION_SELECT_CLASS =
+  'h-8 max-w-full rounded-lg border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11'

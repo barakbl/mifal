@@ -308,7 +308,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
             </Toggle>
           </DisabledReason>
           <OverflowMenu
-            testId="focus-more-actions"
+            testId="focus-more-actions" label="View actions"
             items={[
               { id: 'focus-view-toggle', label: params.view === 'phone' ? 'Desktop view' : 'Phone view', icon: params.view === 'phone' ? <MonitorIcon /> : <SmartphoneIcon />, onSelect: viewToggle },
               { id: 'focus-theme-toggle', label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? <SunIcon /> : <MoonIcon />, onSelect: themeToggle },
@@ -339,7 +339,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
 
       {phone && (
         <div
-          className={cn('absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,.12)] transition-[height] motion-reduce:transition-none', sheet ? 'h-[70dvh]' : 'h-12')}
+          className={cn('absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t bg-background shadow-[var(--shadow-sheet)] transition-[height] motion-reduce:transition-none', sheet ? 'h-[70dvh]' : 'h-12')}
           data-testid="focus-sheet" data-open={sheet}
         >
           <button
@@ -347,17 +347,14 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
             data-testid="sheet-handle" onClick={() => setSheet((o) => !o)}
           >
             {sheet ? <ChevronDownIcon className="size-4" aria-hidden /> : <ChevronUpIcon className="size-4" aria-hidden />}
-            <span data-testid="sheet-progress" aria-live="polite" className="inline-flex items-center gap-2">
-              {building && !sheet ? (
-                <>
-                  <Loader2Icon className="size-4 animate-spin text-brand" aria-hidden />
-                  {building.kind === 'apply' ? 'Applying changes…' : 'Building…'}
-                </>
-              ) : (
-                'Chat and changes'
-              )}
+            <span data-testid="sheet-progress" className="inline-flex items-center gap-2">
+              {building && !sheet ? <Loader2Icon className="size-4 animate-spin text-brand" aria-hidden /> : null}
+              Chat and changes
             </span>
           </button>
+          <p role="status" data-testid="sheet-status" className="sr-only">
+            {building && !sheet ? (building.kind === 'apply' ? 'Applying changes…' : 'Building…') : ''}
+          </p>
           {sheet && <div className="min-h-0 flex-1 px-3 pb-3">{panel}</div>}
         </div>
       )}

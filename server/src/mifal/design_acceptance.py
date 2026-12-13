@@ -158,6 +158,39 @@ def _save(rt: Runtime, number: int, data: dict[str, Any]) -> None:
         s.commit()
 
 
+SHOT_SUFFIXES = (".png", ".jpg")
+MAX_SHOT_FILES = 80
+
+
+def screenshot_dir(rt: Runtime, number: int) -> Path | None:
+    """The folder of the last round's screenshots (derived from the round, never from the stored text)."""
+    data = state(rt, number)
+    round_no = data.get("round") if data else None
+    if not isinstance(round_no, int) or isinstance(round_no, bool):
+        return None
+    return _out_dir(rt, number, round_no).resolve()
+
+
+def screenshot_files(rt: Runtime, number: int) -> list[str]:
+    """The screenshots of the last round, as paths under its folder (png and jpg only, a bounded list)."""
+    base = screenshot_dir(rt, number)
+    if base is None or not base.is_dir():
+        return []
+    found = (p for p in sorted(base.rglob("*")) if p.suffix in SHOT_SUFFIXES and p.is_file() and p.resolve().is_relative_to(base))
+    return [p.relative_to(base).as_posix() for _, p in zip(range(MAX_SHOT_FILES), found)]
+
+
+def screenshot_path(rt: Runtime, number: int, name: str) -> Path | None:
+    """One screenshot file of the last round, or None for anything outside its folder (or not a png / jpg)."""
+    base = screenshot_dir(rt, number)
+    if base is None:
+        return None
+    path = (base / name).resolve()
+    if not path.is_relative_to(base) or path.suffix not in SHOT_SUFFIXES or not path.is_file():
+        return None
+    return path
+
+
 def accept_hint(number: int) -> str:
     return f"accept it as it is with `mifal issue accept-design {number} --reason \"...\"`"
 

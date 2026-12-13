@@ -80,6 +80,16 @@ describe('TimeReportPage', () => {
     await waitFor(() => expect(m.getTimeReport).toHaveBeenLastCalledWith({ repo: ['test'], last: 10 }))
   })
 
+  it('has a repo select that sets the repo in the URL', async () => {
+    m.listRepos.mockResolvedValue({ repos: [{ id: 'test', name: 'Test' }, { id: 'other', name: 'Other' }] })
+    m.getTimeReport.mockResolvedValue(report())
+    const user = userEvent.setup()
+    open()
+    await user.selectOptions(await screen.findByTestId('time-repo'), 'other')
+    await waitFor(() => expect(m.getTimeReport).toHaveBeenLastCalledWith({ repo: ['other'], last: 20 }))
+    expect(screen.getByTestId('time-repo')).toHaveValue('other')
+  })
+
   it('shows an empty state with no merged tickets', async () => {
     m.getTimeReport.mockResolvedValue(report({ tickets: [], phases: [], summary: '', total_ms: 0 }))
     open()

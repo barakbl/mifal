@@ -191,10 +191,13 @@ describe('rebuilding the options', () => {
     await userEvent.click(screen.getByTestId('rebuild-options'))
     const dialog = await screen.findByTestId('rebuild-dialog')
     expect(dialog).toHaveTextContent('Earlier options and versions stay in history')
-    await userEvent.type(within(dialog).getByLabelText('Option 1 name'), 'Wizard')
-    await userEvent.type(within(dialog).getByLabelText('Option 1 direction'), 'Steps')
-    await userEvent.type(within(dialog).getByLabelText('Option 2 name'), 'Map')
-    await userEvent.type(within(dialog).getByLabelText('Option 2 direction'), 'A map')
+    // the form starts from the directions of the current round
+    await waitFor(() => expect(within(dialog).getByLabelText('Option 1 name')).toHaveValue('Dense table'))
+    expect(within(dialog).getByLabelText('Option 2 direction')).toHaveValue('dir b')
+    for (const [label, text] of [['Option 1 name', 'Wizard'], ['Option 1 direction', 'Steps'], ['Option 2 name', 'Map'], ['Option 2 direction', 'A map']]) {
+      await userEvent.clear(within(dialog).getByLabelText(label))
+      await userEvent.type(within(dialog).getByLabelText(label), text)
+    }
     await userEvent.click(within(dialog).getByTestId('build-options'))
     await waitFor(() => expect(m.rebuildOptions).toHaveBeenCalledWith('test', 9, [
       { name: 'Wizard', direction: 'Steps' }, { name: 'Map', direction: 'A map' },

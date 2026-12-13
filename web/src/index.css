@@ -125,6 +125,7 @@
 
     --shadow-card: 0 1px 2px oklch(0.2 0.02 260 / 0.04), 0 0 0 1px oklch(0.2 0.02 260 / 0.02);
     --shadow-card-hover: 0 4px 16px -4px oklch(0.2 0.03 270 / 0.12), 0 1px 2px oklch(0.2 0.02 260 / 0.05);
+    --shadow-sheet: 0 -4px 16px oklch(0.2 0.02 260 / 0.12);
 }
 
 .dark {
@@ -191,6 +192,7 @@
 
     --shadow-card: 0 0 0 1px oklch(1 0 0 / 0.02);
     --shadow-card-hover: 0 8px 24px -8px oklch(0 0 0 / 0.5);
+    --shadow-sheet: 0 -4px 16px oklch(0 0 0 / 0.5);
 }
 
 @theme inline {

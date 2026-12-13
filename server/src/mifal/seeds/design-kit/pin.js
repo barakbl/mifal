@@ -1,6 +1,6 @@
 /* mifal pin script: added to every served demo page by mifal itself (not by the demo). It lets the person drop comment
  * pins on the demo from the studio page. The demo is an opaque-origin sandbox, so the page talks to it with postMessage:
- *   page → demo: {source: "mifal-studio", type: "mode", on: bool, inspect?: bool} | {type: "pins", pins: [{id, n, selector, rx, ry}]}
+ *   page → demo: {source: "mifal-studio", type: "mode", on: bool, inspect?: bool} | {type: "pins", pins: [{id, n, selector, rx, ry, status}]}
  *                | {type: "focus", id} | {type: "theme", theme: "light"|"dark"|null}
  *   demo → page: {source: "mifal-pin", type: "pin", selector, rx, ry, label, text, box: {x, y, w, h, vw, vh}} | {type: "ready"}
  * In inspect mode (the focus view) hovering or touching outlines the element under the pointer and a click reports it with its box.
@@ -16,6 +16,10 @@
   var inspect = false;
   var outline = null;
   var flipped = [];
+  // marker colours: the focused one is red, to decide amber, approved blue; a resolved / applied / lost one is grey and dimmed
+  var COLOR_FOCUS = "#dc2626", COLOR_PROPOSED = "#b45309", COLOR_APPROVED = "#2563eb", COLOR_DONE = "#6b7280";
+  var DIMMED = { resolved: true, applied: true, lost: true, rejected: true, carried: true };
+  function isDone(p) { return typeof p.status === "string" && Object.prototype.hasOwnProperty.call(DIMMED, p.status); }
   var ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
   var CLASS_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
@@ -75,7 +79,9 @@
       var x = r.left + window.scrollX + r.width * p.rx;
       var y = r.top + window.scrollY + r.height * p.ry;
       m.style.cssText = "position:absolute;left:" + (x - 11) + "px;top:" + (y - 11) + "px;width:22px;height:22px;border-radius:50%;" +
-        "background:" + (p.id === focusId ? "#dc2626" : "#2563eb") + ";color:#fff;font:600 12px/22px system-ui,sans-serif;text-align:center;" +
+        "background:" + (p.id === focusId ? COLOR_FOCUS : isDone(p) ? COLOR_DONE : p.status === "proposed" ? COLOR_PROPOSED : COLOR_APPROVED) +
+        ";opacity:" + (isDone(p) && p.id !== focusId ? ".45" : "1") +
+        ";color:#fff;font:600 12px/22px system-ui,sans-serif;text-align:center;" +
         "box-shadow:0 1px 4px rgba(0,0,0,.4);outline:2px solid #fff";
       root.appendChild(m);
     });

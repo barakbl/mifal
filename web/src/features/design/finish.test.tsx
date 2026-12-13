@@ -470,10 +470,12 @@ describe('the requirements panel', () => {
     expect(await screen.findByTestId('requirements-unassigned')).toHaveTextContent('[R2] Reachable from the board view')
     expect(screen.getByTestId('requirement-R2')).toHaveTextContent('verify: screenshot')
     expect(screen.getByTestId('finish-create')).toBeDisabled()
-    await user.click(screen.getByTestId('requirement-owner-R2-t2'))
+    expect(screen.getByTestId('finish-needs-owner')).toHaveTextContent('1 requirement needs an owner')
+    await user.selectOptions(screen.getByTestId('requirement-owner-R2'), 't2')
     expect(screen.queryByTestId('requirements-problems')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('requirement-owner-R1-t2')) // moving takes it from the first ticket: never two owners
-    expect(screen.getByTestId('requirement-owner-R1-t1')).not.toBeChecked()
+    await user.selectOptions(screen.getByTestId('requirement-owner-R1'), 't2') // moving takes it from the first ticket: never two owners
+    expect(screen.getByTestId('requirement-owner-R1')).toHaveValue('t2')
+    expect(screen.queryByTestId('finish-needs-owner')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('finish-create'))
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { requirements: string[] }) => t.requirements)).toEqual([[], ['R2', 'R1']])

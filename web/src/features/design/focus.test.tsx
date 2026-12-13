@@ -325,9 +325,13 @@ describe('on a phone', () => {
     m.getDesignOption.mockResolvedValue(option(['v1', 'v2'], { building: job() }))
     renderPage()
     await screen.findByTestId('demo-frame')
-    await waitFor(() => expect(screen.getByTestId('sheet-handle')).toHaveTextContent('Applying changes'))
-    await userEvent.click(screen.getByTestId('sheet-handle'))
+    // the handle keeps one name; the progress is read from a separate status region
+    await waitFor(() => expect(screen.getByTestId('sheet-status')).toHaveTextContent('Applying changes'))
     expect(screen.getByTestId('sheet-handle')).toHaveTextContent('Chat and changes')
+    expect(screen.getByTestId('sheet-handle')).not.toHaveTextContent('Applying')
+    expect(screen.getByTestId('sheet-handle').querySelector('[aria-live]')).toBeNull()
+    await userEvent.click(screen.getByTestId('sheet-handle'))
+    expect(screen.getByTestId('sheet-status')).toBeEmptyDOMElement()
   })
 
   it('renders Desktop at 1280 px and scales it to fit', async () => {

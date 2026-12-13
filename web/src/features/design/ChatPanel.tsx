@@ -82,7 +82,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
               <p className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm', m.role === 'user' ? 'bg-brand text-brand-foreground' : 'bg-muted')}>
                 {m.text}
               </p>
-              {m.bring_from && <span data-testid={`chat-bring-${m.id}`} className="text-xs text-muted-foreground">from Option {m.bring_from.option.toUpperCase()}</span>}
+              {m.bring_from && <span data-testid={`chat-bring-${m.id}`} className="text-xs text-muted-foreground">from {bringChoices.find((c) => c.id === m.bring_from!.option)?.label ?? `Option ${m.bring_from.option.toUpperCase()}`}</span>}
               {elementChip(m) && <span data-testid={`chat-element-${m.id}`} className="max-w-[90%] truncate text-xs text-muted-foreground">About: {elementChip(m)}</span>}
               {(m.suggestions ?? []).map((sg, i) => (
                 <Suggestion
