@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info: {title: brain funnel, version: '1'}
+paths:
+  /api/repos/{repo}/brain/candidates/{id}/keep:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: BrainView with the candidate removed
+          content:
+            application/json:
+              schema: {type: object}
+              example: {candidates: []}
+        '404':
+          description: unknown candidate
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: unknown candidate}
+  /api/repos/{repo}/brain/candidates/{id}/drop:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: BrainView with the candidate removed
+          content:
+            application/json:
+              schema: {type: object}
+              example: {candidates: []}
+  # the runs routes live under the repo prefix like every other run route (the planner's draft had no {repo})
+  /api/repos/{repo}/runs/{ticket}/{seq}/retro/retry:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: path, required: true, schema: {type: integer}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: run summary with retro running
+          content:
+            application/json:
+              schema: {type: object}
+              example: {retro: {status: running}}
+        '409':
+          description: retro did not fail
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: The retro did not fail}

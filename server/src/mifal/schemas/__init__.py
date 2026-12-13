@@ -40,7 +40,7 @@ from .board import (
 from .brain import (
     BrainApproveRequest, BrainAutoMerged, BrainChange, BrainNote, BrainNoteType, BrainPending, BrainPendingNote, BrainRetiredNote,
     BrainRawEntry, BrainRawKind, BrainRefusal, BrainRefusalCode, BrainRemoveRequest, BrainSearchHit, BrainView,
-    LearningStats,
+    LearningStats, BrainCandidate,
 )
 from .chat import (
     BoardElement, BoardOp, BoardPayload, ChatQuestion, ChatQuestionOption, ChatSkillRef,
@@ -199,7 +199,7 @@ __all__ = [
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "WaitingOn", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
-    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAutoMerged",
+    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainCandidate", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",

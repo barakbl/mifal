@@ -142,6 +142,55 @@ the digest as before (the schema still asks for the fields).
   it, and each pending card shows the note's trigger, evidence (a `path:line` links to the file on GitHub) and "Seen
   in N runs". "Became notes" counts learnings handed to the librarian, not notes approved later.
 
+#### The funnel (issue #722)
+
+What happens to a learning on its way from the retro to a note, and where it used to leak.
+
+- **Reasons.** The gate records, for every dropped learning, each evidence item and why it failed
+  (`learning_gate.explain_evidence`, `EvidenceResult`). The codes: `file_missing` (not in the worktree at the final
+  commit), `symbol_missing`, `command_not_in_trace`, `id_unknown` (`tr:`, `ev:` or a step id the run does not have),
+  `unparseable`, `no_support` ("only run ids, nothing that supports the claim") and `no_evidence` (the learning
+  came without any). The digest says it: `- <title> - dropped: evidence not found: <item> (<reason>); ...`, and the
+  `dropped` event carries `reasons`. `LearningStats.dropped_by_reason` sums them, and the counter shows
+  "Dropped because: ...".
+- **What the check forgives.** A `path:line` whose file exists but whose line is gone holds as the `path` (reason
+  `line_moved`; the note keeps the path without the line). A command is matched after `norm_cmd`: `cd <dir> &&`
+  prefixes, env assignments (`FOO=bar`, `env -u X`), `uv run`, quotes and whitespace are dropped, on both the item
+  and every Bash command, and every `&&` / `;` / pipe segment, of the traces.
+- **Replay.** `scripts/replay_learning_gate.py` (and `tests/test_learning_gate_replay.py`) runs a fixture of 60
+  dropped learnings through the gate on copies and prints how many now pass and why the rest fail
+  (`runtime/learning_replay.py`). Nothing real is read or written. The fixture is synthetic: it is shaped like the
+  reasons of the 60 most recent drops in the 13 Dec 2026 report.
+- **One retry for the evidence.** When the retro proposed learnings and *every* one of them fails the gate, it is
+  asked once more with the same brief plus "Your evidence failed" (each item and its reason) and may correct it.
+  The two calls share one `RETRO_BUDGET_USD`: the retry gets what is left and is skipped when nothing is. No retry
+  when nothing was proposed or one learning passes; a failed retry keeps the first answer.
+- **Candidates are confirmed by what happens.** Any of these makes a later run the candidate's second run, without
+  the retro restating it: the retro sets `same_as` (`how: same_as`); the candidate's `signature` (the longest words
+  of its title and of the error text of its command evidence, at most 8) shows up, 2 words and 60% of them, in the
+  failing text of the later run (failed checks' output, errored tool results; `how: trace`); or the failure search
+  (`brain_index.failure_notes`' query: the command's words and the most frequent words of the last output lines)
+  of a failed check shares 3 words with the candidate's title and body (`how: failure_search`). It runs at every
+  retro, also when the retro proposed nothing; the run that first saw a candidate never confirms it. A confirmed
+  candidate goes to "Proposed learnings" ("Confirmed by: trace") and a `confirmed` event is logged.
+- **Seen once.** `BrainView.candidates` lists the open candidates with `expires_at` (first seen + 30 days). The
+  Knowledge page shows them under "Seen once" with **Keep** (`POST /brain/candidates/{id}/keep`: the candidate
+  becomes a raw `feedback` entry that qualifies at once, trigger `answer`, so it is a pending note you approve) and
+  **Drop** (`.../drop`). `learning_stats.expiring_this_week` and the daily's "Since last daily" block say how many
+  expire within 7 days.
+- **Decisions.** Three answers write a raw `feedback` entry with `kind_note: decision` and `trigger: answer`
+  (`runtime/retro_decisions.py`, called by `Runtime.answer_review`; the manager's answers are not the person's and
+  are skipped): each answered question of a Planner (one entry per question), a plan approval whose note changed the
+  plan (the note), and the approval of a step whose name says spec, design or brief (the note, else its summary).
+  The librarian's brief files them under `repos/<repo>/decisions/` with `kind: decision`.
+- **Retro failures.** A failed retro shows "No learnings: the retro failed (<reason>)" with a Retry button on the run
+  (`POST /runs/{ticket}/{seq}/retro/retry`, 409 when the retro did not fail). A transient error (timeout, rate limit,
+  overloaded, connection) is retried once by itself after `RETRO_RETRY_DELAY_S`; `RetroRecord.error_kind` and
+  `attempts` say what happened.
+- **Lint scope.** A repo's page shows its own and `topics/` problems, plus the vault-wide ones (index.md links);
+  `brain_index.scope_problems` drops problems about another repo's notes. The librarian forgets a repo's memo entry in
+  `raw/.lint-last.json` when its problems are gone.
+
 ## 4. The librarian
 
 A runtime-owned task like the retro and baseline tasks (`librarian.schedule`, tracked in the runtime's background

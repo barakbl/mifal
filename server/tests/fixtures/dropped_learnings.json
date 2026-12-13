@@ -1,0 +1,387 @@
+{
+ "note": "Synthetic: shaped like the reasons of the 60 most recent drops of the 13 Dec 2026 report. Each learning is one dropped learning; world is the run it came from.",
+ "world": {
+  "files": {
+   "server/src/app.py": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n",
+   "server/src/states.py": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n",
+   "web/src/x.ts": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n",
+   "docs/brain.md": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
+  },
+  "commands": [
+   "cd server && env -u MIFAL_BIND_HOST uv run pytest -q tests/test_a.py",
+   "cd web && npm test -- --run src/x.test.ts",
+   "MIFAL_BIND_HOST= uv run pytest  -q   tests/test_b.py -k node_count",
+   "sed -i '' 's/a/b/' server/src/app.py",
+   "git diff --stat"
+  ]
+ },
+ "learnings": [
+  {
+   "title": "Moved line 1",
+   "evidence": [
+    "server/src/app.py:430"
+   ]
+  },
+  {
+   "title": "Moved line 2",
+   "evidence": [
+    "server/src/states.py:89"
+   ]
+  },
+  {
+   "title": "Moved line 3",
+   "evidence": [
+    "web/src/x.ts:214"
+   ]
+  },
+  {
+   "title": "Moved line 4",
+   "evidence": [
+    "docs/brain.md:304"
+   ]
+  },
+  {
+   "title": "Moved line 5",
+   "evidence": [
+    "server/src/app.py:434"
+   ]
+  },
+  {
+   "title": "Moved line 6",
+   "evidence": [
+    "server/src/states.py:93"
+   ]
+  },
+  {
+   "title": "Moved line 7",
+   "evidence": [
+    "web/src/x.ts:218"
+   ]
+  },
+  {
+   "title": "Moved line 8",
+   "evidence": [
+    "docs/brain.md:308"
+   ]
+  },
+  {
+   "title": "Moved line 9",
+   "evidence": [
+    "server/src/app.py:438"
+   ]
+  },
+  {
+   "title": "Moved line 10",
+   "evidence": [
+    "server/src/states.py:97"
+   ]
+  },
+  {
+   "title": "Moved line 11",
+   "evidence": [
+    "web/src/x.ts:222"
+   ]
+  },
+  {
+   "title": "Moved line 12",
+   "evidence": [
+    "docs/brain.md:312"
+   ]
+  },
+  {
+   "title": "Moved line 13",
+   "evidence": [
+    "server/src/app.py:442"
+   ]
+  },
+  {
+   "title": "Moved line 14",
+   "evidence": [
+    "server/src/states.py:101"
+   ]
+  },
+  {
+   "title": "Moved line 15",
+   "evidence": [
+    "web/src/x.ts:226"
+   ]
+  },
+  {
+   "title": "Moved line 16",
+   "evidence": [
+    "docs/brain.md:316"
+   ]
+  },
+  {
+   "title": "Moved line 17",
+   "evidence": [
+    "server/src/app.py:446"
+   ]
+  },
+  {
+   "title": "Moved line 18",
+   "evidence": [
+    "server/src/states.py:105"
+   ]
+  },
+  {
+   "title": "Moved line 19",
+   "evidence": [
+    "web/src/x.ts:230"
+   ]
+  },
+  {
+   "title": "Moved line 20",
+   "evidence": [
+    "docs/brain.md:320"
+   ]
+  },
+  {
+   "title": "Moved line 21",
+   "evidence": [
+    "server/src/app.py:450"
+   ]
+  },
+  {
+   "title": "Moved line 22",
+   "evidence": [
+    "server/src/states.py:109"
+   ]
+  },
+  {
+   "title": "Command variant 1",
+   "evidence": [
+    "`pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 2",
+   "evidence": [
+    "`uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 3",
+   "evidence": [
+    "`cd server && uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 4",
+   "evidence": [
+    "`env -u MIFAL_BIND_HOST pytest -q tests/test_a.py` \u2192 ok"
+   ]
+  },
+  {
+   "title": "Command variant 5",
+   "evidence": [
+    "`npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "Command variant 6",
+   "evidence": [
+    "`cd web && npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "Command variant 7",
+   "evidence": [
+    "`MIFAL_BIND_HOST= uv run pytest -q tests/test_b.py -k node_count` \u2192 4 failed"
+   ]
+  },
+  {
+   "title": "Command variant 8",
+   "evidence": [
+    "`uv run pytest -q tests/test_b.py` \u2192 4 failed"
+   ]
+  },
+  {
+   "title": "Command variant 9",
+   "evidence": [
+    "`pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 10",
+   "evidence": [
+    "`uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 11",
+   "evidence": [
+    "`cd server && uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 12",
+   "evidence": [
+    "`env -u MIFAL_BIND_HOST pytest -q tests/test_a.py` \u2192 ok"
+   ]
+  },
+  {
+   "title": "Command variant 13",
+   "evidence": [
+    "`npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "Command variant 14",
+   "evidence": [
+    "`cd web && npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "Command variant 15",
+   "evidence": [
+    "`MIFAL_BIND_HOST= uv run pytest -q tests/test_b.py -k node_count` \u2192 4 failed"
+   ]
+  },
+  {
+   "title": "Command variant 16",
+   "evidence": [
+    "`uv run pytest -q tests/test_b.py` \u2192 4 failed"
+   ]
+  },
+  {
+   "title": "Command variant 17",
+   "evidence": [
+    "`pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 18",
+   "evidence": [
+    "`uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 19",
+   "evidence": [
+    "`cd server && uv run pytest -q tests/test_a.py` \u2192 2 failed"
+   ]
+  },
+  {
+   "title": "Command variant 20",
+   "evidence": [
+    "`env -u MIFAL_BIND_HOST pytest -q tests/test_a.py` \u2192 ok"
+   ]
+  },
+  {
+   "title": "Command variant 21",
+   "evidence": [
+    "`npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "Command variant 22",
+   "evidence": [
+    "`cd web && npm test -- --run src/x.test.ts` \u2192 1 failed"
+   ]
+  },
+  {
+   "title": "File not in the worktree 1",
+   "evidence": [
+    "server/src/gone.py:3"
+   ]
+  },
+  {
+   "title": "File not in the worktree 2",
+   "evidence": [
+    "web/src/Removed.tsx:9"
+   ]
+  },
+  {
+   "title": "File not in the worktree 3",
+   "evidence": [
+    "server/src/also_gone.py:40"
+   ]
+  },
+  {
+   "title": "File not in the worktree 4",
+   "evidence": [
+    "tests/test_new.py:5"
+   ]
+  },
+  {
+   "title": "File not in the worktree 5",
+   "evidence": [
+    "docs/missing.md:2"
+   ]
+  },
+  {
+   "title": "Command never ran 1",
+   "evidence": [
+    "`make ship-it-0` \u2192 done"
+   ]
+  },
+  {
+   "title": "Command never ran 2",
+   "evidence": [
+    "`make ship-it-1` \u2192 done"
+   ]
+  },
+  {
+   "title": "Command never ran 3",
+   "evidence": [
+    "`make ship-it-2` \u2192 done"
+   ]
+  },
+  {
+   "title": "Command never ran 4",
+   "evidence": [
+    "`make ship-it-3` \u2192 done"
+   ]
+  },
+  {
+   "title": "Unknown ids 1",
+   "evidence": [
+    "tr:nope0",
+    "ev:nope0"
+   ]
+  },
+  {
+   "title": "Unknown ids 2",
+   "evidence": [
+    "tr:nope1",
+    "ev:nope1"
+   ]
+  },
+  {
+   "title": "Unknown ids 3",
+   "evidence": [
+    "tr:nope2",
+    "ev:nope2"
+   ]
+  },
+  {
+   "title": "Unknown ids 4",
+   "evidence": [
+    "tr:nope3",
+    "ev:nope3"
+   ]
+  },
+  {
+   "title": "Only run ids 1",
+   "evidence": [
+    "01-tests",
+    "02-coder"
+   ]
+  },
+  {
+   "title": "Only run ids 2",
+   "evidence": [
+    "01-tests",
+    "02-coder"
+   ]
+  },
+  {
+   "title": "Only run ids 3",
+   "evidence": [
+    "01-tests",
+    "02-coder"
+   ]
+  }
+ ]
+}

@@ -139,7 +139,8 @@ def test_path_line_evidence_is_checked_at_the_final_commit(tmp_path: Path) -> No
     ev = evidence_of(tmp_path, rec, worktree=repo)
     assert learning_gate.check_evidence("app.py:2", ev)
     assert learning_gate.check_evidence("app.py:5", ev)
-    assert not learning_gate.check_evidence("app.py:99", ev)  # no such line
+    moved = learning_gate.explain_evidence("app.py:99", ev)  # no such line: the file is still the evidence
+    assert moved.ok and moved.reason == "line_moved"
     assert not learning_gate.check_evidence("nowhere/missing.py:1", ev)
     assert not learning_gate.check_evidence("later.py:1", ev)
     assert not learning_gate.check_evidence("../etc/passwd:1", ev)
@@ -339,7 +340,7 @@ async def test_retro_sends_a_failure_learning_and_drops_a_fake_one(project, tmp_
     proposed = digest.split("## Proposed learnings")[1].split("\n## ")[0]
     assert "### Real fact" in proposed and "Trigger: failure" in proposed and f"Evidence: {CMD}; 01-tests" in proposed and "Kind: test-howto" in proposed
     assert "Made up" not in proposed and "Seen once" not in proposed
-    assert "Made up - dropped: evidence not found" in digest and "No evidence at all - dropped: evidence not found" in digest
+    assert "Made up - dropped: evidence not found" in digest and "No evidence at all - dropped: no evidence given" in digest
     assert "Seen once - waiting for a second run" in digest
     out = (ex.paths.run_dir("9", 1) / "retro" / "output.md").read_text()
     assert "Real fact" in out and "dropped: evidence not found: Made up" in out

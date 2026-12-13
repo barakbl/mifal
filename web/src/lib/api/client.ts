@@ -248,6 +248,8 @@ export const api = {
   /** answer the sandbox hold of a verify run; deploying without a passed sandbox needs confirm "yes" */
   sandboxDecision: (repo: string, ticket: string, seq: number, action: SandboxDecisionAction, confirm = '') =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/sandbox-decision`), { action, confirm }),
+  retryRetro: (repo: string, ticket: string, seq: number) =>
+    req<RunSummary>('POST', r(repo, `/runs/${enc(ticket)}/${seq}/retro/retry`)),
   cancelVerify: (repo: string, ticket: string, seq: number) =>
     req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/cancel`)),
   runMerge: (repo: string, workflow: string, number?: number) =>
@@ -563,6 +565,8 @@ export const api = {
   getRetiredNotes: (repo: string) => req<BrainRetiredNote[]>('GET', r(repo, '/brain/retired')),
   /** answers with the notes that are still retired; 404 when the note is not retired, 409 when its old path is taken */
   restoreNote: (repo: string, id: string) => req<BrainRetiredNote[]>('POST', r(repo, '/brain/restore'), { id }),
+  keepCandidate: (repo: string, id: string) => req<BrainView>('POST', r(repo, `/brain/candidates/${id}/keep`)),
+  dropCandidate: (repo: string, id: string) => req<BrainView>('POST', r(repo, `/brain/candidates/${id}/drop`)),
   updateBrain: (repo: string) => req<{ started: boolean; reason?: string | null }>('POST', r(repo, '/brain/update')),
   /** 409 nothing_approved (no team notes CLAUDE.md lacks); 502 git/GitHub failure */
   openClaudeMdPr: (repo: string) => req<KnowledgePrResult>('POST', r(repo, '/knowledge/claude-md/pr')),

@@ -78,9 +78,19 @@ export interface BrainView {
   lint: string[]
   /** the last 30 days of learnings; null while the toggle mifal-153-brain-evidence is off */
   learning_stats?: LearningStats | null
+  /** learnings seen once (toggle on) */
+  candidates?: BrainCandidate[]
   /** the repo's "Ask me to approve" setting */
   approval?: 'everything' | 'decisions'
   /** notes that merged without approval in the last 7 days */
   auto_merged?: BrainAutoMerged[]
 }
-export interface LearningStats { proposed: number; dropped: number; candidates: number; expired: number; notes: number }
+export interface LearningStats {
+  proposed: number; dropped: number; candidates: number; expired: number; notes: number
+  /** dropped learnings by why their evidence failed (code -> count) */
+  dropped_by_reason?: Record<string, number>
+  /** candidates that expire within 7 days */
+  expiring_this_week?: number
+}
+/** a learning seen once: waits for a second run until `expires_at` */
+export interface BrainCandidate { id: string; title: string; body_md: string; kind: string; first_seen: string; expires_at: string }

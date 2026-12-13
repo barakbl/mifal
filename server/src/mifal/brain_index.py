@@ -380,6 +380,14 @@ def notes_without_kind(vault: Vault, repo: str) -> list[BrainNote]:
     return [n for n in list_notes(vault, repo) if not n.kind and _KIND_PATH_RE.match(n.path)]
 
 
+def scope_problems(problems: list[str], repo: str | None) -> list[str]:
+    """The problems that belong to `repo`: its own notes, `topics/`, and the vault-wide ones (index.md, the layout).
+    A problem about a note of another repo is that repo's to show."""
+    if not repo:
+        return problems
+    return [p for p in problems if not p.startswith("repos/") or p.startswith(f"repos/{repo}/")]
+
+
 def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, bump: bool = False) -> list[str]:
     """Problems found in the merged vault: index.md links to a missing note, broken links, links into another repo's
     folder, an over-long hub (its hand-written part).
@@ -432,7 +440,7 @@ def lint(vault: Vault, repo_root: Path | None = None, repo: str | None = None, b
                 problems.append(f"{r['path']} was last verified {r['verified']} (stale)")
     finally:
         con.close()
-    return problems + cites
+    return scope_problems(problems + cites, repo)
 
 
 MENU_MAX_LINES = 80

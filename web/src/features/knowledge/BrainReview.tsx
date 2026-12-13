@@ -4,7 +4,7 @@ import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkI
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { BrainAutoMerged, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
+import type { BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
@@ -460,6 +460,7 @@ function LearningCounter({ stats }: { stats: LearningStats }) {
     ['notes', stats.notes, 'sent to the librarian'],
   ]
   const none = items.every(([, n]) => n === 0)
+  const reasons = Object.entries(stats.dropped_by_reason ?? {}).sort((a, b) => b[1] - a[1])
   return (
     <div data-testid="learning-stats" role="group" aria-label="Learnings in the last 30 days" className="rounded-xl border bg-card px-4 py-3">
       <p className="text-xs font-medium text-muted-foreground">Learnings, last 30 days</p>
@@ -472,6 +473,49 @@ function LearningCounter({ stats }: { stats: LearningStats }) {
           </div>
         ))}
       </dl>
+      {reasons.length > 0 && (
+        <p data-testid="dropped-reasons" className="mt-2 text-xs text-muted-foreground">
+          Dropped because: {reasons.map(([code, n]) => `${DROP_REASON[code] ?? code} (${n})`).join(', ')}
+        </p>
+      )}
+      {(stats.expiring_this_week ?? 0) > 0 && (
+        <p data-testid="expiring-week" className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+          {stats.expiring_this_week} seen once {stats.expiring_this_week === 1 ? 'expires' : 'expire'} this week: keep or drop below.
+        </p>
+      )}
+    </div>
+  )
+}
+
+const DROP_REASON: Record<string, string> = {
+  file_missing: 'file not found', line_past_end: 'line past the end', command_not_in_trace: 'command not run', id_unknown: 'unknown id',
+  no_support: 'only run ids', no_evidence: 'no evidence given', unparseable: 'not a path or command', symbol_missing: 'symbol not found',
+}
+
+/** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */
+function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
+  const { keepCandidate, dropCandidate } = useBrainActions()
+  const busy = keepCandidate.isPending || dropCandidate.isPending
+  return (
+    <div data-testid="seen-once">
+      <h3 className="mb-1 text-sm font-semibold">Seen once <span className="font-normal text-muted-foreground">({candidates.length})</span></h3>
+      <p className="mb-3 text-xs text-muted-foreground">Waiting for a second run. Keep one you already trust, or drop it; the rest expire on the date shown.</p>
+      <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Seen once">
+        {candidates.map((c) => (
+          <li key={c.id} data-testid="candidate" className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium break-words">{c.title}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <time dateTime={c.expires_at}>{c.expires_at.slice(0, 10)}</time>
+              </p>
+            </div>
+            <div className="flex gap-2 max-sm:w-full">
+              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={busy} onClick={() => keepCandidate.mutate(c.id)} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
+              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={busy} onClick={() => dropCandidate.mutate(c.id)} data-testid="candidate-drop">Drop</Button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -514,6 +558,7 @@ function BrainBody({ view }: { view: BrainView }) {
         <p data-testid="brain-updating" role="status" className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden /> The librarian is compiling notes…</p>
       )}
       {view.learning_stats && <LearningCounter stats={view.learning_stats} />}
+      {(view.candidates ?? []).length > 0 && <SeenOnce candidates={view.candidates ?? []} />}
       {pending.length > 0 ? (
         <div>
           <h3 className="mb-3 text-sm font-semibold">Pending changes <span className="font-normal text-muted-foreground">({pending.length})</span></h3>

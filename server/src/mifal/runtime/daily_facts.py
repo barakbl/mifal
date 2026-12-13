@@ -193,8 +193,24 @@ def recap(rt: Runtime, since: str, until: str, capped: bool = False) -> DailyRec
     out.counts = RecapCounts(
         merged=len(out.merged), failed=len(out.failed), closed=len(out.closed), new=len(out.new),
         open_items=sum(1 for i in out.items if i.status == "proposed"),
+        expiring_candidates=_expiring_candidates(rt),
     )
     return out
+
+
+def _expiring_candidates(rt: Runtime) -> int:
+    """How many learnings seen once expire within a week (the Knowledge page has Keep and Drop); 0 without the gate."""
+    from . import learning_gate, librarian
+
+    try:
+        if not learning_gate.enabled(rt.project.home):
+            return 0
+        env = rt._exec_env()  # noqa: SLF001
+        repo = librarian.repo_name(env)
+        return len(learning_gate.expiring(librarian.vault_of(env), repo)) if repo else 0
+    except Exception:  # noqa: BLE001 - a line of the daily is never worth failing it
+        log.warning("daily: could not count the expiring candidates")
+        return 0
 
 
 def _step_line(step: StepRecord) -> str:

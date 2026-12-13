@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(), keepCandidate: vi.fn(), dropCandidate: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -90,6 +90,35 @@ describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evi
     renderPage(view([sneaky], { learning_stats: STATS }))
     const ev = await screen.findByTestId('note-evidence')
     expect(within(ev).queryAllByRole('link')).toHaveLength(0)
+  })
+})
+
+describe('Knowledge page: seen once and why learnings were dropped', () => {
+  const CAND = { id: 'c-1', title: 'BSD sed on macOS', body_md: 'b', kind: 'environment', first_seen: '2026-12-01T00:00:00Z', expires_at: '2026-12-31T00:00:00Z' }
+
+  it('lists the candidates with their expiry date; Keep and Drop call the API', async () => {
+    renderPage(view([], { learning_stats: STATS, candidates: [CAND] }))
+    m.keepCandidate.mockResolvedValue(view([], { learning_stats: STATS, candidates: [] }))
+    m.dropCandidate.mockResolvedValue(view([], { learning_stats: STATS, candidates: [] }))
+    const row = await screen.findByTestId('candidate')
+    expect(row).toHaveTextContent('BSD sed on macOS')
+    expect(row).toHaveTextContent('2026-12-31')
+    await userEvent.click(within(row).getByTestId('candidate-keep'))
+    await waitFor(() => expect(m.keepCandidate).toHaveBeenCalledWith('widgets', 'c-1'))
+    await userEvent.click(within(row).getByTestId('candidate-drop'))
+    await waitFor(() => expect(m.dropCandidate).toHaveBeenCalledWith('widgets', 'c-1'))
+  })
+
+  it('shows no Seen once section without candidates', async () => {
+    renderPage(view([], { learning_stats: STATS }))
+    await screen.findByTestId('learning-stats')
+    expect(screen.queryByTestId('seen-once')).toBeNull()
+  })
+
+  it('breaks the dropped learnings down by reason and says how many expire this week', async () => {
+    renderPage(view([], { learning_stats: { ...STATS, dropped_by_reason: { file_missing: 2, command_not_in_trace: 1 }, expiring_this_week: 2 } }))
+    expect(await screen.findByTestId('dropped-reasons')).toHaveTextContent('file not found (2), command not run (1)')
+    expect(screen.getByTestId('expiring-week')).toHaveTextContent('2 seen once expire this week')
   })
 })
 

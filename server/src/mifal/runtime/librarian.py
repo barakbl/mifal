@@ -98,6 +98,9 @@ SYSTEM_PROMPT = (
     "- You have no shell: look with Read, Glob and Grep, change files with Write and Edit (one call per file).\n"
     "- Never write secrets, tokens or values of environment variables. Never touch how-to-run.md (generated).\n"
     "- Notes about rejected earlier notes (feedback entries) tell you what the user did not want: respect them.\n"
+    "- A feedback entry whose frontmatter has `kind_note: decision` is a choice the person made (an answer to a "
+    "question, a change to a plan, an approved brief). File it as one note under repos/<owner>/<name>/decisions/ with "
+    "`kind: decision` and the choice and its reason in the body; it qualifies at once (trigger `answer`).\n"
     "Finish with a short summary of what you changed."
 )
 
@@ -321,6 +324,18 @@ def _remember_lint(vault: Vault, repo: str, problems: list[str], key: str | None
         log.info("librarian: cannot write the lint memo: %s", exc)
 
 
+def _forget_lint(vault: Vault, key: str) -> None:
+    """Drop the memo entry of `key` (its problems are gone): a stale entry would keep old problems on the page."""
+    memo = _read_memo(vault)
+    if key not in memo:
+        return
+    del memo[key]
+    try:
+        _memo_path(vault).write_text(json.dumps(memo, indent=1), encoding="utf-8")
+    except OSError as exc:
+        log.info("librarian: cannot write the lint memo: %s", exc)
+
+
 def _kinds_key(repo: str) -> str:
     return f"{repo}#kinds"
 
@@ -339,6 +354,7 @@ def plan(
     if mode == "kinds":
         missing = brain_index.notes_without_kind(vault, repo)
         if not missing:
+            _forget_lint(vault, _kinds_key(repo))
             return [], [], "Nothing new: every note of this repo already has a kind."
         if vault.pending(repo).notes:  # the pass reads the merged vault: wait for the open diff to be approved
             return [], [], "Nothing new: a pending change is waiting for approval; the kind pass runs after it."
@@ -352,6 +368,8 @@ def plan(
     if mode == "lint":
         found = brain_index.lint(vault, repo_root, repo, bump=True)
         problems = [p for p in found if f"repos/{repo}/" in p or "topics/" in p or "outside the vault layout" in p]
+    if not problems and mode == "lint":
+        _forget_lint(vault, repo)  # fixed: the memo of the old problems goes
     if not entries and not problems:
         return entries, problems, "Nothing new: no raw entries are waiting and the brain has no lint problems."
     if not entries:

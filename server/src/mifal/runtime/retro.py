@@ -295,6 +295,21 @@ def _review_depth_lines(record: RunRecord) -> list[str]:
     return out
 
 
+def _dropped_line(gated: learning_gate.Gated, title: str) -> str:
+    """Why a learning was dropped: the evidence items that failed and the reason of each."""
+    why = gated.dropped_why.get(title)
+    if not why:
+        return "dropped: no evidence given"
+    return "dropped: evidence not found: " + "; ".join(r.describe() for r in why)
+
+
+def _dropped_listing(gated: learning_gate.Gated, title: str) -> str:
+    why = gated.dropped_why.get(title)
+    if not why:
+        return f"\n- dropped: no evidence given: {title}"
+    return f"\n- dropped: evidence not found: {title} ({'; '.join(r.describe() for r in why)})"
+
+
 def _gated_parts(gated: learning_gate.Gated) -> list[str]:
     """The digest sections of a gated retro: what qualified (with trigger, evidence and run count), what was dropped,
     what waits as a candidate and what expired (the librarian lists the expired ones in log.md)."""
@@ -302,10 +317,11 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
     if gated.qualified:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {q.learning.title} ({q.learning.destination})\n"
-            f"Kind: {q.kind or q.learning.kind}. Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}.\n"
+            f"Kind: {q.kind or q.learning.kind}. Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}."
+            f"{' Confirmed by: ' + q.how.replace('_', ' ') + '.' if q.how else ''}\n"
             f"Evidence: {'; '.join(q.evidence)}\n\n{q.learning.body_md}" for q in gated.qualified))
     if gated.dropped:
-        parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - dropped: evidence not found" for t in gated.dropped))
+        parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - {_dropped_line(gated, t)}" for t in gated.dropped))
     if gated.waiting:
         parts.append("## Candidates waiting\n" + "\n".join(
             f"- {t} - waiting for a second run (not a note yet)" for t in gated.waiting))
@@ -417,8 +433,8 @@ def _gate(
         gated = learning_gate.gate(vault, repo, learnings, learning_gate.run_evidence(executor.paths, r))
         for title in split_learnings(structured)[1]:
             learning_gate.log_event(vault, "proposed", repo, title)
-            learning_gate.log_event(vault, "dropped", repo, title)
-            gated.dropped.append(title)
+            learning_gate.log_event(vault, "dropped", repo, title, reasons=["no_evidence"])
+            gated.dropped.append(title)  # no `dropped_why`: the digest says "no evidence given"
         return gated
     except Exception:  # noqa: BLE001 - the brain never fails the retro
         log.exception("could not apply the learning bar for run %s/%s", r.ticket, r.seq)
@@ -437,74 +453,149 @@ def existing_titles(env: Any, vault: brain.Vault, repo: str | None) -> list[str]
     return list(dict.fromkeys(titles))
 
 
-async def run_retro(executor: RunExecutor) -> None:
-    """The retro of a finished run (awaitable; `schedule` runs it in the background)."""
+_TRANSIENT_RE = re.compile(r"timed? ?out|timeout|rate.?limit|overloaded|connection|temporar|try again|529|503|502", re.IGNORECASE)
+#: how long the automatic retry of a transient retro failure waits (tests set it to 0)
+RETRO_RETRY_DELAY_S = 20.0
+
+
+def is_transient(error: str) -> bool:
+    """A retro error that a second try may get past: a timeout, a rate limit or an overloaded service, a dropped
+    connection."""
+    return bool(_TRANSIENT_RE.search(error))
+
+
+def evidence_feedback(failed: dict[str, list[learning_gate.EvidenceResult]], learnings: list[Any]) -> str:
+    """The retry's extra section: each learning whose evidence did not check out, with each item and why."""
+    lines = ["## Your evidence failed", "The runtime checked every evidence item of your learnings and none of them held. "
+             "Correct the evidence (a `path:line` that exists, a command the run really ran) or drop the learning. "
+             "Reply with the full list again."]
+    for lr in learnings:
+        lines.append(f"- {lr.title}")
+        for res in failed.get(lr.title, []):
+            lines.append(f"  - {res.item}: {learning_gate.REASONS.get(res.reason, res.reason)}")
+    return "\n".join(lines)
+
+
+async def _ask(
+    executor: RunExecutor, step_dir: Path, redactor: Redactor, brief: Brief, budget: float,
+) -> AgentResult:
+    """One retro agent call: the prompt and the trace go to `step_dir`; cost and tokens are added to the run."""
+    r, env = executor.record, executor.env
+    step_dir.mkdir(parents=True, exist_ok=True)
+    redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + "\n\n---\n\n" + brief.prompt)
+    writer = TraceWriter(step_dir, redactor)
+    req = AgentRequest(
+        step_dir=step_dir, cwd=step_dir, role="retro", agent_file=None, node_name="Retro",
+        system_prompt=brief.system_prompt, prompt=brief.prompt, model=env.settings.default_model, tools=[],
+        max_turns=RETRO_MAX_TURNS, timeout_s=min(RETRO_TIMEOUT_S, r.limits.agent_timeout_s),
+        max_budget_usd=budget, output_schema=_retro_schema(), ticket=r.ticket, effort="low",
+    )
+    try:
+        result: AgentResult = await env.ports.agents.run(req, writer.sink)
+    finally:
+        writer.close()
+    r.cost_usd += result.cost_usd
+    r.tokens.input += result.tokens.input
+    r.tokens.output += result.tokens.output
+    r.tokens.cache_read += result.tokens.cache_read
+    r.tokens.cache_write += result.tokens.cache_write
+    if r.retro is not None:
+        r.retro.cost_usd += result.cost_usd
+    return result
+
+
+def _gate_failed(learnings: list[Any], run: learning_gate.RunEvidence) -> dict[str, list[learning_gate.EvidenceResult]] | None:
+    """When every learning of a non-empty list has evidence that does not hold: why, per title. None otherwise."""
+    if not learnings:
+        return None
+    why: dict[str, list[learning_gate.EvidenceResult]] = {}
+    for lr in learnings:
+        verdict = learning_gate.evaluate(lr, run)
+        if verdict.supported:
+            return None
+        why[lr.title] = verdict.failures()
+    return why
+
+
+async def _retro_body(executor: RunExecutor, state: dict[str, bool]) -> None:
+    """One attempt at the retro: ask the agent (once more with the reasons when every evidence failed), gate, digest."""
     r, env = executor.record, executor.env
     paths: RuntimePaths = executor.paths
     retro_dir = paths.run_dir(r.ticket, r.seq) / RETRO_DIR
+    redactor: Redactor = getattr(executor, "redactor", None) or default_redactor()
+    retro_dir.mkdir(parents=True, exist_ok=True)
+    gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
+    vault = librarian.vault_of(env)
+    repo = librarian.repo_name(env)
+    candidates = _open_candidates(vault, repo) if gating and repo else []
+    refusals = vault.recent_refusals(repo) if repo else []
+    brief = build_retro_brief(
+        r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates, refusals,
+    )
+    result = await _ask(executor, retro_dir, redactor, brief, RETRO_BUDGET_USD)
+    if result.status != "ok":
+        raise RuntimeError(result.error or f"The retro agent ended with status {result.status}")
+    parsed = parse_retro(result.structured)
+    if parsed is None:
+        raise RuntimeError("The retro returned no valid structured result")
+    learnings = parsed.learnings[:MAX_LEARNINGS]
+    if gating and repo:
+        why = _gate_failed(learnings, learning_gate.run_evidence(paths, r))
+        left = RETRO_BUDGET_USD - result.cost_usd
+        if why is not None and left > 0:  # one chance to correct the evidence, within the same budget
+            retry_brief = Brief(
+                system_prompt=brief.system_prompt, prompt=brief.prompt + "\n\n" + evidence_feedback(why, learnings),
+            )
+            second = await _ask(executor, retro_dir / "retry", redactor, retry_brief, left)
+            again = parse_retro(second.structured) if second.status == "ok" else None
+            if again is not None:
+                result, learnings = second, again.learnings[:MAX_LEARNINGS]
+    gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None
+    write_run_digest(executor, learnings, redactor, gated=gated)
+    state["digested"] = True
+    listing = (
+        "\n".join(f"- {q.learning.title} ({q.learning.destination}, {q.trigger}, {q.runs} run(s))" for q in gated.qualified)
+        + "".join(_dropped_listing(gated, t) for t in gated.dropped)
+        + "".join(f"\n- waiting as a candidate: {t}" for t in gated.waiting)
+        if gated is not None else "\n".join(f"- {d.title} ({d.destination})" for d in learnings)
+    )
+    redactor.write_text(
+        retro_dir / OUTPUT_MD, (result.text.strip() + "\n\n" if result.text.strip() else "") + listing + "\n",
+    )
+    assert r.retro is not None
+    r.retro.status, r.retro.items, r.retro.error, r.retro.error_kind = "succeeded", [], None, None
+
+
+async def run_retro(executor: RunExecutor) -> None:
+    """The retro of a finished run (awaitable; `schedule` runs it in the background). A transient failure (timeout,
+    rate limit, connection) is retried once after `RETRO_RETRY_DELAY_S`."""
+    r, env = executor.record, executor.env
     redactor: Redactor = getattr(executor, "redactor", None) or default_redactor()
     if r.retro is None or r.retro.status != "running":
         r.retro = RetroRecord(status="running")
         _persist(executor)
     # the digest is built from the run record, so every finished run gets one; only its learnings need the agent
-    digested = False
+    state = {"digested": False}
     try:
-        retro_dir.mkdir(parents=True, exist_ok=True)
-        gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
-        vault = librarian.vault_of(env)
-        repo = librarian.repo_name(env)
-        candidates = _open_candidates(vault, repo) if gating and repo else []
-        refusals = vault.recent_refusals(repo) if repo else []
-        brief = build_retro_brief(
-            r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates, refusals,
-        )
-        redactor.write_text(retro_dir / PROMPT_MD, brief.system_prompt + "\n\n---\n\n" + brief.prompt)
-        writer = TraceWriter(retro_dir, redactor)
-        req = AgentRequest(
-            step_dir=retro_dir, cwd=retro_dir, role="retro", agent_file=None, node_name="Retro",
-            system_prompt=brief.system_prompt, prompt=brief.prompt, model=env.settings.default_model, tools=[],
-            max_turns=RETRO_MAX_TURNS, timeout_s=min(RETRO_TIMEOUT_S, r.limits.agent_timeout_s),
-            max_budget_usd=RETRO_BUDGET_USD, output_schema=_retro_schema(), ticket=r.ticket, effort="low",
-        )
         try:
-            result: AgentResult = await env.ports.agents.run(req, writer.sink)
-        finally:
-            writer.close()
-        r.cost_usd += result.cost_usd
-        r.tokens.input += result.tokens.input
-        r.tokens.output += result.tokens.output
-        r.tokens.cache_read += result.tokens.cache_read
-        r.tokens.cache_write += result.tokens.cache_write
-        r.retro.cost_usd = result.cost_usd
-        if result.status != "ok":
-            raise RuntimeError(result.error or f"The retro agent ended with status {result.status}")
-        parsed = parse_retro(result.structured)
-        if parsed is None:
-            raise RuntimeError("The retro returned no valid structured result")
-        learnings = parsed.learnings[:MAX_LEARNINGS]
-        gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None
-        write_run_digest(executor, learnings, redactor, gated=gated)
-        digested = True
-        ids: list[str] = []
-        listing = (
-            "\n".join(f"- {q.learning.title} ({q.learning.destination}, {q.trigger}, {q.runs} run(s))" for q in gated.qualified)
-            + "".join(f"\n- dropped: evidence not found: {t}" for t in gated.dropped)
-            + "".join(f"\n- waiting as a candidate: {t}" for t in gated.waiting)
-            if gated is not None else "\n".join(f"- {d.title} ({d.destination})" for d in learnings)
-        )
-        redactor.write_text(
-            retro_dir / OUTPUT_MD, (result.text.strip() + "\n\n" if result.text.strip() else "") + listing + "\n",
-        )
-        r.retro.status, r.retro.items = "succeeded", ids
+            await _retro_body(executor, state)
+        except Exception as exc:  # noqa: BLE001
+            if state["digested"] or not is_transient(str(exc) or type(exc).__name__) or r.retro.attempts >= 2:
+                raise
+            log.info("retro of run %s/%s failed with a transient error, retrying once: %s", r.ticket, r.seq, exc)
+            r.retro.attempts = 2
+            await asyncio.sleep(RETRO_RETRY_DELAY_S)
+            await _retro_body(executor, state)
     except asyncio.CancelledError:
         r.retro.status, r.retro.error = "failed", "Interrupted before it finished"
-        if not digested:  # shutting down: keep the digest, but don't start the librarian now
+        if not state["digested"]:  # shutting down: keep the digest, but don't start the librarian now
             write_run_digest(executor, [], redactor, wake=False)
         raise
     except Exception as exc:  # noqa: BLE001 - a retro never fails the run
         log.warning("retro of run %s/%s failed: %s", r.ticket, r.seq, exc)
         r.retro.status, r.retro.error = "failed", str(exc) or type(exc).__name__
-        if not digested:
+        r.retro.error_kind = "transient" if is_transient(r.retro.error) else "other"
+        if not state["digested"]:
             write_run_digest(executor, [], redactor)
     finally:
         if r.retro is not None:
@@ -514,6 +605,15 @@ async def run_retro(executor: RunExecutor) -> None:
             env.bus.knowledge()
         except Exception:  # noqa: BLE001
             log.exception("could not save the retro of run %s/%s", r.ticket, r.seq)
+
+
+def reset_failed(executor: RunExecutor) -> bool:
+    """Clear a failed retro so `schedule` runs it again. False when the retro did not fail."""
+    r = executor.record
+    if r.retro is None or r.retro.status != "failed":
+        return False
+    r.retro = None
+    return True
 
 
 def schedule(executor: RunExecutor) -> asyncio.Task[None] | None:
