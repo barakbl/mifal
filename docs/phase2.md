@@ -416,6 +416,13 @@ path resolves outside the worktree or into `.mifal/`, `max_turns`, `max_budget_u
 (the repo's CLAUDE.md applies), `output_format={"type": "json_schema", "schema": VERDICT_SCHEMA}` for reviewer
 steps. Messages are mapped to `TraceEntry` lines as they stream (text, thinking, tool_use, tool_result, result).
 `ResultMessage` gives `total_cost_usd`, `usage`, `num_turns`, `session_id`, `structured_output`.
+The SDK reads each CLI message into a buffer (`max_buffer_size`, default 1 MB); a `Read` of a screenshot is one such
+message (base64), and a bigger one kills the step. Every session sets `max_buffer_size` to 16 MB
+(`MAX_BUFFER_BYTES`), and the `PreToolUse` hook refuses a `Read` of a `.png/.jpg/.jpeg/.gif/.webp` over 700 KB
+(`IMAGE_READ_LIMIT_BYTES`) with "make a smaller copy first: `sips -Z 1200 <file> --out <step folder>/scratch/x.png`,
+then Read that" (the step's `scratch/` folder is readable and outside the worktree). If a message still exceeds the
+limit, the run fails with "The agent read a message larger than the SDK's limit (N MB) at <tool and file>", a runtime
+error (`step_error`) that offers a retry and does not count against the Coder.
 Verified offline against `claude_agent_sdk` 0.2.183 (bundled CLI 2.1.326): the options build to `--append-system-prompt`,
 `--allowedTools`, `--disallowedTools`, `--permission-mode dontAsk`, `--max-turns`, `--max-budget-usd`,
 `--setting-sources=project`, `--json-schema`; `Bash(git log:*)` is the CLI's trailing-`:*` prefix rule syntax; the
