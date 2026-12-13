@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useComposerKeys } from '@/lib/composer-keys'
-import { LoaderCircleIcon, MessageSquareIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { LoaderCircleIcon, MessageSquareIcon, PanelRightCloseIcon, RotateCcwIcon, SendIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Textarea } from '@/components/ui/textarea'
@@ -9,23 +9,16 @@ import { SkillBanner } from '@/features/skills/SkillBanner'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import type { ChatQuestion, FollowUpFixed, FollowUpPick } from '@/lib/api/types'
+import { useMediaQuery } from '@/lib/media'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { BoardPicker, useBoard } from './Dialogs'
 import { useFollowUps, useFollowUpsChat } from './hooks'
 import { FixedList, PickCard } from './PickCard'
 
-const NARROW = '(max-width: 1023px)'
-const subscribeNarrow = (cb: () => void) => {
-  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
-  const mq = window.matchMedia(NARROW)
-  mq.addEventListener('change', cb)
-  return () => mq.removeEventListener('change', cb)
-}
 /** True below the lg breakpoint (1024px): the chat is a sheet there, so the list keeps its width. */
-function useIsNarrow(): boolean {
-  return useSyncExternalStore(subscribeNarrow, () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(NARROW).matches, () => false)
-}
+const useIsNarrow = () => useMediaQuery('(max-width: 1023px)')
+const COLLAPSED_KEY = 'mifal.followups-chat.collapsed'
 
 const MAX_MESSAGES = 30 // the server's limit per request
 const STARTERS = ['What are the security ones about?', 'Which follow-ups come up most often?']
@@ -226,49 +219,75 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
   )
 }
 
-/** The Follow-ups page with the chat: a docked panel on the right at lg+, a bottom sheet (opened by a button) below. */
+function readCollapsed(): boolean {
+  try { return window.localStorage.getItem(COLLAPSED_KEY) === '1' } catch { return false }
+}
+
+/**
+ * The Follow-ups page with the chat: a docked panel on the right at lg+ (it can be collapsed), a bottom sheet (opened by a
+ * button) below. `children` always sits at the same place in the tree, so crossing 1024px does not remount the page and
+ * its selection and expanded groups survive.
+ */
 export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
   const mobile = useIsNarrow()
   const state = useFollowUpsChatState()
   const [open, setOpen] = useState(false)
-  if (!mobile) {
-    return (
-      <div className="flex min-h-dvh items-start">
-        <div className="min-w-0 flex-1">{children}</div>
+  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const setCollapsedSaved = (v: boolean) => {
+    setCollapsed(v)
+    try { window.localStorage.setItem(COLLAPSED_KEY, v ? '1' : '0') } catch { /* private mode: the choice lasts until reload */ }
+  }
+  const showPanel = !mobile && !collapsed
+  return (
+    <div className="flex min-h-dvh items-start">
+      <div className="min-w-0 flex-1">{children}</div>
+      {showPanel && (
         <aside data-testid="followups-chat-panel" aria-label="Follow-ups chat" className="sticky top-0 flex h-dvh w-80 shrink-0 flex-col border-l bg-background xl:w-96">
-          <div className="flex h-11 shrink-0 items-center border-b px-4">
-            <h2 className="text-sm font-medium">Ask about follow-ups</h2>
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b pr-1.5 pl-4">
+            <h2 className="min-w-0 flex-1 text-sm font-medium">Ask about follow-ups</h2>
+            <Button type="button" variant="ghost" size="icon" aria-label="Collapse chat" data-testid="followups-chat-collapse" className="size-8" onClick={() => setCollapsedSaved(true)}>
+              <PanelRightCloseIcon />
+            </Button>
           </div>
           <FollowUpsChat state={state} className="min-h-0 flex-1" />
         </aside>
-      </div>
-    )
-  }
-  return (
-    <>
-      {children}
-      <Button
-        type="button"
-        data-testid="followups-chat-open"
-        onClick={() => setOpen(true)}
-        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
-      >
-        <MessageSquareIcon /> Ask
-      </Button>
-      <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
-        <DrawerContent data-testid="followups-chat-panel" className="h-[85dvh] max-h-[85dvh]">
-          <DrawerHeader className="flex-row items-center pb-1 text-left">
-            <div className="min-w-0 flex-1">
-              <DrawerTitle>Ask about follow-ups</DrawerTitle>
-              <DrawerDescription className="sr-only">Chat about the open follow-ups</DrawerDescription>
-            </div>
-            <DrawerClose render={<Button variant="ghost" size="icon" aria-label="Close chat" data-testid="followups-chat-close" className="size-11" />}>
-              <XIcon />
-            </DrawerClose>
-          </DrawerHeader>
-          <FollowUpsChat state={state} className="min-h-0 flex-1" />
-        </DrawerContent>
-      </Drawer>
-    </>
+      )}
+      {!mobile && collapsed && (
+        <Button
+          type="button"
+          data-testid="followups-chat-reopen"
+          onClick={() => setCollapsedSaved(false)}
+          className="fixed right-4 bottom-4 z-30 h-10 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
+        >
+          <MessageSquareIcon /> Ask
+        </Button>
+      )}
+      {mobile && (
+        <>
+          <Button
+            type="button"
+            data-testid="followups-chat-open"
+            onClick={() => setOpen(true)}
+            className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
+          >
+            <MessageSquareIcon /> Ask
+          </Button>
+          <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
+            <DrawerContent data-testid="followups-chat-panel" className="h-[85dvh] max-h-[85dvh]">
+              <DrawerHeader className="flex-row items-center pb-1 text-left">
+                <div className="min-w-0 flex-1">
+                  <DrawerTitle>Ask about follow-ups</DrawerTitle>
+                  <DrawerDescription className="sr-only">Chat about the open follow-ups</DrawerDescription>
+                </div>
+                <DrawerClose render={<Button variant="ghost" size="icon" aria-label="Close chat" data-testid="followups-chat-close" className="size-11" />}>
+                  <XIcon />
+                </DrawerClose>
+              </DrawerHeader>
+              <FollowUpsChat state={state} className="min-h-0 flex-1" />
+            </DrawerContent>
+          </Drawer>
+        </>
+      )}
+    </div>
   )
 }

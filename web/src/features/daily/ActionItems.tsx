@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { EyeIcon, Loader2Icon, TicketPlusIcon, Trash2Icon } from 'lucide-react'
+import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
 import type { DailyItem, DailyItemRequest, DailyStatus } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { useDecideItem } from './hooks'
@@ -24,6 +26,9 @@ function ItemCard({ repo, dailyId, item }: { repo: string; dailyId: number; item
   const decide = useDecideItem(repo, dailyId)
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mobile = useIsMobile()
+  // A decided item cannot be changed, so a phone asks before a final one-tap action.
+  const [confirming, setConfirming] = useState<'watch' | 'drop' | null>(null)
   const busy = decide.isPending
   const sending = busy ? decide.variables?.body.action : null
   const send = (body: DailyItemRequest, done?: () => void) => {
@@ -44,16 +49,32 @@ function ItemCard({ repo, dailyId, item }: { repo: string; dailyId: number; item
             <Button size="sm" className={BTN} disabled={busy} onClick={() => { setError(null); setPicking(true) }}>
               <TicketPlusIcon /> Create ticket
             </Button>
-            <Button size="sm" variant="outline" className={BTN} disabled={busy} onClick={() => send({ action: 'watch' })}>
+            <Button size="sm" variant="outline" className={BTN} disabled={busy} onClick={() => (mobile ? setConfirming('watch') : send({ action: 'watch' }))}>
               {sending === 'watch' ? <Loader2Icon className="animate-spin" /> : <EyeIcon />} Keep as watch
             </Button>
-            <Button size="sm" variant="ghost" className={BTN} disabled={busy} onClick={() => send({ action: 'drop' })}>
+            <Button size="sm" variant="ghost" className={BTN} disabled={busy} onClick={() => (mobile ? setConfirming('drop') : send({ action: 'drop' }))}>
               {sending === 'drop' ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />} Drop
             </Button>
           </div>
         )}
         {error && !picking && <p role="alert" className="mt-2 text-sm text-destructive" data-testid="daily-item-error">{error}</p>}
       </div>
+      {item.status === 'proposed' && (
+        <ConfirmSheet
+          open={confirming !== null}
+          title={confirming === 'watch' ? 'Keep this item as a watch?' : 'Drop this item?'}
+          description="It can't be changed afterwards."
+          confirmLabel={confirming === 'watch' ? 'Keep as watch' : 'Drop'}
+          tone={confirming === 'drop' ? 'destructive' : 'default'}
+          pending={busy}
+          testId="daily-item-confirm"
+          confirmTestId="daily-item-confirm-yes"
+          onCancel={() => { setError(null); setConfirming(null) }}
+          onConfirm={() => confirming && send({ action: confirming }, () => setConfirming(null))}
+        >
+          {error && confirming ? <p role="alert" className="text-sm text-destructive" data-testid="daily-item-confirm-error">{error}</p> : null}
+        </ConfirmSheet>
+      )}
       {item.status === 'proposed' && (
         <TicketPicker
           repo={repo} item={item} open={picking} onOpenChange={setPicking} pending={busy} error={error}

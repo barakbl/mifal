@@ -107,6 +107,24 @@ describe('the manager note on a card', () => {
     expect(openCard).not.toHaveBeenCalled()
   })
 
+  it('asks first on a phone before it takes the action back', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((q: string) => ({
+      matches: q === '(max-width: 767px)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      const undo = vi.fn()
+      const note = noteFor(7, [problem()], [action()], NOW)!
+      renderCard(ctxWith({ managerNotes: new Map([[7, note]]), managerUndo: undo }))
+      await userEvent.click(screen.getByTestId('manager-note-undo-7'))
+      expect(undo).not.toHaveBeenCalled()
+      await userEvent.click(await screen.findByTestId('manager-note-undo-confirm-7'))
+      expect(undo).toHaveBeenCalledWith(5)
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
   it('shows nothing for a card without a note, and no Undo for a suggestion', () => {
     renderCard(ctxWith({ managerNotes: new Map() }))
     expect(screen.queryByTestId('manager-note-7')).not.toBeInTheDocument()

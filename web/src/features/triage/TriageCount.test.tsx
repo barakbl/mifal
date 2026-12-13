@@ -26,12 +26,12 @@ beforeEach(() => {
 })
 
 describe('the untriaged count', () => {
-  it('is the same in the header, the phone More sheet trigger and the page, and follows a triage event', async () => {
+  it('is the same in the header, the phone Triage tab and the page, and follows a triage event', async () => {
     m.getTriage.mockResolvedValue(makeTriage([makeTicket({ number: 1 }), makeTicket({ number: 2 })]))
     const { qc } = renderApp(<><AppNav /><TriagePage /><MobileTabBar /></>, { path: '/triage', route: '/triage' })
     await waitFor(() => expect(screen.getByTestId('triage-tab-count')).toHaveTextContent('2'))
-    // Triage lives in the phone's More sheet: the trigger shows a dot while it has a count
-    expect(within(screen.getByTestId('tab-more')).getByTestId('more-dot')).toBeInTheDocument()
+    // Triage is a phone tab (one tap) and carries the count
+    await waitFor(() => expect(within(screen.getByTestId('tab-triage')).getByTestId('nav-badge')).toHaveTextContent('2'))
     const header = screen.queryByTestId('nav-triage') // measured by the overflow hook, which has no layout in jsdom
     if (header) expect(within(header).getByTestId('nav-badge')).toHaveTextContent('2')
 

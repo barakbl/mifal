@@ -76,26 +76,28 @@ describe('headerNav', () => {
 })
 
 describe('tabBarNav', () => {
-  it('in a repo: five tabs (Inbox, Repos, Board, Dashboard, More) and a sheet with Triage, Knowledge, Follow-ups and the rest', () => {
+  it('in a repo: five tabs (Inbox, Triage, Board, Dashboard, More) and a sheet with Repos, Knowledge, Follow-ups and the rest', () => {
     const { tabs, sheet } = tabBarNav('web', { id: 'api', name: 'API' }, 2, 7, 5)
-    expect(tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/r/web', '/dashboard?repo=web'])
+    expect(tabs.map((i) => i.to)).toEqual(['/inbox', '/triage?repo=web', '/r/web', '/dashboard?repo=web'])
     expect(tabs[0].badge).toBe(7)
+    // Triage is one tap away, with its untriaged count
+    expect(tabs[1]).toMatchObject({ id: 'triage', badge: 5 })
     expect(tabs.length + 1).toBe(5)
-    expect(ids(sheet!)).toEqual(['triage', 'daily', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings'])
+    expect(ids(sheet!)).toEqual(['repos', 'daily', 'knowledge', 'followups', 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings'])
     expect(sheet!.find((i) => i.id === 'knowledge')?.badge).toBe(2)
-    expect(sheet!.find((i) => i.id === 'triage')).toMatchObject({ to: '/triage?repo=web', badge: 5 })
-    // same order as the desktop More menu, plus Triage, Daily, Knowledge and Follow-ups
+    // same order as the desktop More menu, plus Repos, Daily, Knowledge and Follow-ups
     expect(ids(sheet!).slice(4)).toEqual(ids(headerNav('web').more))
   })
 
-  it('outside a repo: Inbox, Repos, Dashboard, Toggles and a More sheet (the way back, Skills, Global settings)', () => {
-    const none = tabBarNav(null, null, 0, 3)
-    expect(none.tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/dashboard', '/toggles'])
+  it('outside a repo: Inbox, Repos, Triage, Dashboard and a More sheet (the way back, Toggles, Skills, Global settings)', () => {
+    const none = tabBarNav(null, null, 0, 3, 4)
+    expect(none.tabs.map((i) => i.to)).toEqual(['/inbox', '/', '/triage', '/dashboard'])
+    expect(none.tabs[2].badge).toBe(4)
     expect(none.tabs[0].badge).toBe(3)
-    expect(ids(none.sheet!)).toEqual(['triage', 'skills', 'global-settings'])
+    expect(ids(none.sheet!)).toEqual(['toggles', 'skills', 'global-settings'])
     const withLast = tabBarNav(null, { id: 'api', name: 'API' })
     expect(withLast.tabs.length + 1).toBe(5)
-    expect(ids(withLast.sheet!)).toEqual(['back', 'triage', 'skills', 'global-settings'])
+    expect(ids(withLast.sheet!)).toEqual(['back', 'toggles', 'skills', 'global-settings'])
     expect(withLast.tabs[0].badge).toBeUndefined()
   })
 })
@@ -108,7 +110,8 @@ describe('paletteNav', () => {
     )
     // every destination of the header menu and the sheet is a palette command
     const dests = [...headerNav('web').primary, ...headerNav('web').more, ...tabBarNav('web').sheet!]
-    for (const d of dests) expect(inRepo.find((c) => c.to === d.to), d.id).toBeTruthy()
+    // Repos is the palette's own "All repos" command
+    for (const d of dests.filter((d) => d.id !== 'repos')) expect(inRepo.find((c) => c.to === d.to), d.id).toBeTruthy()
     expect(inRepo.find((c) => c.id === 'nav.settings')).toMatchObject({ title: 'Go to Repo settings', to: '/r/web/settings', scope: 'repo' })
     expect(inRepo.find((c) => c.id === 'nav.global-settings')).toMatchObject({ title: 'Global settings', to: '/settings', scope: 'global' })
   })
@@ -119,7 +122,7 @@ describe('paletteNav', () => {
     expect(paletteNav(null).find((c) => c.id === 'nav.triage')?.to).toBe('/triage')
     expect(headerNav('web').primary[1].to).toBe('/triage?repo=web')
     expect(headerNav(null).primary[1].to).toBe('/triage')
-    expect(tabBarNav(null, { id: 'web', name: 'Web' }).sheet!.find((i) => i.id === 'triage')?.to).toBe('/triage')
+    expect(tabBarNav(null, { id: 'web', name: 'Web' }).tabs.find((i) => i.id === 'triage')?.to).toBe('/triage')
   })
 
   it('outside a repo: the global destinations', () => {

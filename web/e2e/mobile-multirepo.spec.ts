@@ -1,17 +1,17 @@
 import { test, expect } from '@playwright/test'
-import { noHorizontalScroll, rp } from './helpers'
+import { moreItem, noHorizontalScroll, rp } from './helpers'
 
 test.describe('multi-repo (mobile)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile only')
 
   test('Repos tab opens the overview with stacked cards and no sideways scroll', async ({ page }) => {
     await page.goto(rp())
-    await page.getByTestId('tab-repos').tap()
+    await (await moreItem(page, 'repos', true)).tap()
     await expect(page).toHaveURL(/\/$/)
     await expect(page.locator('[data-testid="repo-card"][data-repo="alpha"]')).toBeVisible()
     await expect(page.locator('[data-testid="repo-card"][data-repo="beta"]')).toBeVisible()
     expect(await noHorizontalScroll(page)).toBe(true)
-    expect((await page.getByTestId('tab-repos').boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    expect((await page.getByTestId('tab-more').boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await page.locator('[data-testid="repo-card"][data-repo="beta"]').getByRole('link', { name: 'beta' }).tap()
     await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)
   })

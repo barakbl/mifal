@@ -220,6 +220,30 @@ describe('DailyPage', () => {
       await waitFor(() => expect(screen.getByTestId('daily-item-a')).toHaveTextContent('Dropped'))
     })
 
+    it('asks first on a phone, because a decided item cannot be changed', async () => {
+      window.matchMedia = ((q: string) => ({
+        matches: q === '(max-width: 767px)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      })) as unknown as typeof window.matchMedia
+      const card = await open()
+      await userEvent.click(within(card).getByRole('button', { name: /drop/i }))
+      expect(m.decideDailyItem).not.toHaveBeenCalled()
+      m.decideDailyItem.mockResolvedValue(item('a', { status: 'dropped' }))
+      await userEvent.click(await screen.findByTestId('daily-item-confirm-yes'))
+      expect(m.decideDailyItem).toHaveBeenCalledWith('widgets', 7, 'a', { action: 'drop' })
+      await waitFor(() => expect(screen.getByTestId('daily-item-a')).toHaveTextContent('Dropped'))
+    })
+
+    it('shows a failed Drop inside the phone confirm sheet', async () => {
+      window.matchMedia = ((q: string) => ({
+        matches: q === '(max-width: 767px)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      })) as unknown as typeof window.matchMedia
+      const card = await open()
+      await userEvent.click(within(card).getByRole('button', { name: /drop/i }))
+      m.decideDailyItem.mockRejectedValue(new Error('already decided'))
+      await userEvent.click(await screen.findByTestId('daily-item-confirm-yes'))
+      expect(await screen.findByTestId('daily-item-confirm-error')).toHaveTextContent('already decided')
+    })
+
     it('creates a ticket on the picked board with the edited title', async () => {
       const card = await open()
       const opened = item('a', { status: 'ticket', ticket: 42, board: 'feat', url: 'https://example.test/42' })

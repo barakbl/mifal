@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
-  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, ChevronUpIcon, ChevronDownIcon,
+  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, ChevronUpIcon, ChevronDownIcon, Loader2Icon,
 } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { Button } from '@/components/ui/button'
@@ -339,7 +339,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
 
       {phone && (
         <div
-          className={cn('absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,.12)]', sheet ? 'h-[70dvh]' : 'h-12')}
+          className={cn('absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t bg-background shadow-[0_-4px_16px_rgba(0,0,0,.12)] transition-[height] motion-reduce:transition-none', sheet ? 'h-[70dvh]' : 'h-12')}
           data-testid="focus-sheet" data-open={sheet}
         >
           <button
@@ -347,7 +347,16 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
             data-testid="sheet-handle" onClick={() => setSheet((o) => !o)}
           >
             {sheet ? <ChevronDownIcon className="size-4" aria-hidden /> : <ChevronUpIcon className="size-4" aria-hidden />}
-            Chat and changes
+            <span data-testid="sheet-progress" aria-live="polite" className="inline-flex items-center gap-2">
+              {building && !sheet ? (
+                <>
+                  <Loader2Icon className="size-4 animate-spin text-brand" aria-hidden />
+                  {building.kind === 'apply' ? 'Applying changes…' : 'Building…'}
+                </>
+              ) : (
+                'Chat and changes'
+              )}
+            </span>
           </button>
           {sheet && <div className="min-h-0 flex-1 px-3 pb-3">{panel}</div>}
         </div>
