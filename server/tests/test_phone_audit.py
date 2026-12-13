@@ -153,3 +153,116 @@ def test_cli_exit_codes_and_no_open(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_audit, "run_audit", fake(0, []))
     res = runner.invoke(app, ["phone-audit", "--web-dir", str(web)])
     assert res.exit_code == 0 and len(opened) == 1
+
+
+# -- #750: the run's before/after shots ------------------------------------------------------------
+
+
+def test_shot_file_finds_a_png_or_the_jpeg_fallback(tmp_path):
+    (tmp_path / "board").mkdir()
+    assert phone_audit.shot_file(tmp_path, "board/x-360-light") is None
+    (tmp_path / "board/x-360-light.jpg").write_bytes(b"j")
+    assert phone_audit.shot_file(tmp_path, "board/x-360-light").suffix == ".jpg"
+    (tmp_path / "board/x-360-light.png").write_bytes(b"p")
+    assert phone_audit.shot_file(tmp_path, "board/x-360-light").suffix == ".png"
+
+
+def _state(run_dir: Path, **kw) -> None:
+    from mifal.schemas import PhoneState
+
+    f = run_dir / "phone-audit" / "state.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(PhoneState(**kw).model_dump_json())
+
+
+def test_the_section_lists_jpeg_shots_violations_and_what_was_not_shot(tmp_path):
+    root, run_dir = _root(tmp_path), tmp_path / "run"
+    d = run_dir / "phone-audit" / "after" / "board"
+    d.mkdir(parents=True)
+    (d / "r-repo-360-light.jpg").write_bytes(b"j")
+    _state(
+        run_dir, violations=["/r/:repo | 360 | light | touch-target: 30x30 button", "/other | 360 | light | x: y"],
+        skipped=[{"pattern": "/r/:repo/settings", "reason": "over the route limit"}],
+    )
+    diff = DIFF + "diff --git a/web/src/features/settings/A.tsx b/web/src/features/settings/A.tsx\n"
+    text = phone_audit.reviewer_section(root, run_dir, diff, "agent-ui.md", "reviewer")
+    assert "r-repo-360-light.jpg" in text and "before none" in text
+    assert "touch-target: 30x30 button" in text and "/other" not in text
+    assert "Not shot: `/r/:repo/settings` (over the route limit)" in text
+
+
+def test_no_shots_still_names_the_skipped_routes(tmp_path):
+    root, run_dir = _root(tmp_path), tmp_path / "run"
+    _state(run_dir, skipped=[{"pattern": "/r/:repo", "reason": "after: time limit"}])
+    text = phone_audit.reviewer_section(root, run_dir, DIFF, "agent-ui.md", "reviewer")
+    assert "no phone screenshots" in text and "`/r/:repo` (after: time limit)" in text
+
+
+def test_the_shots_view_pairs_before_and_after(tmp_path):
+    run_dir = tmp_path / "run"
+    for side in ("before", "after"):
+        d = run_dir / "phone-audit" / side / "board"
+        d.mkdir(parents=True)
+        (d / "r-repo-360-light.png").write_bytes(b"p")
+    (run_dir / "phone-audit" / "after" / "board" / "r-repo-390-dark.jpg").write_bytes(b"j")
+    _state(run_dir, areas={"/r/:repo": "board"}, before_sha="a", after_sha="b")
+    view = phone_audit.shots_view(run_dir)
+    assert view.before_sha == "a" and view.routes[0].pattern == "/r/:repo"
+    pairs = {(p.size, p.theme): (p.before, p.after) for p in view.routes[0].shots}
+    assert pairs == {
+        ("360", "light"): ("before/board/r-repo-360-light.png", "after/board/r-repo-360-light.png"),
+        ("390", "dark"): (None, "after/board/r-repo-390-dark.jpg"),
+    }
+    assert phone_audit.shots_view(tmp_path / "none").routes == []
+
+
+def test_run_audit_with_an_out_folder_uses_its_own_port_home_and_limits(tmp_path):
+    web = tmp_path / "web"
+    out = tmp_path / "out"
+    seen = {}
+
+    def runner(cmd, cwd, env, timeout=None):
+        seen.update(env=env, timeout=timeout)
+        out.joinpath("report.json").write_text(json.dumps({"results": [{"route": "/r/:repo", "size": "360", "theme": "light", "violations": [{"rule": "r", "detail": "d"}]}], "judged": {"failures": [], "stale": []}}))
+        return SimpleNamespace(returncode=1)
+
+    res = phone_audit.run_audit(web, routes=["/r/:repo"], runner=runner, out=out, sizes=["360", "390"], themes=["light"], timeout=60)
+    env = seen["env"]
+    assert env["PHONE_AUDIT_OUT"] == str(out) and env["PHONE_AUDIT_SIZES"] == "360,390" and env["PHONE_AUDIT_THEMES"] == "light"
+    assert int(env["PHONE_AUDIT_PORT"]) > 0 and env["PHONE_AUDIT_ROOT"] != "" and env["UV_NO_SYNC"] == "1" and seen["timeout"] == 60
+    assert res.failures == ["/r/:repo | 360 | light | r: d"] and not res.timed_out  # every violation, not the ratchet's
+    assert not Path(env["PHONE_AUDIT_ROOT"]).parent.exists()  # the scratch home is removed
+
+
+def test_run_audit_reports_a_timeout_and_keeps_going(tmp_path):
+    import subprocess
+
+    def runner(cmd, cwd, env, timeout=None):
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    res = phone_audit.run_audit(tmp_path / "web", runner=runner, out=tmp_path / "out", timeout=5)
+    assert res.timed_out and res.failures == []
+
+
+def test_run_group_kills_the_process_group_at_the_timeout(tmp_path):
+    import subprocess
+
+    import pytest
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        phone_audit.run_group(["sleep", "30"], tmp_path, dict(__import__("os").environ), timeout=0.2)
+
+
+def test_the_cli_passes_out_sizes_and_themes(tmp_path, monkeypatch):
+    web = tmp_path / "web"
+    (web / "e2e").mkdir(parents=True)
+    (web / "e2e" / "phone-audit.spec.ts").write_text("")
+    got = {}
+
+    def run_audit(w, url=None, routes=None, runner=None, **kw):
+        got.update(kw)
+        return phone_audit.AuditResult(code=0, report=tmp_path / "none.json", failures=[])
+
+    monkeypatch.setattr(phone_audit, "run_audit", run_audit)
+    res = CliRunner().invoke(app, ["phone-audit", "--web-dir", str(web), "--no-open", "--route", "/r/:repo", "--out", str(tmp_path / "o"), "--sizes", "360,390", "--themes", "light"])
+    assert res.exit_code == 0 and got["sizes"] == ["360", "390"] and got["themes"] == ["light"] and got["out"] == (tmp_path / "o").resolve()

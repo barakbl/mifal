@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Run phone audit shots
+  version: 1.0.0
+paths:
+  /api/runs/{ticket}/{seq}/phone-audit:
+    get:
+      summary: Before/after phone shots of a run
+      parameters:
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The shots and what was skipped (empty lists when none were made)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneShots'
+              example:
+                before_sha: abc1234
+                after_sha: def5678
+                routes:
+                  - pattern: /r/:repo
+                    area: board
+                    shots:
+                      - {size: '360', theme: light, before: before/board/r-repo-360-light.png, after: after/board/r-repo-360-light.png}
+                skipped:
+                  - {pattern: /r/:repo/settings, reason: over the route limit}
+                violations:
+                  - '/r/:repo | 360 | light | touch-target: 30x30 button'
+        '404':
+          description: Run not found
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: run not found}
+  /api/runs/{ticket}/{seq}/phone-audit/{side}/{path}:
+    get:
+      summary: One shot image
+      parameters:
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+        - {name: side, in: path, required: true, schema: {type: string, enum: [before, after]}}
+        - {name: path, in: path, required: true, schema: {type: string}, example: board/r-repo-360-light.png}
+      responses:
+        '200':
+          description: PNG or JPEG
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        '404':
+          description: Not found or path outside the folder
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: file not found}
+components:
+  schemas:
+    PhoneShots:
+      type: object
+      properties:
+        before_sha: {type: [string, 'null']}
+        after_sha: {type: [string, 'null']}
+        routes:
+          type: array
+          items:
+            type: object
+            properties:
+              pattern: {type: string}
+              area: {type: string}
+              shots:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    size: {type: string}
+                    theme: {type: string}
+                    before: {type: [string, 'null']}
+                    after: {type: [string, 'null']}
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              pattern: {type: string}
+              reason: {type: string}
+        violations:
+          type: array
+          items: {type: string}

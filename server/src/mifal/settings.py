@@ -109,6 +109,8 @@ def effective_settings(
         reuse_agent_tests=repo.reuse_agent_tests if repo.reuse_agent_tests is not None else True,
         brain_approval=repo.brain_approval or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
+        phone_audit_max_routes=repo.phone_audit_max_routes if repo.phone_audit_max_routes is not None else 6,
+        phone_audit_timeout_s=repo.phone_audit_timeout_s if repo.phone_audit_timeout_s is not None else 240,
         shared_files=list(dict.fromkeys(repo.shared_files)),
         test_map_global_files=list(dict.fromkeys(repo.test_map_global_files or DEFAULT_TEST_MAP_GLOBAL_FILES)),
         follow_up_cleanup=repo.follow_up_cleanup if repo.follow_up_cleanup is not None else True,

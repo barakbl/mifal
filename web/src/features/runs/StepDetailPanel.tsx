@@ -20,6 +20,7 @@ import { availableTabs, defaultTab, reasonTitle, stepIdFromHash, type StepTab } 
 import { FindingsCheckView } from './FindingsCheckView'
 import { RepairView } from './RepairView'
 import { SmokeView } from './SmokeView'
+import { isPhoneReviewer, PhoneShotsPanel } from './PhoneShots'
 import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
@@ -160,6 +161,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}
       {isRepair && <RepairView ticket={ticket} seq={seq} step={step} diffStats={d?.diff_files ?? null} />}
       {d?.findings_check && <FindingsCheckView report={d.findings_check} />}
+      {isPhoneReviewer(step) && <PhoneShotsPanel ticket={ticket} seq={seq} />}
       {step.node_type === 'review' && <ReviewStepView ticket={ticket} seq={seq} step={step} detail={d} />}
       {step.node_type === 'research' && <ResearchView ticket={ticket} seq={seq} step={step} items={d?.research} loading={q.isPending} />}
       {d?.planner && <PlannerView planner={d.planner} decisionChanges={decisionChanges} />}

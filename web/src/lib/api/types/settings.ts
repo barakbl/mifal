@@ -189,6 +189,10 @@ export interface RepoSettings {
   brain_approval?: 'everything' | 'decisions' | null
   /** null = inherit (3 days) */
   worktree_keep_days?: number | null
+  /** null = inherit (6 routes; 0 = no phone shots) */
+  phone_audit_max_routes?: number | null
+  /** null = inherit (240 seconds for each of the before and after shots) */
+  phone_audit_timeout_s?: number | null
   /** null = inherit (180 seconds) */
   idle_poll_interval_s?: number | null
   /** issue #249: globs of shared files a change should draw attention to */

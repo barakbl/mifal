@@ -131,6 +131,8 @@ from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
 from .. import features, toggles_setup
+from .. import phone_audit as phone_audit_mod
+from . import phone_shots
 from .toggle_plan import apply_override, toggle_mode
 from .labels import (
     RISK_PREFIX,
@@ -571,6 +573,8 @@ class RunExecutor:
         self._step_change: dict[str, str] = {}
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
+        #: #750: the UI and UX reviewers run together; one makes the run's phone shots, the other finds them made
+        self._phone_lock = asyncio.Lock()
         # issue #257: the run's diff against its base, read once and reused by every reader of the same step
         self._diff_snap: _DiffSnap | None = None
         self._diff_lock = asyncio.Lock()
@@ -2713,6 +2717,17 @@ class RunExecutor:
                     log.warning("could not read the diff for the review brief: %s", exc)
             return snap.stat, snap.patch
 
+    async def _ensure_phone_shots(self, review_diff: str) -> None:
+        """#750: before/after phone shots of the routes the diff touches, for the UI and UX reviewers' brief. Never fails the step."""
+        shooter = self.env.ports.phone_shooter
+        if shooter is None:
+            return
+        s = self.env.settings
+        await phone_shots.ensure_shots(
+            shooter=shooter, lock=self._phone_lock, worktree=self.worktree, run_dir=self.run_dir, base_sha=self.record.base_sha,
+            diff=review_diff, max_routes=s.phone_audit_max_routes, timeout_s=s.phone_audit_timeout_s, event=self._event,
+        )
+
     async def _review_diff(self) -> str:
         """`git diff <base>..HEAD` of the worktree for a reviewer's brief; "" when unavailable (no git, no base)."""
         return (await self._step_diff(True))[1] or ""
@@ -2851,6 +2866,8 @@ class RunExecutor:
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
+        if role == "reviewer" and review_diff and phone_audit_mod.is_ui_reviewer(node.agent):
+            await self._ensure_phone_shots(review_diff)
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)

@@ -21,6 +21,7 @@ from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
 from .. import merge_manager
+from .. import phone_audit as phone_audit_mod
 from .. import settings as settings_mod
 from .. import entries as entries_mod
 from ..util import iso
@@ -63,6 +64,7 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    PhoneShots,
     WebAnswerRequest,
     WebAnswerResult,
     WebChoice,
@@ -1019,6 +1021,26 @@ def get_step_file(
     if size > MAX_FILE_BYTES:
         text += f"\n\n[truncated: showing the first {MAX_FILE_BYTES // (1024 * 1024)} MB of {size} bytes]\n"
     return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
+
+
+@router.get("/runs/{ticket}/{seq}/phone-audit")
+def get_phone_audit(ticket: TicketParam, seq: SeqParam, request: Request) -> PhoneShots:
+    """The before/after phone shots of the run (docs/phone-audit.md, "Reviewers"); empty when none were made."""
+    _load_record(request, ticket, seq)
+    return phone_audit_mod.shots_view(_paths(request).run_dir(ticket, seq))
+
+
+@router.get("/runs/{ticket}/{seq}/phone-audit/{side}/{path:path}")
+def get_phone_audit_image(ticket: TicketParam, seq: SeqParam, side: str, path: str, request: Request) -> FileResponse:
+    _load_record(request, ticket, seq)
+    not_found = HTTPException(404, "file not found")
+    if side not in ("before", "after"):
+        raise not_found
+    base = (_paths(request).run_dir(ticket, seq) / "phone-audit" / side).resolve()
+    file = (base / path).resolve()
+    if not file.is_relative_to(base) or not file.is_file() or file.suffix not in (".png", ".jpg"):
+        raise not_found
+    return FileResponse(file, media_type="image/png" if file.suffix == ".png" else "image/jpeg")
 
 
 # -- runtime control ---------------------------------------------------------------------------

@@ -11,11 +11,16 @@ import {
   measureSideways, measureTabBar, measureTargets, slug, type Result, type Violation,
 } from './phone-audit-rules'
 import { PHONE_DIR, RESULTS_DIR } from './phone-report'
+import { saveShot } from './phone-shot'
 import { mockContent, seed, type Seeded } from './phone-seed'
 
 const LIVE = !!process.env.PHONE_AUDIT_URL
 const ONLY = (process.env.PHONE_AUDIT_ROUTES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 const ROUTES = loadRoutes().filter((r) => ONLY.length === 0 || ONLY.includes(r.pattern))
+// `mifal phone-audit --sizes 360,390 --themes light,dark`: only these sizes (by width) and themes
+const csv = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+const ONLY_SIZES = csv(process.env.PHONE_AUDIT_SIZES)
+const ONLY_THEMES = csv(process.env.PHONE_AUDIT_THEMES)
 const KNOWN = LIVE ? [] : loadKnown()
 const SEED_FILE = path.join(PHONE_DIR, 'seed.json')
 
@@ -53,8 +58,8 @@ async function settle(page: Page) {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 }).catch(() => undefined)
 }
 
-for (const size of SIZES) {
-  for (const theme of THEMES) {
+for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.includes(String(s.width)))) {
+  for (const theme of THEMES.filter((t) => ONLY_THEMES.length === 0 || ONLY_THEMES.includes(t))) {
     test.describe(`${size.name} ${theme}`, () => {
       test.use({ viewport: { width: size.width, height: size.height }, colorScheme: theme, hasTouch: size.touch, isMobile: size.width < 768 })
 
@@ -80,9 +85,9 @@ for (const size of SIZES) {
           violations.push(...checkTabBar(route, size.width, await page.evaluate(measureTabBar)))
           for (const e of errors.slice(0, 3)) violations.push({ rule: 'console-error', detail: e.slice(0, 200) })
 
-          const shot = path.join(route.area, `${slug(route.pattern)}-${size.name}-${theme}.png`)
+          const stem = path.join(route.area, `${slug(route.pattern)}-${size.name}-${theme}`)
           fs.mkdirSync(path.join(PHONE_DIR, route.area), { recursive: true })
-          await page.screenshot({ path: path.join(PHONE_DIR, shot), fullPage: true })
+          const shot = await saveShot(page, path.join(PHONE_DIR, stem), PHONE_DIR)
 
           const result: Result = { route: route.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot }
           fs.mkdirSync(RESULTS_DIR, { recursive: true })

@@ -668,3 +668,40 @@ def test_entry_lookup_by_ref(api, run, project):
     assert got.status_code == 200 and got.json()["where"] == {"file": "test.log"}
     assert api.get(f"{R}/entries/junk").status_code == 400
     assert api.get(f"{R}/entries/tr:000000000000").status_code == 404
+
+
+# -- #750: the run's before/after phone shots --------------------------------------------------------
+
+
+def _phone_shots(project: Project) -> None:
+    from mifal.schemas import PhoneState
+
+    root = RuntimePaths(project).run_dir("42", 1) / "phone-audit"
+    for side, ext in (("before", "png"), ("after", "jpg")):
+        (root / side / "board").mkdir(parents=True)
+        (root / side / "board" / f"r-repo-360-light.{ext}").write_bytes(b"img")
+    (root / "state.json").write_text(PhoneState(
+        before_sha="abc", after_sha="def", areas={"/r/:repo": "board"}, violations=["/r/:repo | 360 | light | touch-target: 30x30"],
+        skipped=[{"pattern": "/r/:repo/settings", "reason": "over the route limit"}],
+    ).model_dump_json())
+
+
+def test_phone_audit_lists_the_pairs_and_serves_the_images(api, run, project):
+    _phone_shots(project)
+    body = api.get(f"{R}/runs/42/1/phone-audit").json()
+    assert body["before_sha"] == "abc" and body["skipped"] == [{"pattern": "/r/:repo/settings", "reason": "over the route limit"}]
+    assert body["routes"] == [{"pattern": "/r/:repo", "area": "board", "shots": [
+        {"size": "360", "theme": "light", "before": "before/board/r-repo-360-light.png", "after": "after/board/r-repo-360-light.jpg"}]}]
+    assert body["violations"] == ["/r/:repo | 360 | light | touch-target: 30x30"]
+    png = api.get(f"{R}/runs/42/1/phone-audit/before/board/r-repo-360-light.png")
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png" and png.content == b"img"
+    assert api.get(f"{R}/runs/42/1/phone-audit/after/board/r-repo-360-light.jpg").headers["content-type"] == "image/jpeg"
+
+
+def test_phone_audit_is_empty_without_shots_and_refuses_other_paths(api, run, project):
+    assert api.get(f"{R}/runs/42/1/phone-audit").json() == {"before_sha": None, "after_sha": None, "routes": [], "skipped": [], "violations": []}
+    _phone_shots(project)
+    for bad in ("before/board/missing.png", "before/..%2Fafter/board/r-repo-360-light.jpg", "before/..%2Fstate.json", "middle/board/r-repo-360-light.png"):
+        assert api.get(f"{R}/runs/42/1/phone-audit/{bad}").status_code == 404, bad
+    assert api.get(f"{R}/runs/42/1/phone-audit/before/state.json").status_code == 404
+    assert api.get(f"{R}/runs/99/1/phone-audit").status_code == 404

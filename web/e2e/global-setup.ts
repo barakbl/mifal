@@ -3,14 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-export const E2E_PORT = 8790
+// A run's phone shots (PHONE_AUDIT_PORT / PHONE_AUDIT_ROOT, docs/phone-audit.md) must not collide with the e2e suite or another run
+export const E2E_PORT = Number(process.env.PHONE_AUDIT_PORT ?? 8790)
 /** The fake toggle service (server/tests/fake_toggle_service.py) beta's prod config points at (toggles.spec.ts). */
 export const E2E_TOGGLES_PORT = 8791
 export const E2E_TOGGLES_DB = path.join(os.tmpdir(), 'mifal-e2e-toggles.db')
 /** Must match ADMIN_TOKEN in server/tests/fake_toggle_service.py; reaches the server through its environment only. */
 export const E2E_TOGGLES_TOKEN = 'fake-admin-token-0123456789abcdef'
 /** Everything the e2e run owns lives here (wiped by prepare.ts before the server starts). */
-export const E2E_ROOT = path.join(os.tmpdir(), 'mifal-e2e-multi')
+export const E2E_ROOT = process.env.PHONE_AUDIT_ROOT ?? path.join(os.tmpdir(), 'mifal-e2e-multi')
 export const E2E_HOME = path.join(E2E_ROOT, 'home')
 export const E2E_AGENT = path.join(E2E_ROOT, 'agent.yaml')
 /** The Claude config dir of the e2e server (memory notes land here, never in the real ~/.claude). */

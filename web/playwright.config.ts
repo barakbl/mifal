@@ -5,6 +5,8 @@ import { E2E_AGENT, E2E_BRAIN_DIR, E2E_CLAUDE_DIR, E2E_HOME, E2E_PORT, E2E_TOGGL
 const webDist = path.resolve(process.cwd(), 'dist')
 // `mifal phone-audit --url ...`: audit a running app instead of the throwaway e2e server (no seed, no ratchet)
 const liveUrl = process.env.PHONE_AUDIT_URL
+// `mifal phone-audit --out DIR` (a run's before/after shots): the toggles server is not needed by any phone route
+const shotsOnly = !!process.env.PHONE_AUDIT_OUT
 
 export default defineConfig({
   testDir: './e2e',
@@ -41,15 +43,15 @@ export default defineConfig({
     stdout: 'ignore',
     stderr: 'ignore',
   },
-  {
+  ...(shotsOnly ? [] : [{
     // The fake service beta's toggles live on: the reference module on SQLite, seeded (never a real server).
     command: `rm -f "${E2E_TOGGLES_DB}" && cd ../server && uv run python tests/fake_toggle_service.py ${E2E_TOGGLES_PORT} "${E2E_TOGGLES_DB}"`,
     url: `http://127.0.0.1:${E2E_TOGGLES_PORT}/__mifal/toggles`, // 401 without the token still means "up"
     reuseExistingServer: !!process.env.E2E_REUSE,
     timeout: 120_000,
-    stdout: 'ignore',
-    stderr: 'ignore',
-  },
+    stdout: 'ignore' as const,
+    stderr: 'ignore' as const,
+  }]),
   ],
   projects: [
     {
