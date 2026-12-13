@@ -26,6 +26,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
   manager: { icon: CompassIcon, cls: 'text-brand' },
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
+  web_access: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -42,6 +43,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   open_board: 'Open board',
   manager_apply: 'Apply',
   stub_orphaned: 'Decide',
+  allow_host: 'Answer',
 }
 
 export function actionLabel(item: AttentionItem): string {

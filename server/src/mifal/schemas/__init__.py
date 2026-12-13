@@ -105,6 +105,11 @@ from .review import (
     AcceptDesignRequest, AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
     SendBackRequest,
 )
+from .context import (
+    ContextOrigin, ContextReport, ContextWarning, HiddenItem, HiddenKind, PromptSection, RepoContextStats, RoleContextStats, RunContext,
+    RunContextStep, SectionHistory, SectionPoint, ToolWeight, TurnContext,
+)
+from .web import WebAnswerRequest, WebAnswerResult, WebChoice, WebChoiceKind, WebHostRequest, WebRequestStatus, WebRunState, WebReviewState
 from .runs import (
     Activation, ActivationError, BaselineRef, WaitingOn, DiffFileStat, DoctorCheck, DoctorReport,
     ERROR_REASONS, ExpectedCard, ExploreResult, FeedbackRef, FindingCounts, IssueRef, JoinState,
@@ -138,7 +143,7 @@ from .sandbox_setup import (
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL,
-    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, Weekday,
+    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -178,6 +183,8 @@ from .workflow import (
 )
 
 __all__ = [
+    "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
+    "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
     "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
     "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
@@ -239,9 +246,10 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
+    "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",
     "ReviewDepth", "ReviewKind", "ReviewNode", "NetNode", "StudioNode", "ReviewedRequest", "Risk", "RiskLevel",
     "RollbackSkillRequest", "RunChatAction", "RunChatMessage", "RunChatRequest", "RunChatResponse",
     "ApiConventions", "ApiField", "ApiInventory", "ApiModel", "ApiRoute", "ApiStream", "ContractFormat", "ContractFragment",

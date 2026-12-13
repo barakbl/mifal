@@ -223,6 +223,9 @@ export function toRepoForm(o: RepoSettings): FormValues {
     web_domains: (o.web_access?.domains ?? []).join(', '),
     web_planner: (o.web_access?.roles ?? ['planner', 'coder']).includes('planner') ? 'on' : 'off',
     web_coder: (o.web_access?.roles ?? ['planner', 'coder']).includes('coder') ? 'on' : 'off',
+    web_ask: o.web_access?.ask === false ? 'off' : 'on',
+    web_builtin: o.web_access?.builtin === false ? 'off' : 'on',
+    web_hold: String(o.web_access?.hold_minutes ?? 10),
     ...toManagerForm(o.manager, 'repo'),
   }
   for (const k of LIMIT_KEYS) v[k] = o.limits[k] == null ? '' : toDisplay(SPECS[k], o.limits[k])
@@ -246,6 +249,8 @@ export function validateRepo(v: FormValues): FormErrors {
   const bad = hosts.find((h) => !WEB_HOST_RE.test(h))
   if (bad) e.web_domains = `“${bad}” is not a host. Use names such as example.org or *.example.org.`
   else if (hosts.length > 50) e.web_domains = 'At most 50 hosts.'
+  const hold = Number(v.web_hold ?? '10')
+  if (v.web_hold !== undefined && !(Number.isInteger(hold) && hold >= 1 && hold <= 120)) e.web_hold = 'Use a whole number of minutes from 1 to 120.'
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -275,13 +280,16 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     manager: managerFromRepoForm(v),
-    ...(v.web_domains === undefined ? {} : { web_access: webAccessFromForm(v) }), // a form without the row leaves it alone
+    ...(v.web_domains === undefined ? {} : { web_access: webAccessFromForm(v, base) }), // a form without the row leaves it alone
   }
 }
 
-function webAccessFromForm(v: FormValues): WebAccessSettings {
+function webAccessFromForm(v: FormValues, base: RepoSettings): WebAccessSettings {
   const roles: WebAccessSettings['roles'] = []
   if (v.web_planner !== 'off') roles.push('planner')
   if (v.web_coder !== 'off') roles.push('coder')
-  return { domains: webDomainsFromForm(v.web_domains), roles }
+  return {
+    domains: webDomainsFromForm(v.web_domains), roles, ask: v.web_ask !== 'off', hold_minutes: Number(v.web_hold ?? '10') || 10,
+    builtin: v.web_builtin !== 'off', added: base.web_access?.added ?? [], // who allowed which host is kept
+  }
 }

@@ -307,11 +307,23 @@ class RuntimeLimitsOverride(BaseModel):
 _DOMAIN_PATTERN = r"^(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$"
 
 
+class WebAddedHost(BaseModel):
+    """A host added to `domains` by an "Always allow" answer (#713): when, and for which ticket."""
+
+    host: str
+    at: str = ""
+    ticket: str = ""
+
+
 class WebAccessSettings(BaseModel):
-    """The top-level `web_access:` key of the repo's config.yaml (#709): hosts the planner and coder may read."""
+    """The top-level `web_access:` key of the repo's config.yaml (#709, #713): what the planner and coder may read."""
 
     domains: list[Annotated[str, Field(pattern=_DOMAIN_PATTERN, max_length=200)]] = Field(default_factory=list, max_length=50)
     roles: list[Literal["planner", "coder"]] = Field(default_factory=lambda: ["planner", "coder"])
+    ask: bool = True  # an unknown host becomes a request for the owner (False: refused, the run fails at step end)
+    hold_minutes: int = Field(10, ge=1, le=120)
+    builtin: bool = True  # the docs and registries list
+    added: list[WebAddedHost] = Field(default_factory=list, max_length=200)  # provenance of hosts added by approvals
 
     @field_validator("domains")
     @classmethod

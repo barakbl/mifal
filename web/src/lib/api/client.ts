@@ -3,7 +3,7 @@ import type {
   AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
-  MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, TracePage, UpdateRepoRequest,
+  MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
@@ -12,7 +12,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
@@ -304,6 +304,9 @@ export const api = {
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),
+  /** #713: answer the open web access requests of the issue's run (Allow for this run / Always allow / Deny) */
+  answerWebAccess: (repo: string, n: number, body: WebAnswerRequest) =>
+    req<{ ticket: string; seq: number; status: string }>('POST', r(repo, `/issues/${n}/web-access`), body),
   /** phase 5: "Close: nothing to do" — ends the waiting run without a PR and closes the GitHub issue */
   closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),
@@ -427,6 +430,12 @@ export const api = {
     req<RunEvent[]>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/events`)),
   getStep: (repo: string, ticket: string, seq: number, step: string) =>
     req<StepDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}`)),
+  /** #714: what the step was given; null for a run without `context.json` */
+  getStepContext: (repo: string, ticket: string, seq: number, step: string) =>
+    req<ContextReport | null>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/context`)),
+  getRunContext: (repo: string, ticket: string, seq: number) =>
+    req<RunContext>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/context`)),
+  getRepoContext: (repo: string) => req<RepoContextStats>('GET', r(repo, '/context')),
   /** phase 5: `agent` = a research sub-agent's trace (1-based) */
   getTrace: (repo: string, ticket: string, seq: number, step: string, offset = 0, limit = 500, agent?: number | null) =>
     req<TracePage>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/steps/${enc(step)}/trace?offset=${offset}&limit=${limit}${agent ? `&agent=${agent}` : ''}`)),
@@ -677,6 +686,10 @@ export const qk = {
   runEvents: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'events'] as const,
   step: (repo: string, ticket: string, seq: number, step: string) =>
     ['repo', repo, 'run', ticket, seq, 'step', step] as const,
+  stepContext: (repo: string, ticket: string, seq: number, step: string) =>
+    ['repo', repo, 'run', ticket, seq, 'step', step, 'context'] as const,
+  runContext: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'context'] as const,
+  repoContext: (repo: string) => ['repo', repo, 'context'] as const,
   stepFile: (repo: string, ticket: string, seq: number, step: string, name: string, agent?: number | null) =>
     ['repo', repo, 'run', ticket, seq, 'step', step, 'file', name, agent ?? 0] as const,
   // phase 6

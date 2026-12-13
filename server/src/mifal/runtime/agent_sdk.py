@@ -36,6 +36,7 @@ from claude_agent_sdk import (
 
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .childenv import masked_markers
+from .context_report import COMPACTION_DROP, estimate_tokens
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import DENIED_TOOLS
@@ -297,6 +298,7 @@ _NET_WORD_RE = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
 #: words that may sit before the real command (`env curl ...`, `time wget ...`)
 _COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "time", "xargs", "nice", "nohup"})
 _SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "eval", "source", "."})
+_MAX_ASKS = 5  # hosts asked for in one call
 _WEB_CURL_FLAGS = frozenset("sSLfIiv")
 _WEB_CURL_VALUE = frozenset("AHeorX")  # no -m: the runtime sets the time cap
 _WEB_CURL_LONG_FLAGS = frozenset({
@@ -578,25 +580,66 @@ def with_nonomatch(command: str) -> str:
     return NONOMATCH_PREFIX + command
 
 
+def _denied_url(name: str, tool_input: dict[str, Any], host: str) -> str:
+    """The exact URL a refused call named for `host` (WebFetch's `url`, else the curl / wget word); the host if none."""
+    urls = [str(tool_input.get("url", ""))] if name == "WebFetch" else []
+    if name in _SHELL_TOOLS:
+        try:
+            urls = [w for w in shlex.split(str(tool_input.get("command", ""))) if "." in w]
+        except ValueError:
+            urls = []
+    for url in urls:
+        try:
+            if urlsplit(url if "://" in url else "http://" + url).hostname == host:
+                return url
+        except ValueError:
+            continue
+    return host
+
+
+def _deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
-    web: WebAccess | None = None,
+    web: WebAccess | None = None, asker: Any = None,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
     With `web` (#709) it also records a refusal for a host outside the allowlist (the executor stops the run on it),
-    and adds the size cap and timeout to an allowed `curl` / `wget`."""
+    and adds the size cap and timeout to an allowed `curl` / `wget`. With `asker` (#713, a `WebBroker`) and `web.ask`, a
+    host that is not allowed yet is asked for instead: the call is held for the owner's answer; allowed, it goes on
+    in the same session; denied or parked it is refused with the reason the agent reads."""
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
         tool_input = input_data.get("tool_input") or {}
-        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, web)
+        live = asker.current() if asker is not None else web  # the hosts allowed since the step started count
+        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
+        if asker is not None and live is not None and live.ask and not live.open:
+            for _ in range(_MAX_ASKS):  # a command may name several hosts: ask for each in turn
+                host = _web.refused_host(reason) if reason else None
+                if host is None:
+                    break
+                try:
+                    decision = await asker.ask(host, _denied_url(name, tool_input, host), name, _web.agent_reason(name, tool_input))
+                except Exception as exc:  # fail closed: a broken broker never lets the call through
+                    return _deny(f"could not ask the owner about {host}: {exc}")
+                if decision == "deny":
+                    return _deny(f"the owner denied {host}. Do not try another way to reach it; list what you could not verify in your handoff.")
+                if decision == "park":
+                    return _deny(
+                        f"waiting for the owner to allow {host}; the step will resume. Stop and end your turn now; do not retry."
+                    )
+                live = asker.current()
+                reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
         if reason is None:
             if name not in _SHELL_TOOLS:
                 return {}
             command = str(tool_input.get("command", ""))
             final = command
-            if web is not None and _web_invocations(command):
+            if live is not None and _web_invocations(command):
                 if curl_dir is not None:
                     _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
                 final = cap_web_command(command)
@@ -611,16 +654,10 @@ def make_pre_tool_use_hook(
                     "updatedInput": {**tool_input, "command": final},
                 }
             }
-        host = _web.refused_host(reason) if web is not None else None
-        if host is not None and curl_dir is not None:
+        host = _web.refused_host(reason) if live is not None else None
+        if host is not None and curl_dir is not None and (asker is None or not live.ask):
             _web.record_refusal(curl_dir, host, name)
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
+        return _deny(reason)
 
     return hook
 
@@ -659,6 +696,12 @@ class TraceMapper:
     """Turns SDK messages into `TraceEntry`s, remembering tool names by `tool_use_id`."""
 
     tool_names: dict[str, str] = field(default_factory=dict)
+    #: #714: turn counter, the last turn's context size, the message id already counted (one API response can arrive
+    #: as several messages) and whether the CLI announced a compaction since
+    turn: int = 0
+    last_context: int = 0
+    last_message_id: str | None = None
+    compacted: bool = False
 
     def prompt_entry(self, system_prompt: str, prompt: str, model: str, tools: list[str]) -> TraceEntry:
         return TraceEntry(
@@ -674,6 +717,8 @@ class TraceMapper:
         if isinstance(msg, SystemMessage):
             if msg.subtype == "init":
                 return []  # tools, mcp servers, cwd: noise (the prompt entry carries what matters)
+            if "compact" in msg.subtype:
+                self.compacted = True
             return [TraceEntry(seq=0, ts="", kind="system", text=msg.subtype, data=_jsonable(msg.data))]
         if isinstance(msg, ResultMessage):
             return [self.result_entry(msg)]
@@ -693,7 +738,29 @@ class TraceMapper:
                 ))
         if msg.error:
             out.append(TraceEntry(seq=0, ts="", kind="error", text=f"Assistant error: {msg.error}"))
+        if out:
+            self._attach_usage(msg, out[0])
         return out
+
+    def _attach_usage(self, msg: AssistantMessage, entry: TraceEntry) -> None:
+        """#714: the turn's usage on its first entry. A sub-agent's messages and a repeat of the same API response
+        (the SDK splits one response into a message per block) are not new turns."""
+        usage = getattr(msg, "usage", None)
+        if not isinstance(usage, dict) or msg.parent_tool_use_id is not None:
+            return
+        if msg.message_id is not None and msg.message_id == self.last_message_id:
+            return
+        self.last_message_id = msg.message_id
+        t = tokens_from_usage(usage)
+        context = t.input + t.cache_read + t.cache_write
+        self.turn += 1
+        dropped = self.last_context > 0 and context < self.last_context * (1 - COMPACTION_DROP)
+        entry.data = {
+            "usage": {"input": t.input, "cache_read": t.cache_read, "cache_write": t.cache_write, "output": t.output},
+            "context": context, "turn": self.turn, "compaction": self.compacted or dropped,
+        }
+        self.compacted = False
+        self.last_context = context
 
     def _user(self, msg: UserMessage) -> list[TraceEntry]:
         if not isinstance(msg.content, list):
@@ -701,7 +768,8 @@ class TraceMapper:
         return [
             TraceEntry(
                 seq=0, ts="", kind="tool_result", tool=self.tool_names.get(b.tool_use_id),
-                tool_use_id=b.tool_use_id, text=flatten_tool_content(b.content), is_error=bool(b.is_error),
+                tool_use_id=b.tool_use_id, text=(text := flatten_tool_content(b.content)), is_error=bool(b.is_error),
+                data={"tokens": estimate_tokens(len(text))},
             )
             for b in msg.content if isinstance(b, ToolResultBlock)
         ]
@@ -772,10 +840,17 @@ def exception_message(exc: BaseException) -> str:
     return f"Agent runtime error: {text}"[:600]
 
 
+def _hook_timeout(req: AgentRequest) -> float | None:
+    """The hook's own time limit in seconds: a held web call waits `hold_minutes`, so the SDK's default 60 s is not enough."""
+    if req.web_asker is None or req.web is None or not req.web.ask:
+        return None
+    return float(req.web.hold_minutes * 60 * _MAX_ASKS + 60)  # one call may hold for up to _MAX_ASKS hosts in turn
+
+
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
-    web = WebAccess(tuple(req.web_hosts)) if req.web_hosts else None
+    web = req.web
     read_dirs = [*req.read_dirs, *([_web.downloads_dir(req.step_dir)] if web is not None else [])]  # read what it fetched
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
@@ -791,8 +866,9 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
+        resume=req.resume_session,
         **extra,
     )
 
@@ -815,6 +891,14 @@ class _State:
     last_text: str = ""
     model: str | None = None
     billing: Literal["api", "subscription"] | None = None
+    #: #714: the init message's payload and every `commands_changed` payload, for the Context tab
+    init: dict[str, Any] | None = None
+    commands_changed: list[Any] = field(default_factory=list)
+
+    def session(self) -> dict[str, Any] | None:
+        if self.init is None and not self.commands_changed:
+            return None
+        return {"init": _jsonable(self.init or {}), "commands_changed": _jsonable(self.commands_changed)}
 
 
 def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
@@ -886,7 +970,10 @@ class SdkAgentRunner:
             await client.connect()
             await client.query(_prompt_input(req))
             async for msg in client.receive_response():
+                if isinstance(msg, SystemMessage) and msg.subtype == "commands_changed":
+                    state.commands_changed.append(msg.data)
                 if isinstance(msg, SystemMessage) and msg.subtype == "init":
+                    state.init = dict(msg.data or {})
                     state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
                 if isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
                     at = msg.rate_limit_info.resets_at
@@ -926,6 +1013,7 @@ class SdkAgentRunner:
         )
         base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
         base.billing = state.billing
+        base.session = state.session()
         base.duration_ms = base.duration_ms or int((time.monotonic() - started) * 1000)
         return base
 
@@ -946,6 +1034,7 @@ class SdkAgentRunner:
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
         result.duration_ms = result.duration_ms or int((time.monotonic() - started) * 1000)
         result.billing = state.billing
+        result.session = state.session()
         return result
 
     def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
@@ -953,12 +1042,12 @@ class SdkAgentRunner:
         if usage_limit.is_usage_limit(message):  # the SDK or CLI raised the limit instead of returning a result
             return AgentResult(
                 status="usage_limited", error=message, text=state.last_text, model=state.model,
-                duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
+                duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing, session=state.session(),
                 limit_until=state.reset_at or usage_limit.parse_reset(message, datetime.now(timezone.utc)),
             )
         return AgentResult(
             status="error", error=message, text=state.last_text, model=state.model,
-            duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing,
+            duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing, session=state.session(),
         )
 
     @staticmethod

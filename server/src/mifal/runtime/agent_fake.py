@@ -78,6 +78,7 @@ from ..schemas import (
     VerdictOutput,
 )
 from . import usage_limit
+from .context_report import estimate_tokens
 from .ports import AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
 
@@ -105,6 +106,8 @@ class _Plan:
     limit: str | None
     billing: str = "api"
     usage_limit: str | None = None
+    #: #714: what the fake session "loaded" (the init payload; a script can add `slash_commands`, `skills`, …)
+    session: dict[str, Any] | None = None
 
 
 class FakeAgentRunner:
@@ -143,6 +146,7 @@ class FakeAgentRunner:
         except (OSError, KeyError, FakeScriptError) as e:
             edit_error = f"Fake edit failed: {e}"
         final_text = plan.text
+        _annotate_context(entries, req)
 
         on_trace(TraceEntry(seq=0, ts="", kind="prompt", text=req.prompt,
                             data={"system_prompt": req.system_prompt, "model": req.model, "tools": req.tools,
@@ -161,6 +165,8 @@ class FakeAgentRunner:
             "cost_usd": plan.cost_usd, "tokens": usage, "num_turns": plan.turns, "session_id": "fake-session",
             "duration_ms": int(plan.delay_s * 1000), "model": req.model, "text": final_text,
             "billing": plan.billing,
+            "session": {"init": {"model": req.model, "tools": list(req.tools), **(plan.session or {})},
+                        "commands_changed": []},
         }
         failure = plan.error or edit_error
         if failure:
@@ -212,6 +218,7 @@ class FakeAgentRunner:
             turns=int(merged["turns"]), error=merged.get("error") or base.error, limit=limit,
             billing="subscription" if merged.get("billing") == "subscription" else "api",
             usage_limit=str(merged["usage_limit"]) if merged.get("usage_limit") else None,
+            session=merged.get("session") if isinstance(merged.get("session"), dict) else None,
         )
 
 
@@ -289,6 +296,21 @@ def _apply_edit(cwd: Path, edit: dict[str, Any]) -> None:
         target.write_text(str(edit["content"]), encoding="utf-8")
     else:
         raise FakeScriptError("edit needs 'content' or 'append'")
+
+
+def _annotate_context(entries: list[TraceEntry], req: AgentRequest) -> None:
+    """#714: give the fake trace the per-turn usage and tool-result sizes the real runner records."""
+    base = estimate_tokens(len(req.system_prompt) + len(req.prompt)) + 4000
+    context, turn = base, 0
+    for e in entries:
+        if e.kind == "tool_use":
+            turn += 1
+            e.data = {"usage": {"input": 10, "cache_read": max(context - 500, 0), "cache_write": 490, "output": 120},
+                      "context": context, "turn": turn, "compaction": False}
+        elif e.kind == "tool_result":
+            tokens = estimate_tokens(len(e.text or ""))
+            e.data = {"tokens": tokens}
+            context += tokens + 150
 
 
 def _tool_entries(tool_id: str, tool: str, tool_input: dict[str, Any], output: str) -> list[TraceEntry]:

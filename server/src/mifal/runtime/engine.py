@@ -43,6 +43,7 @@ from ..logs import repo_context
 from ..schemas import (
     AcceptDesignRequest,
     AnswerReviewRequest,
+    WebChoice,
     CloseFailedRequest,
     CloseReviewRequest,
     FinishDesignRequest,
@@ -141,7 +142,7 @@ from .slots import RunSlots
 from .usage_limit import UsageLimit, clock_text
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
-from . import leftovers, net_intake, replace_facts
+from . import leftovers, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
@@ -2688,7 +2689,7 @@ class Runtime:
         record, step = self._waiting_run(number)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
-        if not any(answers) and not note and step.review.kind != "environment":  # environment: empty = "Retry"
+        if not any(answers) and not note and step.review.kind not in ("environment", "web_access") and not req.web_choices:  # environment: empty = "Retry"
             raise ValueError("Write an answer or a note")
         if self._external is not None:
             write_request(
@@ -2709,6 +2710,9 @@ class Runtime:
             elif review.kind == "overlap":  # drop / wait / go, the same way
                 answers = [overlap_choice(answers[0] if answers else "", note)]
             review.answers, review.note = answers, note
+            if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
+                web_req.validate_choices(record, req.web_choices)
+                review.web_choices = list(req.web_choices)
             review.answered_at, review.answer_source = now_iso(), source
             review.answered_by = author if source == "github" else None
             self._write_review(record, step)
@@ -2728,6 +2732,28 @@ class Runtime:
             self.bus.board()
         self._wake.set()
         return summarize(record)
+
+    async def answer_web_access(self, number: int, answers: list[WebChoice]) -> RunSummary:
+        """#713: answer the open web access requests of the issue's run. A run whose agent step holds a call goes on at
+        once (same session); a run parked on a "Web access" step queues to resume. `NotWaiting` when nothing is open."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError("Issue not found")
+        if not any(q.status == "open" for q in latest.web_requests):
+            raise NotWaiting(number)
+        if self._external is not None:
+            raise NotWaiting(number)  # a CLI run has no live hold to answer from here
+        executor = self._executors.get((latest.ticket, latest.seq))
+        if executor is not None and latest.status != "waiting":
+            async with self.issue_guard(number):
+                web_req.validate_choices(executor.record, answers)
+                executor.answer_web(answers)
+            return summarize(executor.record)
+        if latest.status == "waiting" and any(
+            s.status == "waiting" and s.review is not None and s.review.kind == "web_access" for s in latest.steps
+        ):
+            return await self.answer_review(number, AnswerReviewRequest(web_choices=answers))
+        raise NotWaiting(number)
 
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary:
         """"Close: nothing to do": end the waiting run as succeeded without a PR and close the GitHub issue."""
