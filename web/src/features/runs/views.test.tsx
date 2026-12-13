@@ -34,6 +34,7 @@ describe('TraceView', () => {
     expect(screen.getByText(/Prompt \(12 KB\)/)).toBeInTheDocument()
     expect(screen.getByText('Thinking…')).toBeInTheDocument()
     expect(screen.getByTestId('trace-result')).toHaveTextContent('$0.18')
+    expect(screen.getByTestId('trace-result')).toHaveTextContent('fresh input / output 9.0k / 1.2k (cache not counted)')
     expect(screen.getByRole('alert')).toHaveTextContent('Rate limited')
     expect(screen.getByText('+4.0s')).toBeInTheDocument()
   })

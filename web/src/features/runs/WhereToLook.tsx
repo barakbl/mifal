@@ -42,7 +42,12 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
     focusDiffFile({ step, path })
     onGotoStep(step)
   }
-  const file = (path: string, label?: React.ReactNode) => (
+  const file = (path: string, label?: React.ReactNode) => !(block.file_steps?.[path] ?? block.diff_step) ? (
+    // no step holds this file's diff: plain text, not a button that does nothing
+    <li key={path} className="min-w-0">
+      <span data-testid="wtl-file-plain" className="inline-block max-w-full px-1 py-0.5 font-mono text-xs break-all max-md:py-2">{label ?? path}</span>
+    </li>
+  ) : (
     <li key={path} className="min-w-0">
       <Hint text={`Show ${path} in the diff`} focusable={false}><button
         type="button"

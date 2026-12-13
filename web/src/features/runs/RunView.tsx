@@ -6,7 +6,6 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HttpError } from '@/lib/api/client'
-import type { RunRecord } from '@/lib/api/types'
 import { ActivityFeed } from './ActivityFeed'
 import { scrollToMerge, scrollToStep } from './common'
 import { ContextSummary } from './ContextSummary'
@@ -119,11 +118,12 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   }, [hasMerge, loc.hash])
 
   const flow = useMemo(() => (detail ? buildFlow(detail.columns, detail.record.steps, detail.workflow) : []), [detail])
-  const board = useRunBoard(detail?.record ?? { workflow_id: null, kind: 'explore' } as RunRecord)
+  const board = useRunBoard(detail?.record.workflow_id, detail?.record.kind)
   const stages = useMemo(() => {
     if (!detail) return []
     const merge = mergeHeaderState(detail.record, detail.merge_stages, board.data)
-    return buildMergeStages(detail.record, merge, board.data)
+    const verifySeq = board.data?.cards.find((c) => c.number === Number(detail.record.ticket))?.verify?.seq
+    return buildMergeStages(detail.record, merge, board.data).map((s) => (s.id === 'verify' ? { ...s, canOpen: verifySeq != null } : s))
   }, [detail, board.data])
   const gotoStage = useCallback((id: 'merge' | 'verify') => {
     if (id === 'merge') { scrollToMerge(); return }
@@ -161,7 +161,8 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
       {r.kind !== 'explore' && <DecisionsHold ticket={ticket} seq={seq} steps={r.steps} onSelectSeq={onSelectSeq} />}
-      <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage} />
+      <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage}
+        stagesPending={r.kind === 'issue' && !!r.workflow_id && r.status !== 'failed' && r.status !== 'cancelled' && board.isLoading} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>
         <TabsList variant="line" className="h-8 border-b w-full justify-start rounded-none pb-0.5" aria-label="Run sections">
           <TabsTrigger value="timeline" className="flex-none px-3">Timeline<span className="font-mono text-[10px] text-muted-foreground">{r.steps.length}</span></TabsTrigger>

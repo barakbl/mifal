@@ -35,7 +35,7 @@ export const NOT_DONE_CHOICES = [
   { value: 'merge', label: 'Merge anyway', hint: 'Deliver the change as it is. The PR closes the ticket.' },
   { value: 'coder', label: 'Send back to the Coder', hint: 'The Coder runs again with your note.' },
   { value: 'planner', label: 'Send back to the Planner', hint: 'The Planner plans again with your note.' },
-  { value: 'wontfix', label: "Close as won't fix", hint: 'Close the PR and the ticket. Your note is the reason.' },
+  { value: 'wontfix', label: "Close as won't fix", hint: 'Close the PR and the ticket. Your note, if any, is the reason.' },
   { value: 'backlog', label: 'Return to backlog', hint: 'Close the PR. The ticket stays open in the Backlog.' },
 ] as const
 

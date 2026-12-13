@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
+import { recommendedOption } from '@/features/review/QuestionOptions'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
 import type { Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
@@ -19,6 +20,38 @@ import { TraceView } from './TraceView'
 // ---------------------------------------------------------------- planner
 
 const NEXT_LABEL: Record<PlannerOutput['next'], string> = { code: 'code', research: 'research', ask: 'ask you', deep: 'deep research' }
+
+/** The planner's questions with their options; the recommended one is marked. A plain-text question is just text. */
+function QuestionList({ questions }: { questions: PlannerOutput['questions'] }) {
+  return (
+    <ol className="space-y-1.5" aria-label="Questions for you" data-testid="planner-questions">
+      {questions.map((q, i) => {
+        const text = typeof q === 'string' ? q : q.question
+        const options = typeof q === 'string' ? [] : q.options
+        const rec = typeof q === 'string' ? null : recommendedOption(q)
+        return (
+          <li key={i} className="flex gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
+            <span className="mt-px font-mono text-xs text-muted-foreground tabular-nums">{i + 1}.</span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <MarkdownPreview source={text} />
+              {options.length > 0 && (
+                <ul className="space-y-1" aria-label="Options" data-testid={`planner-options-${i}`}>
+                  {options.map((o) => (
+                    <li key={o.id} data-recommended={rec?.id === o.id || undefined} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                      <span className="font-medium break-words">{o.label}</span>
+                      {rec?.id === o.id && <span data-testid="planner-recommended" className="rounded-full bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand">Recommended</span>}
+                      {o.description && <span className="min-w-0 break-words text-muted-foreground">{o.description}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
 
 function NumberedList({ items, label }: { items: string[]; label: string }) {
   return (
@@ -113,7 +146,7 @@ export function PlannerView({ planner, decisionChanges }: { planner: PlannerOutp
       {planner.next === 'ask' && planner.questions.length > 0 && (
         <section className="space-y-1.5">
           <SectionLabel>Questions for you</SectionLabel>
-          <NumberedList items={planner.questions.map((q) => (typeof q === 'string' ? q : q.question))} label="Questions for you" />
+          <QuestionList questions={planner.questions} />
         </section>
       )}
       <section className="space-y-1.5">

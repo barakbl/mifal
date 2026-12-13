@@ -22,13 +22,13 @@ export function useRun(ticket: string, seq: number, enabled = true) {
 
 /** The board of the run's workflow: the merge state, `merge_enabled` and the Prod verify of the task's card. Shared by the
  * header and the flow strip (one request). Merge stage events refresh it (a `board` event). */
-export function useRunBoard(record: RunDetail['record']) {
+export function useRunBoard(workflowId: string | null | undefined, kind: string | undefined, enabled = true) {
   const repo = useRepoId()
-  const wf = record.workflow_id
+  const wf = workflowId
   return useQuery({
     queryKey: qk.workflowBoard(repo, wf ?? ''),
     queryFn: () => api.getWorkflowBoard(repo, wf!),
-    enabled: !!wf && record.kind === 'issue',
+    enabled: enabled && !!wf && kind === 'issue',
   })
 }
 

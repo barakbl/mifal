@@ -25,7 +25,7 @@ const summary = (seq: number): RunSummary => ({
   created_at: new Date().toISOString(), started_at: null, finished_at: null, duration_ms: null, cost_usd: 0.5, error: null, pr: null, current: [],
 })
 
-function setup(detail = buildRun()) {
+function setup(detail = buildRun(), seq = 2) {
   m.getRun.mockResolvedValue(detail)
   m.listRuns.mockResolvedValue([summary(3), summary(2), summary(1)])
   m.getRunEvents.mockResolvedValue(events)
@@ -39,7 +39,7 @@ function setup(detail = buildRun()) {
   m.getTrace.mockResolvedValue({ entries: trace, next_offset: trace.length, done: false })
   m.getStepFile.mockImplementation(async (_r: string, _t: string, _s: number, _id: string, name: string) => (name === 'diff.patch' ? diffPatch : 'log text'))
   const onSelectSeq = vi.fn()
-  renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={onSelectSeq} />)
+  renderWithProviders(<RunView ticket="42" seq={seq} onSelectSeq={onSelectSeq} />)
   return { onSelectSeq }
 }
 
@@ -212,6 +212,32 @@ describe('billing', () => {
   })
 })
 
+describe('step cost in the timeline', () => {
+  it('shows $0.00 with the token split for a step that has tokens but no cost', async () => {
+    const run = buildRun()
+    const step = run.record.steps.find((s) => s.node_type === 'agent')!
+    step.cost_usd = 0
+    step.tokens = { input: 100, output: 50, cache_read: 0, cache_write: 0 }
+    setup(run)
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === step.id)!
+    const cost = within(row).getByTestId('step-cost')
+    expect(cost).toHaveTextContent('$0.00')
+    expect(cost).toHaveAccessibleName(/150 tokens/)
+  })
+
+  it('shows "N of M met" on the Spec review row', async () => {
+    const run = buildRun()
+    const step = run.record.steps.find((s) => s.node_type === 'agent' && s.status === 'succeeded')!
+    step.agent = '.mifal/agents/agent-spec.md'
+    setup(run)
+    m.getStep.mockImplementation(async () => stepDetail(step, { verdict: { ...verdict, spec: [
+      { requirement: 'A', verdict: 'met', why: '', evidence: [] }, { requirement: 'B', verdict: 'missing', why: '', evidence: [] },
+    ] } }))
+    const row = (await screen.findAllByTestId('step-row')).find((r) => r.getAttribute('data-step') === step.id)!
+    expect(await within(row).findByTestId('spec-met')).toHaveTextContent('1 of 2 met')
+  })
+})
+
 describe('tokens', () => {
   const RUN = { input: 282, output: 54_104, cache_read: 7_083_451, cache_write: 784_848 }
 
@@ -225,6 +251,7 @@ describe('tokens', () => {
     const stat = await screen.findByTestId('run-tokens')
     expect(stat).toHaveTextContent('7.9M tokens')
     expect(stat).toHaveAccessibleName('7.9M tokens: 282 fresh input · 7.1M cache read · 785k cache write · 54k output')
+    expect(screen.getByTestId('run-tokens-compact')).toHaveTextContent('7.1M cache read') // the split without a hover, for touch
     await userEvent.hover(stat)
     const tip = await screen.findByTestId('run-tokens-tip')
     expect(tip).toHaveTextContent('7,922,685')
@@ -327,7 +354,7 @@ describe('send back to Coder', () => {
   const PR = { number: 9, url: 'https://github.com/acme/app/pull/9' }
 
   it('opens a dialog with the PR and sends the note', async () => {
-    const { onSelectSeq } = setup(buildRun({ status: 'succeeded', pr: PR }, buildSteps().slice(0, 11)))
+    const { onSelectSeq } = setup(buildRun({ status: 'succeeded', pr: PR, seq: 3 }, buildSteps().slice(0, 11)), 3)
     const btn = await screen.findByTestId('run-send-back')
     expect(btn).toBeEnabled()
     await userEvent.click(btn)
@@ -339,10 +366,27 @@ describe('send back to Coder', () => {
     await waitFor(() => expect(onSelectSeq).toHaveBeenCalledWith(3))
   })
 
-  it('is disabled with the reason when the PR is merged', async () => {
-    setup(buildRun({ status: 'succeeded', pr: { ...PR, state: 'merged' } }, buildSteps().slice(0, 11)))
+  it('is hidden, with no notice, when the PR is merged', async () => {
+    setup(buildRun({ status: 'succeeded', pr: { ...PR, state: 'merged' }, seq: 3 }, buildSteps().slice(0, 11)), 3)
+    await screen.findByTestId('run-header')
+    await waitFor(() => expect(m.listRuns).toHaveBeenCalled())
+    expect(screen.queryByTestId('run-send-back')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-send-back-reason')).not.toBeInTheDocument()
+  })
+
+  it('is disabled on a run that is not the latest of the ticket', async () => {
+    setup(buildRun({ status: 'succeeded', pr: PR, seq: 2 }, buildSteps().slice(0, 11)), 2)
     expect(await screen.findByTestId('run-send-back')).toBeDisabled()
-    expect(screen.getByTestId('run-send-back-reason')).toHaveTextContent('merged or closed')
+    expect(screen.getByTestId('run-send-back-reason')).toHaveTextContent('Run 3 is the latest run')
+  })
+
+  it('opens with the failure of a failed merge in the note', async () => {
+    m.getWorkflowBoard.mockResolvedValue({ merge_enabled: true, prod_verify: false, cards: [{ number: 42, state: 'open', merge_state: 'merge_failed', merge_detail: 'Rebase hit a conflict', run: { status: 'succeeded', kind: 'issue', seq: 3, pr: { ...PR, state: 'open' } } }] })
+    setup(buildRun({ status: 'succeeded', pr: PR, seq: 3, workflow_id: 'default' }, buildSteps().slice(0, 11)), 3)
+    const btn = await screen.findByTestId('run-send-back')
+    await waitFor(() => expect(btn).toBeEnabled())
+    await userEvent.click(btn)
+    expect(await screen.findByTestId('send-back-note')).toHaveValue('The merge failed: Rebase hit a conflict\n\n')
   })
 
   it.each([

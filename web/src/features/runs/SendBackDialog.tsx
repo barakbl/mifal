@@ -19,8 +19,8 @@ export function failureLine(failure: string | null | undefined): string {
 }
 
 function SendBackForm({
-  number, pr, failure, onClose, onSent,
-}: { number: number; pr: number | null; failure?: string | null; onClose: () => void; onSent?: (run: RunSummary) => void }) {
+  number, pr, failure, onClose, onSent, onOpenRun,
+}: { number: number; pr: number | null; failure?: string | null; onClose: () => void; onSent?: (run: RunSummary) => void; onOpenRun?: (run: RunSummary) => void }) {
   const repo = useRepoId()
   const qc = useQueryClient()
   const first = failureLine(failure)
@@ -28,7 +28,9 @@ function SendBackForm({
   const send = useMutation({
     mutationFn: () => api.sendBack(repo, number, note.trim()),
     onSuccess: (run) => {
-      toast.success(`Sent #${number} back to the Coder`, { description: `Run ${run.seq} is queued on the same branch.` })
+      toast.success(`Sent #${number} back to the Coder`, { description: `Run ${run.seq} is queued on the same branch.`,
+        action: onOpenRun ? { label: 'Open run', onClick: () => onOpenRun(run) } : undefined,
+      })
       void qc.invalidateQueries({ queryKey: ['repo', repo] })
       onSent?.(run)
       onClose()
@@ -76,7 +78,7 @@ function SendBackForm({
 
 /** "Send back to Coder": a required note, then a feedback run on the same branch and PR. */
 export function SendBackDialog({
-  number, pr, failure, onClose, onSent,
+  number, pr, failure, onClose, onSent, onOpenRun,
 }: {
   /** the task; null = closed */
   number: number | null
@@ -85,11 +87,13 @@ export function SendBackDialog({
   failure?: string | null
   onClose: () => void
   onSent?: (run: RunSummary) => void
+  /** adds an "Open run" action to the toast (where the caller does not switch to the new run itself) */
+  onOpenRun?: (run: RunSummary) => void
 }) {
   return (
     <Dialog open={number != null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="send-back-dialog">
-        {number != null && <SendBackForm key={number} number={number} pr={pr} failure={failure} onClose={onClose} onSent={onSent} />}
+        {number != null && <SendBackForm key={number} number={number} pr={pr} failure={failure} onClose={onClose} onSent={onSent} onOpenRun={onOpenRun} />}
       </DialogContent>
     </Dialog>
   )

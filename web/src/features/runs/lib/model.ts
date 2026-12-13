@@ -364,7 +364,11 @@ export function mergeHeaderState(r: RunRecord, stages: MergeStageRecord[] | unde
   return null
 }
 
-export interface StageNode { id: 'merge' | 'verify'; name: string; state: ChipState; stateLabel: string }
+export interface StageNode {
+  id: 'merge' | 'verify'; name: string; state: ChipState; stateLabel: string
+  /** false = there is nothing to open yet (no verify run): the chip is muted and a click does nothing */
+  canOpen?: boolean
+}
 
 /** The Merge and Prod verify stages after Done: Merge when the board merges, Prod verify when the workflow has one. */
 export function buildMergeStages(r: RunRecord, merge: MergeHeaderState | null, board: BoardLike): StageNode[] {

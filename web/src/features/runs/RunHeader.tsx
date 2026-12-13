@@ -23,10 +23,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
 import type { ReplaceFacts, RunDetail, RunSummary } from '@/lib/api/types'
-import { formatCost, formatDuration, formatRelative, formatTokens, formatTokenSummary, otherTokens, sumTokens, totalTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
+import { formatCost, formatDuration, formatRelative, formatTokens, formatTokenSplit, formatTokenSummary, otherTokens, sumTokens, totalTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
@@ -34,7 +35,7 @@ import { RerunReviewsDialog } from './RerunReviewsDialog'
 import { SendBackDialog } from './SendBackDialog'
 import { sendBackBlock } from '@/features/board/lib'
 import { RunVerify } from './RunVerify'
-import { canRetryMerge, useRetryMerge } from '@/features/board/merge'
+import { canRetryMerge, canSendBackFromMerge, useRetryMerge } from '@/features/board/merge'
 import { useRunBoard } from './hooks'
 import { RunStory } from './RunStory'
 import { describeError, estimateRerunCost, mergeHeaderState, outcomeLine, type MergeTone } from './lib/model'
@@ -104,9 +105,7 @@ function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail[
       {retro.status === 'running' && <span className="text-xs text-muted-foreground" data-testid="retro-status">Reviewing what this run learned…</span>}
       {retro.status === 'failed' && (
         <>
-          <Hint text={retro.error ?? 'The retro failed'}>
-            <span className="text-xs text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error.length > 60 ? `${retro.error.slice(0, 60)}…` : retro.error})` : ''}</span>
-          </Hint>
+          <span className="min-w-0 text-xs break-words text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error})` : ''}</span>
           <Button type="button" size="xs" variant="outline" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
         </>
       )}
@@ -159,14 +158,19 @@ export function RunHeader({
   })
   const canRerun = isIssue && !!r.pr && (r.status === 'succeeded' || r.status === 'waiting')
 
-  const canSendBack = isIssue && !!r.pr && r.status === 'succeeded'
+  const latestSeq = runs.reduce((m, x) => Math.max(m, x.seq), 0)
+  const notLatest = runs.length > 0 && r.seq < latestSeq
+  const canSendBackRun = isIssue && !!r.pr && r.status === 'succeeded'
   const wf = r.workflow_id
   const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
   const typeMap = useTypeMap()
   const wfMeta = wfList.data?.find((w) => w.meta.id === wf)?.meta
-  const board = useRunBoard(r)
+  const board = useRunBoard(r.workflow_id, r.kind)
   const merge = mergeHeaderState(r, detail.merge_stages, board.data)
   const retryMerge = useRetryMerge(wf ?? '')
+  const [retryingMerge, setRetryingMerge] = useState(false)
+  // the board decides the merge badge: until it loads, a succeeded run with a PR shows a skeleton, not a status that then flips
+  const boardPending = canSendBackRun && !!wf && board.isLoading
   const canRetry = !!merge?.card && canRetryMerge(merge.card)
   let position: number | null = null
   if (r.status === 'queued' && board.data && issueNo != null) {
@@ -177,8 +181,13 @@ export function RunHeader({
     }
   }
 
-  const sendBackCard = canSendBack && issueNo != null ? board.data?.cards?.find((c) => c.number === issueNo) : undefined
-  const sendBackReason = !canSendBack ? null : sendBackCard ? sendBackBlock(sendBackCard) : sendBackBlock({ state: 'open', merge_state: null, run: r })
+  const sendBackCard = canSendBackRun && issueNo != null ? board.data?.cards?.find((c) => c.number === issueNo) : undefined
+  const sendBackBlocked = !canSendBackRun ? null : sendBackCard ? sendBackBlock(sendBackCard) : sendBackBlock({ state: 'open', merge_state: null, run: r })
+  // a merged or closed PR: nothing to send back, so no button and no notice (an old run would carry it for ever)
+  const canSendBack = canSendBackRun && sendBackBlocked !== 'The PR is merged or closed'
+  const sendBackReason = !canSendBack ? null : notLatest ? `Run ${latestSeq} is the latest run of this ticket; send that one back` : sendBackBlocked
+  // after a failed merge the dialog opens with what failed, as the board card does
+  const sendBackFailure = sendBackCard && canSendBackFromMerge(sendBackCard) ? sendBackCard.merge_detail : null
   const title = r.kind === 'explore' ? 'Explore repository' : (r.issue?.title ?? `Ticket ${r.ticket}`)
   const running = r.steps.filter((s) => s.status === 'running')
   const elapsed = live || r.status === 'waiting' ? runWorkMs(r, now) : (r.duration_ms ?? runWorkMs(r))
@@ -209,7 +218,9 @@ export function RunHeader({
           {title}
         </h1>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
-          {merge
+          {boardPending
+            ? <Skeleton data-testid="run-status-skeleton" className="h-6 w-36 rounded-full" aria-label="Loading the merge state" />
+            : merge
             ? <span data-testid="run-merge-status" data-merge={merge.kind} className="inline-flex max-w-full min-w-0 break-words [&>*]:max-w-full [&>*]:whitespace-normal"><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
             : <StatusBadge status={r.status} />}
           {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
@@ -309,6 +320,7 @@ export function RunHeader({
             </span>
           </Tip>
         )}
+        <span data-testid="run-tokens-compact" className="w-full text-xs break-words text-muted-foreground md:hidden">{formatTokenSplit(t)}</span>
         {r.branch && (
           <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
             <GitBranchIcon className="size-3.5 shrink-0" aria-hidden />
@@ -370,7 +382,11 @@ export function RunHeader({
           </Button>
         )}
         {canRetry && merge?.card && (
-          <Button size="sm" variant="outline" data-testid="run-retry-merge" className="max-md:h-11" onClick={() => void retryMerge(merge.card!.number)}>
+          <Button size="sm" variant="outline" data-testid="run-retry-merge" className="max-md:h-11" disabled={retryingMerge} onClick={() => {
+            if (retryingMerge) return
+            setRetryingMerge(true)
+            void retryMerge(merge.card!.number).finally(() => setRetryingMerge(false))
+          }}>
             <RotateCcwIcon />Retry merge
           </Button>
         )}
@@ -421,6 +437,7 @@ export function RunHeader({
       <SendBackDialog
         number={sendingBack && issueNo != null ? issueNo : null}
         pr={r.pr?.number ?? null}
+        failure={sendBackFailure}
         onClose={() => setSendingBack(false)}
         onSent={(run) => { refresh(); onSelectSeq(run.seq) }}
       />

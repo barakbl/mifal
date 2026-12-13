@@ -88,6 +88,11 @@ describe('ContextTab', () => {
     const personal = [...document.querySelectorAll('[data-origin="personal"]')].map((n) => n.textContent ?? '')
     expect(personal.some((t) => t.includes('claude.ai eifo:what_to_watch_tonight (MCP)'))).toBe(true)
     expect(personal.some((t) => t.includes('deep-research'))).toBe(true)
+    // personal items are a tuning note, not an error: warn colours, never the failure colours
+    expect(document.querySelector('[data-origin="personal"]')?.className).toContain('status-warn')
+    expect(document.querySelector('[data-origin="personal"]')?.className).not.toContain('status-fail')
+    expect(screen.getByText(/Progress so far/).closest('span')).toHaveAttribute('title', 'Progress so far')
+    expect(screen.getByTestId('context-growth-axis')).toHaveTextContent('turn 1')
   })
 
   it('opens the prompt at a section when it is clicked', async () => {

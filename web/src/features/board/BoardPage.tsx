@@ -543,6 +543,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
               pr={sendingBack != null ? (cardsByNumber.get(sendingBack)?.run?.pr?.number ?? null) : null}
               failure={sendingBack != null && canRetryMerge(cardsByNumber.get(sendingBack) ?? {}) ? cardsByNumber.get(sendingBack)?.merge_detail : null}
               onClose={() => setSendingBack(null)}
+              onOpenRun={(run) => navigate(repoPath(repo, `/runs/${sendingBack ?? ''}/${run.seq}`))}
             />
 
             <CloseTaskDialog
