@@ -41,8 +41,9 @@ flake: it may be a real breakage.
 
 1. **Retry once inside the CI job.** Each `server (N)` shard runs `pytest -n auto --reruns 1 --reruns-delay 0 -m "not quarantine and not perf"
    --junitxml=junit.xml` and uploads `junit.xml` as `server-junit-shard-N-a<attempt>`; the `test` job merges the shard reports into the artifact `server-junit` (`.github/workflows/ci.yml`). Server tests
-   only: web tests (vitest) do not retry. Local runs and mifal's Tests step do not retry either, so flakes still show up
-   there. A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice
+   only: web tests (vitest) do not retry. Local runs do not retry, so flakes still show up
+   there. mifal's Tests step does not retry in general, but reruns known flaky tests once (see "Local flakes and the
+   known-flaky rerun" below). A retry is never hidden: pytest-rerunfailures writes one `<testcase>` per attempt, so a test that appears twice
    and passes the second time is a flake, and mifal records it even when the job is green.
 2. **Record every flake.** When the merge stage ends it reads the report of the run on the PR head
    (`runtime/junit.py`; the failed jobs' log is the fallback, `FAILED <nodeid>` lines and vitest `FAIL` lines).

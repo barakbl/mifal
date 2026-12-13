@@ -279,6 +279,19 @@ def test_a_candidate_of_another_repo_is_not_confirmed(tmp_path: Path, vault: bra
     assert not out.qualified and len(learning_gate.open_candidates(vault)) == 2
 
 
+def test_expire_with_a_repo_removes_and_logs_only_that_repos_candidates(tmp_path: Path, vault: brain.Vault) -> None:
+    t0 = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    learning_gate.gate(vault, REPO, [lr("Mine", trigger="observation")], evidence_of(tmp_path, run_of(1)), now=t0)
+    learning_gate.gate(vault, "x/y", [lr("Theirs", trigger="observation")], evidence_of(tmp_path, run_of(2)), now=t0)
+    late = t0 + timedelta(days=31)
+    assert [c["title"] for c in learning_gate.expired_candidates(vault, REPO, now=late)] == ["Mine"]
+    assert len(learning_gate.load_candidates(vault)) == 2  # listing removes nothing
+    assert [c["title"] for c in learning_gate.expire(vault, now=late, repo=REPO)] == ["Mine"]
+    assert [c["title"] for c in learning_gate.load_candidates(vault)] == ["Theirs"]
+    assert learning_gate.stats(vault, REPO, now=late).expired == 1
+    assert learning_gate.stats(vault, "x/y", now=late).expired == 0
+
+
 def test_a_candidate_expires_after_30_days(tmp_path: Path, vault: brain.Vault) -> None:
     t0 = datetime(2026, 10, 1, tzinfo=timezone.utc)
     learning_gate.gate(vault, REPO, [lr(trigger="observation")], evidence_of(tmp_path, run_of(1)), now=t0)

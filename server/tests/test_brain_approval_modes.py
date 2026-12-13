@@ -276,3 +276,62 @@ def test_the_librarian_merges_quiet_notes_only_with_the_setting(vault: Vault, co
     assert (vault.path / f"{nid}.md").is_file() is merged
     assert [n.id for n in vault.pending(REPO).notes] == ([] if merged else [nid])
     assert [a.id for a in vault.auto_merged(REPO)] == ([nid] if merged else [])
+
+
+def _expired_cand(cid: str, repo: str, title: str) -> dict:
+    return {"id": cid, "repo": repo, "title": title, "first_seen": "2020-01-01T00:00:00Z", "evidence": [], "runs": []}
+
+
+class _Failing:
+    async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+        from mifal.runtime.ports import AgentResult
+
+        return AgentResult(status="error", text="", error="boom")
+
+
+def _librarian_env(code: Path, agents: object):  # type: ignore[no-untyped-def]
+    from types import SimpleNamespace
+
+    from mifal.schemas import RuntimeSettings
+
+    return SimpleNamespace(
+        project=SimpleNamespace(root=code, mifal_dir=code / ".mifal", home=code / "home"),
+        settings=RuntimeSettings(repo=REPO, brain_approval="everything"), ports=SimpleNamespace(agents=agents, github=None),
+        bus=SimpleNamespace(brain=lambda: None, knowledge=lambda: None), background=None,
+    )
+
+
+def test_the_librarian_expires_only_its_own_repos_candidates_after_the_commit(
+    vault: Vault, code: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from mifal.runtime import learning_gate
+
+    monkeypatch.setattr(learning_gate, "enabled", lambda home: True)
+    learning_gate._save_candidates(vault, [_expired_cand("c-a", REPO, "Mine"), _expired_cand("c-b", "other/repo", "Theirs")])
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    briefs: list[str] = []
+
+    class _Spy(_Writer):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            briefs.append(req.prompt)
+            return await super().run(req, on_trace)
+
+    res = asyncio.run(librarian.run_librarian(_librarian_env(code, _Spy()), REPO))  # type: ignore[arg-type]
+    assert res.status == "updated"
+    assert "Mine" in briefs[0] and "Theirs" not in briefs[0]
+    assert [c["id"] for c in learning_gate.load_candidates(vault)] == ["c-b"]
+
+
+def test_a_failed_librarian_run_keeps_the_expired_candidates(vault: Vault, code: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from mifal.runtime import learning_gate
+
+    monkeypatch.setattr(learning_gate, "enabled", lambda home: True)
+    learning_gate._save_candidates(vault, [_expired_cand("c-a", REPO, "Mine"), _expired_cand("c-b", "other/repo", "Theirs")])
+    vault.write_raw("run", "x", "learned", repo=REPO, stem="rx")
+    res = asyncio.run(librarian.run_librarian(_librarian_env(code, _Failing()), REPO))  # type: ignore[arg-type]
+    assert res.status == "failed"
+    assert sorted(c["id"] for c in learning_gate.load_candidates(vault)) == ["c-a", "c-b"]

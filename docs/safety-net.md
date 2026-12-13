@@ -54,9 +54,24 @@ Unknown keys are ignored; a bad value is an error naming the key.
 ## Endpoints, screens and what is not built yet
 
 - `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`.
-- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (survey), `/r/<repo>/net/gauges` (a placeholder until the gauges ticket of #684).
+- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (the survey, and once the net runs its program page), `/r/<repo>/net/<issue>/surface` (the surface map), `/r/<repo>/net/<issue>/findings` (findings), `/r/<repo>/net/gauges` (a landmark page only: it says the gauges appear after the first round; the gauges themselves are on the program page and the board card).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
+
+## Following a net (#691)
+
+Where a person follows a running net (`web/src/features/net/`):
+
+- **The program page**, `/r/<repo>/net/<issue>` once the net runs (`NetProgram.tsx`, `NetRounds.tsx`): the stop state, the
+  three gauges (surface, reach, mutation) against their targets, the rounds with the change since the last one, the
+  child tickets, and the final report (`FinalReport.tsx`) when the net is done.
+- **The surface map**, `/r/<repo>/net/<issue>/surface` (`SurfaceMapPage.tsx`), fed by `GET /net/{issue}/surface`
+  (`net_surface_map.py`): every surface with its kind and status. Opening one shows its detail in a sheet
+  (`SurfaceDetailSheet.tsx`).
+- **The gauges** (`Gauge.tsx`): a full gauge on the program page and a mini gauge on the board card, each with its
+  target and the change since the last round. A gauge that cannot be measured is shown as unavailable.
+- **The board card** (`NetCardBody.tsx`): on the net's umbrella card on the board: the state, the three mini gauges, the
+  round and the tickets, and a link to the program page.
 
 ## Gauge loop (#690)
 

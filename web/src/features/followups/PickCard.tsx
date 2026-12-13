@@ -47,7 +47,7 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
       setError(errText(e))
     } finally {
       setBusy(false)
-      void ops.refresh()
+      ops.refresh().catch(() => {})  // a stale list is not an error of the action
     }
   }
 
@@ -132,7 +132,7 @@ export function FixedList({ fixed, pendingIds }: { fixed: FollowUpFixed[]; pendi
       setError(errText(e))
     } finally {
       setBusy(false)
-      void ops.refresh()
+      ops.refresh().catch(() => {})  // a stale list is not an error of the action
     }
   }
   if (fixed.length === 0) return null

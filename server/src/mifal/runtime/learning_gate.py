@@ -521,12 +521,30 @@ def take_candidate(
         return cand
 
 
-def expire(vault: Vault, now: datetime | None = None, days: int = EXPIRE_DAYS) -> list[dict[str, Any]]:
-    """Remove candidates first seen more than `days` days ago and not confirmed since; returns them."""
+def _expired_in(items: list[dict[str, Any]], repo: str | None, now: datetime | None, days: int) -> list[dict[str, Any]]:
+    cutoff = _now(now) - timedelta(days=days)
+    return [
+        c for c in items
+        if (repo is None or c.get("repo") == repo) and (_when(str(c.get("first_seen") or "")) or cutoff) < cutoff
+    ]
+
+
+def expired_candidates(
+    vault: Vault, repo: str | None = None, now: datetime | None = None, days: int = EXPIRE_DAYS,
+) -> list[dict[str, Any]]:
+    """The candidates (of `repo`, or of every repo) first seen more than `days` days ago. Changes nothing."""
+    with vault.lock:
+        return _expired_in(load_candidates(vault), repo, now, days)
+
+
+def expire(
+    vault: Vault, now: datetime | None = None, days: int = EXPIRE_DAYS, repo: str | None = None,
+) -> list[dict[str, Any]]:
+    """Remove candidates first seen more than `days` days ago and not confirmed since; returns them.
+    With `repo`, only that repo's candidates are removed and logged."""
     with vault.lock:
         items = load_candidates(vault)
-        cutoff = _now(now) - timedelta(days=days)
-        gone = [c for c in items if (_when(str(c.get("first_seen") or "")) or cutoff) < cutoff]
+        gone = _expired_in(items, repo, now, days)
         if not gone:
             return []
         keep = [c for c in items if c not in gone]
@@ -632,7 +650,7 @@ def gate(
     """Check the evidence, apply the bar. Candidates and the event log are updated (under the vault lock)."""
     out = Gated()
     with vault.lock:
-        out.expired = expire(vault, now)
+        out.expired = expire(vault, now, repo=repo)
         items = load_candidates(vault)
         stamp = _iso(_now(now))
         confirmed_ids: set[str] = set()

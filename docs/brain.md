@@ -258,9 +258,10 @@ added or changed (`brain.stray_notes`) is sent back to it once to move, and what
 (`brain.remove_strays`). `lint` flags strays that are already in the vault ("outside the vault layout"), and after every
 approval a lint run is scheduled (it costs no agent run when there is nothing to fix).
 
-**Measuring use.** The run digest (`retro.run_digest`) has a "Brain use" line per agent step: vault `Read`s and brain
-searches counted from the step's trace (tool calls whose input mentions the vault path or `mifal brain search`), and
-which notes were read. There is no embedding search; the only automatic retrieval is the failure search above.
+**Measuring use.** The run digest (`retro.run_digest`) has a "Brain use" line per agent step: vault reads and brain
+searches counted from the step's trace (`retro.brain_use`), and which notes were read. A vault read is a tool call
+whose input mentions the vault path. A search is only a Bash command that runs `mifal brain search`; the words inside an
+Edit or a grep do not count (see section 11, "A real search"). There is no embedding search; the only automatic retrieval is the failure search above.
 
 **Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
 Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every
