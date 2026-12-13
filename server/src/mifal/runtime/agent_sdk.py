@@ -943,23 +943,34 @@ def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
     return "subscription" if src.strip().lower() == "none" else "api"
 
 
+#: #739: Claude Code puts its own 1-hour breakpoints on the system prompt and the tools, and the API rejects a 5-minute
+#: breakpoint (the default `ephemeral`) after a 1-hour one. Ours must be 1 hour too (scripts/probe_cache_blocks.py).
+CACHE_BREAKPOINT = {"type": "ephemeral", "ttl": "1h"}
+
+
 def _prompt_input(req: AgentRequest) -> Any:
     """The prompt as text, or (#612) a streaming user message with the images attached as base64 blocks. An image that
     cannot be read is left out (its path is in the prompt text); with none left the prompt is plain text."""
     blocks: list[dict[str, Any]] = []
+    shared = req.prompt[: req.prompt_shared] if 0 < req.prompt_shared < len(req.prompt) else ""
     for path in req.images:
         try:
             data = base64.b64encode(path.read_bytes()).decode("ascii")
         except OSError:
             continue
         blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
-    if not blocks:
+    if not blocks and not shared:
         return req.prompt
+    # #739: the part the reviewers of a round share is its own block with a cache breakpoint; the role part follows
+    text: list[dict[str, Any]] = (
+        [{"type": "text", "text": shared, "cache_control": CACHE_BREAKPOINT}, {"type": "text", "text": req.prompt[len(shared):]}]
+        if shared else [{"type": "text", "text": req.prompt}]
+    )
 
     async def stream() -> Any:
         yield {
             "type": "user", "parent_tool_use_id": None, "session_id": "default",
-            "message": {"role": "user", "content": [{"type": "text", "text": req.prompt}, *blocks]},
+            "message": {"role": "user", "content": [*text, *blocks]},
         }
 
     return stream()

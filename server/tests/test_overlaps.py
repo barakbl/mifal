@@ -36,7 +36,7 @@ def make(tmp_path, responses=None, other: bool = True) -> tuple[Harness, Spy, in
         h.gh.add_issue("Other ticket", number=OTHER)
         pr = h.gh.create_pr(f"mifal/issue-{OTHER}", "main", "mifal(#50): other", "## Plan\n\nMove the guard.\nSecond line.\nThird line.\n\n## Checks\n\nx")
         h.gh.set_pr_files(pr.number, ["engine.py", "tests/test_engine.py"])
-    n = h.gh.add_issue("Fix the thing", labels=("mifal:ready",)).number
+    n = h.gh.add_issue("Fix the thing in engine.py and src/", labels=("mifal:ready",)).number
     return h, spy, n
 
 
@@ -71,9 +71,9 @@ def test_planner_brief_lists_prs_and_runs_with_files_capped_at_ten(tmp_path):
         await h.run_to_idle()
         brief = spy.prompts("planner")[0]
         assert "## In flight" in brief
-        listed = [int(x) for x in __import__("re").findall(r"^### #(\d+) ", brief, __import__("re").M)]
+        listed = [int(x) for x in __import__("re").findall(r"^- #(\d+) ", brief, __import__("re").M)]
         assert listed == list(range(31, 21, -1))  # newest first, 10 of the 12
-        assert "`src/file31.py`" in brief and "Plan of 31." in brief
+        assert "`src/file31.py`" in brief  # #739: one line per ticket, no plan lines
         assert "file20.py" not in brief
         assert h.record(n).status == "succeeded"
         await h.rt.stop()

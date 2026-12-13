@@ -1,0 +1,77 @@
+"""The review panel rule (#739): which reviewers a change needs. Pure, no agents."""
+
+from __future__ import annotations
+
+from mifal.runtime.review_panel import PanelDecision, decide, panel_name
+
+SITE_STAT = [("public/index.html", 40, 10), ("public/style.css", 30, 5), ("docs/site.md", 10, 2), ("tests/test_site.py", 20, 0)]
+SITE_DIFF = "diff --git a/public/index.html b/public/index.html\n+<nav>menu</nav>\n"
+PANEL = ("ui", "ux", "docs", "code", "security")
+
+
+def runs(stat, diff=SITE_DIFF, risk="low", labels=(), run_on=None) -> dict[str, bool]:
+    return {p: decide(p, stat=stat, diff=diff, risk=risk, labels=list(labels), run_on=run_on).run for p in PANEL}
+
+
+def test_panel_names_come_from_the_agent_file():
+    assert [panel_name(f) for f in ("agent-reviewer.md", "agent-security.md", "agent-docs-review.md", "agent-ui.md", "agent-ux.md")] == [
+        "code", "security", "docs", "ui", "ux"]
+    assert panel_name("agent-coder.md") is None and panel_name(None) is None
+
+
+def test_a_small_low_risk_site_change_skips_code_and_security_with_a_reason():
+    assert runs(SITE_STAT) == {"ui": True, "ux": True, "docs": True, "code": False, "security": False}
+    d = decide("security", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=[], run_on=None)
+    assert d == PanelDecision(False, "small low-risk site change: security review not needed")
+
+
+def test_a_fetch_in_site_js_brings_security_back():
+    stat = [*SITE_STAT, ("public/site.js", 12, 0)]
+    diff = SITE_DIFF + "diff --git a/public/site.js b/public/site.js\n+fetch('/api/x')\n"
+    assert all(runs(stat, diff).values())
+
+
+def test_a_server_change_runs_all_five():
+    stat = [*SITE_STAT, ("server/src/mifal/api.py", 3, 1)]
+    assert all(runs(stat).values())
+
+
+def test_risk_above_low_or_300_lines_runs_all_five():
+    assert all(runs(SITE_STAT, risk="medium").values())
+    assert all(runs([("public/index.html", 290, 10)]).values())
+    assert not all(runs([("public/index.html", 290, 9)]).values())  # 299 lines is still small
+
+
+def test_a_docs_only_change_runs_docs_and_code():
+    # UI and UX run on every change by default (the seed's `paths` keep them off docs); pinned to the panel they follow it
+    got = runs([("docs/site.md", 5, 1)], run_on="panel")
+    assert got == {"ui": False, "ux": False, "docs": True, "code": True, "security": False}
+    assert runs([("docs/site.md", 5, 1)])["code"] and not runs([("docs/site.md", 5, 1)])["security"]
+
+
+def test_sensitive_paths_run_everyone():
+    for path in (".github/workflows/ci.yml", ".mifal/workflows/default/v2.yaml", "public/auth.js", "docs/secrets.md", ".env.example"):
+        assert all(runs([(path, 1, 0)]).values()), path
+
+
+def test_a_file_outside_the_non_runtime_set_runs_everyone():
+    assert all(runs([("web/src/app.tsx", 3, 1)]).values())
+    assert all(runs([("scripts/build.sh", 3, 1)]).values())
+
+
+def test_run_on_every_pins_a_reviewer_and_panel_makes_the_rest_follow_the_rule():
+    assert decide("security", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=[], run_on="every").run
+    assert not decide("ui", stat=[("docs/a.md", 1, 0)], diff="", risk="low", labels=[], run_on="panel").run
+    assert decide("ui", stat=[("docs/a.md", 1, 0)], diff="", risk="low", labels=[], run_on=None).run  # UI: every by default
+
+
+def test_a_review_label_always_runs_that_reviewer():
+    d = decide("security", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=["mifal:ready", "Review:Security"], run_on=None)
+    assert d.run
+    assert not decide("code", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=["review:security"], run_on=None).run
+
+
+def test_unknown_diff_or_risk_runs_everyone():
+    assert decide("security", stat=None, diff="", risk="low", labels=[], run_on=None).run
+    assert decide("security", stat=SITE_STAT, diff="", risk=None, labels=[], run_on=None).run
+    assert decide(None, stat=SITE_STAT, diff="", risk="low", labels=[], run_on=None).run  # a custom agent

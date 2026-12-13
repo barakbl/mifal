@@ -473,6 +473,37 @@ Each step's cache-read and cache-write tokens (`tokens.cache_read`, `tokens.cach
 detail and in the cost tooltip of the timeline, and the join's summary ends with the reviewers' total, for example
 "Reviewers: 212k tokens read from cache, 61k written".
 
+*Two blocks (#739).* In #734 each follower still wrote 54–56k tokens of cache against the leader's 58k, because the
+brief went to Claude Code as one text block: the cache entry covered the whole block, whose end is the role part, so
+a follower could only read the system prompt and the tools. Now `build_brief` records `Brief.shared_len` (where
+`## Your role` begins) and `AgentRequest.prompt_shared` carries it; `agent_sdk._prompt_input` sends a streaming user
+message with two text blocks, the shared part with `cache_control` and the role part after it (images, if any,
+follow). `scripts/probe_cache_blocks.py` checked on a real call (Claude Code, `claude-sonnet-5-5`) that Claude
+Code keeps a caller's marker on an input block, with one catch: **the marker must be `{"type": "ephemeral", "ttl":
+"1h"}`**. Claude Code puts its own 1-hour breakpoints on the system prompt and tools, and the API answers 400
+("a ttl='1h' cache_control block must not come after a ttl='5m' cache_control block") to the default 5-minute one.
+Two sessions that share a 20k-token first block and differ in the role part (13 Dec 2026):
+
+| | cache written | cache read |
+|---|---|---|
+| one block (before), 2nd session | 19,573 | 10,984 (system prompt and tools only) |
+| two blocks (after), 2nd session | 8,378 | 22,550 (system prompt, tools and the shared block) |
+
+What the follower still writes is the role part and what Claude Code appends after the user message (reminders, the
+skill and tool lists; about 8k tokens on the machine of the probe). A retry note is appended at the end, so the first
+block stays the same. A resumed session (`resume_session`) and the other roles send one block. The fake runner records
+`(node name, prompt, prompt_shared)` in `prompts_seen`; `tests/test_review_stagger.py` checks that the reviewers of a
+round send the same first block and different second ones.
+
+*Smaller briefs (#739).* A reviewer's "Progress so far" gives each earlier step its summary and a link to its full
+output (`Full output: <path>`), not the output itself. The plan is not repeated there: its entry is the planner's
+`Risk: <level> — <note>` and the overlap lines (`May conflict with #n in <file>`); decisions, contracts and "Where to
+look" carry the rest. The planner's "In flight" lists one line per ticket (`- #n title (PR|run): files`), only for
+tickets whose files (a folder or file name) are named in the issue or whose title shares a long word with it
+(`in_flight.overlapping`); "Current API and conventions" is left out unless the issue names a `server/` or `web/src/`
+path (`brief.wants_api_inventory`). `tests/test_runner_brief.py` holds a budget for a #734-like reviewer brief
+(under 40,000 characters and at least 25% under the same brief with full outputs) and the planner's shrink.
+
 **Run page: "Where to look" (issue #249).** Between the stack strip and the timeline the run page shows the
 `where_to_look` block of the run record (`web/src/features/runs/WhereToLook.tsx`): changed files the plan did not
 name, shared files, deleted or renamed tests, then the Coder's deviations and open points (with a "Round N" chip once

@@ -36,6 +36,8 @@ export type NodePatch = Partial<{
   effort: Effort | null
   /** agent node: git pathspec globs; the step runs only when a changed file matches (null = always) */
   paths: string[] | null
+  /** reviewer agent node: which changes it runs on (null = the reviewer's default) */
+  run_on: 'every' | 'panel' | null
   /** research node */
   max_agents: number
   max_rounds: number
@@ -51,7 +53,7 @@ export type NodePatch = Partial<{
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], join: ['lean_review_rounds', 'check_blocking_findings'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths', 'run_on'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], join: ['lean_review_rounds', 'check_blocking_findings'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

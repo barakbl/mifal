@@ -113,6 +113,8 @@ class Harness:
     workflow: str | None = "default"
     #: keep the seed's `paths` filters (UI/UX reviewers only run for web/** changes); off so every reviewer runs
     keep_paths: bool = False
+    #: #739: keep the review panel rule (a small low-risk change skips Code and Security); off so every reviewer runs
+    panel: bool = False
     #: issue #622: the board's autonomy default (None = 3, decide for me: the Planner never asks)
     autonomy: int | None = None
 
@@ -135,14 +137,15 @@ class Harness:
         self.agents = FakeAgentRunner(script)
         self.git = GitCli(self.root)
         self.ports = Ports(github=self.gh, git=self.git, agents=self.agents, checks=self.checks, fake=True)  # type: ignore[arg-type]
-        if not self.keep_paths:
-            self._drop_paths()
+        if not self.keep_paths or not self.panel:
+            self._drop_paths(drop_paths=not self.keep_paths)
         if self.workflow is not None:
             WorkflowStore(self.project).set_active(self.workflow, 1)
         self.rt = self.make_runtime()
 
-    def _drop_paths(self) -> None:
-        """Rewrite version 1 of every workflow without agent `paths`, so engine tests run all five reviewers."""
+    def _drop_paths(self, drop_paths: bool = True) -> None:
+        """Rewrite version 1 of every workflow without agent `paths` and with `run_on: every`, so engine tests run all five
+        reviewers."""
         from mifal.util import atomic_write
         from mifal.workflows import _dump, version_file_name
 
@@ -151,7 +154,10 @@ class Harness:
             v = store.version(wf_id, 1)
             for node in v.graph.nodes:
                 if node.type == "agent":
-                    node.paths = None
+                    if drop_paths:
+                        node.paths = None
+                    if not self.panel:
+                        node.run_on = "every"
             atomic_write(store._versions_dir(wf_id) / version_file_name(1), _dump(v.model_dump(mode="json")))
 
     def make_runtime(self, mode: str = "ui") -> Runtime:

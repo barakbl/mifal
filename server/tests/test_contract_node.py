@@ -165,7 +165,7 @@ def test_a_breaking_contract_makes_the_plan_high_risk_with_a_decision_that_lists
         h = Harness(tmp_path, responses=[planner("[fake:contract-breaking]")])
         spy = Spy(h.agents)
         h.ports.agents = spy  # type: ignore[assignment]
-        n = h.issue()
+        n = h.issue("Change the API in server/src/mifal/api")
         await h.rt.start()
         await h.run_to_idle(timeout=20)
         rec = h.record(n)
