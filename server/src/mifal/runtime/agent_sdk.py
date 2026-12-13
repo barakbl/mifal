@@ -47,6 +47,13 @@ from .web_access import WebAccess
 _INTERRUPT_WAIT_S = 5.0
 _PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "NotebookEdit"}
 _PATH_KEYS = ("file_path", "path", "notebook_path")
+#: #751: the SDK reads one CLI message (a Read of an image is one, as base64) into a buffer of this size; its own default
+#: is 1 MB and a bigger message kills the step
+MAX_BUFFER_BYTES = 16 * 1024 * 1024
+#: #751: a Read of an image over this size is refused (base64 grows it by a third and the model downsizes it anyway)
+IMAGE_READ_LIMIT_BYTES = 700 * 1024
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+_BUFFER_ERROR_RE = re.compile(r"exceeded maximum buffer size of (\d+) bytes")
 #: tools that may also read under `AgentRequest.read_dirs` (Claude Code's memory and temp dirs); writes stay in `cwd`
 _READ_ONLY_PATH_TOOLS = {"Read", "Glob", "Grep"}
 #: tools whose `command` input is a shell command (Monitor runs a script and streams its output)
@@ -575,6 +582,35 @@ def bash_denial(
     return bash_check(command, cwd, curl_dir, web, shell_cwd)[0]
 
 
+def scratch_dir(step_dir: Path) -> Path:
+    """#751: where an agent puts a resized copy of an image: the step folder's own `scratch/`, outside the worktree."""
+    return step_dir / "scratch"
+
+
+def image_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, scratch: Path | None = None) -> str | None:
+    """#751: reason to refuse a `Read` of an image over `IMAGE_READ_LIMIT_BYTES` (one huge message kills the step)."""
+    if tool_name != "Read":
+        return None
+    raw = tool_input.get("file_path")
+    if not raw:
+        return None
+    p = Path(os.path.expanduser(str(raw)))
+    path = p if p.is_absolute() else cwd / p
+    if path.suffix.lower() not in _IMAGE_SUFFIXES:
+        return None
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= IMAGE_READ_LIMIT_BYTES:
+        return None
+    out = f"{scratch}/{path.stem}.png" if scratch is not None else f"<a scratch folder>/{path.stem}.png"
+    return (
+        f"this image is {size // 1024} KB, too large to read (limit {IMAGE_READ_LIMIT_BYTES // 1024} KB); make a smaller "
+        f"copy first: `mkdir -p {scratch or '<scratch>'} && sips -Z 1200 {raw} --out {out}`, then Read that"
+    )
+
+
 def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
     allow_write: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
@@ -583,7 +619,9 @@ def tool_denial(
     if tool_name in _SHELL_TOOLS:
         return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web, shell_cwd)
     if tool_name in _PATH_TOOLS:
-        return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write)
+        return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write) or image_denial(
+            tool_name, tool_input, cwd, scratch_dir(curl_dir) if curl_dir is not None else None,
+        )
     if tool_name == "WebFetch" and web is not None:
         return _web_url_denial("WebFetch", str(tool_input.get("url", "")), web)
     return None
@@ -861,10 +899,24 @@ def _result_error(rm: ResultMessage) -> str:
     return f"Agent failed: {detail}"[:600]
 
 
-def exception_message(exc: BaseException) -> str:
+def last_tool_label(name: str, tool_input: Any) -> str:
+    """#751: `Read web/shot.png`: the tool and its file (or command) for a message about the call that failed."""
+    data = tool_input if isinstance(tool_input, dict) else {}
+    target = next((str(data[k]) for k in (*_PATH_KEYS, "command", "url") if data.get(k)), "")
+    return f"{name} {target[:200]}".strip()
+
+
+def exception_message(exc: BaseException, last_tool: str | None = None) -> str:
     if isinstance(exc, CLINotFoundError):
         return CLI_MISSING_MESSAGE
     text = str(exc).strip() or type(exc).__name__
+    if (m := _BUFFER_ERROR_RE.search(text)) is not None:
+        mb = int(m.group(1)) / (1024 * 1024)
+        at = f" at {last_tool}" if last_tool else ""
+        return (
+            f"The agent read a message larger than the SDK's limit ({mb:g} MB){at}. "
+            "Retry the step; for an image, make a smaller copy first (sips -Z 1200)."
+        )
     if _AUTH_HINT_RE.search(text):
         return AUTH_MESSAGE
     return f"Agent runtime error: {text}"[:600]
@@ -881,7 +933,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
     web = req.web
-    read_dirs = [*req.read_dirs, *([_web.downloads_dir(req.step_dir)] if web is not None else [])]  # read what it fetched
+    read_dirs = [*req.read_dirs, scratch_dir(req.step_dir), *([_web.downloads_dir(req.step_dir)] if web is not None else [])]
     return ClaudeAgentOptions(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
@@ -890,6 +942,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         allowed_tools=list(req.tools),
         disallowed_tools=list(req.disallowed_tools if req.disallowed_tools is not None else DENIED_TOOLS),
         permission_mode="dontAsk",
+        max_buffer_size=MAX_BUFFER_BYTES,
         max_turns=req.max_turns,
         max_budget_usd=req.max_budget_usd,
         setting_sources=["project"],
@@ -919,6 +972,8 @@ class _State:
     #: a rate-limit event with status "rejected": when the limit resets (the SDK's own reading of the header)
     reset_at: datetime | None = None
     last_text: str = ""
+    #: #751: the last tool call (`Read web/shot.png`), for the message when the SDK cannot decode what came back
+    last_tool: str | None = None
     model: str | None = None
     billing: Literal["api", "subscription"] | None = None
     #: #714: the init message's payload and every `commands_changed` payload, for the Context tab
@@ -1001,7 +1056,7 @@ class SdkAgentRunner:
                 await asyncio.shield(driver)
             raise
         except Exception as e:  # SDK or CLI failure
-            return self._fail(exception_message(e), on_trace, started, state)
+            return self._fail(exception_message(e, state.last_tool), on_trace, started, state)
 
     async def _drive(
         self, client: ClaudeSDKClient, req: AgentRequest, mapper: TraceMapper, on_trace: TraceSink, state: _State
@@ -1024,6 +1079,9 @@ class SdkAgentRunner:
                     texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
                     if texts:
                         state.last_text = "\n".join(texts)
+                    for b in msg.content:
+                        if isinstance(b, ToolUseBlock):
+                            state.last_tool = last_tool_label(b.name, b.input)
                 for entry in mapper.map(msg):
                     on_trace(entry)
                 if isinstance(msg, ResultMessage):
