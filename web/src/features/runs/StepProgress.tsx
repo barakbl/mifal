@@ -109,6 +109,7 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
       />
     </div>
   )
+  const failures = counts?.failures ?? []
   const stallText = quiet != null ? `No progress for ${Math.floor(quiet / 60_000)} minutes` : null
 
   if (compact) {
@@ -118,12 +119,16 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
           {bar}
           <span className={cn('shrink-0 text-[10.5px] tabular-nums', waiting ? 'text-muted-foreground' : failing ? 'text-status-fail-text' : 'text-muted-foreground')}>{text}</span>
         </div>
-        {stallText && <span data-testid="progress-stalled" className="text-[11px] text-status-warn-text">{stallText}</span>}
+        {stallText && <span role="status" data-testid="progress-stalled" className="text-[11px] text-status-warn-text">{stallText}</span>}
+        {failures[0] && (
+          <span role="status" data-testid="progress-failures-compact" className="min-w-0 truncate font-mono text-[10.5px] text-status-fail-text" title={failures[0]}>
+            {failures[0]}{counts && counts.failed > 1 ? <span className="font-sans text-muted-foreground"> +{num(counts.failed - 1)} more</span> : null}
+          </span>
+        )}
       </div>
     )
   }
 
-  const failures = counts?.failures ?? []
   const shown = failures.slice(0, FAILURES_SHOWN)
   return (
     <div className="flex flex-col gap-1 pl-6" data-testid="step-progress">
@@ -143,16 +148,16 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
           {counts.current && <Hint text={counts.current}><span className="min-w-0 flex-1 truncate font-mono">{counts.current}</span></Hint>}
         </div>
       )}
-      {stallText && <span data-testid="progress-stalled" className="text-[11px] font-medium text-status-warn-text">{stallText}</span>}
+      {stallText && <span role="status" data-testid="progress-stalled" className="text-[11px] font-medium text-status-warn-text">{stallText}</span>}
       {shown.length > 0 && (
-        <ul data-testid="progress-failures" className="space-y-0.5" aria-label="Failed tests so far">
+        <div role="status" aria-live="polite"><ul data-testid="progress-failures" className="space-y-0.5" aria-label="Failed tests so far">
           {shown.map((f) => (
             <li key={f} className="truncate font-mono text-[10.5px] text-status-fail-text"><Hint text={f}>{f}</Hint></li>
           ))}
           {counts && counts.failed > shown.length && (
             <li className="text-[10.5px] text-muted-foreground"><Hint text={failures.slice(FAILURES_SHOWN).join('\n') || undefined}>+{num(counts.failed - shown.length)} more</Hint></li>
           )}
-        </ul>
+        </ul></div>
       )}
     </div>
   )

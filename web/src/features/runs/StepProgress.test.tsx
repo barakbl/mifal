@@ -104,6 +104,20 @@ describe('StepProgress with live counts', () => {
     expect(screen.getByText('~50%')).toBeInTheDocument()
   })
 
+  it('names the first failed test under the bar in the compact variant', () => {
+    render(<StepProgress compact startedAt={at(0)} now={T0 + 10_000} estimateMs={null} progress={counts({ failed: 3, failures: ['tests/test_a.py::test_one', 'tests/test_b.py::test_two', 'tests/test_c.py::test_three'] })} />)
+    const el = screen.getByTestId('progress-failures-compact')
+    expect(el).toHaveTextContent('tests/test_a.py::test_one')
+    expect(el).toHaveTextContent('+2 more')
+    expect(el).toHaveAttribute('role', 'status')
+  })
+
+  it('announces the stall hint and the failure list', () => {
+    render(<StepProgress startedAt={at(0)} now={T0 + 7 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
+    expect(screen.getByTestId('progress-stalled')).toHaveAttribute('role', 'status')
+    expect(screen.getByTestId('progress-failures').parentElement).toHaveAttribute('role', 'status')
+  })
+
   it('shows an amber hint when no test finished for 5 minutes, only as a hint', () => {
     render(<StepProgress startedAt={at(0)} now={T0 + 7 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
     expect(screen.getByTestId('progress-stalled')).toHaveTextContent('No progress for 6 minutes')

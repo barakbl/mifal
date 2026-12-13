@@ -32,14 +32,18 @@ function Toggle<T extends string>({ label, value, options, onChange, testId }: {
 
 function Shot({ side, path, ticket, seq, alt }: { side: string; path: string | null; ticket: string; seq: number; alt: string }) {
   const repo = useRepoId()
+  const [failed, setFailed] = useState(false)
   return (
     <figure className="min-w-0 space-y-1">
       <figcaption className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{side}</figcaption>
-      {path ? (
+      {path && !failed ? (
+        <>
         <a href={api.phoneShotUrl(repo, ticket, seq, path)} target="_blank" rel="noreferrer" aria-label={`Open ${alt} full size`} className="block min-h-11">
-          <img src={api.phoneShotUrl(repo, ticket, seq, path)} alt={alt} loading="lazy" className="max-h-[32rem] w-full max-w-[360px] rounded-lg border object-top object-cover" />
+          <img src={api.phoneShotUrl(repo, ticket, seq, path)} alt={alt} loading="lazy" className="max-h-[32rem] w-full max-w-[360px] rounded-lg border object-top object-cover" onError={() => setFailed(true)} />
         </a>
-      ) : <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">No {side} shot</p>}
+        <p className="text-[11px] text-muted-foreground">Tap to open full size</p>
+        </>
+      ) : <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">{path ? `The ${side} shot could not be loaded` : `No ${side} shot`}</p>}
     </figure>
   )
 }
@@ -51,12 +55,24 @@ function RouteShots({ route, size, theme, ticket, seq }: { route: PhoneRouteShot
       <h4 className="break-all font-mono text-xs font-semibold">{route.pattern}</h4>
       {pair ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Shot side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${size} px, ${theme}`} />
-          <Shot side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${size} px, ${theme}`} />
+          <Shot key={pair.before ?? "none"} side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${size} px, ${theme}`} />
+          <Shot key={pair.after ?? "none"} side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${size} px, ${theme}`} />
         </div>
       ) : <p className="text-xs text-muted-foreground">No shots at {size} px, {theme}.</p>}
     </section>
   )
+}
+
+/** The engine's skip strings ("before: time limit", "audit error: X") in plain words; unknown ones pass through. */
+export function skipReason(reason: string): string {
+  const m = /^(before|after|audit)?:?\s*(.*)$/i.exec(reason.trim())
+  const side = m?.[1]?.toLowerCase()
+  const rest = (m?.[2] ?? reason).trim()
+  const when = side === 'before' || side === 'after' ? ` for the ${side} shot` : ''
+  if (/^time limit$/i.test(rest)) return `ran out of time${when}`
+  const err = /^audit error:?\s*(.*)$/i.exec(reason.trim())
+  if (err) return `the audit failed${err[1] ? ` (${err[1]})` : ''}`
+  return reason
 }
 
 export function PhoneShotsView({ data, ticket, seq }: { data: PhoneShots; ticket: string; seq: number }) {
@@ -80,12 +96,16 @@ export function PhoneShotsView({ data, ticket, seq }: { data: PhoneShots; ticket
           <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
             {data.violations.slice(0, 10).map((v) => <li key={v} className="break-words">{v}</li>)}
           </ul>
+          {data.violations.length > 10 && <p data-testid="phone-violations-more" className="mt-1 text-xs text-muted-foreground">...and {data.violations.length - 10} more</p>}
         </div>
       )}
       {data.skipped.length > 0 && (
-        <p className="break-words text-xs text-muted-foreground" data-testid="phone-skipped">
-          Not shot: {data.skipped.map((s) => `${s.pattern} (${s.reason})`).join(', ')}
-        </p>
+        <div className="text-xs text-muted-foreground" data-testid="phone-skipped">
+          <p>Not shot:</p>
+          <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+            {data.skipped.map((s) => <li key={s.pattern} className="break-words"><span className="font-mono">{s.pattern}</span>: {skipReason(s.reason)}</li>)}
+          </ul>
+        </div>
       )}
     </div>
   )
@@ -93,5 +113,7 @@ export function PhoneShotsView({ data, ticket, seq }: { data: PhoneShots; ticket
 
 export function PhoneShotsPanel({ ticket, seq }: { ticket: string; seq: number }) {
   const q = usePhoneShots(ticket, seq)
+  if (q.isPending) return <div data-testid="phone-shots-loading" aria-busy="true" className="h-24 rounded-lg border bg-muted/40 motion-safe:animate-pulse" />
+  if (q.isError) return <p data-testid="phone-shots-error" className="text-xs text-muted-foreground">Phone shots could not be loaded.</p>
   return q.data ? <PhoneShotsView data={q.data} ticket={ticket} seq={seq} /> : null
 }

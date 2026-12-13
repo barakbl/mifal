@@ -145,6 +145,16 @@ describe('VerdictView', () => {
     expect(screen.getByText(/Reject malformed cursors/)).toBeInTheDocument()
     expect(screen.getByText('src/api/comments.py:41')).toBeInTheDocument()
   })
+  it('shows why a finding was not confirmed, and what the checker looked at', () => {
+    const f = { ...verdict.findings[0], check: { status: 'not_confirmed' as const, reason: 'The guard exists', looked_at: ['a.py', 'b.py'] } }
+    const g = { ...verdict.findings[1], check: { status: 'not_confirmed' as const, reason: ' ', looked_at: [] } }
+    renderWithProviders(<VerdictView verdict={{ ...verdict, findings: [f, g, { ...verdict.findings[2], check: { status: 'confirmed' as const, reason: 'x', looked_at: [] } }] }} />)
+    const boxes = screen.getAllByTestId('finding-not-confirmed')
+    expect(boxes).toHaveLength(2)
+    expect(boxes[0]).toHaveTextContent('Not confirmed: The guard exists')
+    expect(boxes[0]).toHaveTextContent('Looked at: a.py, b.py')
+    expect(boxes[1]).toHaveTextContent('No reason given.')
+  })
   it('shows the evidence lists, and nothing for a verdict recorded before them', () => {
     const { unmount } = renderWithProviders(<VerdictView verdict={verdict} />)
     expect(screen.queryByTestId('verdict-evidence')).not.toBeInTheDocument()

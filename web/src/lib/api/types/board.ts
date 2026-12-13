@@ -64,6 +64,8 @@ export interface CardReview {
   /** kind not_done (#710): why the run looks unfinished */
   reasons?: string[]
   nothing_fixed?: boolean
+  /** kind questions: why Net first failed before the Planner asked */
+  net_first?: string | null
 }
 
 export interface CardRun {

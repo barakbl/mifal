@@ -227,7 +227,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         )}
         {expanded && expandable && (
           <div id={panelId} className="border-t bg-background/40 px-3 py-3">
-            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} decisionChanges={decisionChanges} />
+            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} prUrl={pr?.url ?? null} decisionChanges={decisionChanges} />
           </div>
         )}
       </div>
