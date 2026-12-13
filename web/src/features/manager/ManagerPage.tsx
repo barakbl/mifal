@@ -114,7 +114,7 @@ export default function ManagerPage() {
             {days.map((d) => (
               <section key={d.day} aria-label={d.day} data-testid="manager-day">
                 <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <h2 className="text-sm font-semibold" title="Days are in UTC" data-testid="manager-day-heading">
+                  <h2 className="text-sm font-semibold" data-testid="manager-day-heading">
                     {dayLabel(d.day)}
                     {dayLabel(d.day) !== d.day && <span className="ml-2 font-normal text-muted-foreground tabular-nums">{d.day}</span>}
                     <span className="ml-1 text-xs font-normal text-muted-foreground">(UTC)</span>

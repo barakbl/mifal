@@ -77,7 +77,7 @@ describe('ManagerPage', () => {
       const heads = screen.getAllByTestId('manager-day-heading')
       expect(heads[0]).toHaveTextContent('Today')
       expect(heads[1]).toHaveTextContent('Yesterday')
-      expect(heads[0]).toHaveAttribute('title', 'Days are in UTC')
+      expect(heads[0]).toHaveTextContent('(UTC)')
     } finally {
       vi.useRealTimers()
     }
