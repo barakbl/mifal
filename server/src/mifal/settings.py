@@ -149,8 +149,9 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
     overrides = settings.model_dump(mode="json", exclude_none=True)
     web = overrides.pop("web_access", {})  # #709: a top-level key; config.yaml is the one place it is read from
     if "web_access" in settings.model_fields_set:  # a client that does not send it leaves the key alone
-        if web.get("domains"):
-            data["web_access"] = {"domains": web["domains"], "roles": web.get("roles", ["planner", "coder"])}
+        block = _web_block(web, data.get("web_access"))
+        if block:
+            data["web_access"] = block
         else:
             data.pop("web_access", None)
     if not overrides.get("limits"):
@@ -172,6 +173,25 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         data.pop("runtime", None)
     atomic_write(path, yamlio.dump(data, sort_keys=False, allow_unicode=True))
     return repo_settings_view(project)
+
+
+def _web_block(web: dict[str, Any], current: Any) -> dict[str, Any]:
+    """The `web_access:` block to write (#713): only what differs from the defaults, so a repo that keeps them has no
+    block. `added` (who allowed which host) is kept for the hosts still listed."""
+    domains = list(web.get("domains") or [])
+    block: dict[str, Any] = {}
+    if domains:
+        block["domains"] = domains
+    if web.get("roles", ["planner", "coder"]) != ["planner", "coder"]:
+        block["roles"] = web["roles"]
+    for key, default in (("ask", True), ("hold_minutes", 10), ("builtin", True)):
+        if web.get(key, default) != default:
+            block[key] = web[key]
+    added = web.get("added") or (current.get("added") if isinstance(current, dict) else None) or []
+    added = [a for a in added if isinstance(a, dict) and a.get("host") in domains]
+    if added:
+        block["added"] = added
+    return block
 
 
 def repo_settings_view(project: Project) -> RepoSettingsView:

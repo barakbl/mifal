@@ -181,4 +181,4 @@ def test_reviewer_node_flag_reaches_the_agent_request(tmp_path: Path) -> None:
             assert (CURL in r.tools and "WebFetch" in r.tools) is allow
             assert (CURL in r.disallowed_tools) is (not allow)
             assert "WebSearch" in r.disallowed_tools
-        assert all(CURL not in r.tools for r in seen if r.role != "reviewer")
+        assert all(CURL not in r.tools for r in seen if r.role not in ("reviewer", "planner", "coder"))  # #713: planner and coder can ask for hosts

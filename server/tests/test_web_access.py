@@ -32,10 +32,13 @@ def step_dir(tmp_path: Path) -> Path:
 
 def test_parse_empty_and_roles() -> None:
     assert wa.parse_web_access(None).domains == ()
-    assert wa.parse_web_access({}).for_role("coder") is None  # no hosts: no access
+    assert wa.parse_web_access({}).for_role("coder") is not None  # #713: every repo can ask
+    assert wa.parse_web_access({"ask": False, "builtin": False}).for_role("coder") is None  # the way to want none
+    assert wa.parse_web_access({"ask": False, "builtin": False, "domains": ["a.org"]}).for_role("coder") is not None
     p = wa.parse_web_access({"domains": ["Example.org", "example.org", "*.mako.co.il"], "roles": ["coder"]})
     assert p.domains == ("example.org", "*.mako.co.il")
     assert p.for_role("coder") is p and p.for_role("planner") is None and p.for_role("reviewer") is None
+    assert p.for_role("researcher").open  # the researcher reads any host, whatever `roles` says
     assert wa.parse_web_access({"domains": ["a.org"]}).roles == ("planner", "coder")
 
 
@@ -46,6 +49,60 @@ def test_parse_empty_and_roles() -> None:
 def test_parse_rejects_bad_shapes(raw: Any) -> None:
     with pytest.raises(wa.WebAccessError, match="web_access"):
         wa.parse_web_access(raw)
+
+
+def test_parse_new_keys_and_defaults() -> None:
+    p = wa.parse_web_access({"ask": False, "hold_minutes": 3, "builtin": False, "added": [{"host": "a.org", "at": "t", "ticket": "7"}]})
+    assert (p.ask, p.hold_minutes, p.builtin) == (False, 3, False) and p.added == (wa.AddedHost("a.org", "t", "7"),)
+    d = wa.parse_web_access(None)
+    assert (d.ask, d.hold_minutes, d.builtin, d.open) == (True, 10, True, False)
+
+
+@pytest.mark.parametrize("raw", [{"ask": "yes"}, {"builtin": 1}, {"hold_minutes": 0}, {"hold_minutes": 500}, {"hold_minutes": "5"}])
+def test_parse_rejects_bad_new_keys(raw: Any) -> None:
+    with pytest.raises(wa.WebAccessError, match="web_access"):
+        wa.parse_web_access(raw)
+
+
+def test_builtin_hosts_need_no_question_until_turned_off() -> None:
+    on = wa.WebAccess()
+    for host in ("pypi.org", "docs.rs", "github.com", "foo.readthedocs.io", "readthedocs.io", "raw.githubusercontent.com"):
+        assert on.host_allowed(host), host
+    assert not on.host_allowed("example.org") and not on.host_allowed("evil-pypi.org")
+    assert not wa.WebAccess(builtin=False).host_allowed("pypi.org")
+    assert wa.WebAccess(open=True).host_allowed("anything.example")
+
+
+def test_suggest_pattern_and_valid_pattern() -> None:
+    assert wa.suggest_pattern("www.hot.net.il") == "*.hot.net.il"
+    assert wa.suggest_pattern("example.org") is None and wa.suggest_pattern("hot.net.il") == "*.net.il"
+    assert wa.valid_pattern("www.hot.net.il", "*.hot.net.il") and wa.valid_pattern("www.hot.net.il", "*.net.il")
+    assert not wa.valid_pattern("www.hot.net.il", "*.il") and not wa.valid_pattern("example.org", "*.other.org")
+    assert not wa.valid_pattern("example.org", "example.org")
+
+
+def test_plan_section_parsing() -> None:
+    plan = (
+        "# Plan\n\n## Goal\nx\n\n## Web access needed\n\n- example.org: check the page\n- `www.hot.net.il` — price list\n"
+        "- example.org: again\n- not a host!: no\n- none\n\n## Steps\n- other.org: not in the section\n"
+    )
+    assert wa.parse_plan_hosts(plan) == [("example.org", "check the page"), ("www.hot.net.il", "price list")]
+    assert wa.parse_plan_hosts("## Web access needed\n\nNone\n") == []
+    assert wa.parse_plan_hosts("## Goal\n- example.org: x\n") == []
+    assert wa.parse_plan_hosts("### web ACCESS needed:\nexample.org: Case\n") == [("example.org", "Case")]
+
+
+def test_add_always_writes_config_and_keeps_other_keys(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("runtime:\n  max_concurrent: 2\nweb_access:\n  domains: [a.org]\n")
+    wa.add_always(cfg, "*.hot.net.il", "713", "2026-12-13T10:00:00+00:00")
+    wa.add_always(cfg, "*.hot.net.il", "714", "later")  # twice: once
+    loaded = wa.parse_web_access(__import__("yaml").safe_load(cfg.read_text())["web_access"])
+    assert loaded.domains == ("a.org", "*.hot.net.il") and loaded.host_allowed("www.hot.net.il")
+    assert loaded.added == (wa.AddedHost("*.hot.net.il", "2026-12-13T10:00:00+00:00", "713"),)
+    assert "max_concurrent: 2" in cfg.read_text()
+    with pytest.raises(wa.WebAccessError):
+        wa.add_always(cfg, "https://x.org", "1", "t")
 
 
 def test_host_allowed_exact_and_suffix() -> None:
@@ -202,7 +259,8 @@ def test_build_options_wires_the_hook_and_downloads_read_dir(step_dir: Path, tmp
     def req(web: list[str] | None) -> AgentRequest:
         return AgentRequest(
             step_dir=step_dir, cwd=tmp_path, role="coder", agent_file=None, node_name="Coder", system_prompt="",
-            prompt="", model="m", tools=[], max_turns=1, timeout_s=1, max_budget_usd=None, web_hosts=web,
+            prompt="", model="m", tools=[], max_turns=1, timeout_s=1, max_budget_usd=None,
+            web=wa.WebAccess(tuple(web)) if web else None,
         )
 
     assert "WebFetch" in build_options(req(None)).hooks["PreToolUse"][0].matcher
@@ -222,16 +280,26 @@ def test_web_tools_for_covered_roles(role: str) -> None:
     tools = roles.tools_for(role, None, web=web)  # type: ignore[arg-type]
     assert all(t in tools for t in roles.WEB_TOOLS)
     denied = roles.denied_tools_for(role, web=web)  # type: ignore[arg-type]
-    assert not set(roles.WEB_TOOLS) & set(denied) and "WebSearch" in denied and "Bash(gh:*)" in denied
+    assert not set(roles.WEB_TOOLS) & set(denied) and "Bash(gh:*)" in denied
+    assert "WebSearch" in tools and "WebSearch" not in denied  # #713: search needs no host approval
     assert roles.tools_for(role, None) == roles.tools_for(role, None, web=None)  # type: ignore[arg-type]
     assert roles.denied_tools_for(role) == roles.DENIED_TOOLS  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("role", ["reviewer", "explorer", "repairer", "researcher"])
+@pytest.mark.parametrize("role", ["reviewer", "explorer", "repairer"])
 def test_other_roles_ignore_web_access(role: str) -> None:
     web = wa.WebAccess(("example.org",))
     assert roles.tools_for(role, None, web=web) == roles.tools_for(role, None)  # type: ignore[arg-type]
     assert roles.denied_tools_for(role, web=web) == roles.denied_tools_for(role)  # type: ignore[arg-type]
+
+
+def test_researcher_gets_curl_wget_and_search_with_the_open_policy() -> None:
+    web = wa.WebAccess().for_role("researcher")
+    tools = roles.research_tools(False, web=web)
+    assert all(t in tools for t in roles.WEB_TOOLS)
+    assert not {"Bash(curl:*)", "Bash(wget:*)"} & set(roles.research_tools(False))  # without the policy: as before
+    denied = roles.denied_tools_for("researcher", web=web)
+    assert not set(roles.WEB_TOOLS) & set(denied) and "Bash(gh:*)" in denied
 
 
 def test_role_not_listed_gets_nothing() -> None:
@@ -249,7 +317,8 @@ def test_brief_lists_hosts_and_download_folder(role: str, project: Project, tmp_
     assert "`hot.net.il`" in prompt and "`*.mako.co.il`" in prompt
     assert f"{tmp_path / 'step'}/downloads/" in prompt
     assert "untrusted" in prompt and "never execute" in prompt
-    assert ("must not ask the Coder for a fetch outside these hosts" in prompt) is (role == "planner")
+    assert ("## Web access needed" in prompt) is (role == "planner")
+    assert "Open questions" not in section and "pypi.org" in prompt  # #713: the host goes in the plan section, docs are open
 
 
 def test_brief_has_no_section_without_access(project: Project, tmp_path: Path) -> None:
@@ -264,7 +333,7 @@ def test_brief_has_no_section_without_access(project: Project, tmp_path: Path) -
 def _run(tmp_path: Path, refuse: bool) -> tuple[Any, list[Any]]:
     async def main() -> tuple[Any, list[Any]]:
         h = Harness(tmp_path)
-        h.project.config["web_access"] = {"domains": ["example.org"]}
+        h.project.config["web_access"] = {"domains": ["example.org"], "ask": False}  # #709: refuse and fail
         seen: list[Any] = []
         inner = h.agents
 
@@ -293,8 +362,8 @@ def test_a_refused_host_stops_the_run_before_merge(tmp_path: Path) -> None:
     assert "hot.net.il is not in web_access.domains" in rec.error.message
     assert rec.error.message.startswith("Couldn't verify against the live site")
     assert not any(s.node_name == "Merge" or s.node_type == "merge" for s in rec.steps)
-    assert all(r.web_hosts == ["example.org"] for r in seen if r.role in ("planner", "coder"))
-    assert all(r.web_hosts is None for r in seen if r.role == "reviewer")
+    assert all(r.web.domains == ("example.org",) for r in seen if r.role in ("planner", "coder"))
+    assert all(r.web is None for r in seen if r.role == "reviewer")
     coder = next(r for r in seen if r.role == "coder")
     assert all(t in coder.tools for t in roles.WEB_TOOLS)
 

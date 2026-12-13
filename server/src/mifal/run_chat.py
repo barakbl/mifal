@@ -26,7 +26,8 @@ from .runtime.paths import OUTPUT_MD, PROMPT_MD, RESEARCH_MD, RESULT_JSON, Runti
 from .runtime.ports import AgentRequest, AgentResult, AgentRunner
 from .runtime.redact import Redactor, allowed_values
 from .runtime.brief import brain_section
-from .runtime.roles import READ_ONLY_TOOLS, _schema_of, brain_search_tool
+from .runtime.roles import READ_ONLY_TOOLS, WEB_TOOLS, _schema_of, brain_search_tool, denied_tools_for
+from .runtime.web_access import WebAccess
 from .runtime.trace import TraceWriter
 from .schemas import (
     MAX_NEW_ISSUE_TITLE,
@@ -283,12 +284,14 @@ async def _run_sub(
     prompt = f"{call.question}\n\n{question_ctx}"
     red.write_text(step_dir / PROMPT_MD, SUB_PROMPTS[call.agent] + "\n\n---\n\n" + prompt)
     writer = TraceWriter(step_dir, red)
+    web = WebAccess().for_role("researcher") if call.agent == "researcher" else None  # #713: reads any host, GET only
     try:
         result: AgentResult = await agents.run(AgentRequest(
             step_dir=step_dir, cwd=cwd, role="researcher", agent_file=None, node_name=f"Run chat: {call.agent}",
             system_prompt=SUB_PROMPTS[call.agent], prompt=prompt, model=settings.default_model,
-            tools=list(READ_ONLY_TOOLS), max_turns=SUB_MAX_TURNS, timeout_s=SUB_TIMEOUT_S,
-            max_budget_usd=SUB_BUDGET_USD, output_schema=SUB_SCHEMA, effort="low", ticket=ticket,
+            tools=[*READ_ONLY_TOOLS, *WEB_TOOLS] if web is not None else list(READ_ONLY_TOOLS),
+            max_turns=SUB_MAX_TURNS, timeout_s=SUB_TIMEOUT_S, max_budget_usd=SUB_BUDGET_USD, output_schema=SUB_SCHEMA,
+            effort="low", ticket=ticket, web=web, disallowed_tools=denied_tools_for("researcher", web=web) if web is not None else None,
         ), writer.sink)
     finally:
         writer.close()

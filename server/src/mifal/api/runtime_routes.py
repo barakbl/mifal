@@ -63,6 +63,9 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    WebAnswerRequest,
+    WebAnswerResult,
+    WebChoice,
     SandboxDecisionAction,
     ChangeDecisionRequest,
     DecisionHold,
@@ -166,6 +169,7 @@ class RuntimeLike(Protocol):
         self, number: int, req: AnswerReviewRequest, *, source: str = "ui", author: str | None = None
     ) -> RunSummary: ...
 
+    async def answer_web_access(self, number: int, answers: list[WebChoice]) -> RunSummary: ...
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
     async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary: ...
 
@@ -477,6 +481,20 @@ async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
 @router.post("/issues/{number}/review/answer")
 async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: Request) -> RunSummary:
     return await _review_call(number, _runtime(request).answer_review(number, body))
+
+
+@router.post("/issues/{number}/web-access")
+async def answer_web_access(number: IssueParam, body: WebAnswerRequest, request: Request) -> WebAnswerResult:
+    """#713: answer the open web access requests (Allow for this run / Always allow / Deny) of the issue's run."""
+    try:
+        run = await _runtime(request).answer_web_access(number, body.answers)
+    except NotWaiting as exc:
+        raise ApiError(409, "No web access request is open", "not_waiting") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or "Issue not found") from exc
+    return WebAnswerResult(ticket=str(run.ticket), seq=run.seq, status=run.status)
 
 
 @router.post("/issues/{number}/review/close")

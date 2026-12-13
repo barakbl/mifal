@@ -200,9 +200,16 @@ export interface RepoSettings {
 }
 
 export interface WebAccessSettings {
-  /** exact hosts or `*.suffix`; empty = no web access */
+  /** exact hosts or `*.suffix`; grows with "Always allow for this repo" */
   domains: string[]
   roles: Array<'planner' | 'coder'>
+  /** #713: an unknown host becomes a request for the owner (false: refused, the run fails at step end) */
+  ask?: boolean
+  hold_minutes?: number
+  /** the built-in docs and registries list */
+  builtin?: boolean
+  /** hosts added through approvals: when and from which ticket */
+  added?: Array<{ host: string; at: string; ticket: string }>
 }
 
 export interface RepoSettingsView {

@@ -520,7 +520,7 @@ export function LabelsLockedRow({ values, set }: { values: FormValues; set: (k: 
 }
 
 const WEB_ACCESS_HELP =
-  'Hosts the Planner and Coder may read, GET only: no login, cookies or POST, 5 MB per response, downloads only into the step folder. Use exact hosts or *.example.org. Empty means no web access. A fetch for any other host stops the run for you.'
+  'Hosts the Planner and Coder may read without asking, GET only: no login, cookies or POST, 5 MB per response, downloads only into the step folder. Use exact hosts or *.example.org. With “Ask me for new hosts” on, any other host becomes a request you answer (Allow for this run, Always allow, or Deny); off, a fetch for another host stops the run. The list grows with every “Always allow”.'
 
 /** Per-repo web access allowlist (#709, `web_access:` in config.yaml). */
 export function WebAccessRow({ values, set, errors }: { values: FormValues; set: (k: string, v: string) => void; errors: FormErrors }) {
@@ -555,6 +555,62 @@ export function WebAccessRow({ values, set, errors }: { values: FormValues; set:
             </label>
           ))}
         </div>
+      </div>
+    </SettingRow>
+  )
+}
+
+const WEB_ASK_HELP =
+  'On: a host that is not on the list is asked for. The agent’s call waits for your answer for the hold time; with no answer the step ends, the run waits for you and resumes after you answer. Built-in: docs sites and registries (pypi.org, npmjs, crates.io, docs.rs, pkg.go.dev, MDN, readthedocs and github.com pages) need no question.'
+
+/** #713: ask for new hosts, how long the call is held, the built-in docs list, and the hosts added through approvals. */
+export function WebAskRow({ values, set, errors, added }: {
+  values: FormValues; set: (k: string, v: string) => void; errors: FormErrors
+  added: Array<{ host: string; at: string; ticket: string }>
+}) {
+  const f = useFieldIds()
+  const err = errors.web_hold
+  return (
+    <SettingRow label="New hosts" htmlFor={f.id} descId={f.descId} error={err} testId="row-web-ask" help={WEB_ASK_HELP}>
+      <div className="flex flex-col gap-3">
+        <label className="flex h-10 items-center gap-2 text-sm md:h-9">
+          <Switch data-testid="settings-web-ask" aria-label="Ask me for new hosts" checked={values.web_ask !== 'off'} onCheckedChange={(next) => set('web_ask', next ? 'on' : 'off')} />
+          Ask me for new hosts
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <Input
+            id={f.id}
+            data-testid="settings-web-hold"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={120}
+            value={values.web_hold ?? '10'}
+            disabled={values.web_ask === 'off'}
+            aria-invalid={!!err || undefined}
+            aria-describedby={describedBy(f.descId, true, !!err)}
+            onChange={(e) => set('web_hold', e.target.value)}
+            className={cn(controlCls, 'w-24')}
+          />
+          minutes to wait for an answer
+        </label>
+        <label className="flex h-10 items-center gap-2 text-sm md:h-9">
+          <Switch data-testid="settings-web-builtin" aria-label="Allow docs sites and registries" checked={values.web_builtin !== 'off'} onCheckedChange={(next) => set('web_builtin', next ? 'on' : 'off')} />
+          Docs sites and registries need no question
+        </label>
+        {added.length > 0 && (
+          <div data-testid="web-added">
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Added through approvals</p>
+            <ul className="space-y-0.5 text-sm">
+              {added.map((a) => (
+                <li key={a.host} className="flex flex-wrap items-baseline gap-x-2" data-testid="web-added-host">
+                  <span className="font-mono text-[13px]">{a.host}</span>
+                  <span className="text-xs text-muted-foreground">{a.at ? new Date(a.at).toLocaleDateString() : ''}{a.ticket ? ` · from #${a.ticket}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </SettingRow>
   )

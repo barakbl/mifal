@@ -21,6 +21,7 @@ from ...db import IssueRow, MergeOutcomeRow, RunRow
 from ...schemas import AttentionItem
 from ..runindex import RunIndex, is_withdrawn_feedback
 from ..states import ACTIVE, is_failed_or_interrupted
+from .. import web_requests as web_req
 from ..leftovers import short as leftovers_short
 from . import facts
 
@@ -183,7 +184,7 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
             usual = ctx.index.usual_step_ms(st.node_id, record)
             if usual is None:
                 continue  # no history: there is nothing to compare with
-            elapsed = ctx.now - started
+            elapsed = ctx.now - started - timedelta(milliseconds=web_req.held_ms(record, st.id, ctx.now))  # #713: a call held for an answer is not idle
             if elapsed < max(timedelta(milliseconds=ctx.stuck_factor * usual), STUCK_MIN):
                 continue
             minutes = int(elapsed.total_seconds() // 60)

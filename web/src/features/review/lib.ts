@@ -13,6 +13,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   studio: 'Design studio',
   net: 'Safety net',
   not_done: 'Not done?',
+  web_access: 'Web access',
 }
 
 /** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */
@@ -111,7 +112,7 @@ export function clearDraft(key: string): void {
 }
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
-  if (kind === 'environment') return true // an empty answer means "retry"
+  if (kind === 'environment' || kind === 'web_access') return true // an empty answer means "retry"; web access: the choices are the answer
   if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }

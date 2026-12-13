@@ -314,7 +314,10 @@ def test_web_access_is_written_to_config_yaml_and_kept_by_other_saves(api, proje
     body = {"web_access": {"domains": ["Example.org", "*.mako.co.il"], "roles": ["coder"]}}
     r = api.put(f"{R}/settings", json=body)
     assert r.status_code == 200
-    assert r.json()["overrides"]["web_access"] == {"domains": ["example.org", "*.mako.co.il"], "roles": ["coder"]}
+    assert r.json()["overrides"]["web_access"] == {
+        "domains": ["example.org", "*.mako.co.il"], "roles": ["coder"],
+        "ask": True, "hold_minutes": 10, "builtin": True, "added": [],
+    }
     config = yaml.safe_load(project.config_path.read_text())
     assert config["web_access"] == {"domains": ["example.org", "*.mako.co.il"], "roles": ["coder"]}
     assert "web_access" not in (config.get("runtime") or {})

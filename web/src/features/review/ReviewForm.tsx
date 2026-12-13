@@ -9,6 +9,7 @@ import { useStepDetail } from '@/features/runs/hooks'
 import type { StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
+import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
 import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -275,6 +276,8 @@ function ReviewFormBody({
     if (review.kind === 'questions' && d.answers.length > 0) return { ...d, answers: d.answers.map((x, i) => (i === 0 ? suggested : x)) }
     return { ...d, note: suggested }
   })
+  const webHosts = (review.web_hosts ?? []).filter((h) => h.status === 'open')
+  const [webPicks, setWebPicks] = useState<Record<string, WebPick>>(() => defaultPicks(webHosts))
   const [confirm, setConfirm] = useState<null | 'close' | 'backlog'>(null)
   const [closeNote, setCloseNote] = useState('')
   const [stale, setStale] = useState(false)
@@ -304,6 +307,7 @@ function ReviewFormBody({
     settle(await answer.mutateAsync({
       answers: review.kind === 'questions' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? draft.answers.map((a) => a.trim()) : [],
       note: draft.note.trim(),
+      ...(webHosts.length > 0 ? { web_choices: toChoices(webHosts, webPicks) } : {}),
     }))
   }
   // "Accept all recommended": every question with a recommendation gets it; with none left open the answer goes at once
@@ -396,7 +400,13 @@ function ReviewFormBody({
             )}
           </div>
         )}
-        {review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? (
+        {webHosts.length > 0 && (
+          <section className="space-y-2" data-testid="review-web-hosts" aria-label="Web access">
+            <h3 className="text-sm font-medium">{review.kind === 'web_access' ? 'The agent needs to read' : 'Web access the plan asks for'}</h3>
+            <WebHostChoices hosts={webHosts} picks={webPicks} onChange={setWebPicks} disabled={stale} />
+          </section>
+        )}
+        {review.kind === 'web_access' ? null : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? (
           <div className="space-y-1.5">
             <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note <span className="font-normal text-muted-foreground">(optional)</span></label>
             <Textarea
