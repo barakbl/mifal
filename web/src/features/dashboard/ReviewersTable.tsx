@@ -43,7 +43,7 @@ export function ReviewersTable({ reviewers }: Props) {
             <tbody>
               {reviewers.map((r) => (
                 <tr key={r.node_name} data-testid="reviewer-row" className="border-b last:border-0">
-                  <th scope="row" className={cn(cell, sticky, 'text-left font-medium')}>{r.node_name}</th>
+                  <th scope="row" className={cn(cell, sticky, 'max-w-40 truncate text-left font-medium')} title={r.node_name}>{r.node_name}</th>
                   <td className={cell} data-testid="reviewer-sessions">{r.sessions}</td>
                   <td className={cell} data-testid="reviewer-cost">{formatCost(r.cost_usd)}</td>
                   <td className={cell} data-testid="reviewer-findings">
