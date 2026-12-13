@@ -16,7 +16,6 @@ export interface SmallTarget {
 export const ALLOWLIST: { selector: string; reason: string }[] = [
   { selector: '.react-flow__handle', reason: 'canvas connection handles are not tapped on a phone (the editor is read-only there)' },
   { selector: 'input[type="file"]', reason: 'a hidden file input; its visible button is audited' },
-  { selector: '[data-touch="dense"]', reason: 'a dense row whose row-level target is audited instead' },
   { selector: 'tbody td a, tbody td button', reason: 'a dense table: the row itself is the 44 px target' },
 ]
 

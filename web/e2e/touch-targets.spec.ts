@@ -1,7 +1,7 @@
 // #732: every visible control on the main pages is at least 44 x 44 px on a touch device. The helper and its short
 // allowlist (with reasons) live in touch-audit.ts.
 import { expect, test, type Page } from '@playwright/test'
-import { api, rp } from './helpers'
+import { addFakeIssue, api, rp } from './helpers'
 import { collectSmallTargets } from './touch-audit'
 
 test.use({ colorScheme: 'light' })
@@ -39,11 +39,16 @@ test.describe('touch targets (mobile)', () => {
     })
   }
 
+  // Owns alpha #140 (see global-setup.ts): a fake run, so the run page is always audited.
   test('run page', async ({ page, request }) => {
-    const res = await request.get(`${api()}/runs`)
-    expect(res.ok()).toBe(true)
-    const runs = (await res.json()) as { ticket: string | number; seq: number }[]
-    test.skip(runs.length === 0, 'no run seeded on this server yet')
-    await audit(page, rp(`/runs/${runs[0].ticket}/${runs[0].seq}`))
+    test.setTimeout(150_000)
+    addFakeIssue(140, 'Touch audit run')
+    await expect
+      .poll(async () => (await request.post(`${api()}/issues/140/move`, { data: { to: 'ready', workflow: 'default' } })).status(), { timeout: 30_000 })
+      .toBeLessThan(300)
+    await expect
+      .poll(async () => ((await (await request.get(`${api()}/runs?ticket=140`)).json()) as unknown[]).length, { timeout: 90_000 })
+      .toBeGreaterThan(0)
+    await audit(page, rp('/runs/140/1'))
   })
 })

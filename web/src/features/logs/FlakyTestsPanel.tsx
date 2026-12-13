@@ -78,7 +78,7 @@ function Occurrences({ t }: { t: FlakyTest }) {
   if (t.occurrences.length === 0) return null
   return (
     <details data-testid="flaky-occurrences" className="mt-1 font-sans">
-      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Occurrences ({t.occurrences.length})</summary>
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Occurrences ({t.occurrences.length})</summary>
       <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
         {t.occurrences.map((o, i) => (
           <li key={`${o.date}-${o.source}-${i}`}>

@@ -302,12 +302,17 @@
 .react-flow__minimap { border-radius: var(--radius-md); border: 1px solid var(--border); overflow: hidden; }
 
 /* Touch targets (#732): on a coarse pointer (phones, and tablets in touch mode) every tappable control is at least
-   44 x 44 px. Unlayered on purpose: it beats the h-6 / size-7 / min-h-5 size classes, so no component needs its own
-   `max-md:min-h-11`. Opt out with data-touch="dense" (a row that has its own 44 px target). */
+   44 x 44 px. The height rule is unlayered on purpose: it beats the h-6 / size-7 / min-h-5 size classes, so no component
+   needs its own `max-md:min-h-11`. The width rule sits in @layer base, so a deliberate `min-w-*` utility can still
+   override it where a control must stay narrow (a row with its own 44 px target). */
 @media (pointer: coarse) {
-  :where(a[href], button, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], summary, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"], [type="range"], [type="color"]), label:has(> input[type="checkbox"], > input[type="radio"], > [role="switch"], > [role="checkbox"])):not([data-touch="dense"], [data-slot="switch"], [data-slot="checkbox"]) {
+  :where(a[href], button, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], summary, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"], [type="range"], [type="color"]), label:has(> input[type="checkbox"], > input[type="radio"], > [role="switch"], > [role="checkbox"])):not([data-slot="switch"], [data-slot="checkbox"]) {
     min-height: 2.75rem;
-    min-width: 2.75rem;
+  }
+  @layer base {
+    :where(a[href], button, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], summary, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"], [type="range"], [type="color"]), label:has(> input[type="checkbox"], > input[type="radio"], > [role="switch"], > [role="checkbox"])):not([data-slot="switch"], [data-slot="checkbox"]) {
+      min-width: 2.75rem;
+    }
   }
   /* A switch keeps its visual size; its hit area grows (see ui/switch.tsx). Checkboxes and radios are reached through their label. */
 }
