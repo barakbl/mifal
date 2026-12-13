@@ -220,7 +220,7 @@ def test_idle_poll_interval_is_a_validated_repo_setting(two):
 def test_machine_doctor_is_global(api, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     body = api.get("/api/doctor").json()
-    assert {c["id"] for c in body["checks"]} == {"git", "gh", "gh_auth", "github_transport", "sdk", "claude_auth"}
+    assert {c["id"] for c in body["checks"]} == {"git", "gh", "gh_auth", "github_transport", "sdk", "claude_auth", "agent_shell"}
 
 
 def test_scoped_events_carry_repo(two):
