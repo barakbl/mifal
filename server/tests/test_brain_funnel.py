@@ -217,7 +217,10 @@ class Script:
 
     async def run(self, req, on_trace):  # noqa: ANN001
         self.reqs.append(req)
-        return self.results.pop(0)
+        item = self.results.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
 
 def ok(*learnings: dict, cost: float = 0.2) -> AgentResult:
@@ -253,6 +256,28 @@ async def test_the_retro_corrects_its_evidence_once_with_the_reasons(project, tm
     assert script.reqs[1].max_budget_usd == pytest.approx(retro.RETRO_BUDGET_USD - 0.2)
     assert "### Real fact" in _digest_of(ex).split("## Proposed learnings")[1]
     assert ex.record.cost_usd == pytest.approx(0.4)
+
+
+@aio
+async def test_a_failing_evidence_retry_keeps_the_first_answer(project, tmp_path, monkeypatch) -> None:
+    ex, script = scripted(
+        project, tmp_path, monkeypatch,
+        ok(learning("Kept fact", evidence=["nowhere/missing.py:9"])), RuntimeError("second try blew up"),
+    )
+    retro.schedule(ex)
+    await retro.wait_idle()
+    assert ex.record.retro is not None and ex.record.retro.status == "succeeded" and len(script.reqs) == 2
+    assert "Kept fact - dropped: evidence not found" in _digest_of(ex)
+
+
+@pytest.mark.parametrize("error", ["HTTP 503 Service Unavailable", "Error 529 overloaded", "Connection reset by peer", "Request timed out"])
+def test_transient_errors_match(error: str) -> None:
+    assert retro.is_transient(error)
+
+
+@pytest.mark.parametrize("error", ["listening on port 5030", "no connection string configured", "Invalid schema"])
+def test_other_errors_are_not_transient(error: str) -> None:
+    assert not retro.is_transient(error)
 
 
 @aio

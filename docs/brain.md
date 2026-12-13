@@ -96,13 +96,16 @@ the digest as before (the schema still asks for the fields).
 - **The runtime checks the evidence** before the digest is written (`runtime/learning_gate.py`): a `path:line` must
   exist (the line too) in the run's worktree at the run's final commit, a command must appear in the run's traces or
   in a check's command and logs, an id must exist in the run's traces, events or steps. One item that checks out is
-  enough; the learning keeps only those. A learning with none is dropped, and the digest lists it as
-  "dropped: evidence not found".
+  enough; the learning keeps only those. A `path:line` whose line is gone is accepted as `path`, and commands are
+  compared after `norm_cmd`. A learning with none is dropped, and the digest lists it as
+  "dropped: evidence not found: <item> (<reason>)" (see The funnel below).
 - **The bar.** `failure`, `repair` and `answer` learnings qualify at once. An `observation` becomes a **candidate** in
   `raw/.candidates.json` (id, repo, title, body, evidence, the runs that saw it, first and last seen). The retro's
   brief lists the open candidates, and it sets `same_as: <candidate id>` when a learning restates one. A candidate
-  qualifies when a **second run** reports it (the same run twice does not count). A candidate not confirmed within 30
-  days expires; the digest and the librarian's brief list it and the librarian writes it to its repo's `log.md` as expired.
+  qualifies when a **second run** reports it (the same run twice does not count); it is also confirmed when its
+  signature appears in a later run's trace, when a failure search would have matched it, or when the person keeps it
+  (see The funnel below). A candidate not confirmed within 30 days expires (the Knowledge page lists it under "Seen
+  once" before then); the digest and the librarian's brief list it and the librarian writes it to its repo's `log.md` as expired.
 - **Only qualifying learnings reach the librarian**, in the digest's "Proposed learnings", each with its trigger,
   evidence and number of runs. The digest also lists "Dropped learnings", "Candidates waiting" and "Candidates
   expired", which are not sources for notes. The librarian writes a note only for a listed learning and puts its
@@ -140,7 +143,8 @@ the digest as before (the schema still asks for the fields).
 - **The counter.** `raw/.learning-events.jsonl` records every proposed, dropped, candidate, expired and qualified
   learning. `BrainView.learning_stats` (null while the toggle is off) sums the last 30 days; the Knowledge page shows
   it, and each pending card shows the note's trigger, evidence (a `path:line` links to the file on GitHub) and "Seen
-  in N runs". "Became notes" counts learnings handed to the librarian, not notes approved later.
+  in N runs". "Became notes" counts learnings handed to the librarian, not notes approved later. `dropped_by_reason` breaks the
+  dropped count down by reason code, and `expiring_this_week` counts the candidates that expire within 7 days.
 
 #### The funnel (issue #722)
 
@@ -276,6 +280,9 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
 - `Runtime.maybe_brain` (called from the hub's profile loop, de-duplicated with `brain.claim` like `maybe_reverify`):
   a daily sweep for repos with session notes waiting, a weekly lint, and a lint (plus a regenerated `how-to-run.md`)
   when the profile's setup fingerprint changes. Lints only run for a repo that already has a merged note. Lint fixes go into the same pending diff.
+- `POST /api/repos/{repo}/brain/candidates/{id}/keep` and `/drop` keep a seen-once candidate (it becomes a pending
+  note) or forget it; both return the `BrainView`, which now has `candidates`. A failed retro is rerun with
+  `POST /api/runs/{ticket}/{seq}/retro/retry` (409 when it did not fail).
 - `POST /brain/update` ("Run librarian" on the Knowledge page) runs the librarian and a lint for the repo. It is
   not needed after approving: merged notes are live at once. `librarian.plan` decides first, and the route returns
   `{started: false, reason}` without spending an agent run when nothing is waiting and the brain lints clean, or when

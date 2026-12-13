@@ -109,6 +109,15 @@ describe('Knowledge page: seen once and why learnings were dropped', () => {
     await waitFor(() => expect(m.dropCandidate).toHaveBeenCalledWith('widgets', 'c-1'))
   })
 
+  it('expands a long candidate body with Show more', async () => {
+    renderPage(view([], { learning_stats: STATS, candidates: [{ ...CAND, body_md: 'x'.repeat(200) }] }))
+    const more = await screen.findByTestId('candidate-more')
+    expect(screen.getByTestId('candidate-body').className).toContain('line-clamp-3')
+    await userEvent.click(more)
+    expect(screen.getByTestId('candidate-body').className).not.toContain('line-clamp-3')
+    expect(more).toHaveTextContent('Show less')
+  })
+
   it('shows no Seen once section without candidates', async () => {
     renderPage(view([], { learning_stats: STATS }))
     await screen.findByTestId('learning-stats')

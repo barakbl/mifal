@@ -6,6 +6,7 @@ import { buildPhase6Run, diffPatch, events, stepDetail } from './fixtures'
 import { RunView } from './RunView'
 import { renderWithProviders } from './testUtils'
 import { buildFlow } from './lib/model'
+import { toast } from 'sonner'
 import type { RunDetail } from '@/lib/api/types'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -18,6 +19,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     },
   }
 })
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), message: vi.fn() } }))
 vi.mock('@/lib/api/events', () => ({ onTrace: () => () => {} }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -139,6 +141,7 @@ describe('run header retro', () => {
     expect(await screen.findByTestId('retro-status')).toHaveTextContent('No learnings: the retro failed (The retro agent ended with status timeout)')
     await userEvent.click(screen.getByTestId('retro-retry'))
     await waitFor(() => expect(m.retryRetro).toHaveBeenCalledWith('test', '42', 2))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Retro started'))
   })
 
   it('renders nothing when there is no retro', async () => {

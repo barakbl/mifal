@@ -495,7 +495,8 @@ const DROP_REASON: Record<string, string> = {
 /** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */
 function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
   const { keepCandidate, dropCandidate } = useBrainActions()
-  const busy = keepCandidate.isPending || dropCandidate.isPending
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const pendingId = keepCandidate.isPending ? keepCandidate.variables : dropCandidate.isPending ? dropCandidate.variables : undefined
   return (
     <div data-testid="seen-once">
       <h3 className="mb-1 text-sm font-semibold">Seen once <span className="font-normal text-muted-foreground">({candidates.length})</span></h3>
@@ -508,11 +509,21 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <time dateTime={c.expires_at}>{c.expires_at.slice(0, 10)}</time>
               </p>
-              {c.body_md && <p className="mt-1 line-clamp-3 text-xs break-words whitespace-pre-line text-foreground/80" data-testid="candidate-body">{c.body_md}</p>}
+              {c.body_md && (
+                <>
+                  <p className={cn('mt-1 text-xs break-words whitespace-pre-line text-foreground/80', !open.has(c.id) && 'line-clamp-3')} data-testid="candidate-body">{c.body_md}</p>
+                  {c.body_md.length > 160 && (
+                    <button type="button" className="mt-0.5 text-xs text-primary underline-offset-2 hover:underline max-md:min-h-11" aria-expanded={open.has(c.id)} data-testid="candidate-more"
+                      onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n })}>
+                      {open.has(c.id) ? 'Show less' : 'Show more'}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
             <div className="flex gap-2 max-sm:w-full">
-              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={busy} onClick={() => keepCandidate.mutate(c.id)} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
-              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={busy} onClick={() => dropCandidate.mutate(c.id)} data-testid="candidate-drop">Drop</Button>
+              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => keepCandidate.mutate(c.id)} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
+              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => dropCandidate.mutate(c.id)} data-testid="candidate-drop">Drop</Button>
             </div>
           </li>
         ))}

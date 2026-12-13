@@ -88,6 +88,7 @@ function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail[
   const qc = useQueryClient()
   const again = useMutation({
     mutationFn: () => api.retryRetro(repo, ticket, seq),
+    onSuccess: () => toast.success('Retro started'),
     onError: (e) => toast.error('Could not retry', { description: e instanceof Error ? e.message : String(e) }),
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.run(repo, ticket, seq) }),
   })

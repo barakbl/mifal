@@ -2747,7 +2747,7 @@ class Runtime:
             self.bus.run(record.ticket, record.seq)
             self.bus.step(record.ticket, record.seq, step.id)
             self.bus.board()
-        file_decisions(self._exec_env(), record, step)  # the person's choice goes to the brain
+        await asyncio.to_thread(file_decisions, self._exec_env(), record, step)  # the person's choice goes to the brain
         self._wake.set()
         return summarize(record)
 

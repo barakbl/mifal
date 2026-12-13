@@ -453,7 +453,7 @@ def existing_titles(env: Any, vault: brain.Vault, repo: str | None) -> list[str]
     return list(dict.fromkeys(titles))
 
 
-_TRANSIENT_RE = re.compile(r"timed? ?out|timeout|rate.?limit|overloaded|connection|temporar|try again|529|503|502", re.IGNORECASE)
+_TRANSIENT_RE = re.compile(r"timed? ?out|timeout|rate.?limit|overloaded|connection (?:reset|refused|error|closed|aborted)|temporarily|try again|\b529\b|\b50[23]\b", re.IGNORECASE)
 #: how long the automatic retry of a transient retro failure waits (tests set it to 0)
 RETRO_RETRY_DELAY_S = 20.0
 
