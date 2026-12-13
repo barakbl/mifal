@@ -566,6 +566,18 @@ def tool_denial(
     return None
 
 
+#: #718: the Bash tool runs the login shell (zsh), where an unmatched glob such as `--include=*.py` is an error. The
+#: option is off-by-default-safe in zsh; in bash `setopt` does not exist and the error is silenced.
+NONOMATCH_PREFIX = "setopt nonomatch 2>/dev/null; "
+
+
+def with_nonomatch(command: str) -> str:
+    """Prefix a shell command so zsh passes unmatched globs through (as bash does). Idempotent; empty stays empty."""
+    if not command.strip() or command.startswith(NONOMATCH_PREFIX):
+        return command
+    return NONOMATCH_PREFIX + command
+
+
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
     web: WebAccess | None = None,
@@ -580,18 +592,23 @@ def make_pre_tool_use_hook(
         tool_input = input_data.get("tool_input") or {}
         reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, web)
         if reason is None:
-            if web is None or name not in _SHELL_TOOLS:
+            if name not in _SHELL_TOOLS:
                 return {}
             command = str(tool_input.get("command", ""))
-            if not _web_invocations(command):
+            final = command
+            if web is not None and _web_invocations(command):
+                if curl_dir is not None:
+                    _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
+                final = cap_web_command(command)
+            if name == "Bash":
+                final = with_nonomatch(final)  # last, so the web cap above sees the agent's own command
+            if final == command:
                 return {}
-            if curl_dir is not None:
-                _web.downloads_dir(curl_dir).mkdir(parents=True, exist_ok=True)
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "allow",
-                    "updatedInput": {**tool_input, "command": cap_web_command(command)},
+                    "updatedInput": {**tool_input, "command": final},
                 }
             }
         host = _web.refused_host(reason) if web is not None else None

@@ -13,6 +13,7 @@ from test_runner_brief import make_ctx
 from mifal.config import Project
 from mifal.runtime import roles, web_access as wa
 from mifal.runtime.agent_sdk import (
+    NONOMATCH_PREFIX,
     bash_denial, build_options, cap_web_command, curl_denial, make_pre_tool_use_hook, tool_denial,
 )
 from mifal.runtime.brief import build_brief
@@ -175,12 +176,12 @@ def test_hook_caps_allowed_fetches_and_records_refused_hosts(step_dir: Path, tmp
     hook = make_pre_tool_use_hook(tmp_path, curl_dir=step_dir, web=WEB)
     ok = _call(hook, "Bash", command="curl -s https://example.org/x", description="d")["hookSpecificOutput"]
     assert ok["permissionDecision"] == "allow"
+    assert ok["updatedInput"]["command"].startswith(NONOMATCH_PREFIX + "(ulimit")
     assert ok["updatedInput"]["command"].endswith("--max-filesize 5000000 --max-time 60 --proto =http,https)")
     assert ok["updatedInput"]["description"] == "d"
     assert (step_dir / "downloads").is_dir()
-    assert _call(hook, "Bash", command="ls") == {}
-    for harmless in ("grep -rn curl .", "which curl", "git log --grep=wget"):  # the word, not a call: no rewrite, no refusal
-        assert _call(hook, "Bash", command=harmless) == {}
+    for harmless in ("ls", "grep -rn curl .", "which curl", "git log --grep=wget"):  # the word, not a call: no web cap, no refusal
+        assert _call(hook, "Bash", command=harmless)["hookSpecificOutput"]["updatedInput"]["command"] == NONOMATCH_PREFIX + harmless
     assert wa.read_refusals(step_dir) == []
 
     assert wa.read_refusals(step_dir) == []
@@ -194,7 +195,8 @@ def test_hook_caps_allowed_fetches_and_records_refused_hosts(step_dir: Path, tmp
 
 def test_hook_without_web_access_does_not_rewrite(step_dir: Path, tmp_path: Path) -> None:
     hook = make_pre_tool_use_hook(tmp_path, curl_dir=step_dir)
-    assert _call(hook, "Bash", command="curl -s https://example.org/x") == {}
+    out = _call(hook, "Bash", command="curl -s https://example.org/x")["hookSpecificOutput"]["updatedInput"]["command"]
+    assert out == NONOMATCH_PREFIX + "curl -s https://example.org/x"  # only the nonomatch prefix, no web cap
     assert wa.read_refusals(step_dir) == []
 
 
