@@ -55,7 +55,7 @@ export function EventRow({ e, highlighted, undoing, onUndo }: { e: ManagerEvent;
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           {e.ticket != null &&
             (e.link.startsWith('/') ? (
-              <Link to={e.link} className="font-medium text-foreground underline-offset-2 hover:underline" data-testid="manager-event-ticket">#{e.ticket}</Link>
+              <Link to={e.link} className="font-medium text-foreground underline-offset-2 hover:underline touch-target-inline" data-testid="manager-event-ticket">#{e.ticket}</Link>
             ) : (
               <span className="font-medium text-foreground" data-testid="manager-event-ticket">#{e.ticket}</span>
             ))}

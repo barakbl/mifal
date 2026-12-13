@@ -569,7 +569,10 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "marked as blocked by it and goes back to Ready), or **go** ahead anyway. Reply with one of these words."
         )
     elif review.kind == "not_done":
-        parts.append("The run is done, but it looks like nothing was fixed:")
+        parts.append(
+            "The run is done, but it looks like nothing was fixed:" if review.nothing_fixed
+            else "The run is done, but some of the ask may be missing:"
+        )
         parts.append("\n".join(f"- {x}" for x in review.reasons) or "- _No reason recorded._")
         parts.append(
             "Choose: **merge** anyway, **coder** (send it back to the Coder with a note), **planner** (send it back "

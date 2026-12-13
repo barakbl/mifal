@@ -26,7 +26,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
 import type { ReplaceFacts, RunDetail, RunSummary } from '@/lib/api/types'
-import { formatCost, formatDuration, formatRelative, formatTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
+import { formatCost, formatDuration, formatRelative, formatTokens, formatTokenSummary, otherTokens, sumTokens, totalTokens, runWaitedMs, runWorkMs, useNow } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
@@ -107,7 +107,7 @@ function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail[
           <Hint text={retro.error ?? 'The retro failed'}>
             <span className="text-xs text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error.length > 60 ? `${retro.error.slice(0, 60)}…` : retro.error})` : ''}</span>
           </Hint>
-          <Button type="button" size="xs" variant="outline" className="max-md:min-h-11" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
+          <Button type="button" size="xs" variant="outline" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
         </>
       )}
     </div>
@@ -183,7 +183,10 @@ export function RunHeader({
   const elapsed = live || r.status === 'waiting' ? runWorkMs(r, now) : (r.duration_ms ?? runWorkMs(r))
   const waited = runWaitedMs(r, now)
   const t = r.tokens
-  const totalTokens = t.input + t.output
+  const runTotal = totalTokens(t)
+  const stepTokens = r.steps.map((s) => s.tokens)
+  const stepsTotal = totalTokens(sumTokens(stepTokens))
+  const otherTotal = totalTokens(otherTokens(t, stepTokens))
   const subscription = r.billing === 'subscription'
   const kind = KIND_LABEL[r.kind]
   const err = r.error ? describeError(r.error) : null
@@ -199,14 +202,14 @@ export function RunHeader({
         <h1 className="text-lg leading-snug font-semibold tracking-tight break-words sm:text-xl">
           {isIssue && (
             r.issue?.url
-              ? <a href={r.issue.url} target="_blank" rel="noreferrer" className="mr-2 font-mono text-base font-medium text-muted-foreground hover:text-foreground hover:underline">#{r.ticket}</a>
+              ? <a href={r.issue.url} target="_blank" rel="noreferrer" className="mr-2 font-mono text-base font-medium text-muted-foreground hover:text-foreground hover:underline touch-target-inline">#{r.ticket}</a>
               : <span className="mr-2 font-mono text-base font-medium text-muted-foreground">#{r.ticket}</span>
           )}
           {title}
         </h1>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
           {merge
-            ? <span data-testid="run-merge-status" data-merge={merge.kind}><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
+            ? <span data-testid="run-merge-status" data-merge={merge.kind} className="inline-flex max-w-full min-w-0 break-words [&>*]:max-w-full [&>*]:whitespace-normal"><StatusBadge status={MERGE_BADGE[merge.tone]} label={merge.label} /></span>
             : <StatusBadge status={r.status} />}
           {kind && <Badge variant="outline" className="h-6">{kind}</Badge>}
           {wf && (
@@ -277,15 +280,22 @@ export function RunHeader({
           <Stat icon={CoinsIcon} label="Cost">{formatCost(r.cost_usd)}</Stat>
         )}
         <Tip label={
-          <span className="grid grid-cols-[auto_auto] gap-x-3 font-mono">
-            <span>input</span><span className="text-right">{t.input.toLocaleString()}</span>
-            <span>output</span><span className="text-right">{t.output.toLocaleString()}</span>
+          <span className="grid grid-cols-[auto_auto] gap-x-3 font-mono" data-testid="run-tokens-tip">
+            <span>fresh input</span><span className="text-right">{t.input.toLocaleString()}</span>
             <span>cache read</span><span className="text-right">{t.cache_read.toLocaleString()}</span>
             <span>cache write</span><span className="text-right">{t.cache_write.toLocaleString()}</span>
+            <span>output</span><span className="text-right">{t.output.toLocaleString()}</span>
+            <span>total</span><span className="text-right">{runTotal.toLocaleString()}</span>
+            {otherTotal > 0 && (
+              <>
+                <span>Steps</span><span className="text-right" data-testid="run-tokens-steps">{stepsTotal.toLocaleString()}</span>
+                <span>Merge and other calls</span><span className="text-right" data-testid="run-tokens-other">{otherTotal.toLocaleString()}</span>
+              </>
+            )}
           </span>
         }>
-          <span tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={`Tokens: ${t.input} input, ${t.output} output`}>
-            <span className="font-mono text-foreground/90 tabular-nums">{formatTokens(totalTokens)}</span> tokens
+          <span tabIndex={0} data-testid="run-tokens" className="inline-flex cursor-default items-center gap-1.5 rounded text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={formatTokenSummary(t)}>
+            <span className="font-mono text-foreground/90 tabular-nums">{formatTokens(runTotal)}</span> tokens
           </span>
         </Tip>
         {subscription && (

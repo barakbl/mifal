@@ -128,6 +128,8 @@ describe('ContextSummary', () => {
     expect(await screen.findByTestId('run-context')).toBeInTheDocument()
     expect(screen.getAllByTestId('run-context-step')).toHaveLength(2)
     expect(screen.getByTestId('run-context-largest')).toHaveTextContent('Coder')
+    expect(screen.getByTestId('run-context')).not.toHaveTextContent(/\d+k tokens/)
+    expect(screen.getByTestId('run-context')).toHaveTextContent('per turn')
     expect(screen.getByTestId('run-context-warnings')).toHaveTextContent('1 warning')
     await userEvent.click(screen.getByTestId('run-context-largest'))
     expect(goto).toHaveBeenCalledWith('04-coder')

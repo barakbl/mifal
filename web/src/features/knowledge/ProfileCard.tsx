@@ -69,14 +69,14 @@ function CommandLine({ row }: { row: CommandRow }) {
         <span className="sr-only">{STATUS_LABEL[c.status]}:</span>
         <div className="grid min-w-0 flex-1 gap-x-3 gap-y-1 sm:grid-cols-[5rem_minmax(0,1fr)_auto] sm:items-center">
           <span className="text-sm font-medium">{row.label}</span>
-          <div className="flex min-w-0 items-center gap-1">
-            <Hint text={c.command}><code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[12px]">{c.command}</code></Hint>
+          <div className="flex min-w-0 items-start gap-1 sm:items-center">
+            <Hint text={c.command}><code className="min-w-0 break-all rounded sm:truncate bg-muted px-1.5 py-0.5 font-mono text-[12px]">{c.command}</code></Hint>
             <CopyButton text={c.command} label={`Copy ${row.label.toLowerCase()} command`} />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground tabular-nums">
             {c.duration_ms != null && <span>{formatDuration(c.duration_ms)}</span>}
             {c.confidence === 'low' && <span className="text-status-warn-text">Low confidence</span>}
-            {c.check_path && <Hint text={c.check_path}><span className="truncate font-mono">{c.check_path}</span></Hint>}
+            {c.check_path && <Hint text={c.check_path}><span className="min-w-0 break-all font-mono sm:truncate">{c.check_path}</span></Hint>}
           </div>
         </div>
       </div>
@@ -86,7 +86,7 @@ function CommandLine({ row }: { row: CommandRow }) {
           {showTail && (
             <details className="mt-1 text-xs">
               <summary className="cursor-pointer text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">Output</summary>
-              <pre className="mt-1 max-h-48 overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11.5px] leading-snug">{c.output_tail}</pre>
+              <pre className="mt-1 max-h-48 max-w-full overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11.5px] leading-snug">{c.output_tail}</pre>
             </details>
           )}
         </div>
@@ -103,7 +103,7 @@ function EnvRow({ profile }: { profile: RepoProfile }) {
     <div data-testid="profile-env" className="px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="text-sm font-medium">Environment it needs</h3>
-        <Link to={`${repoPath(repo, '/settings')}#env`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">Manage in settings</Link>
+        <Link to={`${repoPath(repo, '/settings')}#env`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground touch-target-inline">Manage in settings</Link>
       </div>
       <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Environment variables">
         {profile.env.map((e) => {
@@ -138,14 +138,14 @@ function Actions({ view, className }: { view: RepoProfileView; className?: strin
   const mode = run.isPending ? run.variables : null
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)}>
-      <Button type="button" size="sm" className="max-md:h-10" data-testid="profile-reverify" disabled={busy} onClick={() => run.mutate('verify')}>
+      <Button type="button" size="sm" className="max-md:h-10 max-sm:min-w-0 max-sm:whitespace-normal" data-testid="profile-reverify" disabled={busy} onClick={() => run.mutate('verify')}>
         {mode === 'verify' ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />} {view.profile ? 'Re-verify' : 'Verify'}
       </Button>
       <Button
         type="button"
         size="sm"
         variant="outline"
-        className="max-md:h-10"
+        className="max-md:h-10 max-sm:h-auto max-sm:min-h-10 max-sm:min-w-0 max-sm:whitespace-normal max-sm:py-1"
         data-testid="profile-explore"
         aria-describedby="profile-explore-note"
         disabled={busy}

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import { api } from '@/lib/api/client'
 import type { RunSummary } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -50,11 +51,11 @@ function SendBackForm({
           data-testid="send-back-note"
           value={note}
           rows={6}
-          className="resize-none"
+          className="max-h-48 resize-none max-md:text-base"
           placeholder="What should change?"
           onChange={(e) => { setNote(e.target.value); send.reset() }}
         />
-        <p className="text-right text-xs text-muted-foreground tabular-nums" data-testid="send-back-count">
+        <p className={cn("text-right text-xs tabular-nums", note.trim().length > SEND_BACK_MAX ? "text-status-fail-text" : "text-muted-foreground")} data-testid="send-back-count">
           {note.trim().length} / {SEND_BACK_MAX}
         </p>
         {send.isError && (

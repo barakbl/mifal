@@ -364,7 +364,23 @@ only when these paths change"). `*` matches across `/`, `dir/**` matches everyth
 at any depth. Before the node runs, the run's diff against its base is checked: if no changed file matches, the step
 ends `skipped` with the summary "No changes under web/**", costs nothing, follows its `done` edge, and a join counts
 it as approved. Empty or absent = always run. Seed workflows (`seeds/templates/dev/standard.yaml` and the explorer's
-tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only, and `paths` on the migration folders (`**/migrations/**`, `**/alembic/**`, `**/versions/**`) on the Migration reviewer (`agent-migration.md`, see `docs/prod.md`); Code, Security and Docs review always run.
+tailored graph) set `paths: ["web/**"]` on the UI and UX reviewers only, and `paths` on the migration folders (`**/migrations/**`, `**/alembic/**`, `**/versions/**`) on the Migration reviewer (`agent-migration.md`, see `docs/prod.md`); Docs review always runs; Code and Security follow the review panel rule below.
+
+**Review panel rule (#739).** Five reviewers on a 150-line change to the public site cost more than three times the
+Coder, so after the Coder the runtime sizes the panel by the change. A change is *small and low risk* when the plan's
+risk (the Planner's, or the diff's if stricter) is `low`, fewer than 300 lines changed, and every file is static site,
+docs, tests or config (`public/**`, `docs/**`, `*.md`, `tests/**`, `test_*.py`, `*.test.*`, `e2e/**`,
+`playwright.config.*`, top-level `*.json|yml|yaml|toml`) and none is sensitive (`server/**`, `auth*`, `*secret*`,
+`.env*`, `.github/**`, the repo's mifal state (workflows, agents), or an added line in a `.js|.ts|.tsx|.jsx|.html` file with `fetch(`,
+`postMessage`, `innerHTML`, `eval(`, `localStorage`, `sessionStorage`, `<form`, `XMLHttpRequest`, `WebSocket`). For
+such a change **UI, UX and Docs** run when a web or site file changed, else **Docs and Code**; the others end `skipped`
+with a reason ("small low-risk site change: security review not needed") like a `paths` skip, and the join counts them
+as approved. Any other change runs the full panel, as before. A node's **Run on** setting (`run_on` in the workflow
+file; the editor's inspector shows it for reviewers) is `every` (every change) or `panel` (the rule decides); unset
+means `panel` for Code and Security and `every` for the rest. To pin a repo's Code or Security review, set `run_on:
+every` on the node. A ticket label `review:<name>` (`ui`, `ux`, `docs`, `code`, `security`) always runs that reviewer.
+The panel name comes from the agent file (`agent-reviewer.md` is Code, `agent-security*`, `agent-docs*`, `agent-ui*`,
+`agent-ux*`); other reviewers always run. The list of non-runtime globs is built in; a repo cannot change it yet.
 
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
 `dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:
@@ -385,20 +401,22 @@ the run has a Coder step. If any signal fires, the run **parks for the person**:
 
 | # | Signal |
 |---|---|
-| 1 | The latest Coder handoff has `deviations` or `unsure` items. An empty or missing handoff does not park. Every item parks: the gate cannot tell which ones are about the core ask. |
+| 1 | The latest Coder handoff has a deviation that touches the ask: one with `affects_criterion` set (`deviations: [{text, affects_criterion}]`; a plain string means `null`), or one that names an item of the ticket's own lists as not done (a follow-up id like `[2429]`, or a checklist line of the issue body, matched by id or exact line, never fuzzy). Other deviations and every `unsure` item (doubts) never park: the PR description lists them under "Deviations" and "Not verified", and the run page shows them in "Where to look". |
 | 2 | The Coder's output, or the PR description (without its `## Plan` section), says an acceptance criterion is "not applicable", "doesn't apply" or "not met". |
 | 3 | The ticket asks for a fix (title or labels: fix, bug, broken, regression) and the diff touches only tests and docs. A ticket without those words ("Add tests for X") never trips this. Tests are `tests/` and `test_*` / `*_test.*` / `*.test.*` files; docs are `docs/` and README / CHANGELOG style files, not every `.md`. |
 | 4 | The plan had a "nothing to fix" branch and the Coder took it (said so, or changed only tests and docs). |
 
 The reasons are shown on the board card (the first one under the Review badge), in the review form on the run page, in
-the review comment on GitHub and in the status comment ("it looks like nothing was fixed").
+the review comment on GitHub and in the status comment. The headline follows the reason: a park from signals 1-2 says
+"Some of the ask may be missing"; "It looks like nothing was fixed" is only for signals 3-4 (`review.nothing_fixed`).
 
 The person chooses in the mifal UI. A GitHub reply (anyone can write one) never merges or closes: whatever it says, it
 sends the run back to the Coder with the text as the note. Only an exact `coder` or `planner` picks that node:
 
 - **Merge anyway** (`merge`): the run goes on to the End node. The gate does not ask again for this run.
 - **Send back with a note** (`coder` or `planner`): that node runs again with the note and the reasons, and the gate
-  looks at the new round.
+  looks at the new round. Without a note, the parked items are the note: "Finish these, or explain why each can't be
+  done". The Planner is also told the work is already on the branch and not to plan from scratch.
 - **Close as won't fix** (`wontfix`): the PR is closed, and the issue is closed as `not_planned` with the note as the
   comment. The run ends as succeeded.
 - **Return to backlog** (`backlog`): the PR is closed with a comment, the issue stays open and goes back to its
@@ -483,8 +501,9 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
     anywhere. `null` means the plan named no files. The runtime's part of the Planner brief asks for it, so repos whose
     agent files were seeded earlier get the request too.
   - **Coder output.** The Coder's final answer may end with a fenced block `mifal-handoff` holding JSON
-    `{"deviations": [...], "unsure": [...]}`: what it did differently from the plan (and why), and what it could not
-    check or is not confident about. Both lists are optional. No block, bad JSON, a wrong shape or an empty block
+    `{"deviations": [{"text": ..., "affects_criterion": null}], "unsure": [...]}`: what it did differently from the
+    plan (and why; a plain string is a deviation with `affects_criterion: null`, #740), and what it could not check or
+    is not confident about. Both lists are optional. The PR description shows them as "Deviations" and "Not verified". No block, bad JSON, a wrong shape or an empty block
     is not an error: the step succeeds, nothing is stored (`StepRecord.handoff` stays null) and the text stays in
     `output.md`. Lists are capped (12 entries of 400 characters). The brief's step contract asks for the block.
   - **Computed by the runtime** (no agent), from `git diff --name-status` of the whole run against the base, after

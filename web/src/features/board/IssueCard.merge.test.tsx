@@ -85,10 +85,12 @@ describe('merge states on the card', () => {
     expect(availableActions(c, column('done', 'Done', 'done'), { merge: true })).not.toContain('mark_ready')
   })
 
-  it('shows the explanations of needs-a-workflow and umbrellas as text', () => {
+  it('keeps the needs-a-workflow and umbrella explanations out of the card (they are hints on the chips)', () => {
     renderCard(card(7, 'backlog', { needs_workflow: true, umbrella: true }))
-    expect(screen.getByTestId('needs-workflow-hint-7')).toHaveTextContent(/Send it to Ready/)
-    expect(screen.getByTestId('umbrella-hint-7')).toHaveTextContent(/Never runs/)
+    expect(screen.getByTestId('needs-workflow-7')).toBeInTheDocument()
+    expect(screen.getByTestId('umbrella-7')).toBeInTheDocument()
+    expect(screen.queryByTestId('needs-workflow-hint-7')).toBeNull()
+    expect(screen.queryByTestId('umbrella-hint-7')).toBeNull()
   })
 
   const turn = (extra: Partial<BoardCard> = {}) => card(7, 'done', {

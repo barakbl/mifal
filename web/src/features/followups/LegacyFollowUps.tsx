@@ -1,4 +1,5 @@
 import { CheckCheckIcon, TicketPlusIcon, XIcon } from 'lucide-react'
+import { Hint } from '@/components/hint'
 import { Link } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -43,9 +44,9 @@ function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy:
         <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={onTicket}>
           <TicketPlusIcon /> {busy ? 'Working…' : 'Create ticket'}
         </Button>
-        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={onClose} aria-label="Close without a ticket" title="Close without creating a ticket">
+        <Hint text="Close without creating a ticket" focusable={false}><Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={onClose} aria-label="Close without a ticket">
           <XIcon /> Close
-        </Button>
+        </Button></Hint>
       </div>
     </li>
   )
@@ -60,7 +61,7 @@ export default function LegacyFollowUps() {
   return (
     <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
       <SiteHeader />
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto max-w-4xl px-4 py-8 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-10">
         <NewFeatureNotice toggle="mifal-156-followups-grouped">Grouped Follow-ups is available</NewFeatureNotice>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one, or close it." />
         <TriageStrip triaged={triaged} onTriaged={setTriaged} />

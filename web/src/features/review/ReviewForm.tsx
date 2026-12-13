@@ -59,7 +59,7 @@ function EnvironmentDiagnosis({ review, linkSettings = false }: { review: StepRe
           <p className="text-xs text-muted-foreground">
             Allow them for agents and checks in{' '}
             {linkSettings ? (
-              <Link to={repoPath(repo, '/settings')} data-testid="review-env-settings" className="font-medium text-primary underline underline-offset-2">repo settings</Link>
+              <Link to={repoPath(repo, '/settings')} data-testid="review-env-settings" className="font-medium text-primary underline underline-offset-2 touch-target-inline">repo settings</Link>
             ) : 'repo settings'}
             , then retry the check.
           </p>
@@ -111,10 +111,15 @@ function Overlap({ review, choice, onChoose, disabled }: { review: StepReview; c
   )
 }
 
-/** "It looks like nothing was fixed": the reasons, then the five choices (same radio cards as the overlap review). */
+function notDoneHeadline(review: StepReview): string {
+  return review.nothing_fixed ? 'It looks like nothing was fixed' : 'Some of the ask may be missing'
+}
+
+/** "Some of the ask may be missing" (or "It looks like nothing was fixed", signals 3-4): the reasons, then the five choices (same radio cards as the overlap review). */
 function NotDone({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
     <div className="space-y-4" data-testid="review-not-done">
+      <p className="text-sm font-medium" data-testid="review-not-done-headline">{notDoneHeadline(review)}</p>
       <section aria-label="Why it looks unfinished" className="space-y-1.5">
         <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Why it looks unfinished</h3>
         <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">

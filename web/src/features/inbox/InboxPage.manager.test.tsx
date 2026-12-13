@@ -45,7 +45,7 @@ describe('InboxPage manager suggestions', () => {
     expect(options[1]).not.toHaveAttribute('data-recommended')
     expect(row.getAllByTestId('manager-why')[0]).toHaveTextContent('Recommended. Continues at the failed step.')
     expect(row.getByTestId('manager-dismiss')).toHaveTextContent('Dismiss')
-    for (const b of [...options, row.getByTestId('manager-dismiss')]) expect(b.className).toContain('max-md:min-h-10')
+    for (const b of [...options, row.getByTestId('manager-dismiss')]) expect(b.className).toContain('w-full')
   })
 
   it('an option calls the server with its index and shows the result', async () => {

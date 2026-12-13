@@ -116,6 +116,7 @@ from .brief import (
     build_repair_brief,
     build_research_brief,
     runtime_rules_text,
+    wants_api_inventory,
 )
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
@@ -179,9 +180,13 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from . import in_flight
+from . import in_flight, review_panel
+from ..risk_diff import effective as risk_effective
+from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
-from .not_done import detect as detect_not_done, needs_diff, not_done_choice, set_issue_link
+from .not_done import (
+    MAYBE_MISSING, NOTHING_FIXED, detect as detect_not_done, needs_diff, not_done_choice, nothing_fixed, set_issue_link,
+)
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write, utc_now_iso
 from .roles import (
@@ -414,6 +419,8 @@ class ExecEnv:
     flake_tickets: Callable[[list[str]], Awaitable[Any]] | None = None
     #: #383: `Runtime.report_base_red(sha, test ids)` opens the one "main is red" ticket of a base commit
     base_red: Callable[[str, list[str]], Awaitable[Any]] | None = None
+    #: #726: `Runtime.checking_runs()`: the `<ticket>/<seq>` of the runs executing a check now (None: unknown, no load tag)
+    checking_runs: Callable[[], set[str]] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -1251,10 +1258,11 @@ class RunExecutor:
             Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Not done?", None, None)
         )
         review = StepReview(
-            kind="not_done", reasons=reasons, source_step=coder.id, held=[a.model_copy() for a in held],
+            kind="not_done", reasons=reasons, nothing_fixed=nothing_fixed(reasons), source_step=coder.id,
+            held=[a.model_copy() for a in held],
         )
         r.not_done = "hold"
-        self._event("info", "The run looks unfinished: " + "; ".join(reasons), step=step.id)
+        self._event("info", f"{NOTHING_FIXED if review.nothing_fixed else MAYBE_MISSING}: " + "; ".join(reasons), step=step.id)
         await self._not_done_link(closes=False, pr=pr)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
@@ -1281,6 +1289,7 @@ class RunExecutor:
         return [redact(x) for x in detect_not_done(
             title=title, labels=labels, plan_md=plan_md, coder_output=output, handoff=coder.handoff,
             pr_body=pr.body if pr is not None else "", files=files,
+            issue_body=issue.body if issue is not None else "",
         )]
 
     async def _open_pr(self) -> Any:
@@ -1328,8 +1337,12 @@ class RunExecutor:
             r.frontier.extend(review.held)
         else:
             note = review.note.strip()
+            if not note:  # no note is not empty: the parked items are the note (#740)
+                note = "Finish these, or explain why each can't be done:\n" + "\n".join(f"- {x}" for x in review.reasons)
+            if role == "planner":
+                note += "\n\nThe work already exists on the branch. Do not plan from scratch: plan only what is missing."
             self._node_change[target.node_id] = (
-                "A person sent this run back instead of delivering it" + (f" with this note:\n\n{note}" if note else ".")
+                "A person sent this run back instead of delivering it with this note:\n\n" + note
                 + "\n\nThe run looked unfinished because: " + "; ".join(review.reasons)
             )
             r.frontier.append(Activation(node_id=target.node_id, parents=[step.id]))
@@ -2212,7 +2225,37 @@ class RunExecutor:
         cmds = targeted_tests.build_node_commands(command.command, self._rerun_ids[node_id], quarantined)
         return targeted_tests.join_commands(cmds) if cmds else None
 
-    async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str) -> None:
+    def _flake_excerpts(self, steps: list[StepRecord], ids: list[str]) -> dict[str, str]:
+        """The failure text of each of `ids` in the JUnit files of `steps` (empty where there is none)."""
+        out: dict[str, str] = {}
+        for st in steps:
+            report = self.paths.step_dir(self.record.ticket, self.record.seq, st.id) / JUNIT_FILE
+            try:
+                xml = report.read_bytes() if report.is_file() else b""
+                for i in ids:
+                    if i not in out and xml:
+                        text = junit.failure_text(xml, [i])
+                        if text.strip():
+                            out[i] = junit.excerpt(text)
+            except (OSError, ValueError) as exc:
+                log.info("no failure text in %s: %s", report, exc)
+        return out
+
+    def _under_load(self, text: str) -> bool:
+        """A timeout recorded while 3 or more runs execute checks: the machine was busy, not the test at fault (#726)."""
+        from .. import flaky
+
+        if not flaky.is_timeout(text) or self.env.checking_runs is None:
+            return False
+        try:
+            runs = set(self.env.checking_runs())
+        except Exception:  # noqa: BLE001 - unknown load: count it
+            return False
+        runs.add(f"{self.record.ticket}/{self.record.seq}")
+        return len(runs) >= flaky.LOAD_RUNS
+
+    async def _record_local_flakes(self, step: StepRecord, ids: list[str], source: str,
+                                   text_from: list[StepRecord] | None = None) -> None:
         """Record `ids` in the flaky-test registry as seen in a local check or repair (#243). Never raises: the registry
         is a side record, and a failure to write it must not fail the run."""
         from .. import flaky, flaky_guard
@@ -2224,13 +2267,15 @@ class RunExecutor:
         # The registry dedups per (head, source): without a commit, key on the base sha or the run so flakes still count.
         head = await self._head_sha() or r.base_sha or f"{r.ticket}/{r.seq}"
         try:
+            text = await asyncio.to_thread(self._flake_excerpts, text_from or [step], ids)
             ids = await asyncio.to_thread(
                 flaky_guard.admit, self.env.engine, source, head, ids, on_change=self.env.bus.attention,
-                event=lambda kind, msg: self._event(kind, msg, step=step.id))
+                run=f"{r.ticket}/{r.seq}", event=lambda kind, msg: self._event(kind, msg, step=step.id))
             for tid in ids:
                 await asyncio.to_thread(
                     flaky.record_flake, self.env.engine, tid, pr=r.pr.number if r.pr else None, head=head, run_url="",
-                    source=source, run=f"{r.ticket}/{r.seq}", step=step.id,
+                    source=source, run=f"{r.ticket}/{r.seq}", step=step.id, excerpt=text.get(tid, ""),
+                    load=self._under_load(text.get(tid, "")),
                 )
             if self.env.flake_tickets is not None:
                 await self.env.flake_tickets(ids)
@@ -2262,14 +2307,16 @@ class RunExecutor:
             head = await self._head_sha() or self.record.base_sha or f"{self.record.ticket}/{self.record.seq}"
             await asyncio.to_thread(
                 flaky_guard.admit, self.env.engine, "check", head, ids, error=result.error, on_change=self.env.bus.attention,
-                event=lambda kind, msg: self._event(kind, msg, step=step.id))
+                run=f"{self.record.ticket}/{self.record.seq}", event=lambda kind, msg: self._event(kind, msg, step=step.id))
             return
         first_id = self.record.flake_reruns.get(step.node_id)
+        text_from = [step]
         if result.status == "pass" and first_id and first_id != step.id and step.node_name.endswith(RERUN_SUFFIX):
             first = next((x for x in self.record.steps if x.id == first_id), None)
             if first is not None:
                 ids += first.flaky_known or self._failing_ids_of(first)
-        await self._record_local_flakes(step, ids, "check")
+                text_from.append(first)
+        await self._record_local_flakes(step, ids, "check", text_from)
 
     def _narrows_tests(self) -> bool:
         """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
@@ -2441,6 +2488,7 @@ class RunExecutor:
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(role, step), read_dirs=self._read_dirs(),
                 web=web, web_asker=broker, resume_session=resume,
+                prompt_shared=brief.shared_len if not resume and agent is None else 0,
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -2775,6 +2823,17 @@ class RunExecutor:
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "done"
         if role == "reviewer":
+            panel = review_panel.panel_name(node.agent)
+            if panel is not None and (node.run_on or ("panel" if panel in review_panel.PANEL_BY_DEFAULT else "every")) == "panel":
+                verdict = review_panel.decide(
+                    panel, stat=stat, diff=await self._review_diff(), risk=risk_effective(self.record.risk, self.record.risk_diff).level,
+                    labels=self._issue_labels(), run_on=node.run_on,
+                )
+                if not verdict.run:  # #739: a small low-risk change outside the app does not need this reviewer
+                    step.summary = verdict.reason
+                    self._skipped.add(step.id)
+                    self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+                    return "done"
             kept = await self._kept_approval(step, node)
             if kept is not None:
                 rnd = kept.approved_round or kept.attempt
@@ -2818,8 +2877,10 @@ class RunExecutor:
             plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
             flying = await in_flight.collect(self.env, r)
             self._in_flight = {i.ticket for i in flying}
-            plan_ctx["in_flight"] = flying
-            plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
+            issue_text = f"{self._issue.title}\n{self._issue.body}" if self._issue is not None else ""
+            plan_ctx["in_flight"] = in_flight.overlapping(flying, issue_text)  # #739: only the tickets that may overlap
+            if wants_api_inventory(issue_text):  # #739: left out when the issue names neither
+                plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
         brief = build_brief(BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
@@ -3954,7 +4015,7 @@ class RunExecutor:
                     and target not in r.flake_reruns):
                 # a flake: nothing to fix, run the same check once more instead of asking a person
                 r.flake_reruns[target] = failed.id
-                await self._record_local_flakes(repair, self._failing_ids_of(failed), "repair")
+                await self._record_local_flakes(repair, self._failing_ids_of(failed), "repair", [failed])
                 r.frontier.append(Activation(node_id=target, parents=[repair.id], rerun="flake"))
                 self._event("info", f"Rerunning {failed.node_name} once: the repair classed the failure as a flake",
                             step=repair.id)
@@ -4909,17 +4970,6 @@ class RunExecutor:
         self._save()
         if self.comment is not None:
             await self.comment.flush()
-
-
-def overlap_line(o: Overlap) -> str:
-    """One line of the plan (and the PR body) for an overlap."""
-    files = ", ".join(f"`{f}`" for f in o.files[:5])
-    if o.kind == "same_change":
-        text = f"#{o.ticket} already does this" + (f": {o.note.strip()}" if o.note.strip() else "")
-    else:
-        text = f"May conflict with #{o.ticket}" + (f" in {files}" if files else "")
-        text += f": {o.note.strip()}" if o.note.strip() else ""
-    return f"- {text}"
 
 
 def _with_overlaps(plan_md: str, overlaps: list[Overlap]) -> str:

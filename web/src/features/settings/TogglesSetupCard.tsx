@@ -70,7 +70,7 @@ function Body({ view }: { view: TogglesSetupView }) {
   const ticket = t ? (
     <span className="inline-flex flex-wrap items-center gap-2">
       {link ? (
-        <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-11" data-testid="toggles-ticket-link">
+        <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline touch-target-inline" data-testid="toggles-ticket-link">
           #{t.number}<ExternalLinkIcon className="size-3" aria-hidden />
         </a>
       ) : <span className="font-medium">#{t.number}</span>}
@@ -96,7 +96,7 @@ function Body({ view }: { view: TogglesSetupView }) {
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <CircleCheckIcon className="size-4 shrink-0 text-status-ok-text" aria-hidden />
           <span data-testid="toggles-count">{view.toggle_count ?? 0} {view.toggle_count === 1 ? 'toggle' : 'toggles'}</span>
-          <Link to="/toggles" className="inline-flex items-center font-medium underline-offset-2 hover:underline max-md:min-h-11" data-testid="toggles-link">Open the Toggles page</Link>
+          <Link to="/toggles" className="inline-flex items-center font-medium underline-offset-2 hover:underline touch-target-inline" data-testid="toggles-link">Open the Toggles page</Link>
         </p>
       )
     default:

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FlaskConicalIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { Hint } from '@/components/hint'
 import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
 import type { FlakyState, FlakyTest } from '@/lib/api/types'
@@ -60,8 +61,31 @@ function FailureText({ t }: { t: FlakyTest }) {
   if (!occ) return null
   return (
     <details data-testid="flaky-excerpt" className="mt-1 font-sans">
-      <summary className="cursor-pointer text-xs text-muted-foreground max-md:min-h-11 max-md:leading-[2.75rem]">Failure text</summary>
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Failure text</summary>
       <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 text-xs break-words whitespace-pre-wrap">{occ.excerpt}</pre>
+    </details>
+  )
+}
+
+/** "Seen in 2 runs (1 under load)": one run counts once, whatever the sources. */
+function seenRuns(t: FlakyTest): string {
+  const base = `Seen in ${t.runs} ${t.runs === 1 ? 'run' : 'runs'}`
+  return t.load_runs > 0 ? `${base} (${t.load_runs} under load)` : base
+}
+
+/** The occurrences of a row: date, source, run and step; a load one is marked. */
+function Occurrences({ t }: { t: FlakyTest }) {
+  if (t.occurrences.length === 0) return null
+  return (
+    <details data-testid="flaky-occurrences" className="mt-1 font-sans">
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Occurrences ({t.occurrences.length})</summary>
+      <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+        {t.occurrences.map((o, i) => (
+          <li key={`${o.date}-${o.source}-${i}`}>
+            {day(o.date)} · {SOURCE_LABEL[o.source] ?? 'CI'}{o.run ? ` · run ${o.run}` : ''}{o.step ? ` · ${o.step}` : ''}{o.load ? ' · under load' : ''}
+          </li>
+        ))}
+      </ul>
     </details>
   )
 }
@@ -78,7 +102,7 @@ function State({ t }: { t: FlakyTest }) {
 function Ticket({ t, repo }: { t: FlakyTest; repo: string }) {
   if (!t.fix_ticket) return <>—</>
   return (
-    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4">#{t.fix_ticket}</Link>
+    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4 touch-target-inline">#{t.fix_ticket}</Link>
   )
 }
 
@@ -117,7 +141,7 @@ export function FlakyTestsPanel() {
         {TABS.map((tab) => (
           <button key={tab.state} type="button" data-testid={`flaky-tab-${tab.state}`} aria-pressed={state === tab.state}
             onClick={() => { setState(tab.state); setAll(false) }}
-            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium transition-colors max-md:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            className={cn('rounded-md border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               state === tab.state ? 'border-foreground bg-foreground text-background' : 'bg-card text-muted-foreground hover:text-foreground')}>
             {tab.label} ({counts[tab.state]})
           </button>
@@ -132,8 +156,8 @@ export function FlakyTestsPanel() {
             <tr>
               <th scope="col" className="px-4 py-2 font-medium">Test</th>
               <th scope="col" className="px-3 py-2 font-medium">State</th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">Count</th>
-              <th scope="col" className="px-3 py-2 font-medium">Seen in</th>
+              <th scope="col" className="px-3 py-2 font-medium"><Hint text="Runs in the last 7 days">Seen in runs</Hint></th>
+              <th scope="col" className="px-3 py-2 font-medium">Source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
               <th scope="col" className="px-3 py-2 font-medium">In quarantine</th>
@@ -143,11 +167,11 @@ export function FlakyTestsPanel() {
           <tbody className="divide-y">
             {rows.map((t) => (
               <tr key={t.test_id} data-testid="flaky-row" className={dim(t)}>
-                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /></td>
+                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /><Occurrences t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
-                <td className="px-3 py-2 text-right tabular-nums">{t.count}</td>
-                <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-source">{seenIn(t)}</td>
-                <td className="px-3 py-2 whitespace-nowrap" data-testid="flaky-last-source">{lastSource(t)}</td>
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs"><Hint text="Runs in the last 7 days">{seenRuns(t)}</Hint></td>
+                <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-source">{seenIn(t)}</td>
+                <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-last-source">{lastSource(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{lastSeen(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{quarantine(t)}</td>
                 <td className="px-4 py-2"><Ticket t={t} repo={repo} /></td>
@@ -162,15 +186,16 @@ export function FlakyTestsPanel() {
             <span className="font-mono text-xs break-all">{t.test_id}</span>
             <State t={t} />
             <FailureText t={t} />
+            <Occurrences t={t} />
             <span className="text-xs text-muted-foreground">
-              {t.count}× · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
+              {seenRuns(t)} · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}
       </ul>}
       {shown.length > VISIBLE && (
         <button type="button" data-testid="flaky-toggle" onClick={() => setAll((v) => !v)}
-          className="mt-2 text-sm font-medium underline underline-offset-4 max-md:min-h-11">
+          className="mt-2 text-sm font-medium underline underline-offset-4">
           {all ? 'Show fewer' : `Show all ${shown.length}`}
         </button>
       )}

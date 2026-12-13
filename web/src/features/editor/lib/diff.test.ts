@@ -96,5 +96,6 @@ describe('diffGraphs: phase 5 fields', () => {
     expect(fields('n_plan')).toEqual(['effort'])
     expect(fieldLabel('max_agents')).toBe('max agents')
     expect(fieldLabel('allow_curl')).toBe('allow curl')
+    expect(fieldLabel('run_on')).toBe('run on')
   })
 })

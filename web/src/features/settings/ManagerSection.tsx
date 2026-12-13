@@ -148,7 +148,7 @@ function ActionRow({ action, scope, values, set, inheritedLevel }: {
   return (
     <li data-testid={`mgr-action-${action.name}`} className="grid gap-x-8 gap-y-2 px-4 py-3.5 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] md:items-start">
       <div className="min-w-0">
-        <label htmlFor={f.id} className="font-mono text-sm font-medium">{action.name}</label>
+        <label htmlFor={f.id} className="font-mono text-sm font-medium break-all">{action.name}</label>
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{action.description}</p>
         <p data-testid={`mgr-undo-${action.name}`} className="text-xs leading-relaxed text-muted-foreground/80">{action.undo_note}</p>
         {warn && (

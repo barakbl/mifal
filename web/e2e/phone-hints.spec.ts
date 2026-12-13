@@ -31,7 +31,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     test('a former title opens on tap', async ({ page }) => {
       await page.goto('/dashboard?repo=alpha')
-      const trigger = page.locator('[data-hint]:visible').first()
+      const trigger = page.locator('[data-hint][role="button"]:visible').first()
       await expect(trigger).toBeVisible()
       const described = await trigger.getAttribute('aria-describedby')
       await trigger.tap()

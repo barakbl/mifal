@@ -43,7 +43,7 @@ A bad time, an unknown `tz` or an empty window gives `422`.
   are left out of the ratio. It is null when there is neither.
 - **Cost** is `cost_usd`, the API-equivalent price of Claude usage (including the retro pass). A `subscription` run was
   not charged per token; `billing_api` and `billing_subscription` count the runs of each kind so the page can say so.
-  **Tokens** are the sum of the four token fields (input, output, cache read, cache write) of the same runs.
+  **Tokens** are the sum of the four token fields (input, output, cache read, cache write) of the same runs. See `docs/context.md` for tokens versus context sizes.
 - **PR merge rate** = merged PRs ÷ (merged + closed-unmerged PRs) whose end (`merged_at`, or the run's finish for a close)
   falls in the window. Open PRs are not counted. A PR on several runs of one ticket counts once.
 - **Median lead time** = the median, over PRs merged in the window, of `merged_at` minus the start of the ticket's first

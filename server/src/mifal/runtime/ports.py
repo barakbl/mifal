@@ -628,6 +628,9 @@ class AgentRequest:
     web: Any = None
     web_asker: Any = None
     resume_session: str | None = None
+    #: #739 (reviewers): the first `prompt_shared` characters of `prompt` are what every reviewer of a round shares; the SDK
+    #: sends them as their own cacheable block, then the rest (0 = one block)
+    prompt_shared: int = 0
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1

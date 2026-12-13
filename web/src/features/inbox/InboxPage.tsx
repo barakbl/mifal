@@ -11,7 +11,7 @@ import { InboxList } from './InboxList'
 import { applyFilters, KIND_LABEL, KINDS, parseFilters, serializeFilters, sortAttention, type InboxFilters } from './lib'
 import { useAttention } from './useAttention'
 
-const CHIP = 'inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10'
+const CHIP = 'inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring'
 
 function Chip({ pressed, onClick, testid, children }: { pressed: boolean; onClick: () => void; testid: string; children: React.ReactNode }) {
   return (
@@ -68,7 +68,7 @@ export default function InboxPage() {
             <div className="mb-4 grid size-11 place-items-center rounded-full bg-destructive/10 text-destructive"><TriangleAlertIcon className="size-5" /></div>
             <h2 className="text-base font-semibold">Couldn’t load the inbox</h2>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">{(q.error as Error).message || 'The server did not respond.'}</p>
-            <Button variant="outline" className="mt-5 max-md:h-11" onClick={() => void q.refetch()} disabled={q.isFetching}>
+            <Button variant="outline" className="mt-5" onClick={() => void q.refetch()} disabled={q.isFetching}>
               <RotateCwIcon className={q.isFetching ? 'animate-spin' : ''} /> Retry
             </Button>
           </div>
@@ -95,7 +95,7 @@ export default function InboxPage() {
                 <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><InboxIcon className="size-5" aria-hidden /></div>
                 <h2 className="text-base font-semibold">{all.length === 0 ? 'Nothing needs you.' : 'Nothing matches these filters.'}</h2>
                 {all.length > 0 && filtered && (
-                  <Button variant="outline" className="mt-4 max-md:h-11" data-testid="filters-clear" onClick={() => setFilters({ repos: [], kinds: [] })}>Clear filters</Button>
+                  <Button variant="outline" className="mt-4" data-testid="filters-clear" onClick={() => setFilters({ repos: [], kinds: [] })}>Clear filters</Button>
                 )}
               </div>
             ) : (

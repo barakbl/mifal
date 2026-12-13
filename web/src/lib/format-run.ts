@@ -28,10 +28,39 @@ export function formatTokens(n: number | null | undefined): string {
   return `${(n / 1_000_000).toFixed(1)}M`
 }
 
-/** "8.0k read from cache · 1.5k written", or "" when the step used no cache. */
-export function formatCacheTokens(t: { cache_read: number; cache_write: number }): string {
-  if (t.cache_read + t.cache_write <= 0) return ''
-  return `${formatTokens(t.cache_read)} read from cache · ${formatTokens(t.cache_write)} written`
+export interface TokenCounts { input: number; output: number; cache_read: number; cache_write: number }
+
+/** Every token processed: fresh input + cache read + cache write + output. The one "total tokens" rule for every view. */
+export function totalTokens(t: TokenCounts): number {
+  return t.input + t.cache_read + t.cache_write + t.output
+}
+
+/** Sum of several token records. */
+export function sumTokens(list: TokenCounts[]): TokenCounts {
+  const z: TokenCounts = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  for (const t of list) {
+    z.input += t.input; z.output += t.output; z.cache_read += t.cache_read; z.cache_write += t.cache_write
+  }
+  return z
+}
+
+/** Tokens on the run that no step carries (merge-stage and conflict calls): run minus the steps, per kind, never below 0. */
+export function otherTokens(run: TokenCounts, steps: TokenCounts[]): TokenCounts {
+  const s = sumTokens(steps)
+  return {
+    input: Math.max(0, run.input - s.input), output: Math.max(0, run.output - s.output),
+    cache_read: Math.max(0, run.cache_read - s.cache_read), cache_write: Math.max(0, run.cache_write - s.cache_write),
+  }
+}
+
+/** "282 fresh input · 7.1M cache read · 785k cache write · 54k output" (all four parts, even when 0). */
+export function formatTokenSplit(t: TokenCounts): string {
+  return `${formatTokens(t.input)} fresh input · ${formatTokens(t.cache_read)} cache read · ${formatTokens(t.cache_write)} cache write · ${formatTokens(t.output)} output`
+}
+
+/** "7.9M tokens: 282 fresh input · …" */
+export function formatTokenSummary(t: TokenCounts): string {
+  return `${formatTokens(totalTokens(t))} tokens: ${formatTokenSplit(t)}`
 }
 
 /** ms elapsed since an ISO timestamp (until `end` if given). */

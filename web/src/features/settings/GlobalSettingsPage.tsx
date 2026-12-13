@@ -66,7 +66,7 @@ function RepoRow({ repo, index, count, busy, onMove, onRename, onRemove }: {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <RepoStatusDot repo={repo} />
           {repo.state === 'ok' ? (
-            <Link to={repoPath(repo.id)} className="rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{repo.name}</Link>
+            <Link to={repoPath(repo.id)} className="rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 touch-target-inline">{repo.name}</Link>
           ) : (
             <span className="text-sm font-medium text-muted-foreground">{repo.name}</span>
           )}

@@ -39,12 +39,12 @@ function LastRun({ repo, view }: { repo: string; view: SmokeCardView }) {
         {run.total === 0 ? 'No checks ran' : null}{run.total === 0 ? null : `${run.passed}/${run.total} passed`}{run.failed ? `, ${run.failed} failed` : ''}
       </span>
       {run.source === 'verify' && run.ticket && run.seq ? (
-        <Link data-testid="smoke-last-link" to={repoPath(repo, `/runs/${run.ticket}/${run.seq}`)} className="font-medium text-brand underline-offset-2 hover:underline max-md:flex max-md:min-h-11 max-md:items-center">
+        <Link data-testid="smoke-last-link" to={repoPath(repo, `/runs/${run.ticket}/${run.seq}`)} className="font-medium text-brand underline-offset-2 hover:underline touch-target-inline">
           Open the Smoke tab
         </Link>
       ) : null}
       {run.source === 'manual' ? (
-        <a data-testid="smoke-last-report" href={api.smokeRunFileUrl(repo, run.id, 'smoke.json')} target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-2 hover:underline max-md:flex max-md:min-h-11 max-md:items-center">
+        <a data-testid="smoke-last-report" href={api.smokeRunFileUrl(repo, run.id, 'smoke.json')} target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-2 hover:underline touch-target-inline">
           Open the report
         </a>
       ) : null}
@@ -85,14 +85,14 @@ function RunResult({ repo, run }: { repo: string; run: SmokeRunView }) {
               <span className="font-medium break-words">{f.name}</span>
               {f.error ? <span className="block break-words text-muted-foreground">{f.error}</span> : null}
               <span className="flex flex-wrap gap-x-3">
-                {f.artifacts?.screenshot ? <a href={file(f.artifacts.screenshot)} target="_blank" rel="noreferrer" className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Screenshot</a> : null}
-                {f.artifacts?.trace ? <a href={file(f.artifacts.trace)} download className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Trace</a> : null}
+                {f.artifacts?.screenshot ? <a href={file(f.artifacts.screenshot)} target="_blank" rel="noreferrer" className="font-medium underline-offset-2 hover:underline touch-target-inline">Screenshot</a> : null}
+                {f.artifacts?.trace ? <a href={file(f.artifacts.trace)} download className="font-medium underline-offset-2 hover:underline touch-target-inline">Trace</a> : null}
               </span>
             </li>
           ))}
         </ul>
       ) : null}
-      <a data-testid="smoke-report-link" href={file('smoke.json')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline max-md:min-h-11 max-md:items-center">
+      <a data-testid="smoke-report-link" href={file('smoke.json')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline touch-target-inline">
         smoke.json (the report)<ExternalLinkIcon className="size-3" aria-hidden />
       </a>
     </div>
@@ -182,7 +182,7 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
               <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-status-warn-text" aria-hidden />
               <span>
                 Smoke needs the production URL, and <code className="font-mono">prod.yaml</code> has none yet.{' '}
-                {onWizard ? <button type="button" data-testid="smoke-wizard" className="font-medium underline underline-offset-2 max-md:min-h-11" onClick={onWizard}>Open the setup wizard</button> : null}
+                {onWizard ? <button type="button" data-testid="smoke-wizard" className="font-medium underline underline-offset-2" onClick={onWizard}>Open the setup wizard</button> : null}
               </span>
             </p>
           ) : null}
@@ -195,7 +195,7 @@ export function SmokeCard({ repo, onWizard }: { repo: string; onWizard?: () => v
             <p data-testid="smoke-ticket" className="text-sm">
               Smoke tests ticket{' '}
               {ticketLink ? (
-                <a href={ticketLink} target="_blank" rel="noreferrer" aria-label={`Smoke tests ticket #${ticket.number} (opens in a new tab)`} className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-11">
+                <a href={ticketLink} target="_blank" rel="noreferrer" aria-label={`Smoke tests ticket #${ticket.number} (opens in a new tab)`} className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline touch-target-inline">
                   #{ticket.number}<ExternalLinkIcon className="size-3" aria-hidden />
                 </a>
               ) : <span className="font-medium">#{ticket.number}</span>}

@@ -47,16 +47,15 @@ function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | unde
       </span>
       {blockers.map((b, i) => (
         <span key={`${b.repo}#${b.number}`}>
-          <a
+          <Hint text={b.title ? `${b.title} (${b.repo}#${b.number})` : `${b.repo}#${b.number}`} focusable={false}><a
             href={b.url}
             target="_blank"
             rel="noreferrer noopener"
-            title={b.title ? `${b.title} (${b.repo}#${b.number})` : `${b.repo}#${b.number}`}
             data-testid={`blocker-${card.number}-${b.repo}-${b.number}`}
             className="inline-flex min-h-5 items-center rounded px-0.5 font-mono underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8 max-md:px-1.5"
           >
             {blockerLabel(b, repo)}
-          </a>
+          </a></Hint>
           {i < blockers.length - 1 && ','}
         </span>
       ))}
@@ -103,12 +102,12 @@ export function Labels({ labels: all, className, showStatus = false }: { labels:
             'max-w-full truncate rounded-full px-1.5 py-px text-[11px] leading-4 font-medium',
             isMifalLabel(l) ? 'bg-brand/10 text-brand ring-1 ring-brand/20 ring-inset' : 'bg-muted text-muted-foreground',
           )}
-        ><Hint className="block min-w-0 truncate" text={l}>
+        ><Hint focusable={false} className="block min-w-0 truncate" text={l}>
           {l}
         </Hint></li>
       ))}
       {hidden.length > 0 && (
-        <li className="rounded-full bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground"><Hint text={hidden.join(', ')}>
+        <li className="rounded-full bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground"><Hint focusable={false} text={hidden.join(', ')}>
           +{hidden.length}
         </Hint></li>
       )}
@@ -152,13 +151,10 @@ function Branches({ branches }: { branches: BranchStatus[] }) {
   )
 }
 
-// Each explanation is on the card as text (a `title` alone never shows on a touch screen or by keyboard).
+// Each explanation is a Hint on its chip: a tooltip on hover, a long-press on a phone (docs/navigation.md). No line of text on the card.
 const NEEDS_WORKFLOW_TITLE = 'It carries a trigger label, but no workflow could be chosen. Send it to Ready on a workflow.'
-const NEEDS_WORKFLOW_HINT = 'No workflow chosen yet. Send it to Ready on a workflow.'
 const UMBRELLA_TITLE = 'An umbrella never runs. Move it to Ready to queue its sub-tickets.'
 const UMBRELLA_TRACKING_TITLE = 'An umbrella never runs. Its sub-tickets are queued; it closes with a summary when all are closed.'
-const UMBRELLA_HINT = 'Never runs. Move it to Ready to queue its sub-tickets.'
-const UMBRELLA_TRACKING_HINT = 'Never runs. Closes with a summary when all sub-tickets are closed.'
 
 interface IssueCardViewProps {
   card: BoardCard
@@ -288,11 +284,6 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <PendingSpinner /> {run.ci}
           </span>
         )}
-        {card.needs_workflow && (
-          <span data-testid={`needs-workflow-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
-            {NEEDS_WORKFLOW_HINT}
-          </span>
-        )}
         {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
           <span data-testid={`merge-paused-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn-text">
             Paused: main is red
@@ -380,7 +371,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {run && review?.kind === 'not_done' && review.reasons?.[0] && !review.answered && (
           <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`review-reason-${card.number}`}>
-            {review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
+            {review.nothing_fixed ? 'It looks like nothing was fixed: ' : 'Some of the ask may be missing: '}{review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
           </p>
         )}
         {run && run.status === 'queued' && !review?.answered && (
@@ -397,16 +388,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         {card.umbrella && (
           <Hint focusable={false} text={card.tracking ? UMBRELLA_TRACKING_TITLE : UMBRELLA_TITLE}><span
             data-testid={`umbrella-${card.number}`}
-            className="inline-flex w-fit items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
+            className="inline-flex w-fit max-w-full items-center truncate gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
           >
             <LayersIcon className="size-3" aria-hidden />
             {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}
           </span></Hint>
-        )}
-        {card.umbrella && (
-          <span data-testid={`umbrella-hint-${card.number}`} className="text-[11px] leading-[1.35] text-muted-foreground">
-            {card.tracking ? UMBRELLA_TRACKING_HINT : UMBRELLA_HINT}
-          </span>
         )}
         {card.dependency_loop && (
           <Hint focusable={false} text={"These issues block each other, so neither will start. Remove one 'blocked by' on GitHub."}><span

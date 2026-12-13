@@ -87,7 +87,7 @@ export function SmokeView({ ticket, seq, step }: { ticket: string; seq: number; 
     return (
       <p className="text-sm text-muted-foreground">
         The smoke report could not be read (it may be incomplete).{' '}
-        <a href={url('smoke.json')} download className="font-medium text-primary underline-offset-2 hover:underline">Download smoke.json</a>
+        <a href={url('smoke.json')} download className="font-medium text-primary underline-offset-2 hover:underline touch-target-inline">Download smoke.json</a>
       </p>
     )
   }

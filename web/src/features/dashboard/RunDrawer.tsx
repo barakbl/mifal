@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { DashLane, DashPr, DashRun } from '@/lib/api/types'
-import { elapsedMs, formatCost, formatDuration, formatTokens } from '@/lib/format-run'
+import { elapsedMs, formatCost, formatDuration, formatTokens, formatTokenSplit, totalTokens } from '@/lib/format-run'
 import { reasonTitle } from '@/features/runs/lib/model'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -85,10 +85,10 @@ export function RunDetails({ lane, run, now, onSelectRun }: { lane: DashLane; ru
         {run.release && <Row label="Release"><span className="font-mono" data-testid="drawer-release">{run.release}</span></Row>}
         <Row label="Cost">{formatCost(run.cost_usd)}{run.billing === 'subscription' && <span className="ml-1.5 text-xs text-muted-foreground">subscription</span>}</Row>
         <Row label="Tokens">
-          <Hint text={`input ${tk.input} · output ${tk.output} · cache write ${tk.cache_write} · cache read ${tk.cache_read}`}><span>
-            {formatTokens(tk.input + tk.output + tk.cache_read + tk.cache_write)}
+          <Hint text={`${totalTokens(tk).toLocaleString()} tokens: ${formatTokenSplit(tk)}`}><span>
+            {formatTokens(totalTokens(tk))}
           </span></Hint>
-          <span className="block text-xs text-muted-foreground">in {formatTokens(tk.input)} · out {formatTokens(tk.output)} · cache write {formatTokens(tk.cache_write)} · read {formatTokens(tk.cache_read)}</span>
+          <span className="block text-xs text-muted-foreground">{formatTokenSplit(tk)}</span>
         </Row>
       </dl>
 

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Hint } from '@/components/hint'
 import { CheckIcon, FilterXIcon, ListChecksIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
@@ -221,7 +222,7 @@ export default function TriagePage() {
         <section data-testid="empty-recent">
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <h2 className="text-base font-semibold">Recently triaged</h2>
-            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">See all</Link>
+            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2 touch-target-inline">See all</Link>
           </div>
           <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} limit={4} />
         </section>
@@ -340,14 +341,13 @@ function BulkLevel({ value, onChange }: { value: Autonomy | null; onChange: (v: 
       <span id="bulk-level-label" className="text-xs text-muted-foreground">Autonomy for all</span>
       <div role="radiogroup" aria-labelledby="bulk-level-label" className="flex gap-1">
         {options.map((o) => (
-          <button
-            key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
-            title={o.v ? autonomyLabel(o.v) : 'Each ticket keeps the level Haiku suggested'}
+          <Hint key={String(o.v)} text={o.v ? autonomyLabel(o.v) : 'Each ticket keeps the level Haiku suggested'} focusable={false}><button
+            type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
             onClick={() => onChange(o.v)}
             className={cn('min-h-11 rounded-lg px-3 text-sm ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8', value === o.v ? 'bg-accent font-medium ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted')}
           >
             {o.label}
-          </button>
+          </button></Hint>
         ))}
       </div>
     </div>

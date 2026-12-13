@@ -1,15 +1,69 @@
-import { cloneElement, isValidElement, useId, useState } from 'react'
+import { cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ReactElement, ReactNode } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactElement, ReactNode } from 'react'
 import { cn } from 'cn'
 import { useCoarsePointer } from '@/lib/media'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
+export const LONG_PRESS_MS = 450
+const LONG_PRESS_SLOP = 8
+
+/**
+ * Long-press on a touch screen: calls `onLong` after the finger rests for LONG_PRESS_MS. A move past the
+ * slop (a scroll) or a lift cancels it. After a long press the click that follows the lift is swallowed, so
+ * the card or link around the trigger does not open.
+ */
+function useLongPress(onLong: () => void) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const start = useRef<{ x: number; y: number } | null>(null)
+  const unblock = useRef<(() => void) | null>(null)
+  const cancel = useCallback(() => {
+    if (timer.current != null) clearTimeout(timer.current)
+    timer.current = null
+    start.current = null
+  }, [])
+  useEffect(() => () => { cancel(); unblock.current?.() }, [cancel])
+  const swallowNextClick = () => {
+    unblock.current?.()
+    const onClick = (e: Event) => { e.stopPropagation(); e.preventDefault(); off() }
+    const onDown = () => off()
+    const off = () => {
+      window.removeEventListener('click', onClick, true)
+      window.removeEventListener('pointerdown', onDown, true)
+      unblock.current = null
+    }
+    window.addEventListener('click', onClick, true)
+    window.addEventListener('pointerdown', onDown, true)
+    unblock.current = off
+  }
+  return {
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (e.pointerType === 'mouse') return
+      cancel()
+      start.current = { x: e.clientX, y: e.clientY }
+      timer.current = setTimeout(() => {
+        timer.current = null
+        swallowNextClick()
+        onLong()
+      }, LONG_PRESS_MS)
+    },
+    onPointerMove: (e: ReactPointerEvent) => {
+      const s = start.current
+      if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > LONG_PRESS_SLOP) cancel()
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
+  }
+}
+
 /**
  * Explains something a native `title` used to explain. A tooltip on hover/focus for a fine
- * pointer, a popover opened by a tap on a touch screen. Keyboard reachable (the wrapper takes
- * focus) and the text is always given to assistive technology through `aria-describedby`.
+ * pointer. On a touch screen a standalone hint (`focusable`) opens a popover by a tap; a hint inside a
+ * card, link or button (`focusable={false}`) opens by a long-press, so a plain tap still reaches the
+ * parent. Keyboard reachable (the wrapper takes focus) and the text is always given to assistive
+ * technology through `aria-describedby`.
  */
 export function Hint({
   text,
@@ -28,22 +82,32 @@ export function Hint({
   const coarse = useCoarsePointer()
   const id = useId()
   const [open, setOpen] = useState(false)
+  const press = useLongPress(() => setOpen(true))
   if (text == null || text === false || text === '') return <>{children}</>
   const common = {
     'aria-describedby': id,
     tabIndex: focusable ? 0 : undefined,
     'data-hint': '',
-    className: cn('inline-flex max-w-full', className),
+    // a disabled button swallows pointer events: let the wrapper take the press so the hint still opens
+    className: cn('inline-flex max-w-full [&>button:disabled]:pointer-events-none', className),
   }
   // the description lives in <body>, not beside the trigger: it must not become part of the text of a link or a cell around it
   const sr = typeof document === 'undefined' ? null : createPortal(<span id={id} hidden>{text}</span>, document.body)
   if (coarse && !focusable) {
-    // inside a button, link or card: the tap belongs to the parent, so no popover here (the text still reaches assistive technology)
+    // inside a button, link or card: a tap belongs to the parent; a long-press shows the hint
     return (
-      <>
-        <span {...common}>{children}</span>
+      <Popover open={open} onOpenChange={(o) => { if (!o) setOpen(false) }}>
+        <PopoverTrigger
+          nativeButton={false}
+          render={<span {...common} {...press} data-long-press="" style={{ WebkitTouchCallout: 'none', userSelect: 'none' }} />}
+        >
+          {children}
+        </PopoverTrigger>
         {sr}
-      </>
+        <PopoverContent side={side} className="w-auto max-w-[min(20rem,90vw)] text-xs" data-testid="hint-popover">
+          {text}
+        </PopoverContent>
+      </Popover>
     )
   }
   if (coarse) {

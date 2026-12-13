@@ -99,7 +99,6 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
         {shown.length === 0 && <span>nothing happened</span>}
         {shown.map((k, n) => (
           <span key={k.id} className="inline-flex items-center gap-1">
-            {n > 0 && <span aria-hidden>·</span>}
             <button
               type="button" aria-expanded={open === k.id} aria-controls="daily-recap-open" data-testid={`recap-count-${k.id}`}
               onClick={() => setOpen(open === k.id ? null : k.id)}
@@ -107,6 +106,8 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
             >
               {k.count(recap)} {k.label}
             </button>
+            {/* the separator belongs to the item before it, so a wrapped line never starts with "·" */}
+            {n < shown.length - 1 && <span aria-hidden>·</span>}
           </span>
         ))}
       </p>

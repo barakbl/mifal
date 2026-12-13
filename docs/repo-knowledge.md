@@ -301,7 +301,7 @@ not recorded yet (pytest only).
     `/tmp/claude-<uid>`, `/private/tmp/claude-<uid>` and `$CLAUDE_CODE_TMPDIR`, each resolved.
   - Write tools stay confined to `cwd`.
 - **`path_denial(tool, input, cwd, read_dirs=())`** allows read-only tools under `read_dirs`.
-- **`bash_denial(command, cwd=None)`** replaces occurrences of `cwd` (both the raw and the resolved path) with `.`
+- **`bash_denial(command, cwd=None, ..., shell_cwd=None)`** (a wrapper over `bash_check`, #717: `..` paths are resolved against the tracked shell directory in `runtime/bash_guard.py`, and `gh` / `git push` count only as commands) replaces occurrences of `cwd` (both the raw and the resolved path) with `.`
   before the `.mifal` check, so `cd <own worktree>` is fine.
 - **Tools:** `WRITE_TOOLS` and the explorer's and repairer's tools add `Monitor`, `ToolSearch`, `TaskOutput` and
   `TaskStop`.

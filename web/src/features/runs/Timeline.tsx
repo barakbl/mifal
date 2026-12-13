@@ -6,7 +6,7 @@ import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import { useStepProgress } from '@/lib/api/stepProgress'
 import type { DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord } from '@/lib/api/types'
-import { elapsedMs, formatCost, formatCacheTokens, formatDuration, useNow } from '@/lib/format-run'
+import { elapsedMs, formatCost, formatTokenSummary, totalTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
 import { RoleChip } from './common'
@@ -172,10 +172,10 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
           aria-controls={expandable && expanded ? panelId : undefined}
           disabled={!expandable}
           onClick={() => onToggle(step.id)}
-          className={cn('grid w-full gap-x-4 gap-y-0 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset enabled:hover:bg-muted/40', TRACK)}
+          className={cn('grid w-full grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-0 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset enabled:hover:bg-muted/40', TRACK)}
         >
           <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {head}
               {step.max_attempts != null && step.max_attempts > 1 && (
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}/{step.max_attempts}</Badge>
@@ -201,7 +201,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {step.cost_usd > 0 && <Hint focusable={false} text={formatCacheTokens(step.tokens) || undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={formatCacheTokens(step.tokens) ? `${formatCost(step.cost_usd)}, ${formatCacheTokens(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
+              {step.cost_usd > 0 && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

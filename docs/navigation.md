@@ -53,6 +53,14 @@ What every page must satisfy below `md`; `docs/phone-audit.md` checks the first 
 - **Hints**: there is no hover on a phone, so a tooltip is never the only place for information. Put the text on the page, or behind a tap (`docs/phone-audit.md` lists the pages that need review).
 - **Keyboard**: see "On-screen keyboard" above. On touch, Return in a chat composer is a new line and the send button sends; with a fine pointer Enter sends and Shift+Enter is a new line.
 
+## Touch targets
+
+On a coarse pointer (`pointer: coarse`: phones and tablets in touch mode) every tappable control is at least 44 x 44 px.
+`web/src/index.css` enforces it for buttons, links, tabs, radios, summaries, selects and inputs. An inline link in a
+sentence takes the `touch-target-inline` class (an invisible 44 px hit area); a custom block control takes
+`touch-target`. Do not add `max-md:min-h-11`. `web/e2e/touch-targets.spec.ts` audits the main pages in the `mobile`
+project; its short allowlist is in `web/e2e/touch-audit.ts`.
+
 ## Labels and badges
 
 - "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).
@@ -60,6 +68,19 @@ What every page must satisfy below `md`; `docs/phone-audit.md` checks the first 
   header, the tab bar and the page always show the same number; the `attention` event refetches it.
 - Counts on a nav item (the Knowledge badge) stay visible. When the item is inside More, More shows a dot; a new
   toggle (Toggles is always inside More) also shows the dot on More.
+
+## Hints on a phone
+
+A native `title=` never shows on a touch screen, so information goes through `<Hint>` (`web/src/components/hint.tsx`). One pattern for the whole app:
+
+- **A tap does the element's own thing** (opens the card, follows the link, presses the button). A **long-press (about 450 ms)** shows the hint as a small popover. On a fine pointer the hint is a tooltip on hover and focus.
+- `<Hint focusable={false}>` is for anything inside a card, link, button or tab: badges, label chips, the time, the author, the tab-bar label, the triage chip. Only the long-press opens it, and the click that follows the lift is swallowed, so the card around it does not open. A short tap and a scroll (the finger moves more than 8 px) pass through untouched. On a board the card's drag sensor ignores a touch that starts on such a hint.
+- `<Hint>` (focusable, the default) is for a standalone piece of text, such as a truncated name, that has no action of its own: a tap opens the popover. `DisabledReason` works the same way for a disabled control.
+- An icon-only button keeps its name in `aria-label`. Wrap it in `Hint` too when it needs an explanation (the sort direction toggle).
+- Do not print an explanation as a muted line on every card (the umbrella and needs-a-workflow chips): the chip carries it as a hint.
+- If the information is needed to act, show it as text instead (an inline reason under a disabled button, a visible label).
+- `web/src/lib/no-info-title.test.ts` fails on a `title=` that does not repeat the element's `aria-label` or its visible text.
+- Browser check: `web/e2e/mobile-hints.spec.ts` (the `mobile` project): a tap on a label chip opens the card; a long-press shows the hint and leaves the card closed.
 
 ## Command palette
 
@@ -71,3 +92,7 @@ Toggles, Skills, and Global settings (plus "All repos" from the repos commands).
 Unit: `app-nav.test.ts`, `more-menu.test.tsx`, `more-sheet.test.tsx`, `GlobalCommands.test.tsx`. Layout (jsdom has none):
 `web/e2e/nav-fit.spec.ts` asserts a single-line header at 1024, 1280, 1440 and 1728 px in both themes, and five
 readable tabs at 360 and 390 px.
+
+## Mobile: no sideways scroll
+
+No page scrolls sideways at 360 or 390 px. Wide content (tables, code, logs, the board's columns) scrolls inside its own box; long unbroken text (ids, paths, snake_case names) wraps with `break-words` / `break-all` and `min-w-0`. A toolbar with more than three controls keeps its primary action visible and puts the rest behind a "More" button on phones (the board toolbar's `board-more`). `web/e2e/mobile-overflow.spec.ts` (the `mobile` Playwright project) fails when `scrollWidth > clientWidth` on the main pages.

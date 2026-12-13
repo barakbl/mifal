@@ -83,7 +83,7 @@ export function PickCard({ pick, index, board, pendingIds }: { pick: FollowUpPic
         {linked && number ? (
           <p role="status" className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium" data-testid="pick-done">
             <CheckIcon className="size-4" aria-hidden />
-            {created?.url ? <a href={created.url} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">Created #{number}</a> : `Created #${number}`}
+            {created?.url ? <a href={created.url} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline touch-target-inline">Created #{number}</a> : `Created #${number}`}
             <span className="font-normal text-muted-foreground">in Ready</span>
           </p>
         ) : (

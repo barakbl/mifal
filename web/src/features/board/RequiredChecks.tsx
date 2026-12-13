@@ -43,7 +43,7 @@ export function RequiredChecks({
                 aria-label={`Remove check ${c}`}
                 data-testid={`required-check-remove-${c}`}
                 onClick={() => onChange(checks.filter((x) => x !== c))}
-                className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-8"
+                className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <XIcon className="size-3" aria-hidden />
               </button>
