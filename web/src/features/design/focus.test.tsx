@@ -320,6 +320,16 @@ describe('on a phone', () => {
     expect(screen.getByTestId('screen-picker').className).toContain('max-md:h-11')
   })
 
+  it('shows a running apply on the handle while the sheet is closed', async () => {
+    phone()
+    m.getDesignOption.mockResolvedValue(option(['v1', 'v2'], { building: job() }))
+    renderPage()
+    await screen.findByTestId('demo-frame')
+    await waitFor(() => expect(screen.getByTestId('sheet-handle')).toHaveTextContent('Applying changes'))
+    await userEvent.click(screen.getByTestId('sheet-handle'))
+    expect(screen.getByTestId('sheet-handle')).toHaveTextContent('Chat and changes')
+  })
+
   it('renders Desktop at 1280 px and scales it to fit', async () => {
     phone()
     const size = (key: 'clientWidth' | 'clientHeight', v: number) => Object.defineProperty(HTMLElement.prototype, key, { configurable: true, get: () => v })

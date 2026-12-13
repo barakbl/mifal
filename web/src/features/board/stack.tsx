@@ -2,7 +2,7 @@ import { Hint } from '@/components/hint'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BanIcon, CheckCheckIcon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitMergeIcon, HourglassIcon,
+  BanIcon, CheckCheckIcon, Loader2Icon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitMergeIcon, HourglassIcon,
   MoreHorizontalIcon, PauseCircleIcon, RefreshCwIcon, RotateCcwIcon, ScanSearchIcon, ArrowUpFromLineIcon, XIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -12,6 +12,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
@@ -177,6 +178,7 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
   const qc = useQueryClient()
   const mobile = useIsMobile()
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmUnstack, setConfirmUnstack] = useState(false)
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
     void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
@@ -187,7 +189,7 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
     mutationFn: () => api.stackRetryBlocker(repo, held), onSuccess: () => { toast.success(`Retrying #${hold.blocker}`); done() }, onError: fail('Could not retry the blocker'),
   })
   const unstack = useMutation({
-    mutationFn: () => api.stackUnstack(repo, held), onSuccess: () => { toast.success(`#${held} rebased onto main`); done() }, onError: fail('Could not rebase onto main'),
+    mutationFn: () => api.stackUnstack(repo, held), onSuccess: () => { toast.success(`#${held} rebased onto main`); setConfirmUnstack(false); done() }, onError: (e: unknown) => { setConfirmUnstack(false); fail('Could not rebase onto main')(e) },
   })
   const cancel = useMutation({
     mutationFn: () => api.stackCancel(repo, held), onSuccess: () => { toast.success('Stack cancelled'); done() }, onError: fail('Could not cancel the stack'),
@@ -207,16 +209,16 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
         {mobile ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" className={btn} disabled={busy} aria-label="More stack actions" data-testid="stack-more" />}>
-              <MoreHorizontalIcon />
+              {busy ? <Loader2Icon className="animate-spin" aria-hidden /> : <MoreHorizontalIcon />}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem data-testid="stack-unstack" onClick={() => unstack.mutate()}><ArrowUpFromLineIcon /> Rebase onto main</DropdownMenuItem>
+              <DropdownMenuItem data-testid="stack-unstack" onClick={() => setConfirmUnstack(true)}><ArrowUpFromLineIcon /> Rebase onto main</DropdownMenuItem>
               <DropdownMenuItem data-testid="stack-cancel" variant="destructive" onClick={() => setConfirmCancel(true)}><XIcon /> Cancel stack…</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
           <>
-            <Button type="button" size="sm" variant="outline" disabled={busy} data-testid="stack-unstack" onClick={() => unstack.mutate()}>
+            <Button type="button" size="sm" variant="outline" disabled={busy} data-testid="stack-unstack" onClick={() => setConfirmUnstack(true)}>
               <ArrowUpFromLineIcon /> Rebase onto main
             </Button>
             <Button type="button" size="sm" variant="outline" disabled={busy} data-testid="stack-cancel" className="text-destructive" onClick={() => setConfirmCancel(true)}>
@@ -225,6 +227,18 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
           </>
         )}
       </div>
+      <ConfirmSheet
+        open={confirmUnstack}
+        title={`Rebase #${held} onto main?`}
+        description="It changes the base branch of this run: it stops waiting for the blocked run and builds on main."
+        confirmLabel="Rebase onto main"
+        pendingLabel="Rebasing…"
+        pending={unstack.isPending}
+        testId="stack-unstack-dialog"
+        confirmTestId="stack-unstack-confirm"
+        onCancel={() => setConfirmUnstack(false)}
+        onConfirm={() => unstack.mutate()}
+      />
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>
           <AlertDialogHeader>

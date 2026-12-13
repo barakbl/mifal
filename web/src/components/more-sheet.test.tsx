@@ -11,7 +11,7 @@ import { MoreSheet } from './more-sheet'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getAttention: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getAttention: vi.fn(), getTriage: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -20,19 +20,28 @@ beforeEach(() => {
   m.listRepos.mockResolvedValue(makeList([makeRepo()], { last_repo: 'widgets' }))
   m.getFeatures.mockResolvedValue(featuresOn())
   m.getAttention.mockResolvedValue(makeAttention([]))
+  m.getTriage.mockResolvedValue({ untriaged_count: 0, items: [], recent: [] })
 })
 
 describe('MoreSheet', () => {
   const sheetItems = tabBarNav('widgets').sheet!
   const mount = (path: string) => renderApp(<MoreSheet items={sheetItems} pathname={path} tabClass="tab" activeClass="on" />, { path, route: '*' })
 
-  it('opens from the More tab with Triage, Knowledge and Follow-ups first and the "All repos" group last', async () => {
+  it('opens from the More tab with Repos, Daily, Knowledge and Follow-ups first and the "All repos" group last', async () => {
     const user = userEvent.setup()
     mount('/r/widgets')
     await user.click(screen.getByTestId('tab-more'))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Triage', 'Daily', 'Knowledge', 'Follow-ups', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Repos', 'Daily', 'Knowledge', 'Follow-ups', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
     expect(within(dialog).getByText('All repos')).toBeInTheDocument()
+  })
+
+  it('shows a dot on the More tab when an item inside has a count, and none otherwise', async () => {
+    const { unmount } = renderApp(<MoreSheet items={tabBarNav('widgets', null, 2).sheet!} pathname="/r/widgets" tabClass="tab" activeClass="on" />, { path: '/r/widgets', route: '*' })
+    expect(within(screen.getByTestId('tab-more')).getByTestId('more-dot')).toBeInTheDocument()
+    unmount()
+    mount('/r/widgets')
+    expect(within(screen.getByTestId('tab-more')).queryByTestId('more-dot')).toBeNull()
   })
 
   it('closes with Escape and returns focus to the tab', async () => {
@@ -69,13 +78,21 @@ describe('MoreSheet', () => {
 })
 
 describe('MobileTabBar', () => {
-  it('in a repo: five tabs, Inbox, Repos, Board, Dashboard, More; the current one is marked', async () => {
+  it('in a repo: five tabs, Inbox, Triage, Board, Dashboard, More; the current one is marked', async () => {
     renderApp(<MobileTabBar />, { path: '/r/widgets', route: '/r/:repo/*' })
     const bar = await screen.findByTestId('mobile-tab-bar')
     const tabs = within(bar).getAllByRole('listitem')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Inbox', 'Repos', 'Board', 'Dashboard', 'More'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['Inbox', 'Triage', 'Board', 'Dashboard', 'More'])
     expect(screen.getByTestId('tab-board')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('tab-more')).not.toHaveAttribute('aria-current')
+  })
+
+  it('Triage is a tab with its untriaged count and links to the triage page', async () => {
+    m.getTriage.mockResolvedValue({ untriaged_count: 3, items: [], recent: [] })
+    renderApp(<MobileTabBar />, { path: '/r/widgets', route: '/r/:repo/*' })
+    const tab = await screen.findByTestId('tab-triage')
+    expect(tab).toHaveAttribute('href', '/triage?repo=widgets')
+    await waitFor(() => expect(within(tab).getByTestId('nav-badge')).toHaveTextContent('3'))
   })
 
   it('Knowledge is inside More: that tab is highlighted on its page', async () => {
@@ -100,11 +117,12 @@ describe('MobileTabBar', () => {
     expect(await screen.findByTestId('tab-more')).toHaveAttribute('aria-current', 'true')
   })
 
-  it('outside a repo without a last repo: Inbox, Repos, Dashboard, Toggles and More', async () => {
+  it('outside a repo without a last repo: Inbox, Repos, Triage, Dashboard and More', async () => {
     m.listRepos.mockResolvedValue(makeList([makeRepo()], { last_repo: null }))
     renderApp(<MobileTabBar />, { path: '/toggles', route: '*' })
     const bar = await screen.findByTestId('mobile-tab-bar')
-    expect(within(bar).getAllByRole('listitem').map((t) => t.textContent)).toEqual(['Inbox', 'Repos', 'Dashboard', 'Toggles', 'More'])
-    expect(screen.getByTestId('tab-toggles')).toHaveAttribute('aria-current', 'page')
+    expect(within(bar).getAllByRole('listitem').map((t) => t.textContent)).toEqual(['Inbox', 'Repos', 'Triage', 'Dashboard', 'More'])
+    // Toggles is in the sheet, so More is the current tab on its page
+    expect(screen.getByTestId('tab-more')).toHaveAttribute('aria-current', 'true')
   })
 })

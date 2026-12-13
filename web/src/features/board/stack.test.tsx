@@ -98,7 +98,10 @@ describe('the paused stack', () => {
     expect(screen.getByTestId('stack-paused-reason')).toHaveTextContent('Blocker #11 failed')
     await userEvent.click(screen.getByTestId('stack-retry-blocker'))
     await waitFor(() => expect(m.stackRetryBlocker).toHaveBeenCalledWith('test', 12))
+    // rebase changes the base branch, so it asks first
     await userEvent.click(screen.getByTestId('stack-unstack'))
+    expect(m.stackUnstack).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('stack-unstack-confirm'))
     await waitFor(() => expect(m.stackUnstack).toHaveBeenCalledWith('test', 12))
     // cancel asks first
     await userEvent.click(screen.getByTestId('stack-cancel'))
@@ -122,6 +125,8 @@ describe('the paused stack', () => {
     expect(screen.queryByTestId('stack-unstack')).not.toBeInTheDocument()
     await userEvent.click(screen.getByTestId('stack-more'))
     await userEvent.click(await screen.findByTestId('stack-unstack'))
+    expect(m.stackUnstack).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('stack-unstack-confirm'))
     await waitFor(() => expect(m.stackUnstack).toHaveBeenCalledWith('test', 12))
   })
 })

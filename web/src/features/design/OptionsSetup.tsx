@@ -2,7 +2,7 @@
 // the budget they will hold back, and "Build N options". Also used, in a dialog, to rebuild the options from the brief.
 import { useState } from 'react'
 import { HammerIcon, Loader2Icon, WandSparklesIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { undoToast } from '@/lib/undo-toast'
 import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { DisabledReason } from '@/components/hint'
@@ -44,7 +44,7 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
       onSuccess: (p) => {
         const hadText = before.slice(0, count).some((d) => d.name.trim() || d.direction.trim())
         setDrafts((d) => d.map((x, i) => p.options[i] ?? x))
-        if (hadText) toast('Directions replaced', { action: { label: 'Undo', onClick: () => setDrafts(before) } })
+        if (hadText) undoToast('Directions replaced', () => setDrafts(before))
       },
     })
   }

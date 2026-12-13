@@ -136,20 +136,21 @@ export function headerNav(repo: string | null, pending = 0, last: LastRepo | nul
 }
 
 /**
- * Phone tab bar: Inbox, Repos, Board, Dashboard + More (the sheet, with Triage and Knowledge) in a repo. Outside a repo: Inbox,
- * Repos, Dashboard, Toggles + More (the way back to the last repo, Triage, Skills and Global settings). Five tabs, with the
- * inbox count on the first. `sheet` is null when there is no More tab.
+ * Phone tab bar: Inbox, Triage, Board, Dashboard + More (the sheet, with Repos and Knowledge) in a repo. Outside a repo: Inbox,
+ * Repos, Triage, Dashboard + More (the way back to the last repo, Toggles, Skills and Global settings). Five tabs, with the
+ * inbox count on the first and the untriaged count on Triage, so new tickets are one tap away. The More tab shows a dot when
+ * something inside the sheet has a badge or news. `sheet` is null when there is no More tab.
  */
 export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0, inbox = 0, triage = 0): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
   if (repo) {
     return {
-      tabs: [dest('inbox', null, inbox), dest('repos', null), dest('board', repo), dest('dashboard', repo)],
-      sheet: [dest('triage', repo, triage), dest('daily', repo), dest('knowledge', repo, pending), dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
+      tabs: [dest('inbox', null, inbox), dest('triage', repo, triage), dest('board', repo), dest('dashboard', repo)],
+      sheet: [dest('repos', null), dest('daily', repo), dest('knowledge', repo, pending), dest('followups', repo), ...REPO_MORE.map((id) => dest(id, repo))],
     }
   }
   return {
-    tabs: [dest('inbox', null, inbox), dest('repos', null), dest('dashboard', null), dest('toggles', null)],
-    sheet: [...(last ? [backTo(last)] : []), dest('triage', null, triage), dest('skills', null), dest('global-settings', null)],
+    tabs: [dest('inbox', null, inbox), dest('repos', null), dest('triage', null, triage), dest('dashboard', null)],
+    sheet: [...(last ? [backTo(last)] : []), dest('toggles', null), dest('skills', null), dest('global-settings', null)],
   }
 }
 

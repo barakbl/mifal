@@ -13,9 +13,9 @@ test('the Toggles nav item opens one table across services', async ({ page }, in
   await expect(page.getByRole('heading', { name: 'Toggles' })).toBeVisible()
   await expect(page.getByTestId('toggle-row').filter({ hasText: 'new-checkout' })).toBeVisible()
   await expect(page.getByTestId('toggle-row').filter({ hasText: 'dark-mode' })).toBeVisible()
-  // outside a repo the phone's tab bar has Toggles as a tab; on desktop it sits in More
-  const current = mobileOnly(info.project.name) ? page.getByTestId('tab-toggles') : await moreItem(page, 'toggles', false)
-  await expect(current).toHaveAttribute('aria-current', 'page')
+  // Toggles sits in More on both: the phone's More tab is the current one
+  if (mobileOnly(info.project.name)) await expect(page.getByTestId('tab-more')).toHaveAttribute('aria-current', 'true')
+  else await expect(await moreItem(page, 'toggles', false)).toHaveAttribute('aria-current', 'page')
 })
 
 test('mobile: no horizontal scroll and a reachable switch', async ({ page }, info) => {
