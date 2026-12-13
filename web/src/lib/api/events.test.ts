@@ -125,6 +125,21 @@ describe('applyServerEvent', () => {
     expect(stale).toEqual([true, true, false, false])
   })
 
+  it('a board event skips the detail of a finished run with no PR, merge stage or stack', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const detail = (record: object, extra: object = {}) => ({ record, merge_stages: [], ...extra })
+    qc.setQueryData(qk.run('a', '1', 1), detail({ status: 'succeeded', pr: null }))
+    qc.setQueryData(qk.run('a', '2', 1), detail({ status: 'running', pr: null }))
+    qc.setQueryData(qk.run('a', '3', 1), detail({ status: 'succeeded', pr: { number: 9 } }))
+    qc.setQueryData(qk.run('a', '4', 1), detail({ status: 'failed', pr: null }, { merge_stages: [{}] }))
+    qc.setQueryData(qk.run('a', '5', 1), detail({ status: 'cancelled', pr: null }, { stack: { on: null, above: [] } }))
+    applyServerEvent(qc, { type: 'board', repo: 'a', workflow: null })
+    await vi.advanceTimersByTimeAsync(200)
+    const stale = ['1', '2', '3', '4', '5'].map((t) => qc.getQueryState(qk.run('a', t, 1))?.isInvalidated)
+    expect(stale).toEqual([false, true, true, true, true])
+  })
+
   it('a board event for one workflow refreshes that board only', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()

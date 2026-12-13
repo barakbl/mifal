@@ -369,6 +369,8 @@ def test_ticket_specs_reads_the_default_branch(tmp_path):
     assert tg.ticket_specs(type("C", (), {"project": load_project(root), "id": "t"})()) == set()  # origin/main lacks it
     sh("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=root)
     ctx = type("C", (), {"project": load_project(root), "id": "t"})()
+    assert tg.ticket_specs(ctx) == set()  # type: ignore[arg-type]  # remembered: git is not asked again within the TTL
+    tg._SPECS.clear()
     assert tg.ticket_specs(ctx) == {5}  # type: ignore[arg-type]
     plain = tmp_path / "plain"
     plain.mkdir()

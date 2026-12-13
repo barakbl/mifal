@@ -208,6 +208,8 @@ class CiRecovery:
         self.engine = stage.engine
         self.hub = stage.hub
         self.number = stage.req.number
+        #: names of the pending checks `_rerun_jobs` just listed when it said "wait" (the stage reuses them)
+        self.pending_names: list[str] | None = None
 
     # ---- reading the report ---------------------------------------------------------------
 
@@ -435,7 +437,9 @@ class CiRecovery:
         """Rerun the failed jobs of the run once per head. "wait" while other jobs still run (GitHub refuses a rerun)."""
         assert scan.run_id is not None
         others = mm.counted(await asyncio.to_thread(self.hub.list_checks, head))
+        self.pending_names = None
         if any(c.state == "pending" for c in others):
+            self.pending_names = [c.name for c in others if c.state == "pending"]  # the stage need not list them again
             self.s.ci["triage"] = "waiting for the other CI jobs before a rerun"
             return "wait"
         st["rerun"] += 1

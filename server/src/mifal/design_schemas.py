@@ -8,6 +8,7 @@ runtime state. The text goes through the repo's redactor."""
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -170,24 +171,29 @@ def _wanted(rel: str) -> bool:
     return False
 
 
+#: repo root -> (when scanned, every type definition found); a repo walk costs more than the ranking (#780)
+_DEFS: dict[str, tuple[float, list[_Def]]] = {}
+_DEFS_TTL_S = 30.0
+_clock = time.monotonic
+
+
+def _repo_defs(root: Path) -> list[_Def]:
+    """The type definitions of the repo, scanned once per `_DEFS_TTL_S` (a build and its change requests ask again soon)."""
+    hit = _DEFS.get(str(root))
+    if hit is not None and _clock() - hit[0] < _DEFS_TTL_S:
+        return hit[1]
+    defs = _scan_defs(root)
+    _DEFS[str(root)] = (_clock(), defs)
+    return defs
+
+
 def collect_schemas(project: Project | Path, data_shown: str, extra_text: str = "") -> SchemaContext:
     """The repo's types most relevant to `data_shown` (the brief's data section, plus `extra_text`: screens, goals)."""
     root = project.root if isinstance(project, Project) else project
     wanted = _words(data_shown) | _words(extra_text)
     if not wanted:
         return SchemaContext()
-    defs: list[_Def] = []
-    for p in _walk(root):
-        rel = p.relative_to(root).as_posix()
-        if not _wanted(rel):
-            continue
-        try:
-            if p.stat().st_size > _MAX_FILE:
-                continue
-            text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        defs += _defs_of(p, rel, text)
+    defs = _repo_defs(root)
     primary = _words(data_shown)
     for d in defs:
         name_w = _words(d.name)
@@ -216,3 +222,18 @@ def collect_schemas(project: Project | Path, data_shown: str, extra_text: str = 
         text = red.text(text)
     return SchemaContext(text=text, files=sorted({d.path for d in chosen}), truncated=truncated, names=[d.name for d in chosen])
 
+
+def _scan_defs(root: Path) -> list[_Def]:
+    defs: list[_Def] = []
+    for p in _walk(root):
+        rel = p.relative_to(root).as_posix()
+        if not _wanted(rel):
+            continue
+        try:
+            if p.stat().st_size > _MAX_FILE:
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        defs += _defs_of(p, rel, text)
+    return defs

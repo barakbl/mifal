@@ -146,3 +146,16 @@ def test_run_without_engine_argument_opens_its_own(project, clean_env, monkeypat
     monkeypatch.setenv("MIFAL_FAKE", "1")
     report = doctor.run(project, None)
     assert len(report.checks) == 10
+
+
+def test_the_runtime_tree_is_walked_once_per_minute(tmp_path, monkeypatch):
+    from mifal import doctor
+
+    now = [100.0]
+    monkeypatch.setattr(doctor, "_clock", lambda: now[0])
+    (tmp_path / "a.txt").write_text("12345")
+    assert doctor._dir_size(tmp_path) == 5
+    (tmp_path / "b.txt").write_text("123")
+    assert doctor._dir_size(tmp_path) == 5  # cached: no second walk
+    now[0] += doctor._SIZE_TTL_S + 1
+    assert doctor._dir_size(tmp_path) == 8

@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -288,9 +289,25 @@ def refresh_machine_ip(ctx: RepoContext, svc: Service | None = None) -> str | No
     return result.ip if result else None
 
 
+#: repo root -> (when read, specs); the Toggles page is polled and each read runs up to three git processes (#780)
+_SPECS: dict[str, tuple[float, set[int]]] = {}
+_SPECS_TTL_S = 10.0
+_clock = time.monotonic
+
+
 def ticket_specs(ctx: RepoContext) -> set[int]:
     """Ticket numbers with a `smoke/tickets/<n>.spec.ts` on the repo's default branch. Blocking. A failed git call
-    means no specs (logged, never raised)."""
+    means no specs (logged, never raised). Remembered for `_SPECS_TTL_S` seconds."""
+    key = str(ctx.project.root)
+    hit = _SPECS.get(key)
+    if hit is not None and _clock() - hit[0] < _SPECS_TTL_S:
+        return set(hit[1])
+    found = _read_ticket_specs(ctx)
+    _SPECS[key] = (_clock(), found)
+    return set(found)
+
+
+def _read_ticket_specs(ctx: RepoContext) -> set[int]:
     from .settings import load_settings
 
     root = ctx.project.root

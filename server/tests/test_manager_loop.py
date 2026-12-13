@@ -145,3 +145,34 @@ def test_the_api_is_empty_and_works_while_the_manager_is_off(client):
     assert client.get("/api/repos/test/manager/events").json() == []
     assert client.get("/api/repos/nope/manager/problems").status_code == 404
     assert client.get("/api/repos/nope/manager/events").status_code == 404
+
+
+def test_prune_drops_old_events_and_settled_problems_only(ctx):
+    from datetime import UTC, datetime, timedelta
+
+    from mifal.db import ManagerProblemRow
+    from mifal.runtime.manager import store
+    from sqlmodel import Session
+
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+    old, fresh = now - timedelta(days=100), now - timedelta(days=5)
+    store.add_event(ctx.engine, "detected", "old", at=old)
+    store.add_event(ctx.engine, "detected", "fresh", at=fresh)
+    with Session(ctx.engine) as s:
+        for key, state, seen in (("a", "resolved", old), ("b", "open", old), ("c", "ignored", old), ("d", "resolved", fresh)):
+            s.add(ManagerProblemRow(key=key, kind="k", state=state, last_seen=store.stamp(seen)))
+        s.commit()
+    assert store.prune(ctx.engine, now) == (1, 2)
+    assert [e.text for e in store.list_events(ctx.engine)] == ["fresh"]
+    assert sorted(p.key for p in store.list_problems(ctx.engine)) == ["b", "d"]
+
+
+def test_events_of_reads_only_the_events_after_since_id(ctx):
+    from datetime import UTC, datetime
+
+    from mifal.runtime.manager import store
+
+    at = datetime(2026, 12, 14, tzinfo=UTC)
+    ids = [store.add_event(ctx.engine, "action", f"a{i}", at=at) for i in range(3)]
+    assert [e.text for e in store.events_of(ctx.engine, kinds=["action"], since_id=ids[0])] == ["a1", "a2"]
+    assert len(store.events_of(ctx.engine, kinds=["action"])) == 3

@@ -573,9 +573,33 @@ def test_the_hub_pushes_on_every_refresh(env, ctx):
     env.hub.mode = "ui"
     _question(ctx)
     env.client.portal.call(env.hub.refresh_attention)
+    env.client.portal.call(env.hub.flush_chat_push)
     assert len(env.fake.sent(ALLOWED)) == 1
     env.client.portal.call(env.hub.refresh_attention)  # unchanged list: still passes (retries, switches)
+    env.client.portal.call(env.hub.flush_chat_push)
     assert len(env.fake.sent(ALLOWED)) == 1
+
+
+def test_a_slow_chat_does_not_delay_the_attention_refresh(env, ctx, monkeypatch):
+    env.hub.mode = "ui"
+    _question(ctx)
+    gate = {}
+
+    async def slow(lst):
+        import asyncio
+
+        gate["started"] = True
+        await asyncio.Event().wait()  # a chat that never answers
+
+    monkeypatch.setattr(env.hub.chat, "on_attention", slow)
+
+    async def go():
+        await env.hub.refresh_attention()  # returns while the push is still stuck
+        assert env.hub._chat_push_task is not None and not env.hub._chat_push_task.done()
+        env.hub._chat_push_task.cancel()
+        await env.hub.flush_chat_push()
+
+    env.client.portal.call(go)
 
 
 def test_nothing_is_sent_when_no_service_runs(client, ctx):  # noqa: F811

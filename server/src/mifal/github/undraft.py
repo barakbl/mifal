@@ -22,11 +22,12 @@ def _retryable(exc: GitHubError) -> bool:
     return isinstance(exc, GitHubGraphQLError) or is_transient(exc)
 
 
-def undraft(gh: GitHub, number: int) -> None:
+def undraft(gh: GitHub, number: int, *, retry: bool = True) -> None:
     """Blocking. Marks the PR ready and confirms with `get_pr` that it is no longer a draft. Retries a GraphQL error
-    and a transient failure; raises GitHubError when the tries run out or the error cannot be retried."""
+    and a transient failure (sleeping up to about 20 s); raises GitHubError when the tries run out or the error cannot
+    be retried. `retry=False` is one try with no sleep, for a caller that holds a lock and is called again anyway."""
     last: GitHubError | None = None
-    for attempt in range(len(DELAYS_S) + 1):
+    for attempt in range(len(DELAYS_S) + 1 if retry else 1):
         if attempt:
             _sleep(DELAYS_S[attempt - 1])
         try:

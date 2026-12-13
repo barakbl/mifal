@@ -515,7 +515,7 @@ def _profile_error(exc: ProfileError) -> ApiError:
 
 @router.get("/design/profile")
 async def get_profile(request: Request) -> DesignProfileState:
-    return DesignProfileState(**_store(request).status())
+    return DesignProfileState(**await asyncio.to_thread(_store(request).status))  # a repo walk: off the event loop
 
 
 @router.post("/design/profile/refresh", status_code=202)

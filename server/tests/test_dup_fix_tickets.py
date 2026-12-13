@@ -101,6 +101,17 @@ def test_red_on_a_commit_that_contains_the_fix_opens_a_new_ticket(engine, hub):
     assert [i.number for i in hub.list_open_issues()] == [again]
 
 
+def test_a_second_run_on_the_same_sha_does_not_list_the_open_issues_again(engine, hub, monkeypatch):
+    runtime = rt(None)
+    n = run(base_red.report(engine, hub, runtime, OLD, IDS))
+    calls = []
+    real = hub.list_open_issues
+    monkeypatch.setattr(hub, "list_open_issues", lambda *a, **k: calls.append(1) or real(*a, **k))
+    assert run(base_red.report(engine, hub, runtime, OLD, IDS)) == n and len(calls) == 1
+    assert run(base_red.report(engine, hub, runtime, OLD, IDS)) == n and run(base_red.report(engine, hub, runtime, OLD, IDS)) == n
+    assert len(calls) == 1  # confirmed once for this sha
+
+
 def test_without_git_a_red_result_is_handled_as_before(engine, hub):
     runtime = rt(None)
     first = red_then_fixed(engine, hub, runtime)

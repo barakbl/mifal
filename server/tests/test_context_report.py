@@ -272,6 +272,17 @@ def test_scan_reads_the_last_30_days_of_one_role(project: Project) -> None:
     assert [r.role for r in cr.scan(root, now=NOW, role="coder")] == ["coder"]
 
 
+def test_scan_evicts_cache_entries_of_reports_that_are_gone(project: Project) -> None:
+    root = RuntimePaths(project).root
+    d = root / "1" / "runs" / "1" / "steps" / "01-x"
+    d.mkdir(parents=True)
+    f = d / CONTEXT_JSON
+    f.write_text(_report(role="coder", days_ago=1).model_dump_json())
+    assert len(cr.scan(root, now=NOW)) == 1 and str(f) in cr._CACHE
+    f.unlink()
+    assert cr.scan(root, now=NOW) == [] and str(f) not in cr._CACHE
+
+
 def test_repo_stats_medians_by_role_and_sections_over_time() -> None:
     reports = [
         ContextReport(role="coder", created_at="2026-12-10T00:00:00+00:00", start_tokens=s, peak_tokens=p,

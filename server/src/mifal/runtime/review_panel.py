@@ -43,8 +43,8 @@ _SKIP_SCAN = (
 )
 _RISKY_JS = re.compile(
     r"fetch\(|postMessage|innerHTML|outerHTML|insertAdjacentHTML|eval\(|new Function|localStorage|sessionStorage|<form"
-    r"|XMLHttpRequest|WebSocket|sendBeacon|document\.(write|cookie)|location\s*[.=]|window\.open|<script|import\("
-    r"|\bon\w+\s*=|setAttribute\(\s*['\"]on"
+    r"|XMLHttpRequest|WebSocket|sendBeacon|document\.(write|cookie)|(?:window|document)\.location\b|window\.open|<script|import\("
+    r"|<[^<>]*\son\w+\s*=|setAttribute\(\s*['\"]on"
 )
 
 @dataclass(frozen=True)

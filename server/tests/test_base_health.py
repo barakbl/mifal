@@ -418,6 +418,17 @@ def test_a_failing_ci_job_is_red_next_to_a_passing_hunt(live):
     assert h.state == "red" and h.checks_failed == ["test"]
 
 
+def test_a_runs_event_is_asked_of_github_once(live, monkeypatch):
+    set_with_hunt(live, "failure")
+    hub = fake(live)
+    asked = []
+    real = hub.run_event
+    monkeypatch.setattr(hub, "run_event", lambda run_id: asked.append(run_id) or real(run_id))
+    for _ in range(3):
+        base_health.read(hub)
+    assert asked.count(88) == 1
+
+
 def test_a_running_flake_hunt_does_not_make_main_running(live):
     set_with_hunt(live, "pending")
     assert base_health.read(fake(live)).state == "green"

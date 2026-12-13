@@ -1400,9 +1400,25 @@ class Runtime:
 
     # ---- merge stages ------------------------------------------------------------------------
 
+    def peek_line_holder(self, base: str) -> int | None:
+        """`line_holder` for a read (the board): the same answer, and it writes nothing. A turn held for Prod verify
+        whose runs are over reads as free here; the merge manager's `line_holder` is the one that releases it."""
+        with self._stages_guard:
+            holder = self.line_holders.get(base)
+            held = self.verify_turns.get(holder) if holder is not None else None
+        if holder is None or held is None:
+            return holder
+        try:
+            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
+        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
+            log.exception("could not read the verify runs of #%s", holder)
+            open_runs = []
+        return holder if open_runs else None
+
     def line_holder(self, base: str) -> int | None:
         """The issue whose merge stage holds the turn of the line of `base` (None: nobody; the next card may go). A merged
-        PR keeps the turn until its Prod verify run is over, and this is where that ends."""
+        PR keeps the turn until its Prod verify run is over, and this is where that ends. It writes (turn history, a
+        `board` event): a board read uses `peek_line_holder`."""
         with self._stages_guard:
             holder = self.line_holders.get(base)
             held = self.verify_turns.get(holder) if holder is not None else None

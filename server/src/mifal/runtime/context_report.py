@@ -379,7 +379,12 @@ def scan(runtime_root: Path, *, now: datetime, days: int = HISTORY_DAYS, role: s
     """Every `context.json` of the repo written in the last `days` days (oldest first), optionally of one role."""
     since = (now - timedelta(days=days)).timestamp()
     found: list[tuple[float, ContextReport]] = []
-    for path in runtime_root.glob(f"*/runs/*/steps/*/{CONTEXT_JSON}"):
+    paths = list(runtime_root.glob(f"*/runs/*/steps/*/{CONTEXT_JSON}"))
+    if role is None and exclude is None:  # a full scan: drop cache entries of reports no longer on disk
+        live = {str(p) for p in paths}
+        for key in [k for k in _CACHE if k not in live and k.startswith(str(runtime_root))]:
+            del _CACHE[key]
+    for path in paths:
         if exclude is not None and path == exclude:
             continue
         mtime, rep = _load(path)

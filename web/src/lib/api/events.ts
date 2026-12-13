@@ -6,7 +6,7 @@ import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-qu
 import { create } from 'zustand'
 import { EVENTS_URL, qk } from './client'
 import { putStepProgress } from './stepProgress'
-import type { ServerEvent } from './types'
+import type { RunDetail, ServerEvent } from './types'
 
 type TraceEvent = Extract<ServerEvent, { type: 'trace' }>
 type TraceListener = (e: TraceEvent) => void
@@ -47,7 +47,9 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 function queue(qc: QueryClient, queryKey: readonly unknown[], exact = false, tag = '') {
   const id = JSON.stringify([queryKey, exact, tag])
   if (!pending.has(id)) {
-    pending.set(id, { queryKey, exact, predicate: tag === 'boards' ? isBoardQuery : tag === 'run-details' ? isRunDetailQuery : undefined })
+    const predicate =
+      tag === 'boards' ? isBoardQuery : tag === 'run-details' ? isRunDetailQuery : tag === 'board-run-details' ? isBoardAffectedRunDetail : undefined
+    pending.set(id, { queryKey, exact, ...(predicate ? { predicate } : {}) })
   }
   schedule(qc)
 }
@@ -75,6 +77,17 @@ function schedule(qc: QueryClient) {
 const isBoardQuery = (q: Query) => q.queryKey[4] === 'board'
 /** `qk.run(repo, ticket, seq)` only: the run detail (its stack strip shows the neighbours), not steps or events */
 const isRunDetailQuery = (q: Query) => q.queryKey[2] === 'run' && q.queryKey.length === 5
+
+/** What a `board` event can change in a run detail: a run that is still going, or one with a PR, a merge stage or
+ * neighbours in a stack. A finished run with none of those (an old one the page keeps open) is not refetched on every board
+ * event. A detail that was never loaded has nothing cached and refetches. */
+const isBoardAffectedRunDetail = (q: Query) => {
+  if (!isRunDetailQuery(q)) return false
+  const d = q.state.data as Partial<RunDetail> | undefined
+  if (!d?.record) return true
+  const done = d.record.status === 'succeeded' || d.record.status === 'failed' || d.record.status === 'cancelled'
+  return !done || d.record.pr != null || (d.merge_stages?.length ?? 0) > 0 || d.stack != null
+}
 
 /** Every workflow board of the repo, but not the workflow details / immutable versions under the same prefix (an open
  * editor would refetch on every run transition). */
@@ -133,7 +146,7 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
       if (e.workflow) queue(qc, qk.workflowBoard(repo, e.workflow))
       else queueBoards(qc, repo)
       queue(qc, qk.workflows(repo)) // tab counts
-      queue(qc, ['repo', repo, 'run'], false, 'run-details') // a merge stage moved: the run page's merge stage and story
+      queue(qc, ['repo', repo, 'run'], false, 'board-run-details') // a merge stage moved: the run page's merge stage and story
       queue(qc, ['repo', repo, 'issue']) // an open umbrella preview lists its sub-tickets and their states
       break
     case 'runtime':

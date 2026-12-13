@@ -111,3 +111,25 @@ def test_doctor_is_quiet_for_local_without_ci_and_for_ci(project, engine):
     add_pr_workflow(project)
     save_repo_settings(project, RepoSettings(merge_tests="ci"))
     assert doctor._check_merge_tests(project, engine) == []
+
+
+def test_cached_opens_the_db_once_per_ttl(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+
+    from mifal import db as db_mod
+    from mifal.config import load_project
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    project = load_project(root)
+    project.db_path.parent.mkdir(parents=True, exist_ok=True)
+    project.db_path.write_text("")
+    opened = []
+    monkeypatch.setattr(db_mod, "make_engine", lambda path: opened.append(path) or create_engine("sqlite://"))  # no tables: not stored
+    now = [10.0]
+    monkeypatch.setattr(merge_tests_default, "_clock", lambda: now[0])
+    first = merge_tests_default.cached(project)
+    assert merge_tests_default.cached(project) == first and len(opened) == 1
+    now[0] += merge_tests_default._MEMO_TTL_S + 1
+    merge_tests_default.cached(project)
+    assert len(opened) == 2

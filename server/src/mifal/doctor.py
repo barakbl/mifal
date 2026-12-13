@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -246,8 +247,25 @@ def _check_workflows(project: Project, engine: Engine, active: list[str]) -> Doc
     return _check("workflow", label, "ok", f"{names} {'is' if len(active) == 1 else 'are'} valid.")
 
 
+#: path -> (when measured, bytes); a walk of the runtime tree (gigabytes of node_modules) is repeated at most this often
+_SIZE_TTL_S = 60.0
+_SIZES: dict[str, tuple[float, int]] = {}
+_clock = time.monotonic
+
+
 def _dir_size(path: Path) -> int:
-    """Bytes of the regular files under `path` (symlinks are not followed)."""
+    """Bytes of the regular files under `path` (symlinks are not followed), remembered for `_SIZE_TTL_S`."""
+    key = str(path)
+    hit = _SIZES.get(key)
+    now = _clock()
+    if hit is not None and now - hit[0] < _SIZE_TTL_S:
+        return hit[1]
+    size = _walk_size(path)
+    _SIZES[key] = (_clock(), size)
+    return size
+
+
+def _walk_size(path: Path) -> int:
     total = 0
     stack = [path]
     while stack:

@@ -142,6 +142,10 @@ class BaselineService:
         if hit is not None:
             return hit
         try:
+            if not use_slot and self._ready_sha == base_sha and self.worktree.is_dir():
+                # lint and typecheck take no slot: with the worktree already set up at this sha they do not queue behind
+                # a test baseline that waits for a slot (#780). A setup at another sha clears `_ready_sha` first.
+                return await self._compute(base_sha, check_path, script_hash, env, timeout_s, use_slot)
             async with self._lock:
                 hit = self.cached(base_sha, check_path, script_hash)  # a prefetch may have finished meanwhile
                 if hit is not None:

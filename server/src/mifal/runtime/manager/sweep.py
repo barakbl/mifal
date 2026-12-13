@@ -51,4 +51,8 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
         seen.add(p.key)
         store.upsert_problem(rt.engine, p, now)
     store.resolve_gone(rt.engine, seen, now, skipped)
+    try:
+        store.prune(rt.engine, now)
+    except Exception:  # noqa: BLE001 - a failed prune must not fail the sweep; the next pass tries again
+        log.exception("manager could not prune its old rows")
     return found

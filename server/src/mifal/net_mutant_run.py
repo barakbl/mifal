@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,7 +19,11 @@ from .schemas import Mutant
 log = logging.getLogger("mifal.net")
 
 MUTANT_TIMEOUT = 600  # seconds per mutant; the baseline gets twice that
-_SKIP = (".git", ".mifal", "node_modules", "__pycache__", ".venv", "dist", "coverage")
+MAX_TOTAL_S = 1800.0  # all the mutants of one call: the rest stay unjudged (`killed=None`) and a later round takes them
+#: left out of the copy at any depth
+_SKIP = (".git", ".mifal", "node_modules", "__pycache__")
+#: left out of the copy at the top of the repo only: a source folder `src/dist` or `app/coverage` is code
+_SKIP_TOP = (".venv", "dist", "coverage")
 
 # (argv, cwd, timeout) -> exit code; raises subprocess.TimeoutExpired or OSError
 Runner = Callable[[list[str], Path, float], int]
@@ -48,16 +53,25 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 def prepare_copy(root: Path, dest: Path) -> None:
     """Copy the repo to `dest` without VCS, state and build dirs; `node_modules` is linked, not copied."""
-    shutil.copytree(root, dest, ignore=shutil.ignore_patterns(*_SKIP), symlinks=True, dirs_exist_ok=True)
+    anywhere = shutil.ignore_patterns(*_SKIP)
+
+    def ignore(here: str, names: list[str]) -> set[str]:
+        skipped = set(anywhere(here, names))
+        if Path(here) == root:
+            skipped |= {n for n in names if n in _SKIP_TOP}
+        return skipped
+
+    shutil.copytree(root, dest, ignore=ignore, symlinks=True, dirs_exist_ok=True)
     modules = root / "node_modules"
     if modules.is_dir():
         os.symlink(modules, dest / "node_modules")
 
 
 def judge(root: Path, command: str, mutants: list[Mutant], *, run: Runner = subprocess_runner,
-          timeout: float = MUTANT_TIMEOUT) -> list[Mutant]:
+          timeout: float = MUTANT_TIMEOUT, budget_s: float = MAX_TOTAL_S) -> list[Mutant]:
     """Run `command` on the unmutated copy (it must pass), then on each mutant: a failing run (or a hang) kills it.
-    A mutant that cannot be launched stays unjudged (`killed=None`). A failing baseline judges nothing."""
+    A mutant that cannot be launched, or that is left when `budget_s` runs out, stays unjudged (`killed=None`). A failing
+    baseline judges nothing. One copy of the repo serves every mutant: each is written into it and put back after."""
     if not mutants:
         return []
     try:
@@ -82,21 +96,31 @@ def judge(root: Path, command: str, mutants: list[Mutant], *, run: Runner = subp
             log.warning("the harness fails on the unmutated tree (exit %s); no mutant judged", code)
             return []
         out: list[Mutant] = []
-        for i, m in enumerate(mutants):
-            out.append(m.model_copy(update={"killed": _judge_one(root, argv, m, Path(tmp) / f"m{i}", run, timeout)}))
+        deadline = time.monotonic() + budget_s
+        for m in mutants:
+            if time.monotonic() >= deadline:
+                log.warning("the mutant budget (%ss) ran out: the rest stay unjudged", int(budget_s))
+                out.append(m.model_copy(update={"killed": None}))
+                continue
+            out.append(m.model_copy(update={"killed": _judge_one(argv, m, base, run, timeout)}))
         return out
 
 
-def _judge_one(root: Path, argv: list[str], m: Mutant, dest: Path, run: Runner, timeout: float) -> bool | None:
+def _judge_one(argv: list[str], m: Mutant, copy: Path, run: Runner, timeout: float) -> bool | None:
+    """Write the mutant into `copy`, run the harness, put the file back."""
+    target = copy / m.file
     try:
-        prepare_copy(root, dest)
-        target = dest / m.file
-        target.write_text(net_mutate.apply(target.read_text(encoding="utf-8"), m), encoding="utf-8")
-        return run(argv, dest, timeout) != 0
-    except subprocess.TimeoutExpired:
-        return True
+        original = target.read_text(encoding="utf-8")
+        target.write_text(net_mutate.apply(original, m), encoding="utf-8")
     except (OSError, ValueError, IndexError) as exc:
         log.warning("mutant %s:%s could not be judged: %s", m.file, m.line, exc)
         return None
+    try:
+        return run(argv, copy, timeout) != 0
+    except subprocess.TimeoutExpired:
+        return True
+    except OSError as exc:
+        log.warning("mutant %s:%s could not be judged: %s", m.file, m.line, exc)
+        return None
     finally:
-        shutil.rmtree(dest, ignore_errors=True)
+        target.write_text(original, encoding="utf-8")

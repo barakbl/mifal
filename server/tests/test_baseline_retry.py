@@ -94,3 +94,18 @@ def test_a_retry_that_errors_does_not_make_the_base_red(brepo):
     svc, flakes, reds = service(project, git, checks)
     result, h = get(svc, project, good)
     assert result.status == "fail" and flakes == [] and all(not ids for _, ids in reds) and svc.red_ids(good) == []
+
+
+def test_a_lint_baseline_does_not_wait_behind_a_locked_test_baseline(brepo):
+    project, git, bad, good = brepo
+    checks = Scripted(passed())
+    svc, _, _ = service(project, git, checks)
+    h = profile.script_hash(project.checks_dir / "bad.sh")
+
+    async def go():
+        assert await svc.get(good, "bad.sh", h, env={}, timeout_s=30)  # sets the worktree up at `good`
+        svc.cached = lambda *a: None  # force a compute below
+        async with svc._lock:  # a test baseline holds the lock while it waits for a slot
+            return await asyncio.wait_for(svc.get(good, "bad.sh", h, env={}, timeout_s=30, use_slot=False), 30)
+
+    assert asyncio.run(go()).status == "pass" and len(checks.calls) == 2 and checks.calls[1].use_slot is False

@@ -55,7 +55,7 @@ async def preview(request: Request) -> DailyPreview:
     svc = _svc(request)
     row = svc.running()
     running = daily_store.summary_of(row) if row is not None else None
-    recap = svc.recap_at(iso(svc.clock.now()))
+    recap = await asyncio.to_thread(svc.recap_at, iso(svc.clock.now()))
     participants = daily_facts.participants(svc.rt, recap)
     blocked = (
         "daily_running" if running is not None else "usage_limit" if svc.rt.usage_limit.active()

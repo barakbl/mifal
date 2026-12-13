@@ -276,6 +276,12 @@ Run tests --pass--> 5 reviews ------------> All reviews --pass--> Done
 ```
 
 CI runs next to the reviewers, and the join waits for it like for a reviewer. A repo without CI keeps today's graph.
+
+**A CI failure does not stop the reviewers (#780).** The `fail` edge of GitHub CI starts the Coder while reviewer agents
+may still be running on the old commit. There is no barrier and no cancel: the reviewers finish, their findings are
+kept, and the next round reviews the Coder's new commit. This is on purpose (a barrier would make every green CI wait
+for the slowest reviewer); the cost is the reviewers' work on a commit that is already being replaced. The same ticket
+leaves the unchanged-tree rerun between the two CI steps (`ci_node.py`) for a ticket of its own.
 Existing repos get the node as a **new version** of their default workflow the first time mifal starts on them with CI
 (`profile.migrate_ci_node`; once, so a node a person removes stays removed; drafts and old versions are not touched).
 

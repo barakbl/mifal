@@ -145,6 +145,20 @@ def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def fresh_process_caches() -> None:
+    """Process-wide memo tables (#780) key on ids that fake GitHubs reuse from test to test: start each test empty."""
+    from mifal import base_health, base_red, design_profile, design_schemas, doctor, merge_tests_default, toggles
+
+    base_health._RUN_EVENTS.clear()
+    base_red._CONFIRMED_OPEN.clear()
+    doctor._SIZES.clear()
+    toggles._SPECS.clear()
+    design_profile._FACTS.clear()
+    design_schemas._DEFS.clear()
+    merge_tests_default._MEMO.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_real_process_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """The step and runtime cleanup (#487) looks at the machine's processes; a test never does. Tests of the scan itself
     call `leftovers.read_processes`, and the engine tests that need a table set `leftovers.list_processes`."""

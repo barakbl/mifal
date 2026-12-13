@@ -5,6 +5,7 @@ own click. `undo_event` takes an applied action back."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -129,7 +130,8 @@ async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: An
     )
     store.set_state(ctx.engine, row.key, "handling")
     how = "edited" if "edited_from" in extra else "picked"
-    learn.record_choice(
+    await asyncio.to_thread(  # vault file I/O and the librarian: not on the event loop
+        learn.record_choice,
         ctx, row, how, choice=f"{name}: {label}" + (" (from the chat)" if extra.get("source") else "")
         + (f"; the owner changed the parameters {extra['edited_from']} to {params}" if how == "edited" else ""),
     )

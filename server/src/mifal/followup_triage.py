@@ -218,16 +218,29 @@ def _safe_path(row: FollowUp) -> str | None:
     return path
 
 
-def _judge(root: Path, ref: str, head: str, row: FollowUp, merge_of: dict[int, str | None]) -> str | None:
-    """The reason triage closes `row` on `ref`, or None."""
+def _memo(memo: dict[tuple[Any, ...], Any], fn: Any, *args: Any) -> Any:
+    """`fn(*args)` once per pass: the git answers do not change while one pass judges its rows (#780)."""
+    key = (fn.__name__, *args)
+    if key not in memo:
+        memo[key] = fn(*args)
+    return memo[key]
+
+
+def _judge(
+    root: Path, ref: str, head: str, row: FollowUp, merge_of: dict[int, str | None],
+    memo: dict[tuple[Any, ...], Any] | None = None,
+) -> str | None:
+    """The reason triage closes `row` on `ref`, or None. `memo` caches the git answers (file state, blame, ancestry)
+    across the rows of one pass."""
+    memo = {} if memo is None else memo
     path = _safe_path(row)
     if path is None or row.triage_sha == head:
         return None  # judged (reopened) at this very commit
-    exists = _file_state(root, ref, path)
+    exists = _memo(memo, _file_state, root, ref, path)
     if exists is None:
         return None
     if not exists:
-        if row.triage_sha and _file_state(root, row.triage_sha, path) is False:
+        if row.triage_sha and _memo(memo, _file_state, root, row.triage_sha, path) is False:
             return None  # it was already gone when the row was reopened
         return REASON_REMOVED
     if not (row.line and row.pr_number):
@@ -237,13 +250,13 @@ def _judge(root: Path, ref: str, head: str, row: FollowUp, merge_of: dict[int, s
     merge = merge_of[row.pr_number]
     if merge is None:
         return None
-    shas = _blame_shas(root, ref, path, row.line)
+    shas = _memo(memo, _blame_shas, root, ref, path, row.line)
     if shas is None:
         return None
     for sha in shas:
-        if sha == merge or not _is_ancestor(root, merge, sha):
+        if sha == merge or not _memo(memo, _is_ancestor, root, merge, sha):
             continue  # the PR's own commit, or older than the merge
-        if row.triage_sha and _is_ancestor(root, sha, row.triage_sha):
+        if row.triage_sha and _memo(memo, _is_ancestor, root, sha, row.triage_sha):
             continue  # already there when the row was reopened
         return REASON_CHANGED
     return None
@@ -259,12 +272,13 @@ def close_changed(engine: Engine, root: Path, ref: str, now: datetime | None = N
     if head is None:
         return counts
     merge_of: dict[int, str | None] = {}
+    memo: dict[tuple[Any, ...], Any] = {}
     with Session(engine) as s:
         for row in s.exec(select(FollowUp).where(FollowUp.status == "pending", col(FollowUp.file).is_not(None))).all():
             issue = s.get(IssueRow, int(row.run_ticket)) if row.run_ticket.isdigit() else None
             if issue is None or issue.state != "closed":
                 continue
-            reason = _judge(root, ref, head, row, merge_of)
+            reason = _judge(root, ref, head, row, merge_of, memo)
             if reason is None:
                 continue
             row.status, row.closed_reason, row.closed_by, row.closed_at = "closed", reason, "triage", now
