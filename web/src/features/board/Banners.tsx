@@ -80,9 +80,9 @@ export function VerifyBanner({ runtime }: { runtime: RuntimeStatus }) {
         action={
           <div className="flex items-center gap-1">
             {verifying ? (
-              ref && <Link to={repoPath(repo, `/runs/${encodeURIComponent(ref.ticket || 'explore')}/${ref.seq}`)} className="text-sm font-medium underline underline-offset-4">View run</Link>
+              ref && <Link to={repoPath(repo, `/runs/${encodeURIComponent(ref.ticket || 'explore')}/${ref.seq}`)} className="text-sm font-medium underline underline-offset-4 touch-target-inline">View run</Link>
             ) : (
-              <Button size="sm" variant="outline" className="max-md:h-9" disabled={verify.isPending} onClick={() => verify.mutate()} data-testid="banner-verify">
+              <Button size="sm" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate()} data-testid="banner-verify">
                 {verify.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CompassIcon />} Verify
               </Button>
             )}
@@ -118,7 +118,7 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
       <Banner
         tone="warn"
         icon={<TriangleAlertIcon className="size-4" />}
-        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4">Flaky tests</Link>}
+        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
       >
         <strong className="font-medium">{overdue} {overdue === 1 ? 'test' : 'tests'} quarantined for over 7 days.</strong>{' '}
         <span className="text-muted-foreground">Its fix {overdue === 1 ? 'ticket is' : 'tickets are'} at the top of Ready.</span>
@@ -137,7 +137,7 @@ export function FlakeBudgetBanner({ budget }: { budget: FlakeBudget | null | und
       <Banner
         tone="warn"
         icon={<TriangleAlertIcon className="size-4" />}
-        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4">Flaky tests</Link>}
+        action={<Link to={repoPath(repo, '/logs')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
       >
         <strong className="font-medium">Flaky tests: {percent}% of main pushes in 7 days needed a retry.</strong>{' '}
         <span className="text-muted-foreground">{budget.active} active {budget.active === 1 ? 'test' : 'tests'}; the budget is 2% and 5 tests.</span>
@@ -173,16 +173,16 @@ export function BaseRedBanner({ health, workflow }: { health: BaseHealth | null 
         action={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {health.run_url && (
-              <a href={health.run_url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-4" data-testid="base-red-run">
+              <a href={health.run_url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-4 touch-target-inline" data-testid="base-red-run">
                 View run on GitHub
               </a>
             )}
             {health.settled && (
-              <Button size="sm" variant="outline" className="max-md:h-9" disabled={rerun.isPending} onClick={() => rerun.mutate()} data-testid="base-red-rerun">
+              <Button size="sm" variant="outline" disabled={rerun.isPending} onClick={() => rerun.mutate()} data-testid="base-red-rerun">
                 Re-run failed jobs
               </Button>
             )}
-            <Button size="sm" variant="outline" className="max-md:h-9" disabled={override.isPending} onClick={() => setConfirm(true)} data-testid="base-red-override">
+            <Button size="sm" variant="outline" disabled={override.isPending} onClick={() => setConfirm(true)} data-testid="base-red-override">
               Merge anyway
             </Button>
           </div>
@@ -274,7 +274,7 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
           tone="warn"
           icon={<PauseIcon className="size-4" />}
           action={
-            <Button size="sm" variant="outline" className="max-md:h-9" disabled={pause.isPending} onClick={() => pause.mutate(false)} data-testid="banner-resume">
+            <Button size="sm" variant="outline" disabled={pause.isPending} onClick={() => pause.mutate(false)} data-testid="banner-resume">
               {pause.isPending ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />} Resume
             </Button>
           }
@@ -286,7 +286,7 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
         <Banner
           tone={rateLimited ? 'warn' : 'fail'}
           icon={rateLimited ? <PauseIcon className="size-4" /> : <TriangleAlertIcon className="size-4" />}
-          action={rateLimited ? undefined : <Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Open settings</Link>}
+          action={rateLimited ? undefined : <Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Open settings</Link>}
         >
           <strong className="font-medium">{rateLimited ? 'GitHub sync paused.' : /^The active (factory|workflow)/.test(runtime.sync_error) ? 'Workflow problem.' : 'GitHub sync failed.'}</strong>{' '}
           <span className="break-words text-muted-foreground">{runtime.sync_error}</span>
@@ -296,7 +296,7 @@ function RuntimeBanners({ runtime }: { runtime: RuntimeStatus }) {
         <Banner
           tone="fail"
           icon={<TriangleAlertIcon className="size-4" />}
-          action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4">Fix in settings</Link>}
+          action={<Link to={repoPath(repo, '/settings')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Fix in settings</Link>}
         >
           <strong className="font-medium">Setup needed.</strong> <span className="text-muted-foreground">{needs.map((n) => SETUP_COPY[n]).join(' ')}</span>
         </Banner>

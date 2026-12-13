@@ -218,7 +218,7 @@ export function DeploysPausedBanner() {
     >
       <PauseIcon className="size-4 shrink-0 text-status-warn-text" aria-hidden />
       <span className="min-w-0 flex-1 basis-56">All deploys are paused. Verify runs wait before the deploy until the switch is turned off.</span>
-      <Link to="/settings" className="text-sm font-medium text-brand underline-offset-2 hover:underline max-md:py-2">Open Settings</Link>
+      <Link to="/settings" className="text-sm font-medium text-brand underline-offset-2 hover:underline max-md:py-2 touch-target-inline">Open Settings</Link>
     </div>
   )
 }
@@ -263,7 +263,7 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
             Prod <ExternalLinkIcon className="size-3" aria-hidden />
           </a>
         )}
-        <Link to={repoPath(repo, `/runs/${card.number}/${v.seq}`)} className="text-brand underline-offset-2 hover:underline max-md:py-1.5">
+        <Link to={repoPath(repo, `/runs/${card.number}/${v.seq}`)} className="text-brand underline-offset-2 hover:underline max-md:py-1.5 touch-target-inline">
           View run {v.seq}
         </Link>
       </span>

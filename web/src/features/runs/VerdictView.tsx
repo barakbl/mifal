@@ -31,7 +31,7 @@ export function ShallowBadge({ className }: { className?: string }) {
   return (
     <Hint text={"Big diff, and the reviewer opened nothing beyond the changed files and their tests, even after a retry"}><span
       data-testid="shallow-badge"
-      className={cn('inline-flex h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-[10.5px] font-medium text-status-warn-text ring-1 ring-inset ring-status-warn/30', className)}
+      className={cn('inline-flex min-h-[18px] items-center rounded-full bg-status-warn/15 px-1.5 text-xs font-medium text-status-warn-text ring-1 ring-inset ring-status-warn/30', className)}
     >
       <span className="max-sm:hidden">shallow review</span>
       <span className="sm:hidden" aria-label="shallow review">shallow</span>
@@ -79,7 +79,7 @@ function FindingCard({ f }: { f: Finding }) {
             role="img"
             data-testid="finding-raised"
             aria-label={`raised ${f.raised} times in a row, not addressed`}
-            className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-status-fail/10 px-1.5 text-[10.5px] font-medium text-status-fail-text ring-1 ring-inset ring-status-fail/25"
+            className="inline-flex min-h-[18px] shrink-0 items-center rounded-full bg-status-fail/10 px-1.5 text-xs font-medium text-status-fail-text ring-1 ring-inset ring-status-fail/25"
           >
             raised {f.raised}×
           </span></Hint>
@@ -87,7 +87,7 @@ function FindingCard({ f }: { f: Finding }) {
         {f.outcome && OUTCOME[f.outcome] && (
           <Hint text={OUTCOME[f.outcome].title}><span
             data-testid="finding-outcome"
-            className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', OUTCOME[f.outcome].cls)}
+            className={cn('inline-flex min-h-[18px] shrink-0 items-center rounded-full px-1.5 text-xs font-medium ring-1 ring-inset', OUTCOME[f.outcome].cls)}
           >
             {OUTCOME[f.outcome].label}
           </span></Hint>
@@ -151,7 +151,7 @@ export function SpecCoverage({ rows }: { rows: SpecRow[] }) {
               <p className="text-[13px] leading-snug font-medium break-words">{r.requirement}</p>
               <span
                 data-testid="spec-verdict"
-                className={cn('inline-flex h-[18px] w-fit items-center rounded-full px-1.5 text-[10.5px] font-medium ring-1 ring-inset', s.cls)}
+                className={cn('inline-flex min-h-[18px] w-fit items-center rounded-full px-1.5 text-xs font-medium ring-1 ring-inset', s.cls)}
               >
                 {s.label}
               </span>

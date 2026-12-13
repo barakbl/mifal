@@ -116,7 +116,7 @@ function Heaviest({ report, stepId }: { report: ContextReport; stepId: string })
             <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" aria-label={w.label}>{w.label || 'no label'}</span>
             <span className="shrink-0 tabular-nums">{w.tokens.toLocaleString()} tok</span>
             {w.entry_id ? (
-              <Link to={{ search: `?tr=${w.entry_id}`, hash: `#step-${stepId}` }} data-testid="context-trace-link" className="shrink-0 rounded text-brand underline outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Link to={{ search: `?tr=${w.entry_id}`, hash: `#step-${stepId}` }} data-testid="context-trace-link" className="shrink-0 rounded text-brand underline outline-none focus-visible:ring-2 focus-visible:ring-ring touch-target-inline">
                 trace
               </Link>
             ) : w.seq != null ? <span className="shrink-0 text-muted-foreground">line {w.seq}</span> : null}
@@ -150,7 +150,7 @@ function Hidden({ report }: { report: ContextReport }) {
           if (items.length === 0) return null
           return (
             <details key={g} open={items.some((i) => i.origin === 'personal' && g !== 'tool')} className="rounded-md border bg-card px-2.5 py-1.5">
-              <summary className="cursor-pointer text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-9">
+              <summary className="cursor-pointer text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 {g.replace('_', ' ')}s ({items.length})
               </summary>
               <ul className="mt-1.5 flex flex-wrap gap-1">
@@ -184,7 +184,7 @@ export function ContextTab({ ticket, seq, stepId, running = false, onOpenSection
       {report.warnings.length > 0 && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">
           {(showAll ? report.warnings : report.warnings.slice(0, 3)).map((w, i) => <li key={i}>{w.message}</li>)}
-          {report.warnings.length > 3 && !showAll && <li><button className="rounded px-1 py-1 underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11" onClick={() => setShowAll(true)}>Show all {report.warnings.length}</button></li>}
+          {report.warnings.length > 3 && !showAll && <li><button className="rounded px-1 py-1 underline outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setShowAll(true)}>Show all {report.warnings.length}</button></li>}
         </ul>
       )}
       <StartingBar report={report} onOpenSection={(id) => onOpenSection(report, id)} />

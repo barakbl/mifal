@@ -13,7 +13,7 @@ export function CreatedNotPlacedAlert({ placed, triageTo, onLeave, onRetry, retr
   retrying: boolean
   retryError: string | null
 }) {
-  const link = 'text-sm font-medium underline underline-offset-4'
+  const link = 'text-sm font-medium underline underline-offset-4 touch-target-inline'
   return (
     <div
       role="alert"

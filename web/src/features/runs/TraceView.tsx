@@ -149,7 +149,7 @@ function ToolCall({ use, result, ctx, running }: { use: TraceEntry; result: Trac
             )}
             {result && (
               <div className="space-y-1">
-                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail-text' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? <> → <a href={`#tr-${use.id}`} data-testid="trace-ref" className="rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50">tr:{use.id}</a></> : null}</span>}</p>
+                <p className={cn('text-[10.5px] font-medium tracking-wide uppercase', isErr ? 'text-status-fail-text' : 'text-muted-foreground')}>{isErr ? 'Error output' : 'Output'}{result.id && <span className="ml-2 font-mono tracking-normal normal-case">tr:{result.id}{use.id ? <> → <a href={`#tr-${use.id}`} data-testid="trace-ref" className="rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch-target-inline">tr:{use.id}</a></> : null}</span>}</p>
                 <ToolResultBody result={result} ctx={ctx} />
               </div>
             )}

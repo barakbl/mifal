@@ -230,7 +230,7 @@ function MifalSection({ a, mobile, fresh }: { a: Actions; mobile: boolean; fresh
           <ul className="mt-1 space-y-0.5 text-sm">
             {added.map((r) => (
               <li key={r.toggle.name}>
-                <a href={`#${r.toggle.name}`} className="font-mono text-[13px] underline underline-offset-4 hover:text-brand">{r.toggle.name}</a>
+                <a href={`#${r.toggle.name}`} className="font-mono text-[13px] underline underline-offset-4 hover:text-brand touch-target-inline">{r.toggle.name}</a>
                 {r.toggle.description && <span className="text-muted-foreground"> · {r.toggle.description}</span>}
               </li>
             ))}

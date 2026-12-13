@@ -74,7 +74,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         to={`/triage?repo=${encodeURIComponent(repo)}`}
         data-testid="board-triage"
         aria-label={untriaged > 0 ? `${untriaged} to triage` : 'Triage'}
-        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:size-11 max-md:px-0')}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:px-0')}
       >
         <ListChecksIcon aria-hidden />
         {/* the tickets with no board wait on the Triage page, not in a Backlog (#522): the chip says how many */}
@@ -96,7 +96,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           data-testid="board-merge"
           aria-label="Merge manager"
           onClick={() => setMergeOpen(true)}
-          className="h-8 max-md:size-11 max-md:px-0"
+          className="h-8 max-md:px-0"
         >
           <GitMergeIcon />
           <span className="max-md:sr-only">Merge</span>
@@ -109,7 +109,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         aria-label="Sync with GitHub"
         disabled={sync.isPending}
         onClick={() => sync.mutate()}
-        className="h-8 max-md:size-11 max-md:px-0"
+        className="h-8 max-md:px-0"
       >
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span className="max-md:sr-only">Sync</span>

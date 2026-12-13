@@ -41,7 +41,7 @@ export function NetDialog({ open, onClose }: { open: boolean; onClose: () => voi
         </DialogHeader>
         {running != null ? (
           <div role="status" data-testid="net-running" className="rounded-xl border bg-muted/40 p-4 text-sm">
-            A safety net is already running: <Link className="font-medium text-primary underline-offset-4 hover:underline" to={repoPath(repo, `/net/${running}`)} onClick={onClose}>#{running}</Link>.
+            A safety net is already running: <Link className="font-medium text-primary underline-offset-4 hover:underline touch-target-inline" to={repoPath(repo, `/net/${running}`)} onClick={onClose}>#{running}</Link>.
             <p className="mt-1 text-muted-foreground">One net runs per repo at a time, until it is closed. Open it to follow it.</p>
           </div>
         ) : (

@@ -17,7 +17,7 @@ export function InboxSection() {
     <section data-testid="inbox-section" aria-label="Needs you" className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-base font-semibold tracking-tight">Needs you</h2>
-        <Link to="/inbox" data-testid="inbox-see-all" className="rounded-sm text-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:py-2">
+        <Link to="/inbox" data-testid="inbox-see-all" className="rounded-sm text-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:py-2 touch-target-inline">
           See all ({total})
         </Link>
       </div>

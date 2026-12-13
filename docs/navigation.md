@@ -43,6 +43,14 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
 - `autoFocus` must go through `useAutoFocus()` (desktop only): a field that grabs focus on render opens the keyboard on a phone. Focus on open only when the person opened the sheet to type in it (the typed-yes confirm, through `initialFocus`). `web/src/no-autofocus.test.ts` checks every component.
 - Browser check: `web/e2e/mobile-keyboard.spec.ts` (the `mobile` project) simulates the keyboard with a stubbed `visualViewport`; real iOS and Android behaviour is checked by hand.
 
+## Touch targets
+
+On a coarse pointer (`pointer: coarse`: phones and tablets in touch mode) every tappable control is at least 44 x 44 px.
+`web/src/index.css` enforces it for buttons, links, tabs, radios, summaries, selects and inputs. An inline link in a
+sentence takes the `touch-target-inline` class (an invisible 44 px hit area); a custom block control takes
+`touch-target`. Do not add `max-md:min-h-11`. `web/e2e/touch-targets.spec.ts` audits the main pages in the `mobile`
+project; its short allowlist is in `web/e2e/touch-audit.ts`.
+
 ## Labels and badges
 
 - "Repo settings" and "Global settings" (never a bare "Settings" except the short tab label, whose tooltip is the full name).

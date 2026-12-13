@@ -71,7 +71,7 @@ export function IssuePreviewSheet({
               <span className="font-medium text-status-warn-text">Blocked by</span>
               {data.blocked_by!.map((b) => (
                 <Hint key={`${b.repo}#${b.number}`} text={b.title} focusable={false}>
-                  <a href={b.url} target="_blank" rel="noreferrer noopener" className="font-mono hover:text-foreground hover:underline">
+                  <a href={b.url} target="_blank" rel="noreferrer noopener" className="font-mono hover:text-foreground hover:underline touch-target-inline">
                     {b.repo}#{b.number}
                   </a>
                 </Hint>

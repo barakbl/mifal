@@ -14,8 +14,8 @@ function Decided({ repo, item }: { repo: string; item: DailyItem }) {
     return (
       <p className="text-sm font-medium" data-testid="daily-item-state">
         Opened as{' '}
-        {item.url ? <a className="text-primary underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">#{item.ticket}</a> : <span>#{item.ticket}</span>}
-        {item.board && <> on <Link className="text-primary underline-offset-2 hover:underline" to={repoPath(repo, `/w/${encodeURIComponent(item.board)}`)}>{item.board}</Link></>}
+        {item.url ? <a className="text-primary underline-offset-2 hover:underline touch-target-inline" href={item.url} target="_blank" rel="noreferrer">#{item.ticket}</a> : <span>#{item.ticket}</span>}
+        {item.board && <> on <Link className="text-primary underline-offset-2 hover:underline touch-target-inline" to={repoPath(repo, `/w/${encodeURIComponent(item.board)}`)}>{item.board}</Link></>}
       </p>
     )
   }

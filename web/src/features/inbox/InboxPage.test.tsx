@@ -68,11 +68,11 @@ describe('InboxPage rows', () => {
     expect(await screen.findByTestId('inbox-action')).toHaveTextContent('Open run')
   })
 
-  it('phone: the action is at least 40px high', async () => {
+  it('phone: the action is full width (the 44 px height is the global touch rule, audited in e2e/touch-targets.spec.ts)', async () => {
     m.getAttention.mockResolvedValue(makeAttention(itemsOfEveryKind()))
     open()
     await screen.findAllByTestId('inbox-row')
-    for (const a of screen.getAllByTestId('inbox-action')) expect(a.className).toContain('max-md:min-h-10')
+    for (const a of screen.getAllByTestId('inbox-action')) expect(a.className).toContain('w-full')
   })
 })
 

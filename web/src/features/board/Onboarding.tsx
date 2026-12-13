@@ -171,7 +171,7 @@ export function Onboarding({ runtime }: { runtime: RuntimeStatus }) {
       {needsRepo && (
         <p className="rounded-lg bg-muted/60 px-4 py-3 text-sm text-muted-foreground ring-1 ring-border ring-inset" data-testid="onboarding-no-repo">
           The board needs a GitHub remote to read issues from. Add an <code className="font-mono text-xs">origin</code> remote (or set the repository by hand) in{' '}
-          <Link to={repoPath(repo, '/settings')} className="font-medium text-foreground underline underline-offset-4">Settings</Link>, and the board will fill in.
+          <Link to={repoPath(repo, '/settings')} className="font-medium text-foreground underline underline-offset-4 touch-target-inline">Settings</Link>, and the board will fill in.
         </p>
       )}
 

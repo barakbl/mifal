@@ -62,7 +62,7 @@ function LiveRun({ repo, run, now }: { repo: RepoSummary; run: RunSummary; now: 
       <Link
         to={repoPath(repo.id, `/runs/${encodeURIComponent(run.ticket)}/${run.seq}`)}
         data-testid="live-run"
-        className="relative z-10 -mx-1.5 flex min-h-9 items-center gap-2 rounded-md px-1.5 py-1 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+        className="relative z-10 -mx-1.5 flex min-h-9 items-center gap-2 rounded-md px-1.5 py-1 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <StatusDot status={run.status} />
         <span className="shrink-0 font-mono text-xs text-muted-foreground">{runLabel(run)}</span>
@@ -108,7 +108,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
               <>
                 <span>No GitHub remote</span>
                 {!missing && (
-                  <Link to={repoPath(repo.id, '/settings')} className="relative z-10 rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:py-2" data-testid="connect-github">Connect</Link>
+                  <Link to={repoPath(repo.id, '/settings')} className="relative z-10 rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:py-2 touch-target-inline" data-testid="connect-github">Connect</Link>
                 )}
               </>
             )}
@@ -266,7 +266,7 @@ export default function OverviewPage() {
             <div className="mb-4 grid size-11 place-items-center rounded-full bg-destructive/10 text-destructive"><TriangleAlertIcon className="size-5" /></div>
             <h2 className="text-base font-semibold">Couldn’t load your repos</h2>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">{(q.error as Error).message || 'The server did not respond.'}</p>
-            <Button variant="outline" className="mt-5 max-md:h-11" onClick={() => void q.refetch()} disabled={q.isFetching}>
+            <Button variant="outline" className="mt-5" onClick={() => void q.refetch()} disabled={q.isFetching}>
               <RotateCwIcon className={q.isFetching ? 'animate-spin' : ''} /> Retry
             </Button>
           </div>
