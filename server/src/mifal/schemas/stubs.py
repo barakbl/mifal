@@ -21,5 +21,16 @@ class Handoff(BaseModel):
 
     deviations: list[str] = Field(default_factory=list)
     unsure: list[str] = Field(default_factory=list)
+    deviation_affects: dict[str, str] = Field(default_factory=dict)  # #740: deviation text -> the criterion it leaves undone
     stubs: list[Stub] = Field(default_factory=list)
     decision_changes: list[DecisionChange] = Field(default_factory=list)  # #621: departures from the plan's decisions
+
+
+class RoundNotes(BaseModel):
+    """The Coder's handover of one round."""
+
+    round: int
+    step: str  # step id
+    deviations: list[str] = Field(default_factory=list)
+    unsure: list[str] = Field(default_factory=list)
+    deviation_affects: dict[str, str] = Field(default_factory=dict)  # #740: deviation text -> the criterion it leaves undone

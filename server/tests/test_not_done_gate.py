@@ -13,7 +13,11 @@ from mifal.board import _card_review, is_review_card
 from mifal.schemas import AnswerReviewRequest
 
 DOESNT_APPLY = "Done.\n\nAcceptance criterion 2 doesn't apply to this ticket."
-HANDOFF = 'Done.\n\n```mifal-handoff\n{"deviations": ["Skipped the live probe"], "unsure": []}\n```'
+HANDOFF = (
+    'Done.\n\n```mifal-handoff\n{"deviations": [{"text": "Skipped the live probe", "affects_criterion": 2}], '
+    '"unsure": []}\n```'
+)
+DOUBTS = 'Done.\n\n```mifal-handoff\n{"deviations": ["Used a flex gap"], "unsure": ["real iOS not tested"]}\n```'
 
 
 def run(coro):
@@ -159,10 +163,58 @@ def test_a_github_reply_can_only_send_the_run_back_never_merge_or_close(tmp_path
     run(main())
 
 
-def test_handoff_deviations_park_and_an_empty_handoff_does_not(tmp_path):
+def test_doubts_and_plain_deviations_go_on_to_the_end_and_show_in_the_pr(tmp_path):
+    async def main():
+        h, _spy, n = make(tmp_path, [coder(DOUBTS)])
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded" and not any(s.node_name == "Not done?" for s in rec.steps)
+        body = pr_of(h, n).body
+        assert "Not verified" in body and "real iOS not tested" in body and "Deviations" in body and "Used a flex gap" in body
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_send_back_without_a_note_passes_the_parked_items_as_the_note(tmp_path):
+    async def main():
+        h, spy, n, rec = await parked(tmp_path)
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["coder"]))
+        await wait_for(lambda: h.record(n).status == "succeeded")
+        coders = spy.prompts("coder")
+        assert "Finish these, or explain why each can't be done" in coders[1] and "doesn't apply" in coders[1]
+        await h.rt.stop()
+
+        h2, spy2, n2, _rec2 = await parked(tmp_path / "p")
+        await h2.rt.answer_review(n2, AnswerReviewRequest(answers=["planner"]))
+        await wait_for(lambda: h2.record(n2).status == "succeeded")
+        planners = spy2.prompts("planner")
+        assert "Finish these" in planners[1] and "already exists on the branch" in planners[1]
+        assert "Do not plan from scratch" in planners[1]
+        await h2.rt.stop()
+
+    run(main())
+
+
+def test_wording_follows_the_signal(tmp_path):
+    async def main():
+        h, _spy, _n, rec = await parked(tmp_path)  # signal 2
+        assert waiting(rec).review.nothing_fixed is False
+        await h.rt.stop()
+        only_tests = [{"match": {"role": "coder"}, "edits": [{"path": "tests/test_scraper.py", "content": "def test_x():\n    pass\n"}]}]
+        h2, _spy2, _n2, rec2 = await parked(tmp_path / "b", only_tests, pr=False)  # signal 3
+        assert waiting(rec2).review.nothing_fixed is True
+        await h2.rt.stop()
+
+    run(main())
+
+
+def test_handoff_deviations_that_affect_a_criterion_park_and_an_empty_handoff_does_not(tmp_path):
     async def main():
         h, spy, n, rec = await parked(tmp_path, [coder(HANDOFF)])
         assert any("Skipped the live probe" in r for r in waiting(rec).review.reasons)
+        assert waiting(rec).review.nothing_fixed is False
         await h.rt.stop()
 
         h2, _spy, n2 = make(tmp_path / "b", [coder('Done.\n\n```mifal-handoff\n{"deviations": [], "unsure": []}\n```')])

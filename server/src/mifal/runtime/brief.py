@@ -464,8 +464,12 @@ HANDOFF_REQUEST = (
     "End your final answer with a block that tells the reviewer where to look. It is optional; leave it out when "
     "there is nothing to say:\n\n"
     "```mifal-handoff\n"
-    '{"deviations": ["what you did differently from the plan, and why"], "unsure": ["what you could not check or are not sure about"]}\n'
+    '{"deviations": [{"text": "what you did differently from the plan, and why", "affects_criterion": null}], '
+    '"unsure": ["what you could not check or are not sure about"]}\n'
     "```\n\n"
+    "Set `affects_criterion` (to the criterion's text or number) only when a deviation means part of an acceptance "
+    "criterion or a listed item of the ticket is not done; that holds the run for a person to look. Otherwise leave it "
+    "null. A doubt (what you could not check) goes in `unsure`: it never holds the run.\n\n"
     "If you leave a stand-in in the code that depends on another ticket's work (a placeholder, a temporary route, a "
     "comment like \"until #N lands\"), declare it in a `stubs` list of the same block, one entry per stand-in: "
     '`{"file": "web/src/lib/repo.ts", "line": 12, "waits_on": 504, "what": "switch triageExitPath to the list route"}`. '

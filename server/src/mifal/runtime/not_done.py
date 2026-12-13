@@ -1,6 +1,6 @@
 """Did the run do nothing? The gate before delivery (#710). Pure: no I/O.
 
-A run that ends with "nothing to fix", a handoff full of deviations, or only tests for a bug ticket must not go to
+A run that ends with "nothing to fix", a deviation that leaves part of the ask undone, or only tests for a bug ticket must not go to
 Merge on the reviewers' word alone (a "Closes #N" PR would close the ticket as done). `detect` lists the reasons;
 an empty list means deliver as before.
 """
@@ -66,15 +66,50 @@ def needs_diff(title: str, labels: Iterable[str], plan_md: str) -> bool:
     return _FIX_TICKET.search(" ".join([title or "", *labels])) is not None or _NOTHING_TO_FIX.search(plan_md or "") is not None
 
 
+_ITEM_ID = re.compile(r"\[(\d+)\]")
+_CHECKLIST = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$", re.M)
+_MIN_ITEM_CHARS = 8
+
+#: the headline of a park: signals 1-2 say part of the ask may be missing, signals 3-4 say nothing was fixed
+MAYBE_MISSING = "Some of the ask may be missing"
+NOTHING_FIXED = "It looks like nothing was fixed"
+
+
+def ticket_items(body: str) -> tuple[set[str], list[str]]:
+    """The ids (`[2429]`) and the checklist lines (`- [ ] text`) of the ticket's own lists."""
+    ids = set(_ITEM_ID.findall(body or ""))
+    lines = [m.group(1) for m in _CHECKLIST.finditer(body or "") if len(m.group(1)) >= _MIN_ITEM_CHARS]
+    return ids, lines
+
+
+def names_ticket_item(deviation: str, body: str) -> bool:
+    """Does the deviation name an item of the ticket's lists: by id or by the exact checklist line, never fuzzy."""
+    ids, lines = ticket_items(body)
+    return any(i in ids for i in _ITEM_ID.findall(deviation)) or any(line in deviation for line in lines)
+
+
+def nothing_fixed(reasons: Iterable[str]) -> bool:
+    """Did signal 3 or 4 fire? Only those say that nothing was fixed."""
+    return any(r.startswith(_NOTHING_FIXED_PREFIXES) for r in reasons)
+
+
+_NOTHING_FIXED_PREFIXES = ("The ticket asks for a fix", "The plan had a")
+
+
 def detect(
     *, title: str, labels: Iterable[str], plan_md: str, coder_output: str, handoff: Handoff | None,
-    pr_body: str, files: list[str] | None,
+    pr_body: str, files: list[str] | None, issue_body: str = "",
 ) -> list[str]:
-    """The reasons the run looks unfinished (empty = it is not). `files` None = the diff is unknown."""
+    """The reasons the run looks unfinished (empty = it is not). `files` None = the diff is unknown. Doubts
+    (`handoff.unsure`) never park; a deviation parks only when it names a criterion or an item of the ticket."""
     reasons: list[str] = []
-    if handoff is not None:  # 1: the Coder said it deviated, or is unsure
-        reasons += [f"The Coder's handoff lists a deviation: {d.strip()[:240]}" for d in handoff.deviations if d.strip()]
-        reasons += [f"The Coder's handoff lists a doubt: {u.strip()[:240]}" for u in handoff.unsure if u.strip()]
+    if handoff is not None:  # 1: a Coder deviation that touches the ask
+        for d in handoff.deviations:
+            crit = handoff.deviation_affects.get(d, "").strip()
+            if crit:
+                reasons.append(f"The Coder's handoff lists a deviation that affects criterion {crit[:120]}: {d.strip()[:240]}")
+            elif d.strip() and names_ticket_item(d, issue_body):
+                reasons.append(f"The Coder's handoff lists a deviation that names an item of the ticket: {d.strip()[:240]}")
     said = not_applicable_criteria(coder_output, strip_plan(pr_body))  # 2
     if said:
         reasons.append(f"A criterion does not apply or is not met: \"{said}\"")

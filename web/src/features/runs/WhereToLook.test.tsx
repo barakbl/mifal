@@ -26,7 +26,7 @@ const BLOCK: Block = {
   outside_plan: ['docs/extra.md'], shared: ['uv.lock', '.github/workflows/ci.yml'],
   tests_removed: [{ path: 'tests/test_old.py', status: 'D', old_path: null }, { path: 'tests/test_new.py', status: 'R', old_path: 'tests/test_prev.py' }],
   rounds: [
-    { round: 1, step: '03-coder', deviations: ['Put it in b.py, not a.py'], unsure: [] },
+    { round: 1, step: '03-coder', deviations: ['Put it in b.py, not a.py'], unsure: [], deviation_affects: { 'Put it in b.py, not a.py': '2' } },
     { round: 2, step: '13-coder', deviations: [], unsure: ['the cache key'] },
   ],
   diff_step: '03-coder', file_steps: { 'docs/extra.md': '03-coder' },
@@ -47,7 +47,9 @@ describe('the Where to look block', () => {
     expect(tests).toHaveTextContent('tests/test_old.py (deleted)')
     expect(tests).toHaveTextContent('tests/test_prev.py → tests/test_new.py')
     expect(within(screen.getByTestId('wtl-deviations')).getByText('Round 1')).toBeInTheDocument()
-    expect(screen.getByTestId('wtl-deviations')).toHaveTextContent('Put it in b.py, not a.py')
+    expect(screen.getByTestId('wtl-deviations')).toHaveTextContent('Put it in b.py, not a.py (affects: 2)')
+    expect(screen.getByTestId('wtl-deviations')).toHaveTextContent('Deviations')
+    expect(screen.getByTestId('wtl-unsure')).toHaveTextContent('Not verified')
     expect(within(screen.getByTestId('wtl-unsure')).getByText('Round 2')).toBeInTheDocument()
     expect(b).not.toHaveTextContent(INSIDE_PLAN)
   })

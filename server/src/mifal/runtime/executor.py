@@ -181,7 +181,9 @@ from .ports import (
 )
 from . import in_flight
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
-from .not_done import detect as detect_not_done, needs_diff, not_done_choice, set_issue_link
+from .not_done import (
+    MAYBE_MISSING, NOTHING_FIXED, detect as detect_not_done, needs_diff, not_done_choice, nothing_fixed, set_issue_link,
+)
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write, utc_now_iso
 from .roles import (
@@ -1253,10 +1255,11 @@ class RunExecutor:
             Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Not done?", None, None)
         )
         review = StepReview(
-            kind="not_done", reasons=reasons, source_step=coder.id, held=[a.model_copy() for a in held],
+            kind="not_done", reasons=reasons, nothing_fixed=nothing_fixed(reasons), source_step=coder.id,
+            held=[a.model_copy() for a in held],
         )
         r.not_done = "hold"
-        self._event("info", "The run looks unfinished: " + "; ".join(reasons), step=step.id)
+        self._event("info", f"{NOTHING_FIXED if review.nothing_fixed else MAYBE_MISSING}: " + "; ".join(reasons), step=step.id)
         await self._not_done_link(closes=False, pr=pr)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
@@ -1283,6 +1286,7 @@ class RunExecutor:
         return [redact(x) for x in detect_not_done(
             title=title, labels=labels, plan_md=plan_md, coder_output=output, handoff=coder.handoff,
             pr_body=pr.body if pr is not None else "", files=files,
+            issue_body=issue.body if issue is not None else "",
         )]
 
     async def _open_pr(self) -> Any:
@@ -1330,8 +1334,12 @@ class RunExecutor:
             r.frontier.extend(review.held)
         else:
             note = review.note.strip()
+            if not note:  # no note is not empty: the parked items are the note (#740)
+                note = "Finish these, or explain why each can't be done:\n" + "\n".join(f"- {x}" for x in review.reasons)
+            if role == "planner":
+                note += "\n\nThe work already exists on the branch. Do not plan from scratch: plan only what is missing."
             self._node_change[target.node_id] = (
-                "A person sent this run back instead of delivering it" + (f" with this note:\n\n{note}" if note else ".")
+                "A person sent this run back instead of delivering it with this note:\n\n" + note
                 + "\n\nThe run looked unfinished because: " + "; ".join(review.reasons)
             )
             r.frontier.append(Activation(node_id=target.node_id, parents=[step.id]))

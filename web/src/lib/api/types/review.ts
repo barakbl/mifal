@@ -97,6 +97,8 @@ export interface StepReview {
   overlaps?: Overlap[]
   /** kind not_done (#710): why the run looks unfinished; the answer is one of NOT_DONE_CHOICES */
   reasons?: string[]
+  /** kind not_done (#740): signals 3-4 fired ("nothing was fixed"); false = "some of the ask may be missing" */
+  nothing_fixed?: boolean
   /** #713: the hosts the screen asks about (a parked Web access step, or the plan's "Web access needed") and the answers */
   web_hosts?: WebHostRequest[]
   web_choices?: WebChoice[]

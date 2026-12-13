@@ -36,6 +36,34 @@ def _items(value: object) -> list[str] | None:
     return out[:MAX_ITEMS]
 
 
+def _deviations(value: object) -> tuple[list[str], dict[str, str]] | None:
+    """The deviations: a plain string (affects nothing) or `{text, affects_criterion}` (#740). None = a wrong shape."""
+    if value is None:
+        return [], {}
+    if not isinstance(value, list):
+        return None
+    texts: list[str] = []
+    affects: dict[str, str] = {}
+    for raw in value:
+        criterion: object = None
+        if isinstance(raw, dict):
+            text, criterion = raw.get("text"), raw.get("affects_criterion")
+        else:
+            text = raw
+        if not isinstance(text, str):
+            return None
+        text = " ".join(text.split())[:MAX_ITEM_CHARS]
+        if not text:
+            continue
+        texts.append(text)
+        if isinstance(criterion, int) and not isinstance(criterion, bool):
+            criterion = str(criterion)
+        if isinstance(criterion, str) and criterion.strip():
+            affects[text] = " ".join(criterion.split())[:MAX_ITEM_CHARS]
+    kept = texts[:MAX_ITEMS]
+    return kept, {t: c for t, c in affects.items() if t in kept}
+
+
 def _stubs(value: object) -> list[Stub]:
     """The well-formed stubs of the handover; a bad entry is dropped, not an error."""
     if not isinstance(value, list):
@@ -90,12 +118,15 @@ def parse_handoff(text: str) -> Handoff | None:
         return None
     if not isinstance(data, dict):
         return None
-    deviations, unsure = _items(data.get("deviations")), _items(data.get("unsure"))
+    parsed, unsure = _deviations(data.get("deviations")), _items(data.get("unsure"))
     stubs = _stubs(data.get("stubs"))
     changes = _decision_changes(data.get("decision_changes"))
-    if deviations is None or unsure is None or not (deviations or unsure or stubs or changes):
+    if parsed is None or unsure is None:
         return None
-    return Handoff(deviations=deviations, unsure=unsure, stubs=stubs, decision_changes=changes)
+    deviations, affects = parsed
+    if not (deviations or unsure or stubs or changes):
+        return None
+    return Handoff(deviations=deviations, unsure=unsure, deviation_affects=affects, stubs=stubs, decision_changes=changes)
 
 
 # ---- globs ---------------------------------------------------------------------------------
@@ -205,7 +236,10 @@ def round_notes(steps: list[StepRecord]) -> list[RoundNotes]:
     """The handover of every Coder step that gave one, with the step's round (its place among the Coder steps)."""
     ordered = sorted((s for s in steps if s.role == "coder" and s.node_type == "agent"), key=lambda s: s.index)
     return [
-        RoundNotes(round=n, step=s.id, deviations=s.handoff.deviations, unsure=s.handoff.unsure)
+        RoundNotes(
+            round=n, step=s.id, deviations=s.handoff.deviations, unsure=s.handoff.unsure,
+            deviation_affects=s.handoff.deviation_affects,
+        )
         for n, s in enumerate(ordered, 1)
         if s.handoff is not None and (s.handoff.deviations or s.handoff.unsure)
     ]
@@ -236,11 +270,13 @@ def render_markdown(w: WhereToLook, *, markers: bool = True) -> str:
                 for t in w.tests_removed
             ] + [""]
         many = len(w.rounds) > 1
-        for kind, title in (("deviations", "Where the Coder deviated from the plan"), ("unsure", "What the Coder is unsure about")):
+        for kind, title in (("deviations", "Deviations"), ("unsure", "Not verified")):
             if any(getattr(r, kind) for r in w.rounds):
                 out += [f"**{title}**", ""]
                 for r in w.rounds:
-                    out += [f"- {f'Round {r.round}: ' if many else ''}{item}" for item in getattr(r, kind)]
+                    for item in getattr(r, kind):
+                        crit = r.deviation_affects.get(item) if kind == "deviations" else None
+                        out.append(f"- {f'Round {r.round}: ' if many else ''}{item}{f' (affects: {crit})' if crit else ''}")
                 out.append("")
     if markers:
         return "\n".join([MARK_START, *out, MARK_END, ""])

@@ -380,7 +380,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {run && review?.kind === 'not_done' && review.reasons?.[0] && !review.answered && (
           <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`review-reason-${card.number}`}>
-            {review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
+            {review.nothing_fixed ? 'It looks like nothing was fixed: ' : 'Some of the ask may be missing: '}{review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
           </p>
         )}
         {run && run.status === 'queued' && !review?.answered && (

@@ -14,7 +14,7 @@ from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
-from .stubs import Handoff, Stub
+from .stubs import Handoff, RoundNotes, Stub
 from .verify_sandbox import SandboxStage
 from .web import WebRunState, WebReviewState
 from .settings import RuntimeLimits
@@ -147,6 +147,7 @@ class StepReview(WebReviewState):
     change_md: str = ""
     #: kind overlap (issue #206): the same_change overlaps asked about; `held` is what the planner's edge would start
     overlaps: list[Overlap] = Field(default_factory=list)
+    nothing_fixed: bool = False  # kind not_done (#740): signals 3-4 fired ("nothing was fixed"), not only 1-2 ("may be missing")
     reasons: list[str] = Field(default_factory=list)  # kind not_done (#710): why the run looks unfinished; `held` = the End
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
@@ -312,15 +313,6 @@ class TestChange(BaseModel):
     path: str
     status: Literal["D", "R"]
     old_path: str | None = None
-
-
-class RoundNotes(BaseModel):
-    """The Coder's handover of one round."""
-
-    round: int
-    step: str  # step id
-    deviations: list[str] = Field(default_factory=list)
-    unsure: list[str] = Field(default_factory=list)
 
 
 class WhereToLook(BaseModel):

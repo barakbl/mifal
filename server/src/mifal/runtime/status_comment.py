@@ -197,9 +197,12 @@ _REVIEW_HEADINGS = {
 def render_review_comment(record: RunRecord, step: StepRecord, content_md: str) -> str:
     """The issue comment that asks: marker, questions (numbered) or the report (`content_md`), and how to answer."""
     kind = step.review.kind if step.review else "approval"
+    heading = _REVIEW_HEADINGS[kind]
+    if kind == "not_done" and step.review is not None and not step.review.nothing_fixed:
+        heading = "some of the ask may be missing"  # #740: only signals 3-4 say nothing was fixed
     return "\n".join([
         review_marker(record.ticket, record.seq, step.id),
-        f"### {_REVIEW_HEADINGS[kind]}",
+        f"### {heading}",
         "",
         content_md.strip(),
         "",
