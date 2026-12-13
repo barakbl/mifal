@@ -35,6 +35,7 @@ from claude_agent_sdk import (
 )
 
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
+from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_heredocs
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from . import usage_limit
@@ -56,11 +57,14 @@ _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
 #: `.mifal/prod/` is the operator's production setup (docs/prod.md): no agent tool may name it, even through read_dirs
 _MIFAL_PROD_RE = re.compile(r"\.mifal[\"']*/+[\"']*(?:prod|sandbox)\b", re.IGNORECASE)
-#: best-effort: a shell can reach `.mifal/prod/` without naming it (climbing out of the worktree, globs, $PWD)
-_PROD_REACH_RE = re.compile(
+#: without a working directory to resolve against, a climb is judged by its text (`bash_guard` resolves it otherwise)
+_CLIMB_RE = re.compile(
     r"\.\.(?:/+\.\.)+"  # ../.. climbs at least two levels, out of the worktree
     r"|\bcd\s+[\"']?\.\.(?![\w.])"  # `cd ..` chains
-    r"|(?:\$\{?PWD\}?|\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$OLDPWD)\S*\.\."
+)
+#: best-effort: a shell can reach `.mifal/prod/` without naming it (globs, $PWD)
+_PROD_REACH_RE = re.compile(
+    r"(?:\$\{?PWD\}?|\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$OLDPWD)\S*\.\."
     r"|\.mifal[\"']*/+\S*[*?\[{]"  # globs under .mifal/
     r"|\.mifal[\"']*/+[\"']*(?:p|s|\*|\?|\[)",  # .mifal/p*, .mifal/pr?d, .mifal/s* ...
     re.IGNORECASE,
@@ -537,30 +541,47 @@ def cap_web_command(command: str) -> str:
     return f"(ulimit -f {blocks}; {command.rstrip()} {cap})"
 
 
-def bash_denial(
+def bash_check(
     command: str, cwd: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
-) -> str | None:
-    if _GIT_PUSH_RE.search(command):
-        return "git push is not allowed; the runtime pushes the branch."
-    if _GH_RE.search(command):
-        return "The gh CLI is not allowed; the runtime talks to GitHub."
-    scrubbed = command
+    shell_cwd: Path | None = None,
+) -> tuple[str | None, Path | None]:
+    """(reason to refuse a shell command or None, the shell's working directory after it: `UNKNOWN_CWD` when unsure).
+
+    `shell_cwd` is where the shell is before the command (default: `cwd`, the worktree). `gh` and `git push` count as
+    commands, `..` paths are resolved (`bash_guard`), quoted heredoc bodies are data; the text patterns for a named
+    `.mifal/prod/`, globs under `.mifal/` and `$PWD/..` still run on what is left."""
+    known = None if shell_cwd is UNKNOWN_CWD else (shell_cwd if shell_cwd is not None else cwd)
+    reason, after = command_denial(command, cwd, known.resolve() if known is not None else None, _PROD_DENIAL)
+    if reason:
+        return reason, None
+    scrubbed = strip_quoted_heredocs(command)
     if cwd is not None:  # the agent's own worktree lives under .mifal/: `cd <cwd>` is fine, so it reads as "."
         for form in sorted({str(cwd), str(cwd.resolve())}, key=len, reverse=True):
             scrubbed = scrubbed.replace(form, ".")
-    if _MIFAL_PROD_RE.search(scrubbed) or _PROD_REACH_RE.search(scrubbed):
-        return _PROD_DENIAL
+    if _MIFAL_PROD_RE.search(scrubbed) or _PROD_REACH_RE.search(scrubbed) or (cwd is None and _CLIMB_RE.search(scrubbed)):
+        return _PROD_DENIAL + PATH_HINT, None
     if _MIFAL_WRITE_RE.search(scrubbed):
-        return ".mifal/ is managed by the runtime; do not cd into it or write to it."
-    return curl_denial(command, curl_dir, cwd, web)
+        return (
+            ".mifal/ is managed by the runtime; do not cd into it or write to it. "
+            "Use an absolute path under your worktree, or the Edit/Write tool."
+        ), None
+    return curl_denial(command, curl_dir, cwd, web), (after if after is not None else UNKNOWN_CWD)
+
+
+def bash_denial(
+    command: str, cwd: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
+    shell_cwd: Path | None = None,
+) -> str | None:
+    return bash_check(command, cwd, curl_dir, web, shell_cwd)[0]
 
 
 def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
     allow_write: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
+    shell_cwd: Path | None = None,
 ) -> str | None:
     if tool_name in _SHELL_TOOLS:
-        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web)
+        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web, shell_cwd)
     if tool_name in _PATH_TOOLS:
         return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write)
     if tool_name == "WebFetch" and web is not None:
@@ -612,11 +633,18 @@ def make_pre_tool_use_hook(
     host that is not allowed yet is asked for instead: the call is held for the owner's answer; allowed, it goes on
     in the same session; denied or parked it is refused with the reason the agent reads."""
 
+    shell = {"cwd": cwd}  # where the Bash tool's shell is: it keeps its directory between calls (`cd web` sticks)
+
+    def denial(name: str, tool_input: Any, live: WebAccess | None) -> tuple[str | None, Path]:
+        if name in _SHELL_TOOLS:
+            return bash_check(str(tool_input.get("command", "")), cwd, curl_dir, live, shell["cwd"])
+        return tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live), shell["cwd"]
+
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
         tool_input = input_data.get("tool_input") or {}
         live = asker.current() if asker is not None else web  # the hosts allowed since the step started count
-        reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
+        reason, after = denial(name, tool_input, live)
         if asker is not None and live is not None and live.ask and not live.open:
             for _ in range(_MAX_ASKS):  # a command may name several hosts: ask for each in turn
                 host = _web.refused_host(reason) if reason else None
@@ -633,7 +661,9 @@ def make_pre_tool_use_hook(
                         f"waiting for the owner to allow {host}; the step will resume. Stop and end your turn now; do not retry."
                     )
                 live = asker.current()
-                reason = tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live)
+                reason, after = denial(name, tool_input, live)
+        if reason is None and name == "Bash":  # a Monitor script runs in its own process
+            shell["cwd"] = after
         if reason is None:
             if name not in _SHELL_TOOLS:
                 return {}

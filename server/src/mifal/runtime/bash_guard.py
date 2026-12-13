@@ -1,0 +1,212 @@
+"""The Bash guard's analysis of a shell command (#717): resolve paths, read commands, skip data.
+
+`agent_sdk.bash_denial` used to match the command *text* (`..`, `gh `, `git ... push`), which refused harmless commands
+(`cd ../web`, a heredoc that mentions `git push`, `git stash push`). This module tokenises the command instead:
+
+* quoted heredoc bodies (`<<'EOF'`) are data and are dropped before anything is scanned;
+* `gh` and `git push` are refused only as the command word of a segment, also inside `bash -c "..."`;
+* a `..` path is resolved against the shell's working directory (tracked across calls by the hook) and refused only when
+  it leaves the worktree or reaches `.mifal/prod` / `.mifal/sandbox` (symlinks followed); one that cannot be resolved
+  (variables, globs, an unknown working directory) is refused.
+
+Pure functions; the tokeniser helpers live in `agent_sdk` and are imported lazily (it imports this module)."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+#: appended to a refusal so one refusal is enough for the agent to recover
+PATH_HINT = (
+    " A relative path that climbs out of the worktree, or one that cannot be resolved, is refused: "
+    "use an absolute path under your worktree, or the Edit/Write tool."
+)
+PUSH_DENIAL = "git push is not allowed; the runtime pushes the branch."
+GH_DENIAL = "The gh CLI is not allowed; the runtime talks to GitHub."
+
+_HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"])([A-Za-z_][\w.-]*)\2")
+_PIECE_SPLIT_RE = re.compile(r"[\s'\"=:,()<>|;&]+")
+_UNRESOLVABLE_RE = re.compile(r"[$`*?\[\]{}~]")
+_BACKGROUND_RE = re.compile(r"\|\||\||\(|\)|\{|`|(?<!&)&(?!&)")
+_GIT_VALUE_OPTIONS = frozenset(
+    {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
+)
+_MAX_DEPTH = 3
+#: passed as `shell_cwd` when the shell's directory is unknown (after a `cd` the guard could not follow)
+UNKNOWN_CWD = Path("/unknown-shell-cwd")
+
+
+def _agent_sdk():
+    from . import agent_sdk  # lazy: agent_sdk imports this module
+
+    return agent_sdk
+
+
+def _runs_shell(prefix: str) -> bool:
+    """True when the command that owns a heredoc runs its body as shell (`bash <<'EOF'`), so the body is code."""
+    sdk = _agent_sdk()
+    try:
+        segments, _ = sdk._curl_split(prefix, commenters="")
+    except ValueError:
+        return True
+    for words, _ in reversed(segments):
+        found = sdk._command_word(words)
+        if found is not None:
+            return found[1] in sdk._SHELL_WRAPPERS or found[1] in ("ssh", "xargs")
+    return False
+
+
+def strip_quoted_heredocs(command: str) -> str:
+    """`command` with the bodies of quoted heredocs (`<<'EOF'`, `<<-"EOF"`) removed, and their `<<'EOF'` markers: the body
+    is data for `cat`, `tee`, `python3 -`, never expanded. The command line itself (the destination of the write) stays.
+    An unquoted heredoc expands, so it stays whole; so does one with no terminator line, and one run by a shell."""
+    lines = command.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        matches = list(_HEREDOC_RE.finditer(line))
+        if not matches or _runs_shell(line[: matches[0].start()]):
+            out.append(line)
+            i += 1
+            continue
+        j = i + 1
+        for m in matches:
+            tag = m.group(3)
+            while j < len(lines) and (lines[j].lstrip("\t") if m.group(1) else lines[j]) != tag:
+                j += 1
+            if j >= len(lines):
+                break
+            j += 1
+        else:
+            out.append(_HEREDOC_RE.sub("", line))
+            i = j
+            continue
+        out.append(line)  # unterminated: keep the text and scan it
+        i += 1
+    return "\n".join(out)
+
+
+def _git_subcommand(args: list[str]) -> str | None:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in _GIT_VALUE_OPTIONS:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return a
+    return None
+
+
+def _pieces(word: str) -> list[str]:
+    """The path-like parts of a word (`--dir=../x`, `"a ../b"`), split on quotes, `=`, `:`, spaces and the like."""
+    if len(word) > 4096 or "\0" in word:
+        return []
+    return [p for p in _PIECE_SPLIT_RE.split(word) if p]
+
+
+def _has_dotdot(piece: str) -> bool:
+    return ".." in piece.split("/")
+
+
+def _resolve(base: Path, piece: str) -> Path | None:
+    try:
+        return Path(os.path.realpath(os.path.join(base, os.path.expanduser(piece) if piece.startswith("~") else piece)))
+    except (OSError, ValueError):
+        return None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def command_denial(
+    command: str, cwd: Path | None, shell_cwd: Path | None, private: str, _depth: int = 0,
+) -> tuple[str | None, Path | None]:
+    """(reason to refuse `command` or None, where the shell is afterwards or None when that is unknown).
+
+    `cwd` is the worktree (None: no path resolution, the caller keeps its text patterns), `shell_cwd` the tracked working
+    directory of the shell before the command (None: unknown, so no relative `..` can be trusted), `private` the refusal
+    for a path into `.mifal/prod` or `.mifal/sandbox`. Command words (`gh`, `git push`) and paths are looked at after
+    tokenising; the text patterns for `.mifal/p...`, globs and `$PWD/..` stay with the caller."""
+    sdk = _agent_sdk()
+    text = strip_quoted_heredocs(command) if _depth == 0 else command
+    try:
+        segments, _ = sdk._curl_split(text, commenters="")
+    except ValueError:  # an unterminated quote: read it as text, as before
+        if sdk._GIT_PUSH_RE.search(text):
+            return PUSH_DENIAL, None
+        if sdk._GH_RE.search(text):
+            return GH_DENIAL, None
+        return None, None
+    root = cwd.resolve() if cwd is not None else None
+    sim: Path | None = shell_cwd if root is not None else None
+    uncertain = bool(_BACKGROUND_RE.search(text))
+    changed = False  # a cd, pushd or popd ran: the shell's directory after the command is the simulated one
+    seen: list[Path | None] = [sim]  # every directory the command may run in (for subshells and `||`)
+
+    for words, redirects in segments:
+        found = sdk._command_word(words)
+        tool, idx = (found[1], found[0]) if found is not None else (None, 0)
+        args = words[idx + 1:] if found is not None else []
+
+        if tool == "gh":
+            return GH_DENIAL, None
+        if tool == "git" and _git_subcommand(args) == "push":
+            return PUSH_DENIAL, None
+        if tool in sdk._SHELL_WRAPPERS and _depth < _MAX_DEPTH:
+            for arg in args:
+                if arg.startswith("-"):
+                    continue
+                reason, _ = command_denial(arg, cwd, sim, private, _depth + 1)
+                if reason:
+                    return reason, None
+
+        if root is None:
+            continue
+
+        # paths: every `..` must resolve inside the worktree, every path must stay out of prod and sandbox
+        bases = [b for b in seen if b is not None] if uncertain else ([sim] if sim is not None else [])
+        for raw in [*words, *redirects]:
+            for piece in _pieces(raw):
+                dotdot = _has_dotdot(piece)
+                if _UNRESOLVABLE_RE.search(piece):
+                    if dotdot:
+                        return private + PATH_HINT, None
+                    continue
+                if dotdot and not bases:
+                    return private + PATH_HINT, None
+                for base in bases or [root]:
+                    resolved = _resolve(base, piece)
+                    if resolved is None:
+                        continue
+                    if sdk._is_prod_path(resolved):
+                        return private + PATH_HINT, None
+                    if dotdot and _inside(base, root) and not _inside(resolved, root):
+                        return private + PATH_HINT, None
+
+        if tool in ("cd", "pushd", "popd"):
+            target = next((a for a in args if not a.startswith("-") or a == "-"), None)
+            changed = True
+            new: Path | None = None
+            if tool == "cd" and target is not None and target != "-" and not _UNRESOLVABLE_RE.search(target):
+                base = sim if sim is not None else (root if os.path.isabs(target) else None)
+                if base is not None:
+                    new = _resolve(base, target)
+                    if new is not None and not new.is_dir():
+                        new = None  # a cd that fails leaves the shell where it was: unknown for us
+            sim = new
+            seen.append(sim)
+
+    if not changed:
+        return None, shell_cwd
+    if uncertain or sim is None or root is None or not _inside(sim, root):
+        return None, None  # a cd the guard cannot follow, or one that leaves the worktree: the next call starts unsure
+    return None, sim

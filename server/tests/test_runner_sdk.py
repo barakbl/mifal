@@ -382,7 +382,8 @@ def test_mifal_prod_not_reachable_from_the_worktree_by_shell(tmp_path: Path) -> 
         got = tool_denial("Bash", {"command": cmd}, cwd)
         assert got is not None and "private to the operator" in got, cmd
     assert tool_denial("Bash", {"command": f"cd {cwd} && ls src"}, cwd) is None
-    assert tool_denial("Bash", {"command": "cat ../notes.txt"}, cwd) is None
+    assert tool_denial("Bash", {"command": "cat ../notes.txt"}, cwd) is not None  # one level up leaves the worktree (#717)
+    assert tool_denial("Bash", {"command": "mkdir -p a/b && cat a/../notes.txt"}, cwd) is None  # resolves inside it
 
 
 def test_images_go_into_a_streaming_user_message_and_none_means_plain_text(tmp_path: Path) -> None:
