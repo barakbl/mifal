@@ -259,13 +259,20 @@ def _keep_candidate(vault: brain.Vault, repo: str, cid: str) -> bool:
     if cand is None:
         return False
     evidence = "; ".join(str(e) for e in cand.get("evidence") or [])
-    vault.write_raw(
-        "feedback", str(cand.get("title") or "A kept learning")[:120],
-        f"{cand.get('body_md') or ''}\n\nKept by the person from \"Seen once\" (seen in {len(cand.get('runs') or [])} run). "
-        f"Kind: {cand.get('kind') or 'convention'}. Destination: {cand.get('destination') or 'claude_md'}.\n"
-        f"Evidence: {evidence}",
-        repo=repo, extra={"trigger": "answer", "qualified": True, **({"kind_note": cand["kind"]} if cand.get("kind") else {})},
-    )
+    try:
+        vault.write_raw(
+            "feedback", str(cand.get("title") or "A kept learning")[:120],
+            f"{cand.get('body_md') or ''}\n\nKept by the person from \"Seen once\" (seen in {len(cand.get('runs') or [])} run). "
+            f"Kind: {cand.get('kind') or 'convention'}. Destination: {cand.get('destination') or 'claude_md'}.\n"
+            f"Evidence: {evidence}",
+            repo=repo, extra={"trigger": "answer", "qualified": True, **({"kind_note": cand["kind"]} if cand.get("kind") else {})},
+        )
+    except Exception:
+        with vault.lock:  # the learning must not be lost: put the candidate back
+            items = learning_gate.load_candidates(vault)
+            if not any(c.get("id") == cid for c in items):
+                learning_gate._save_candidates(vault, [*items, cand])  # noqa: SLF001
+        raise
     return True
 
 

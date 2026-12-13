@@ -103,8 +103,10 @@ function RetroLine({ retro, repo, ticket, seq }: { retro: NonNullable<RunDetail[
       {retro.status === 'running' && <span className="text-xs text-muted-foreground" data-testid="retro-status">Reviewing what this run learned…</span>}
       {retro.status === 'failed' && (
         <>
-          <span className="text-xs text-muted-foreground" data-testid="retro-status">No learnings: the retro failed{retro.error ? ` (${retro.error.length > 120 ? `${retro.error.slice(0, 120)}…` : retro.error})` : ''}</span>
-          <Button type="button" size="xs" variant="outline" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
+          <Hint text={retro.error ?? 'The retro failed'}>
+            <span className="text-xs text-muted-foreground" data-testid="retro-status" title={retro.error ?? undefined}>No learnings: the retro failed{retro.error ? ` (${retro.error.length > 60 ? `${retro.error.slice(0, 60)}…` : retro.error})` : ''}</span>
+          </Hint>
+          <Button type="button" size="xs" variant="outline" className="max-md:min-h-11" disabled={again.isPending} onClick={() => again.mutate()} data-testid="retro-retry">Retry</Button>
         </>
       )}
     </div>

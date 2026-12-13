@@ -508,6 +508,7 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <time dateTime={c.expires_at}>{c.expires_at.slice(0, 10)}</time>
               </p>
+              {c.body_md && <p className="mt-1 line-clamp-3 text-xs break-words whitespace-pre-line text-foreground/80" title={c.body_md} data-testid="candidate-body">{c.body_md}</p>}
             </div>
             <div className="flex gap-2 max-sm:w-full">
               <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={busy} onClick={() => keepCandidate.mutate(c.id)} data-testid="candidate-keep"><CheckIcon /> Keep</Button>

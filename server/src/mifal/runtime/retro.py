@@ -546,8 +546,12 @@ async def _retro_body(executor: RunExecutor, state: dict[str, bool]) -> None:
             retry_brief = Brief(
                 system_prompt=brief.system_prompt, prompt=brief.prompt + "\n\n" + evidence_feedback(why, learnings),
             )
-            second = await _ask(executor, retro_dir / "retry", redactor, retry_brief, left)
-            again = parse_retro(second.structured) if second.status == "ok" else None
+            try:
+                second = await _ask(executor, retro_dir / "retry", redactor, retry_brief, left)
+            except Exception as exc:  # noqa: BLE001 - a failed second try keeps the first answer (CancelledError passes)
+                log.warning("the retro's evidence retry failed, keeping the first answer: %s", exc)
+                second = None
+            again = parse_retro(second.structured) if second is not None and second.status == "ok" else None
             if again is not None:
                 result, learnings = second, again.learnings[:MAX_LEARNINGS]
     gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None

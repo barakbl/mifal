@@ -37,8 +37,8 @@ def _source_of(record: RunRecord, step: StepRecord) -> StepRecord | None:
 def decisions_of(record: RunRecord, step: StepRecord) -> list[tuple[str, str]]:
     """(title, body) of each decision an answered review holds; [] when it holds none."""
     rv = step.review
-    if rv is None or rv.answered_at is None or rv.answer_source == "manager":
-        return []  # the manager answers for nobody: a decision is the person's
+    if rv is None or rv.answered_at is None or rv.answer_source != "ui":
+        return []  # only an answer given in mifal is the person's: the manager and GitHub comments are not
     issue = f" (ticket #{record.issue.number}: {_clip(record.issue.title, 80)})" if record.issue else ""
     out: list[tuple[str, str]] = []
     if rv.kind == "questions":

@@ -367,8 +367,9 @@ def test_a_spec_or_design_brief_approval_is_a_decision() -> None:
 def test_the_managers_answers_and_skipped_questions_are_not_decisions() -> None:
     rec, rv = _answered("questions", "planner", "Planner", questions=["A?", "B?"], answers=["", "yes"])
     assert [t for t, _ in retro_decisions.decisions_of(rec, rv)] == ["Decision: B?"]
-    rv.review.answer_source = "manager"
-    assert retro_decisions.decisions_of(rec, rv) == []
+    for source in ("manager", "github"):
+        rv.review.answer_source = source
+        assert retro_decisions.decisions_of(rec, rv) == []
 
 
 def test_a_broken_brain_does_not_fail_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -456,3 +457,25 @@ def test_retry_retro_refuses_a_retro_that_did_not_fail_and_reruns_one_that_did(t
 
 def test_the_retro_retry_route_is_404_for_an_unknown_run(live: TestClient) -> None:  # noqa: F811
     assert live.post(f"{R}/runs/999/1/retro/retry").status_code == 404
+
+
+def test_a_failed_write_keeps_the_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from mifal.api import brain_routes
+
+    cand = {"id": "c-x", "repo": "o/r", "title": "T", "body_md": "b", "runs": ["1/1"], "first_seen": "2026-12-01T00:00:00Z"}
+
+    class V:
+        lock = threading.RLock()
+
+        def write_raw(self, *a: object, **k: object) -> None:
+            raise OSError("disk full")
+
+    store: list[dict] = [cand]
+    monkeypatch.setattr(learning_gate, "take_candidate", lambda v, r, c, **k: store.pop() if store else None)
+    monkeypatch.setattr(learning_gate, "load_candidates", lambda v: list(store))
+    monkeypatch.setattr(learning_gate, "_save_candidates", lambda v, items: store.__setitem__(slice(None), items))
+    with pytest.raises(OSError):
+        brain_routes._keep_candidate(V(), "o/r", "c-x")  # type: ignore[arg-type]
+    assert store == [cand]
