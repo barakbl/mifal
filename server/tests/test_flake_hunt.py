@@ -55,13 +55,10 @@ def test_three_nights_open_one_fix_ticket_and_a_green_night_records_nothing(tmp_
         assert await flake_hunt.ingest(h.rt) == []
         assert flaky.get(h.engine, BAD).fix_ticket is None
         seed(h, 13, "c" * 40, plain=GREEN, chaos=GREEN, random=FAILED)
-        await flake_hunt.ingest(h.rt)
-        assert flaky.get(h.engine, BAD).fix_ticket is None  # two flakes are not enough since #383
-        seed(h, 14, "d" * 40, plain=GREEN, chaos=FAILED, random=GREEN)
-        await flake_hunt.ingest(h.rt)
+        await flake_hunt.ingest(h.rt)  # two different nights are two runs: the ticket opens (#726)
 
         row = flaky.get(h.engine, BAD)
-        assert row.count == 3 and row.fix_ticket
+        assert row.count == 2 and row.fix_ticket
         assert [i for i in h.gh.list_open_issues() if i.title.startswith("Fix flaky test")]
 
     run(main())
