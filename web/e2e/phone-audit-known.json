@@ -1,0 +1,424 @@
+{
+ "_comment": "Known phone-audit failures (docs/phone-audit.md): reported, not failed on. An entry that no longer fails makes the run fail: remove it. size/theme may be *.",
+ "known": [
+  {
+   "route": "*",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "tab-bar",
+   "reason": "tab bar missing: found by the first audit, to be fixed in the area design ticket"
+  },
+  {
+   "route": "/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/factories",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/inbox",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/r/:repo",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/*",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/dailies",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/dailies/:id",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/daily",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/deploy",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "*",
+   "theme": "*",
+   "rule": "console-error",
+   "reason": "console error: found by the first audit, to be fixed in the area design ticket"
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/design/:issue",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/design/:issue/view",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "tab-bar",
+   "reason": "tab bar missing: found by the first audit, to be fixed in the area design ticket"
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/logs",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/manager",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/net",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/net/:issue",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/net/:issue/findings",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/net/:issue/surface",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/net/gauges",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "clipped-text",
+   "reason": "text cut without an ellipsis: found by the first audit, to be fixed in the area design ticket"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/triage/:number",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/w/:workflow",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/r/:repo/w/:workflow",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "clipped-text",
+   "reason": "text cut without an ellipsis: found by the first audit, to be fixed in the area design ticket"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "sideways-scroll",
+   "reason": "sideways scroll (sideways-scroll ticket #729)",
+   "ticket": 729
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/settings",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/skills",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/time",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/toggles",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/triage",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/triage/recent",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  },
+  {
+   "route": "/workflows",
+   "size": "*",
+   "theme": "*",
+   "rule": "touch-target",
+   "reason": "controls under 44 px (touch-target ticket #732)",
+   "ticket": 732
+  }
+ ]
+}

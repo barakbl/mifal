@@ -1,0 +1,366 @@
+{
+  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. featureDirs: the reviewers' contact sheet maps changed files to routes.",
+  "routes": [
+    {
+      "pattern": "/",
+      "url": "/",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/overview/",
+        "web/src/features/repos/"
+      ]
+    },
+    {
+      "pattern": "/inbox",
+      "url": "/inbox",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/inbox/",
+        "web/src/features/attention/"
+      ]
+    },
+    {
+      "pattern": "/triage",
+      "url": "/triage",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/triage/"
+      ]
+    },
+    {
+      "pattern": "/triage/recent",
+      "url": "/triage/recent",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/triage/"
+      ]
+    },
+    {
+      "pattern": "/time",
+      "url": "/time",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/time/"
+      ]
+    },
+    {
+      "pattern": "/dashboard",
+      "url": "/dashboard",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/dashboard/"
+      ]
+    },
+    {
+      "pattern": "/toggles",
+      "url": "/toggles",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/toggles/"
+      ]
+    },
+    {
+      "pattern": "/skills",
+      "url": "/skills",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/skills/"
+      ]
+    },
+    {
+      "pattern": "/settings",
+      "url": "/settings",
+      "area": "settings",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/settings/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo",
+      "url": "/r/alpha",
+      "area": "board",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/r/:repo/w/:workflow",
+      "url": "/r/alpha/w/default",
+      "area": "board",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/board/",
+        "web/src/features/review/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/workflows",
+      "url": "/r/alpha/workflows",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/workflows/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/workflows/:id",
+      "url": "/r/alpha/workflows/default",
+      "area": "rest",
+      "tabBar": false,
+      "featureDirs": [
+        "web/src/features/editor/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/factories",
+      "url": "/r/alpha/factories",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/r/:repo/f/:name",
+      "url": "/r/alpha/f/default",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/r/:repo/runs/:ticket/:seq",
+      "url": "/r/alpha/runs/70/1",
+      "area": "run",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/runs/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/design/:issue",
+      "url": "/r/alpha/design/60",
+      "area": "design-studio",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/design/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/design/:issue/view",
+      "url": "/r/alpha/design/60/view",
+      "area": "design-studio",
+      "tabBar": false,
+      "featureDirs": [
+        "web/src/features/design/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/net",
+      "url": "/r/alpha/net",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/net/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/net/gauges",
+      "url": "/r/alpha/net/gauges",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/net/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/net/:issue/surface",
+      "url": "/r/alpha/net/70/surface",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/net/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/net/:issue/findings",
+      "url": "/r/alpha/net/70/findings",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/net/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/net/:issue",
+      "url": "/r/alpha/net/70",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/net/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/triage/:number",
+      "url": "/r/alpha/triage/1",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/triage/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/knowledge",
+      "url": "/r/alpha/knowledge",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/knowledge/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/follow-ups",
+      "url": "/r/alpha/follow-ups",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/followups/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/manager",
+      "url": "/r/alpha/manager",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/manager/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/logs",
+      "url": "/r/alpha/logs",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/logs/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/dailies",
+      "url": "/r/alpha/dailies",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/daily/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/dailies/:id",
+      "url": "/r/alpha/dailies/{daily}",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/daily/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/daily",
+      "url": "/r/alpha/daily",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/daily/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/daily/:id",
+      "url": "/r/alpha/daily/{daily}",
+      "area": "inbox-daily",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/daily/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/deploy",
+      "url": "/r/alpha/deploy",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/deploy/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/deploy/:sha",
+      "url": "/r/alpha/deploy/abc1234",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/deploy/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/settings",
+      "url": "/r/alpha/settings",
+      "area": "settings",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/settings/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/*",
+      "url": "/r/alpha/no-such-page",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": []
+    },
+    {
+      "pattern": "/factories",
+      "url": "/factories",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/workflows",
+      "url": "/workflows",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/f/:name",
+      "url": "/f/default",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "/runs/:ticket/:seq",
+      "url": "/runs/70/1",
+      "area": "run",
+      "tabBar": true,
+      "featureDirs": [],
+      "redirect": true
+    },
+    {
+      "pattern": "*",
+      "url": "/no-such-page",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": []
+    }
+  ]
+}

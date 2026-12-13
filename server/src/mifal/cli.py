@@ -470,6 +470,37 @@ def run(
         raise typer.Exit(code)
 
 
+@app.command("phone-audit")
+def phone_audit_cmd(
+    url: Annotated[Optional[str], typer.Option(help="Audit a running app (no seed, report only) instead of the fake server.")] = None,
+    route: Annotated[Optional[list[str]], typer.Option("--route", help="Only this route pattern, e.g. '/r/:repo' (repeatable).")] = None,
+    web_dir: Annotated[Optional[Path], typer.Option("--web-dir", help="The web/ folder of a mifal checkout.")] = None,
+    no_open: Annotated[bool, typer.Option("--no-open", help="Do not open the contact sheet.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the failures as JSON.")] = False,
+) -> None:
+    """Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet."""
+    import json as _json
+
+    from . import phone_audit
+
+    web = phone_audit.find_web_dir(web_dir)
+    if web is None:
+        typer.echo("Could not find mifal's web/ folder (needs e2e/phone-audit.spec.ts): pass --web-dir.", err=True)
+        raise typer.Exit(2)
+    result = phone_audit.run_audit(web, url=url, routes=route)
+    if as_json:
+        typer.echo(_json.dumps({"report": str(result.report), "failures": result.failures}))
+    else:
+        for line in result.failures:
+            typer.echo(line)
+        typer.echo(f"report: {result.report}")
+    if result.report.is_file() and not no_open:
+        phone_audit.open_sheet(result.report)
+    # a live run only reports (no known list): it fails only when the audit itself broke
+    if result.code and (not url or not result.report.is_file()):
+        raise typer.Exit(1)
+
+
 # -- mifal repo ------------------------------------------------------------------------------------
 
 
