@@ -65,7 +65,7 @@ export function TestSplit({ step, base }: { step: StepRecord; base: string | nul
       {news.length > 0 && (
         <div data-testid="new-failures">
           <p className="font-medium text-status-warn-text">New failures ({news.length})</p>
-          <ul className="list-disc pl-4 font-mono text-[11px] text-muted-foreground">{news.map((t) => <li key={t}>{t}</li>)}</ul>
+          <ul className="list-disc pl-4 font-mono text-[11px] break-all text-muted-foreground">{news.map((t) => <li key={t}>{t}</li>)}</ul>
         </div>
       )}
       {old.length > 0 && (
@@ -73,7 +73,7 @@ export function TestSplit({ step, base }: { step: StepRecord; base: string | nul
           <p className="font-medium text-muted-foreground">
             Already failing on {base || 'main'}{sha ? <> (<code className="font-mono">{sha}</code>)</> : null} ({old.length})
           </p>
-          <ul className="list-disc pl-4 font-mono text-[11px] text-muted-foreground">{old.map((t) => <li key={t}>{t}</li>)}</ul>
+          <ul className="list-disc pl-4 font-mono text-[11px] break-all text-muted-foreground">{old.map((t) => <li key={t}>{t}</li>)}</ul>
         </div>
       )}
     </div>

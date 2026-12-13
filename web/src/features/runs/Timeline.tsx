@@ -172,10 +172,10 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
           aria-controls={expandable && expanded ? panelId : undefined}
           disabled={!expandable}
           onClick={() => onToggle(step.id)}
-          className={cn('grid w-full gap-x-4 gap-y-0 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset enabled:hover:bg-muted/40', TRACK)}
+          className={cn('grid w-full grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-0 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset enabled:hover:bg-muted/40', TRACK)}
         >
           <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {head}
               {step.max_attempts != null && step.max_attempts > 1 && (
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}/{step.max_attempts}</Badge>

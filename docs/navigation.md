@@ -82,3 +82,7 @@ Toggles, Skills, and Global settings (plus "All repos" from the repos commands).
 Unit: `app-nav.test.ts`, `more-menu.test.tsx`, `more-sheet.test.tsx`, `GlobalCommands.test.tsx`. Layout (jsdom has none):
 `web/e2e/nav-fit.spec.ts` asserts a single-line header at 1024, 1280, 1440 and 1728 px in both themes, and five
 readable tabs at 360 and 390 px.
+
+## Mobile: no sideways scroll
+
+No page scrolls sideways at 360 or 390 px. Wide content (tables, code, logs, the board's columns) scrolls inside its own box; long unbroken text (ids, paths, snake_case names) wraps with `break-words` / `break-all` and `min-w-0`. A toolbar with more than three controls keeps its primary action visible and puts the rest behind a "More" button on phones (the board toolbar's `board-more`). `web/e2e/mobile-overflow.spec.ts` (the `mobile` Playwright project) fails when `scrollWidth > clientWidth` on the main pages.

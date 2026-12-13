@@ -1,6 +1,6 @@
 import { Hint } from '@/components/hint'
 import { useState } from 'react'
-import { GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
+import { EllipsisIcon, GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -34,13 +34,15 @@ function LiveIndicator() {
 export function BoardToolbar({ board, summary, onSendBack }: { board: Board; summary?: WorkflowSummary; onSendBack?: (n: number) => void }) {
   const sync = useSyncNow()
   const [mergeOpen, setMergeOpen] = useState(false)
+  // phones: the secondary controls sit behind one "More" button instead of wrapping into several rows (#729)
+  const [more, setMore] = useState(false)
   const repo = useRepoId()
   const now = useNow(true, 15_000)
   const untriaged = useTriageCount(repo)
   const workflow = board.workflow
   const version = board.workflow_version ?? summary?.meta.active_version ?? null
   return (
-    <div className="flex items-center gap-2 sm:gap-3" data-testid="board-toolbar">
+    <div className="flex items-center gap-2 max-md:flex-wrap sm:gap-3" data-testid="board-toolbar">
       <h1 className="flex min-w-0 items-center gap-1.5 font-mono text-sm font-semibold tracking-tight">
         <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate" data-testid="board-repo">{board.repo ?? 'No repository'}</span>
@@ -52,7 +54,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
               <Link
                 to={workflowEditorPath(repo, workflow)}
                 data-testid="active-workflow-chip"
-                className="inline-flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80 ring-1 ring-border outline-none ring-inset hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:max-w-28"
+                className="inline-flex h-6 max-w-40 min-w-0 shrink items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80 ring-1 ring-border outline-none ring-inset hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:max-w-28"
               />
             }
           >
@@ -86,6 +88,25 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         )}
       </Link>
       </Hint>
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="board-more"
+        aria-label="More board actions"
+        aria-expanded={more}
+        aria-controls="board-toolbar-more"
+        onClick={() => setMore((v) => !v)}
+        className="size-11 px-0 md:hidden"
+      >
+        <EllipsisIcon />
+      </Button>
+      {/* desktop: the controls sit in the row (display: contents); phone: a row of their own, opened by "More".
+          Always mounted, so the manager's undo toast still fires while it is closed. */}
+      <div
+        id="board-toolbar-more"
+        data-testid="board-toolbar-more"
+        className={cn('md:contents', more ? 'max-md:flex max-md:basis-full max-md:flex-wrap max-md:items-center max-md:gap-2' : 'max-md:hidden')}
+      >
       {workflow && <AutonomyDefaultControl workflow={workflow} />}
       {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
       <ManagerControl />
@@ -114,6 +135,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span className="max-md:sr-only">Sync</span>
       </Button>
+      </div>
       {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} />}
     </div>
   )

@@ -121,7 +121,7 @@ export function StackTree({ subTickets, onOpen }: { subTickets: SubTicket[]; onO
   return mobile ? (
     <ul data-testid="stack-tree" data-layout="list" aria-label="Sub-tickets in stack order" className="flex flex-col gap-0.5">
       {flatten(roots).map(({ ticket, depth }) => (
-        <li key={ticket.number} style={{ paddingLeft: depth * 12 }}>
+        <li key={ticket.number} style={{ paddingLeft: Math.min(depth, 4) * 12 }}>
           <SubRow t={ticket} depth={depth} onOpen={onOpen} />
         </li>
       ))}
