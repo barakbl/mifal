@@ -27,7 +27,7 @@ def test_a_small_low_risk_site_change_skips_code_and_security_with_a_reason():
 
 def test_a_fetch_in_site_js_brings_security_back():
     stat = [*SITE_STAT, ("public/site.js", 12, 0)]
-    diff = SITE_DIFF + "diff --git a/public/site.js b/public/site.js\n+fetch('/api/x')\n"
+    diff = SITE_DIFF + "diff --git a/public/site.js b/public/site.js\n+++ b/public/site.js\n+fetch('/api/x')\n"
     assert all(runs(stat, diff).values())
 
 
@@ -52,6 +52,24 @@ def test_a_docs_only_change_runs_docs_and_code():
 def test_sensitive_paths_run_everyone():
     for path in (".github/workflows/ci.yml", ".mifal/workflows/default/v2.yaml", "public/auth.js", "docs/secrets.md", ".env.example"):
         assert all(runs([(path, 1, 0)]).values()), path
+
+
+def test_manifests_and_nested_config_run_security():
+    for path in ("web/package.json", "package-lock.json", "web/package-lock.json", "uv.lock", "pyproject.toml", "fly.toml.d/x.toml",
+                 "deploy/docker-compose.yml", "config/app.yaml", "public/_headers", "public/_redirects", "Dockerfile"):
+        assert runs([(path, 1, 0)])["security"], path
+    assert not runs([("tsconfig.json", 1, 0)])["security"]  # top-level tool config stays non-runtime
+
+
+def test_risky_code_is_found_in_any_site_file_and_quoted_paths():
+    for name, line in (("public/page.htm", "+<script src=x>"), ("public/a.svg", "+<svg onload=run()>"),
+                       ("public/s.js", "+document.write(x)"), ("public/s.js", "+location.href = u")):
+        diff = f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{line}\n"
+        assert runs([(name, 1, 0)], diff)["security"], name
+    quoted = 'diff --git "a/public/x y.js" "b/public/x y.js"\n--- "a/public/x y.js"\n+++ "b/public/x y.js"\n+fetch(u)\n'
+    assert runs([("public/x y.js", 1, 0)], quoted)["security"]
+    test_diff = "diff --git a/tests/a.test.ts b/tests/a.test.ts\n+++ b/tests/a.test.ts\n+fetch(u)\n"
+    assert not runs([("tests/a.test.ts", 1, 0)], test_diff)["security"]
 
 
 def test_a_file_outside_the_non_runtime_set_runs_everyone():

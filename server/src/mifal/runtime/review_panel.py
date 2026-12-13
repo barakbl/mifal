@@ -23,15 +23,28 @@ PANEL_BY_DEFAULT = frozenset({"code", "security"})
 #: files that are not the running app: static site, docs, tests, config
 NON_RUNTIME = (
     "public/**", "docs/**", "**/*.md", "*.md", "**/tests/**", "tests/**", "**/test_*.py", "**/*.test.*", "**/e2e/**",
-    "e2e/**", "playwright.config.*", "**/playwright.config.*", "*.yml", "*.yaml", "*.json", "*.toml",
+    "e2e/**", "playwright.config.*", "**/playwright.config.*",
 )
+#: tool config that counts as non-runtime only at the top level (no "/" in the path)
+NON_RUNTIME_TOP = ("*.yml", "*.yaml", "*.json", "*.toml")
 #: a path that makes a change sensitive whatever else it touches
-SENSITIVE = ("server/**", "**/auth*", "auth*", "**/*secret*", "*secret*", ".env*", "**/.env*", ".github/**", ".mifal/**")
+SENSITIVE = ("server/**", "**/auth*", "auth*", "**/*secret*", "*secret*", ".env*", "**/.env*", ".github/**", ".mifal/**",
+    # dependency manifests, lockfiles, deploy config and CSP/redirect files, at any depth
+    "**/package.json", "package.json", "**/package-lock.json", "package-lock.json", "**/*lock*", "*lock*",
+    "**/requirements*.txt", "requirements*.txt", "**/pyproject.toml", "pyproject.toml", "**/Dockerfile*", "Dockerfile*",
+    "**/docker-compose*", "docker-compose*", "**/_headers", "_headers", "**/_redirects", "_redirects",
+)
 #: a path that is a web or site file (the UI and UX reviewers have something to look at)
 SITE = ("public/**", "web/**", "**/*.html", "*.html", "**/*.css", "*.css")
-_CODE_SUFFIXES = (".js", ".ts", ".tsx", ".jsx", ".mjs", ".html")
+#: files whose added lines are not scanned for risky code: prose, images, fonts, tests
+_SKIP_SCAN = (
+    "*.md", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.ico", "*.woff", "*.woff2", "*.ttf", "*.otf",
+    "**/tests/**", "tests/**", "**/test_*.py", "**/*.test.*", "**/e2e/**", "e2e/**",
+)
 _RISKY_JS = re.compile(
-    r"fetch\(|postMessage|innerHTML|eval\(|localStorage|sessionStorage|<form|XMLHttpRequest|WebSocket|sendBeacon"
+    r"fetch\(|postMessage|innerHTML|outerHTML|insertAdjacentHTML|eval\(|new Function|localStorage|sessionStorage|<form"
+    r"|XMLHttpRequest|WebSocket|sendBeacon|document\.(write|cookie)|location\s*[.=]|window\.open|<script|import\("
+    r"|\bon\w+\s*=|setAttribute\(\s*['\"]on"
 )
 
 @dataclass(frozen=True)
@@ -53,13 +66,24 @@ def _match(path: str, patterns: tuple[str, ...] | list[str]) -> bool:
     return any(fnmatch.fnmatch(path, p) or (p.endswith("/**") and path.startswith(p[:-2])) for p in patterns)
 
 
+def _diff_path(line: str) -> str:
+    """The new path of a `+++ ` header line, quoted or not; '' for /dev/null."""
+    path = line[4:].split("\t")[0].strip()
+    if path.startswith('"') and path.endswith('"'):
+        path = path[1:-1]
+    return path[2:] if path.startswith("b/") else ""
+
+
 def _risky_files(diff: str) -> bool:
-    """True when an added line of a script or page file handles input, storage or the network."""
-    in_code = False
+    """True when an added line of any non-prose, non-test file handles input, storage or the network."""
+    scan = False
     for line in diff.splitlines():
-        if line.startswith("diff --git"):
-            in_code = line.rstrip().endswith(_CODE_SUFFIXES)
-        elif in_code and line.startswith("+") and not line.startswith("+++") and _RISKY_JS.search(line):
+        if line.startswith("+++ "):
+            path = _diff_path(line)
+            scan = bool(path) and not _match(path, _SKIP_SCAN)
+        elif line.startswith("diff --git"):
+            scan = False
+        elif scan and line.startswith("+") and _RISKY_JS.search(line):
             return True
     return False
 
@@ -74,7 +98,8 @@ def is_small_low_risk(
         return False
     allowed = (*NON_RUNTIME, *non_runtime)
     for name, _, _ in stat:
-        if _match(name, SENSITIVE) or not _match(name, allowed):
+        top_config = "/" not in name and _match(name, NON_RUNTIME_TOP)
+        if _match(name, SENSITIVE) or not (top_config or _match(name, allowed)):
             return False
     return not _risky_files(diff)
 
