@@ -13,7 +13,7 @@ seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a
 | rule | meaning |
 |---|---|
 | `sideways-scroll` | `scrollWidth > clientWidth`, or content cut off by an `overflow: hidden` ancestor; names the widest elements |
-| `touch-target` | a visible control under 44 x 44 px (touch sizes: all three, 768 px too, set up with `hasTouch` so a touch tablet gets the rule; `TARGET_ALLOW` is the short allowlist, each with a reason) |
+| `touch-target` | a visible control under 44 x 44 px (touch sizes: all three, 768 px too, set up with `hasTouch` so a touch tablet gets the rule; `TARGET_ALLOW` is the short allowlist, each with a reason; at 768 px some controls are still under 44 px and are listed in `phone-audit-known.json` with ticket 778: settings switch rows, canvas edge labels that scale with the editor zoom, and a few links) |
 | `clipped-text` | text cut by `overflow: hidden` without an ellipsis, a `title`/`data-hint`, or an expand control |
 | `tab-bar` | the bottom tab bar is visible where the route has one (below 768 px) and absent where it should not be |
 | `console-error` | a console error or uncaught exception (`CONSOLE_IGNORE` lists the few ignored, with reasons) |

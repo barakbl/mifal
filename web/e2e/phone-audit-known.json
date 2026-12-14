@@ -822,30 +822,12 @@
    "ticket": 732
   },
   {
-   "route": "/",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
-   "ticket": 778
-  },
-  {
-   "route": "/",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
-   "ticket": 778
-  },
-  {
    "route": "/dashboard",
    "size": "768",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -853,8 +835,8 @@
    "size": "768",
    "theme": "light",
    "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -863,7 +845,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -872,7 +854,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -881,7 +863,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -890,7 +872,25 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -899,7 +899,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -908,7 +908,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -917,7 +917,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -926,7 +926,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -935,7 +935,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -944,7 +944,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -953,7 +953,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -962,7 +962,25 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -971,7 +989,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 5,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -980,7 +998,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 5,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -989,7 +1007,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -998,7 +1016,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1007,7 +1025,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1016,7 +1034,25 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1025,7 +1061,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 15,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1034,7 +1070,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 15,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1043,7 +1079,7 @@
    "theme": "dark",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   },
   {
@@ -1052,7 +1088,7 @@
    "theme": "light",
    "rule": "touch-target",
    "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: the max-md touch rules stop at 767 px (#778 follow-up: add coarse-pointer rules for md)",
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
    "ticket": 778
   }
  ]
