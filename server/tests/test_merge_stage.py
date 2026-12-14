@@ -953,7 +953,7 @@ def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_ru
 
 def test_a_failed_fix_round_keeps_the_agents_error_in_the_step(live, moving, stage_env, monkeypatch):
     shell_exits(monkeypatch, [1, 1])
-    landed_pr(live, 415)
+    _, merged = landed_pr(live, 415)
 
     class Broken:
         async def run(self, req, on_trace) -> AgentResult:
@@ -963,6 +963,45 @@ def test_a_failed_fix_round_keeps_the_agents_error_in_the_step(live, moving, sta
     assert merge(live, 415) == {415: "merge_failed"}
     step = next(s for s in stage(live, 415)["steps"] if s["name"] == "Fix after rebase (Coder)")
     assert step["status"] == "failed" and "Round 1:" in step["detail"] and "the model refused" in step["detail"]
+    assert f"Tests from #{merged}: The Coder could not fix the tests: the model refused" in stage(live, 415)["detail"]
+
+
+def test_a_test_timeout_after_a_rebase_starts_no_fix_round(live, moving, stage_env, monkeypatch):
+    ran: list[str] = []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append(command)
+        return ShellResult(None, "", timed_out=True)
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    landed_pr(live, 417)
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    assert merge(live, 417) == {417: "merge_failed"}
+
+    rec = stage(live, 417)
+    assert rec["category"] == "tests_timeout" and "timed out" in rec["detail"]
+    assert fixer.requests == [] and len(ran) == 1
+    assert "Fix after rebase (Coder)" not in step_names(live, 417)
+
+
+def test_a_file_the_base_renamed_is_listed_as_changed_on_both_sides(live, moving, stage_env, monkeypatch):
+    shell_exits(monkeypatch, [1, 1, 0])
+    landed_pr(live, 418)
+    root = ctx_of(live).project.root
+    git(root, "checkout", "-q", "main")
+    git(root, "mv", "shared.py", "shared_moved.py")
+    git(root, "commit", "-q", "-m", "move the shared module")
+    git(root, "push", "-q", "origin", "main")
+    fixer = Fixer()
+    set_resolver(live, fixer)
+
+    merge(live, 418)
+
+    prompt = fixer.requests[0].prompt
+    both = prompt.split("## Files both sides changed", 1)[1].split("\n\n", 2)[1]
+    assert "`shared_moved.py`" in both and "=>" not in both
 
 
 def test_two_failed_fix_rounds_fail_the_stage_and_name_the_merged_pr(live, moving, stage_env, monkeypatch):

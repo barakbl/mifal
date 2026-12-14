@@ -38,6 +38,7 @@ STABILITY_REPORT = "stability-report"  # the stability job of a pull request (sc
 RERUN_TEXT = "server-rerun-text"  # the failure text of the retried attempts (tests/conftest.py)
 RERUN_LIMIT = 1  # per PR head
 FEEDBACK_LIMIT = 1
+FEEDBACK_TASK_LIMIT = 2  # automatic feedback runs per task, over all its heads: each Coder commit is a new head
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
 
 
@@ -422,7 +423,8 @@ class CiRecovery:
             # every failing test is known flaky (or, outside `tests_in: ci`, outside the PR): the Coder cannot fix it, a rerun may pass
             why = "Every failing test is known flaky or outside this PR"
             return await self._rerun_jobs(head, scan, st, detail, why, triage="known flaky or outside the PR: ")
-        if real and auto and st["feedback"] < FEEDBACK_LIMIT:
+        if real and auto and st["feedback"] < FEEDBACK_LIMIT \
+                and merge_store.ci_feedback_total(self.engine, self.number) < FEEDBACK_TASK_LIMIT:
             # #849: the other test jobs of the run still run: wait, so one Coder round gets every failing test
             checks = await asyncio.to_thread(self.hub.list_checks, head)
             waiting = [c.name for c in mm.test_jobs(checks) if c.state == "pending"]

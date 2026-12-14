@@ -16,7 +16,7 @@ from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
     sha_of, stage_of, wait_for_stages, waits,
 )
 
-from mifal import flaky, merge_ci, merge_stage
+from mifal import flaky, merge_ci, merge_stage, merge_store
 from mifal.runtime.ports import GhCheck
 
 DATA = Path(__file__).parent / "data"
@@ -391,6 +391,20 @@ def test_a_failing_test_the_pr_touches_goes_back_to_the_coder_once_per_head(live
     assert len(feedback_calls) == 1
     assert stage_of(live, 100)["category"] == "checks"
     assert "touches" in stage_of(live, 100)["detail"]
+
+
+def test_a_third_new_head_with_the_same_failing_test_starts_no_feedback_run(live, waits, feedback_calls):
+    pr = pr_touching_feature(live, 107, 1070, MAPPED_FAIL)
+    for old in ("1" * 40, "2" * 40):  # two earlier heads: each had its one automatic Coder run
+        merge_store.save_ci_state(engine(live), 107, {"head": old, "feedback": 1})
+    start(live, 107)
+    red(live, pr)
+    wait_for_stages(live)
+
+    rec = stage_of(live, 107)
+    assert feedback_calls == []
+    assert rec["status"] == "failed" and rec["category"] == "checks"
+    assert rec["ci"]["triage"] == "failed again after the Coder's attempt"
 
 
 def test_a_failing_test_the_pr_does_not_touch_fails_with_one_comment(live, waits, feedback_calls):

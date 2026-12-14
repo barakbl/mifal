@@ -636,7 +636,7 @@ def _decide(
     if pr.mergeable is None and not conflicted:
         return out("unknown", "GitHub has not worked out if the PR can merge yet; try again shortly."), False
     auto = rules.levels.get(level, "review") == "auto"  # type: ignore[call-overload]
-    replaced = _replaced_head(project, engine, number, run_seq) if project is not None else None
+    replaced, replaced_by = _replaced_head(project, engine, number, run_seq, pr_number) if project is not None else (None, run_seq)
     if replaced is not None:
         auto = False  # a run replaced the PR's head: a person looks at it, whatever the risk
     into_branch = integration.is_branch(pr.base) and not integration.is_branch(pr.head)  # a sub-PR into `mifal/umbrella-N`
@@ -655,8 +655,11 @@ def _decide(
             if mark is not None:  # stale: new commits, a new run or a new PR since the review
                 merge_store.clear_mark(engine, number)
                 return out("needs_review", "The PR changed after it was marked reviewed; review it again."), False
+            if replaced is _UNREADABLE:
+                return out("needs_review", f"could not read run {run_seq} of #{number}: review before merging"), False
             if replaced is not None:
-                return out("needs_review", f"PR #{replaced.pr} was replaced by run {run_seq}: review before merging"), False
+                by = f"run {replaced_by}"
+                return out("needs_review", f"PR #{replaced.pr} was replaced by {by}: review before merging"), False
             if auto:
                 who = f"@{author}" if author else "an unknown author"
                 return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
@@ -709,13 +712,32 @@ def _decide(
     return done, True
 
 
-def _replaced_head(project: Project, engine: Engine, number: int, run_seq: int) -> ReplacedPr | None:
-    """The run's note that its push replaced the head of an open PR (docs/merge-stage.md), if it has one."""
+_UNREADABLE = ReplacedPr(pr=0, old_head="")  # a run record that could not be read: the gate fails closed
+
+
+def _replaced_head(
+    project: Project, engine: Engine, number: int, run_seq: int, pr_number: int | None = None,
+) -> tuple[ReplacedPr | None, int]:
+    """The note that a run's push replaced the head of an open PR (docs/merge-stage.md), with the run that holds it:
+    the run's own, or one an earlier run of the same PR left (a later run on the branch builds on the replaced head).
+    `_UNREADABLE` when a run record cannot be read, so the caller holds the PR for review."""
+    index = RunIndex(project, engine)
     try:
-        return RunIndex(project, engine).load(str(number), run_seq).replaced
+        own = index.load(str(number), run_seq).replaced
     except (OSError, ValueError) as exc:
         log.warning("merge: could not read whether run %s of #%s replaced its PR: %s", run_seq, number, exc)
-        return None
+        return _UNREADABLE, run_seq
+    if own is not None or pr_number is None:
+        return own, run_seq
+    try:
+        for seq in sorted((x.seq for x in index.list(str(number)) if x.seq < run_seq), reverse=True):
+            note = index.load(str(number), seq).replaced
+            if note is not None and note.pr == pr_number:
+                return note, seq
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not read an earlier run of #%s: %s", number, exc)
+        return _UNREADABLE, run_seq
+    return None, run_seq
 
 
 def ci_passed_on(project: Project, engine: Engine, number: int, run_seq: int, head: str) -> bool:

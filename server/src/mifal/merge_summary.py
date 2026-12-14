@@ -77,7 +77,7 @@ def summarize(category: str | None, message: str, detail: str | None = None, ci:
     """The one-line summary of a failure. `message` is the failure's text, `output` a failed test run's longer tail,
     `ci` the failing CI tests (`test_ids`, `job`)."""
     message = message or ""
-    if category == "tests":
+    if category in ("tests", "tests_timeout"):
         _, sep, rest = message.partition("timed out after")
         if sep:
             return _trim("Tests timed out after rebase: " + rest.split(":")[0].strip())

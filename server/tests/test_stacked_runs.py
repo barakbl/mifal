@@ -1064,6 +1064,51 @@ def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path
     asyncio.run(main([1, 1], True))  # failed twice: reported
 
 
+def test_the_targeted_tests_after_a_rebase_wait_for_free_disk(tmp_path, monkeypatch):
+    """The restack and baseline test run waits like the merge stage: an event for the reason, then the tests run."""
+    from types import SimpleNamespace
+
+    from mifal import disk, profile as repo_profile
+    from mifal.runtime import checks_runner, targeted_tests
+    from mifal.runtime.check_slots import check_slot
+    from mifal.runtime.stack import Stacker
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    async def main():
+        h = await stacked_pair(tmp_path / "disk")
+        repo_profile.save_profile(h.project, RepoProfile(
+            status="unverified", commands={"test": VerifiedCommand(kind="test", command="pytest -q")}))
+        monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: ["tests/test_x.py"])
+        monkeypatch.setattr(h.rt.ports.git, "changed_files", lambda wt, ref: ["x.py"], raising=False)
+        monkeypatch.setattr(Stacker, "_slot", lambda self, rec: check_slot(None, 1))
+        monkeypatch.setattr(disk, "WAIT_POLL_S", 0)
+        reasons = ["Waiting for free disk: 0.1 GB free, 5 GB needed"]
+        polls: list[int] = []
+
+        def low(path, need):
+            polls.append(1)
+            return reasons.pop(0) if reasons else None
+
+        ran: list[str] = []
+
+        async def shell(command, *, cwd, env, timeout_s):
+            ran.append(command)
+            assert not reasons  # the tests start only after the disk was free
+            return SimpleNamespace(timed_out=False, exit_code=0, output="ok")
+
+        monkeypatch.setattr(disk, "low", low)
+        monkeypatch.setattr(checks_runner, "run_shell", shell)
+        try:
+            assert await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main") is None
+            assert len(polls) == 2 and len(ran) == 1
+            assert any("Waiting for free disk" in e["message"] for e in h.events(3, h.paths.list_seqs("3")[-1]))
+        finally:
+            monkeypatch.undo()
+            await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_ci_repo_runs_no_local_tests_after_a_restack_or_retarget(tmp_path, monkeypatch):
     """#838: `tests_in: ci` pushes the rebased head with no targeted tests; CI on that head must be green to merge."""
     from mifal import profile as repo_profile

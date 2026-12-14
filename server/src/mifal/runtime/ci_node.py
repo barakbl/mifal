@@ -293,7 +293,7 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
     sig = f"{head}:{','.join(sorted(files))}"  # a Coder round that committed changes the head: only an unchanged one is a loop
     rounds = ex.record.conflict_rounds.get(sig, 0) + 1
     ex.record.conflict_rounds[sig] = rounds
-    total = sum(ex.record.conflict_rounds.values())
+    total = sum(v for k, v in ex.record.conflict_rounds.items() if not k.startswith("stray:"))  # stray rounds have their own
     # #579: the Coder's round did not clear it (same head, same files), or conflicts keep coming (a hard cap across all
     # heads, as conflicts use no retry): stop rather than loop
     if rounds >= 2 or total >= _CONFLICT_ROUNDS_MAX:

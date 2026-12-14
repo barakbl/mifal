@@ -92,6 +92,7 @@ _FIX_SYSTEM_PROMPT = (
 _CATEGORY_TITLE = {
     "conflict": "the rebase could not resolve the merge conflict",
     "tests": "the tests for the changed files failed after the rebase",
+    "tests_timeout": "the tests for the changed files timed out",
     "checks": "the GitHub checks failed",
     "checks_feedback": "CI failed: sent back to the Coder",
     "checks_unmapped": "CI failed on tests this PR does not touch",
@@ -779,7 +780,7 @@ class MergeStage:
             lines += ["(no merged PR could be identified from the commit subjects)", ""]
         try:
             own = set(await asyncio.to_thread(git.changed_files, wt, f"origin/{base}"))  # type: ignore[union-attr]
-            theirs = [f for f, _, _ in await asyncio.to_thread(git.diff_stat, wt, old_base, new_base)]  # type: ignore[union-attr]
+            theirs = await asyncio.to_thread(git.changed_between, wt, old_base, new_base)  # type: ignore[union-attr]  # no renames: a moved file is its new path
             shared = sorted(own.intersection(theirs))
             patch = await asyncio.to_thread(git.diff_patch_paths, wt, old_base, new_base, shared) if shared else ""  # type: ignore[union-attr]
         except GitError as exc:
@@ -811,7 +812,7 @@ class MergeStage:
                 self._record_own(await self._git(git.rev_parse, "HEAD", wt))
             except StageFailed as exc:
                 self._step(step, "failed", _cap(f"Round {round_no}: {exc.message}", 300))
-                raise
+                raise StageFailed(exc.category, f"Tests from {names}: {exc.message}", title=exc.title, output=exc.output) from exc
             try:
                 await self._run_targeted_tests(base, suffix, rerun=False)
             except StageFailed as again:
@@ -1057,7 +1058,7 @@ class MergeStage:
                 finally:
                     await stop_progress(poller, pfile, on_progress)
                 if result.timed_out:
-                    raise StageFailed("tests", f"The tests timed out after {timeout_s}s: {cmd.command}")
+                    raise StageFailed("tests_timeout", f"The tests timed out after {timeout_s}s: {cmd.command}")
                 if result.exit_code == 5 and quarantined_skipped:  # pytest: every test of the files is quarantined
                     continue
                 if result.exit_code != 0:

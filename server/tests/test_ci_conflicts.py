@@ -110,6 +110,33 @@ def test_conflicts_on_new_heads_stop_the_run_at_the_third_round(monkeypatch):
     assert err.value.reason == "git_error" and "a.txt" in str(err.value)
 
 
+def test_a_stray_file_round_does_not_use_the_conflict_budget(monkeypatch):
+    class Ex:
+        def __init__(self) -> None:
+            self.record = SimpleNamespace(conflict_rounds={"stray:a.txt.orig": 1})
+            self.saved = 0
+            self._node_change: dict[str, str] = {}
+
+        def _fail_coder(self, node_id):
+            return (SimpleNamespace(id="coder"),)
+
+        def _save(self):
+            self.saved += 1
+
+        def _event(self, *a, **kw):
+            pass
+
+    ex = Ex()
+    step = SimpleNamespace(id="s", node_id="ci", node_name="GitHub CI", summary="")
+    lead = ci_node._PR_LEAD.format(number=7, base="{base}")
+    monkeypatch.setattr(ci_node, "_write", lambda *a, **kw: None)
+    for head in ("h1", "h2"):  # each Coder round committed: a new head, a new count
+        assert ci_node._conflict_to_coder(ex, step, "main", ["a.txt"], head, lead, "PR #7 conflicts with main in: a.txt") == "fail"  # type: ignore[arg-type]
+    with pytest.raises(RunFailure) as err:
+        ci_node._conflict_to_coder(ex, step, "main", ["a.txt"], "h3", lead, "PR #7 conflicts with main in: a.txt")  # type: ignore[arg-type]
+    assert err.value.reason == "git_error" and "a.txt" in str(err.value)
+
+
 def test_a_mergeable_that_is_not_computed_yet_is_waited_out(tmp_path):
     async def main():
         h = ci_harness(tmp_path)
