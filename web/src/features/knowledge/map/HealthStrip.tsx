@@ -26,7 +26,7 @@ export function HealthStrip({ repo, notes, filters, onToggle, onClear }: {
         type="button"
         data-testid={`health-${k}`}
         aria-pressed={on}
-        title={on ? `Remove the filter: ${info.long}` : `${counts[k]} ${info.hint}`}
+        aria-label={on ? `Remove the filter: ${info.long}` : `${counts[k]} ${info.hint}`}
         onClick={() => onToggle(k)}
         className={cn(
           'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs outline-none transition-colors max-md:h-9 focus-visible:ring-2 focus-visible:ring-ring',
