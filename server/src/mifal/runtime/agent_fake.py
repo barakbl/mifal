@@ -1197,6 +1197,9 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     level = m.group(1) if m else "low"
     note = {"low": "Small, local change.", "medium": "Touches shared code.", "high": "Large blast radius."}[level]
     out: dict[str, Any] = {"risk": {"level": level, "note": note}, "next": "code"}
+    tip = re.search(r"\[fake:tip:(sonnet|opus):(low|medium|high|xhigh|max)\]", req.prompt)
+    if tip:  # issue #827: the Planner's model and effort advice
+        out["coder_tip"] = {"model": tip.group(1), "effort": tip.group(2), "why": "Fake: scripted tip."}
     out["decisions"] = [  # issue #621: one or two decisions, so the engine and e2e tests see them
         {
             "id": "d1", "title": "Keep the change inside the existing module", "choice": "Extend the module in place",

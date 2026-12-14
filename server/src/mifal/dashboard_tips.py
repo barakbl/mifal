@@ -1,0 +1,97 @@
+"""Model tips report (issue #827, docs/dashboard.md): one row per run with a Coder tip, grouped by tip against what ran.
+
+Built from the step records of `run.json` (the run index has no model column)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+
+from .runtime.coder_tip import family
+from .runtime.paths import RuntimePaths
+from .runtime.states import is_succeeded_or_failed
+from .schemas.dashboard_tips import DashTipGroup, DashTipRun
+
+log = logging.getLogger(__name__)
+
+GROUPS = (
+    ("tip_opus_ran_sonnet", "tip opus, ran sonnet"),
+    ("tip_sonnet_ran_sonnet", "tip sonnet, ran sonnet"),
+    ("matched", "tip matched"),
+    ("other", "other"),
+)
+
+
+def _fmt(model: str | None, effort: str | None) -> str | None:
+    parts = [p for p in (family(model), effort) if p]
+    return " · ".join(parts) or None
+
+
+def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, seq: int, pr_merged: bool) -> tuple[DashTipRun, str | None] | None:
+    """(row, ran model family) of a run with a tip; None without a tip or with an unreadable run.json."""
+    try:
+        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tip = data.get("coder_tip")
+    if not isinstance(tip, dict) or not tip.get("model"):
+        return None
+    steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
+    coder = [s for s in steps if s.get("role") == "coder"]
+    ran_step = next(
+        (s for s in sorted(coder, key=lambda s: (s.get("index") or 0, s.get("attempt") or 1), reverse=True)
+         if s.get("model") or s.get("effort")), None,
+    )
+    rounds = {(s.get("node_id"), s.get("attempt")) for s in steps if s.get("role") == "reviewer" and s.get("verdict")}
+    pr = data.get("pr") or {}
+    status = str(data.get("status") or "")
+    title = (data.get("ticket_title") or data.get("title") or None)
+    row = DashTipRun(
+        repo=repo, repo_name=repo_name, ticket=ticket, seq=seq, title=title if isinstance(title, str) else None,
+        tip=_fmt(tip.get("model"), tip.get("effort")) or "", why=str(tip.get("why") or ""),
+        ran=_fmt(ran_step.get("model"), ran_step.get("effort")) if ran_step else None,
+        coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
+        ci_failures=sum(s.get("check_kind") == "ci" and s.get("status") == "failed" for s in steps),
+        review_rounds=len(rounds), cost_usd=round(float(data.get("cost_usd") or 0.0), 6),
+        outcome="merged" if pr_merged or pr.get("state") == "merged" else status,
+    )
+    return row, family(ran_step.get("model")) if ran_step else None
+
+
+def _group_key(tip: str, ran: str | None) -> str:
+    t = tip.split(" · ")[0]
+    if ran is None:
+        return "other"
+    if t == "opus" and ran == "sonnet":
+        return "tip_opus_ran_sonnet"
+    if t == "sonnet" and ran == "sonnet":
+        return "tip_sonnet_ran_sonnet"
+    return "matched" if t == ran else "other"
+
+
+def _avg(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 4) if values else None
+
+
+def model_tip_groups(items: Sequence[tuple[RuntimePaths, str, str, str, int, bool]]) -> list[DashTipGroup]:
+    """`items`: (paths, repo id, repo name, ticket, seq, pr merged) per run. Empty when no run has a tip."""
+    if not items:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        read = [r for r in pool.map(lambda i: read_tip_run(*i), items) if r]
+    groups = {k: DashTipGroup(key=k, label=label) for k, label in GROUPS}
+    for row, ran in read:
+        groups[_group_key(row.tip, ran)].runs.append(row)
+    out: list[DashTipGroup] = []
+    for g in groups.values():
+        if not g.runs:
+            continue
+        g.count = len(g.runs)
+        g.avg_coder_rounds = _avg([r.coder_rounds for r in g.runs])
+        g.avg_ci_failures = _avg([r.ci_failures for r in g.runs])
+        g.avg_review_rounds = _avg([r.review_rounds for r in g.runs])
+        g.avg_cost_usd = _avg([r.cost_usd for r in g.runs])
+        out.append(g)
+    return out

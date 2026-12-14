@@ -1,6 +1,6 @@
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
-import type { DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
+import type { CoderTip, DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
 import type { RuntimeLimits } from './runtime'
 import type { Effort, Outcome } from './workflow'
 
@@ -178,6 +178,8 @@ export interface RunRecord {
   /** phase 5: latest planner risk; the User review step the run is parked at */
   risk?: Risk | null
   risk_effective?: EffectiveRisk | null
+  /** #827: the Planner's model and effort advice for the Coder */
+  coder_tip?: CoderTip | null
   waiting_step?: string | null
   /** #398: `usage_limit` = paused for the Claude usage limit, resumes at `wait_until` */
   /** #693: a refactor ticket whose area net is ready: the net folder may not change for this run */

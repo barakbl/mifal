@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
@@ -9,7 +11,7 @@ from .checks import DetectedCommand
 from .spec_review import SpecRow
 from .contract import ContractFragment
 from .decisions import Decision, PlannerQuestion
-from .common import ENV_NAME_PATTERN, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
+from .common import ENV_NAME_PATTERN, Effort, FOLLOW_UP_CATEGORY_MAX, FindingSeverity, FollowUpEffort, FollowUpImpact, RiskLevel, Verdict
 
 
 class AgentSummary(BaseModel):
@@ -244,6 +246,45 @@ class Overlap(BaseModel):
     note: str = Field("", max_length=300)
 
 
+_log = logging.getLogger(__name__)
+
+_TIP_MODELS = ("sonnet", "opus")
+_TIP_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+class CoderTip(BaseModel):
+    """Issue #827: the Planner's advice for the Coder's model and effort (shown and stored, never applied)."""
+
+    model: Literal["sonnet", "opus"]
+    effort: Effort
+    why: str = Field(max_length=300)  # a short, concrete reason
+
+
+def _clean_coder_tip(value: object) -> CoderTip | None:
+    """A usable tip or None: an unknown model or effort, or an empty `why`, drops the tip (logged), never the plan.
+    A full model id (`claude-opus-5-5`) maps to its family."""
+    if value is None:
+        return None
+    if isinstance(value, CoderTip):
+        return value
+    if not isinstance(value, dict):
+        _log.warning("Planner coder_tip dropped: not an object")
+        return None
+    raw_model = str(value.get("model") or "").strip().lower()
+    model = next((m for m in _TIP_MODELS if m in raw_model), None) if raw_model else None
+    effort = str(value.get("effort") or "").strip().lower()
+    why = " ".join(str(value.get("why") or "").split())
+    if model is None:
+        _log.warning("Planner coder_tip dropped: unknown model %r", value.get("model"))
+    elif effort not in _TIP_EFFORTS:
+        _log.warning("Planner coder_tip dropped: unknown effort %r", value.get("effort"))
+    elif not why:
+        _log.warning("Planner coder_tip dropped: empty why")
+    else:
+        return CoderTip(model=model, effort=effort, why=why[:300])  # type: ignore[arg-type]
+    return None
+
+
 class PlannerOutput(BaseModel):
     """Structured output of every planner step (`planner.json`; `plan_md` also goes to output.md)."""
 
@@ -263,6 +304,13 @@ class PlannerOutput(BaseModel):
     decisions: list[Decision] = Field(default_factory=list)
     #: issue #624: the API contract fragments of the plan (OpenAPI 3.1 / AsyncAPI 3); empty = the ticket has no API change
     contracts: list[ContractFragment] = Field(default_factory=list)
+    #: issue #827: advice for the Coder's model and effort with a reason; advice only. None = no (usable) tip
+    coder_tip: CoderTip | None = None
+
+    @field_validator("coder_tip", mode="before")
+    @classmethod
+    def _lenient_coder_tip(cls, v: object) -> CoderTip | None:
+        return _clean_coder_tip(v)
 
 
 class ResearchSource(BaseModel):

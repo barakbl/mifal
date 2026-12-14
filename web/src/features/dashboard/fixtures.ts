@@ -1,4 +1,4 @@
-import type { DashKpiWindow, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
+import type { DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -70,4 +70,14 @@ export function makeStage(over: Partial<MergeStageRecord> = {}): MergeStageRecor
       { name: 'Merge', status: 'succeeded', detail: 'Merged PR #7.', started_at: iso(t + 1_190_000), finished_at: iso(t + 1_200_000) },
     ], ...over,
   }
+}
+
+export function makeTipGroups(): DashTipGroup[] {
+  const run = { repo: 'widgets', repo_name: 'Widgets', title: null, why: 'concurrency in 6 files', ci_failures: 1, review_rounds: 2, cost_usd: 2, outcome: 'merged' }
+  return [
+    { key: 'tip_opus_ran_sonnet', label: 'tip opus, ran sonnet', count: 2, avg_coder_rounds: 2.5, avg_ci_failures: 1, avg_review_rounds: 2, avg_cost_usd: 3,
+      runs: [{ ...run, ticket: '12', seq: 1, tip: 'opus · high', ran: 'sonnet · medium', coder_rounds: 3 }, { ...run, ticket: '13', seq: 1, tip: 'opus · high', ran: 'sonnet · medium', coder_rounds: 2 }] },
+    { key: 'matched', label: 'tip matched', count: 1, avg_coder_rounds: 1, avg_ci_failures: 0, avg_review_rounds: 1, avg_cost_usd: null,
+      runs: [{ ...run, ticket: '14', seq: 2, tip: 'sonnet · low', ran: 'sonnet · low', coder_rounds: 1 }] },
+  ]
 }

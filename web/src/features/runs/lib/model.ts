@@ -1,7 +1,7 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
-  BoardCard, MergeStageRecord, Board,
+  BoardCard, MergeStageRecord, Board, CoderTip,
 } from '@/lib/api/types'
 import { MERGE_OUTCOME, mergeBadge } from '@/features/board/merge'
 
@@ -421,3 +421,23 @@ export function researchAgents(step: StepRecord, items: ResearchItem[] | null | 
   return [...byIndex.values()].sort((a, b) => a.index - b.index)
 }
 
+
+// ---------------------------------------------------------------- Coder tip (#827)
+
+/** `opus` / `sonnet` for a model id that contains it, else the id as it is. */
+export function modelFamily(model: string): string {
+  const m = model.toLowerCase()
+  return m.includes('opus') ? 'opus' : m.includes('sonnet') ? 'sonnet' : model
+}
+
+/** "Tip: opus · high, ran: sonnet · medium"; without "ran" until a Coder step has a model or effort. Advice only. */
+export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | 'effort'> | null): string {
+  const base = `Tip: ${tip.model} · ${tip.effort}`
+  const parts = ran ? [ran.model ? modelFamily(ran.model) : null, ran.effort ?? null].filter(Boolean) : []
+  return parts.length > 0 ? `${base}, ran: ${parts.join(' · ')}` : base
+}
+
+/** The last Coder step that has a model or an effort. */
+export function lastCoderRun(steps: StepRecord[]): StepRecord | null {
+  return steps.filter((s) => s.role === 'coder' && (s.model || s.effort)).sort((a, b) => a.index - b.index).at(-1) ?? null
+}

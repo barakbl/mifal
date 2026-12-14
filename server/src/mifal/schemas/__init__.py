@@ -3,8 +3,9 @@
 One module per feature; import every name from `mifal.schemas`, not the submodule.
 """
 
+from .dashboard_tips import DashTipGroup, DashTipRun
 from .agents import (
-    AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, EnvVarNote, ExplorerOutput, Finding,
+    AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
     KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
     Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
@@ -206,7 +207,7 @@ __all__ = [
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
-    "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
+    "CoderTip", "DashTipGroup", "DashTipRun", "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
     "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
     "AcceptDesignRequest", "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",

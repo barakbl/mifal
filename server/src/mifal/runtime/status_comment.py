@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 
 from ..schemas import RunRecord, StepRecord
+from .coder_tip import coder_tip_line
 from .ports import GitHub
 from .run_story import build_story, story_markdown
 
@@ -76,6 +77,9 @@ def render(record: RunRecord) -> str:
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""
         lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]
+    tip = coder_tip_line(record)
+    if tip:
+        lines += ["", f"**Coder tip:** {tip}"]
     totals = [f"${record.cost_usd:.2f}"]
     if record.duration_ms is not None:
         totals.insert(0, fmt_duration(record.duration_ms))

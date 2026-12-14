@@ -351,7 +351,7 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
     return "\n".join(lines)
 
@@ -505,6 +505,19 @@ def _overlap_planning(ctx: BriefContext) -> str:
         "- `touches_same_code`: it changes the same files or symbols, but not the same behaviour. The plan and the PR "
         "only carry a note.",
         "- State each overlap in one line of your plan.",
+    ])
+
+
+def _coder_tip_planning() -> str:
+    """Planner rules for the `coder_tip` field of the structured result (issue #827; advice only)."""
+    return "\n".join([
+        "Set `coder_tip` to `{model, effort, why}`: your advice for the Coder's model (`sonnet` or `opus`) and "
+        "effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown and stored; nothing applies it. `why` is one "
+        "short, concrete reason, for example \"opus, high: changes the merge-stage state machine; concurrency in 6 files\".",
+        "",
+        "- `opus` or `high` effort is worth it for: concurrency, state machines, wide refactors (many files), "
+        "security-sensitive code, and a ticket that failed before (a feedback or an earlier run exists).",
+        "- `sonnet` and `medium` fit local, well-tested changes, docs and UI polish.",
     ])
 
 

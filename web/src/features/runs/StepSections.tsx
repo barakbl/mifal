@@ -9,12 +9,12 @@ import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { recommendedOption } from '@/features/review/QuestionOptions'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
-import type { Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
+import type { CoderTip, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { useStepFile } from './hooks'
-import { researchAgents } from './lib/model'
+import { formatCoderTip, researchAgents } from './lib/model'
 import { TraceView } from './TraceView'
 
 // ---------------------------------------------------------------- planner
@@ -127,6 +127,16 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
   )
 }
 
+/** #827: the Planner's advice next to what ran; `why` is the reason. Advice only. */
+export function CoderTipLine({ tip, ran }: { tip: CoderTip; ran?: Pick<StepRecord, 'model' | 'effort'> | null }) {
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="coder-tip-line">
+      <span className="font-medium text-foreground/90">{formatCoderTip(tip, ran)}</span>
+      {tip.why && <span> · {tip.why}</span>}
+    </p>
+  )
+}
+
 export function PlannerView({ planner, decisionChanges }: { planner: PlannerOutput; decisionChanges?: DecisionChange[] }) {
   return (
     <div className="space-y-3" data-testid="planner-view">
@@ -137,6 +147,7 @@ export function PlannerView({ planner, decisionChanges }: { planner: PlannerOutp
           <ArrowRightIcon className="size-3" aria-hidden /> Next: <span className="font-medium text-foreground/90">{NEXT_LABEL[planner.next]}</span>
         </span>
       </div>
+      {planner.coder_tip && <CoderTipLine tip={planner.coder_tip} />}
       {planner.next === 'research' && planner.research_questions.length > 0 && (
         <section className="space-y-1.5">
           <SectionLabel>Research questions</SectionLabel>

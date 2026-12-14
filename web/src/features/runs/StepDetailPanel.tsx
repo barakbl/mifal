@@ -4,7 +4,7 @@ import { RotateCcwIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
-import type { ContextReport, DecisionChange, StepRecord } from '@/lib/api/types'
+import type { CoderTip, ContextReport, DecisionChange, StepRecord } from '@/lib/api/types'
 import { formatTokenSummary, totalTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
@@ -21,7 +21,7 @@ import { FindingsCheckView } from './FindingsCheckView'
 import { RepairView } from './RepairView'
 import { SmokeView } from './SmokeView'
 import { isPhoneReviewer, PhoneShotsPanel } from './PhoneShots'
-import { PlannerView, ResearchView, ReviewStepView } from './StepSections'
+import { CoderTipLine, PlannerView, ResearchView, ReviewStepView } from './StepSections'
 import { TraceView } from './TraceView'
 import { VerdictView } from './VerdictView'
 
@@ -95,7 +95,7 @@ function PromptPane({ text, jump }: { text: string; jump: PromptJump | null }) {
   )
 }
 
-export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, prUrl = null, decisionChanges }: { ticket: string; seq: number; step: StepRecord; base?: string | null; prUrl?: string | null; decisionChanges?: DecisionChange[] }) {
+export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, prUrl = null, decisionChanges, coderTip, coderRan }: { ticket: string; seq: number; step: StepRecord; base?: string | null; prUrl?: string | null; decisionChanges?: DecisionChange[]; coderTip?: CoderTip | null; coderRan?: StepRecord | null }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
@@ -156,6 +156,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
           {step.commit && <span className="inline-flex items-center gap-1">commit {step.commit.slice(0, 7)}<CopyButton text={step.commit} label="Copy commit sha" size="icon-xs" className="size-4 [&_svg]:size-3" /></span>}
         </p>
       )}
+      {step.role === 'coder' && coderTip && <CoderTipLine tip={coderTip} ran={step.model || step.effort ? step : coderRan} />}
       {tab !== 'context' && ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} prUrl={prUrl} />}
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}

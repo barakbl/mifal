@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import RunKind, RunStatus, StepStatus, TokenUsage
+from .dashboard_tips import DashTipGroup
 from .merge import MergeStageRecord
 from .workflow import StepNodeType
 
@@ -166,6 +167,7 @@ class DashBreakdowns(BaseModel):
     by_board: list[DashBreakdownRow] = Field(default_factory=list)
     failure_reasons: list[DashFailureReason] = Field(default_factory=list)
     attention: list[DashAttention] = Field(default_factory=list)
+    model_tips: list[DashTipGroup] = Field(default_factory=list)  # issue #827: Coder tip against what ran
     reviewers: list[DashReviewer] = Field(default_factory=list)  # the runs of the filters, not only the returned lanes
 
 

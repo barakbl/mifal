@@ -6,7 +6,7 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
-from .agents import FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
+from .agents import CoderTip, FindingsCheckReport, Overlap, PlannerOutput, RepairOutput, ResearchItem, Risk, VerdictOutput
 from .checks import CheckRunResult, CheckSource, FailureCategory, StepFailureCategory, WaitingOn
 from .progress import StepProgressData
 from .retro import RetroRecord
@@ -419,6 +419,7 @@ class RunRecord(WebRunState):
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
+    coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)
     waiting_step: str | None = None
     #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
     studio_jobs: list[StudioJob] = Field(default_factory=list)
