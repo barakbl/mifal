@@ -238,6 +238,62 @@ describe('NewTicketDialog tabs', () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
+  it('an umbrella failure keeps the dialog open with the created numbers and a Close button', async () => {
+    m.createIssues.mockImplementation(async (_repo: string, body: { tasks: { key: string }[] }) => ({
+      items: body.tasks.map((t, i) => ({ key: t.key, number: 21 + i, url: '', started: false, error: null, warning: null })),
+      umbrella: null, umbrella_error: 'GitHub refused the umbrella',
+    }))
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await fillTask(user, 'One', 'A')
+    await user.click(screen.getByTestId('task-add'))
+    await fillTask(user, 'Two', 'B')
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    const report = await screen.findByTestId('ticket-save-report')
+    expect(report).toHaveTextContent('#21, #22')
+    expect(report).toHaveTextContent('The umbrella was not: GitHub refused the umbrella')
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    expect(screen.getByTestId('ticket-choose-board')).toBeDisabled() // saving again would duplicate the tasks
+    await user.click(screen.getByTestId('ticket-save-report-close'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('a retry sends the numbers of the tasks already created as blockers', async () => {
+    m.createIssues
+      .mockImplementationOnce(async (_repo: string, body: { tasks: { key: string }[] }) => ({
+        items: [
+          { key: body.tasks[0].key, number: 11, url: '', started: false, error: null, warning: null },
+          { key: body.tasks[1].key, number: null, url: '', started: false, error: 'GitHub refused', warning: null },
+          { key: body.tasks[2].key, number: null, url: '', started: false, error: 'GitHub refused', warning: null },
+        ],
+        umbrella: null, umbrella_error: null,
+      }))
+      .mockImplementation(async (_repo: string, body: { tasks: { key: string }[] }) => ({
+        items: body.tasks.map((t, i) => ({ key: t.key, number: 30 + i, url: '', started: false, error: null, warning: null })),
+        umbrella: null, umbrella_error: null,
+      }))
+    const user = userEvent.setup()
+    setup()
+    await fillTask(user, 'One', 'A')
+    await user.click(screen.getByTestId('task-add'))
+    await fillTask(user, 'Two', 'B')
+    await user.click(screen.getByRole('checkbox', { name: '1. One' }))
+    await user.click(screen.getByTestId('task-add'))
+    await fillTask(user, 'Three', 'C')
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await screen.findByTestId('ticket-save-report')
+    expect(tabs().map((t) => t.textContent)).toEqual(['1. Two', '2. Three'])
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-backlog'))
+    await waitFor(() => expect(m.createIssues).toHaveBeenCalledTimes(2))
+    const retry = m.createIssues.mock.calls[1][1]
+    expect(retry.tasks.map((t: { title: string }) => t.title)).toEqual(['Two', 'Three'])
+    expect(retry.tasks[0].blocked_by_issues).toEqual([11])
+    expect(retry.tasks[1].blocked_by_issues).toEqual([])
+  })
+
   it('asks before discarding several tabs even when they are empty', async () => {
     const user = userEvent.setup()
     setup()

@@ -52,6 +52,7 @@ class CreatedNotPlaced(HTTPException):
 
     def __init__(self, status: int, detail: str, number: int, url: str, board: str | None, stage: str = "assign") -> None:
         super().__init__(status, detail)
+        self.number = number
         self.body: dict[str, object] = {
             "detail": detail, "reason": "created_not_placed", "number": number, "url": url, "board": board,
             "stage": stage,  # "assign": placing failed (retry assign can work); "start": it is placed, starting failed

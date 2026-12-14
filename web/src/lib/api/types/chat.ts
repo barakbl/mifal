@@ -5,7 +5,7 @@ export interface DraftChatMessage { role: 'user' | 'assistant'; content: string 
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
 /** One task of a suggested split; `blocked_by` holds 0-based indexes into the split list. */
 export interface SplitTask extends DraftProposal { blocked_by: number[] }
-export interface NewTask { key: string; title: string; body: string; blocked_by: string[] }
+export interface NewTask { key: string; title: string; body: string; blocked_by: string[]; /** issues made by an earlier save that this task waits on */ blocked_by_issues?: number[] }
 export interface CreateIssuesRequest {
   tasks: NewTask[]
   start: boolean

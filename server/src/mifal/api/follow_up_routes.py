@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import subprocess
 import time
 from urllib.parse import quote
@@ -41,7 +40,7 @@ from ..schemas import (
     LinkFollowUpsRequest,
     pr_url_from_issue,
 )
-from .deps import ApiError, ctx_of, get_hub, resolve_ctx
+from .deps import ApiError, CreatedNotPlaced, ctx_of, get_hub, resolve_ctx
 from .runtime_routes import _runtime
 from .workflow_routes import create_ticket
 
@@ -333,10 +332,10 @@ async def ticket_from_follow_ups(body: FollowUpsTicketRequest, request: Request)
             ctx, CreateIssueRequest(title=body.title.strip() or _title("Follow-ups"), body=_plain(body.body), workflow=workflow, start=False),
         )
     except HTTPException as e:
-        made = re.match(r"Created issue #(\d+)\b", str(e.detail))
+        made = e.number if isinstance(e, CreatedNotPlaced) else None
         with Session(ctx.engine) as s:
-            if made:
-                n = int(made.group(1))
+            if made is not None:
+                n = made
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(ticket_number=n, group_ticket=n))  # type: ignore[call-overload]
             else:
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(status="pending"))  # type: ignore[call-overload]
@@ -487,10 +486,10 @@ async def ticket_from_follow_up(
         # create_ticket raises before the issue exists (503 runtime off, 409 no GitHub, 502 GitHub refused): back to
         # pending. After it exists (start failed: "Created issue #N, but ..."), keep the link so a retry cannot open
         # a duplicate. Any other (non-HTTP) late failure keeps the claim too.
-        made = re.match(r"Created issue #(\d+)\b", str(e.detail))
+        made = e.number if isinstance(e, CreatedNotPlaced) else None
         with Session(ctx.engine) as s:
-            if made:
-                n = int(made.group(1))
+            if made is not None:
+                n = made
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(ticket_number=n, group_ticket=n))  # type: ignore[call-overload]
             else:
                 s.exec(sa_update(FollowUp).where(col(FollowUp.id) == follow_up_id).values(status="pending"))  # type: ignore[call-overload]

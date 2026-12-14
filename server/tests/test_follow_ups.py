@@ -160,6 +160,22 @@ def test_failure_before_issue_exists_keeps_it_pending(client, monkeypatch):
     assert [x["id"] for x in client.get(f"{R}/follow-ups").json()] == [i]
 
 
+def test_created_not_placed_keeps_the_link_whatever_the_wording(client, monkeypatch):
+    from mifal.api import follow_up_routes
+    from mifal.api.deps import CreatedNotPlaced
+
+    one, a, b = seed(client), seed(client), seed(client)
+
+    async def placed_badly(*args, **k):
+        raise CreatedNotPlaced(502, "the board refused it", 77, "http://x/77", "default")
+
+    monkeypatch.setattr(follow_up_routes, "create_ticket", placed_badly)
+    assert client.post(f"{R}/follow-ups/{one}/ticket").status_code == 502
+    assert client.post(f"{R}/follow-ups/ticket", json={"ids": [a, b], "title": "T", "body": "B"}).status_code == 502
+    got = {r.id: r for r in rows(ctx_of(client).engine)}
+    assert [(got[i].ticket_number, got[i].status) for i in (one, a, b)] == [(77, "ticket")] * 3
+
+
 def test_late_non_http_failure_keeps_ticket_claim(client, monkeypatch):
     from mifal.api import follow_up_routes
 
