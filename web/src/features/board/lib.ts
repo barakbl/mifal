@@ -194,8 +194,12 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   const kind = column?.kind
   if (kind === 'backlog') {
     out.push('send_ready')
-    // a claimed issue (e.g. just moved here) can be handed back to every backlog
-    if (card.workflow_id) out.push('move_backlog', 'back_to_triage')
+    // a claimed issue (e.g. just moved here) can go back to Triage; "Move to Backlog" is only useful here to hold
+    // an umbrella's open sub-tickets (otherwise it would do nothing visible)
+    if (card.workflow_id) {
+      if (openSubTickets(card) > 0) out.push('move_backlog')
+      out.push('back_to_triage')
+    }
   }
   if (kind === 'ready') out.push('move_backlog', 'back_to_triage')
   if (isFlowColumn(column)) {

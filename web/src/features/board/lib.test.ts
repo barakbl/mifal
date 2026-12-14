@@ -48,6 +48,11 @@ describe('availableActions', () => {
   it('offers only valid actions per state', () => {
     expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'move_workflow', 'open_github'])
     expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'back_to_triage', 'move_workflow', 'open_github'])
+    // a claimed card already in Backlog: no no-op Move to Backlog, unless an umbrella can hold its sub-tickets
+    const held = { ...byNum(1), workflow_id: 'default' }
+    expect(availableActions(held, col('backlog'))).toContain('back_to_triage')
+    expect(availableActions(held, col('backlog'))).not.toContain('move_backlog')
+    expect(availableActions({ ...held, umbrella: true, sub_total: 3, sub_done: 0 }, col('backlog'))).toContain('move_backlog')
     expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'back_to_triage', 'move_workflow', 'open_run', 'open_github'])
     expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
