@@ -187,6 +187,20 @@ def rescore_diff(
     return diff_risk
 
 
+VIEWER_KEY = "viewer_login"
+
+
+def cache_viewer(engine: Engine, login: str | None) -> None:
+    """Remember the GitHub account mifal runs as, so the attention list (local state only) can read it."""
+    if login and get_setting(engine, VIEWER_KEY) != login:
+        set_setting(engine, VIEWER_KEY, login)
+
+
+def cached_viewer(engine: Engine) -> str | None:
+    value = get_setting(engine, VIEWER_KEY)
+    return value if isinstance(value, str) and value else None
+
+
 def viewer_login(gh: GitHub | None) -> str | None:
     """The GitHub account mifal runs as (the default auto-merge author), or None when GitHub can't say."""
     if gh is None:

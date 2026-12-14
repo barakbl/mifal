@@ -116,6 +116,10 @@ def _step_name(record: RunRecord, step_id: str | None) -> str:
     return step.node_name if step else (step_id or "a step")
 
 
+#: run kinds that never have a pull request
+_NO_PR_KINDS = ("verify", "review", "explore")
+
+
 def _ending(record: RunRecord, stages: Sequence[MergeStageRecord] | None) -> StorySentence | None:
     last = max(record.steps, key=lambda s: s.index, default=None)
     if record.status == "failed" or record.status == "cancelled":
@@ -133,6 +137,8 @@ def _ending(record: RunRecord, stages: Sequence[MergeStageRecord] | None) -> Sto
     if record.status != "succeeded":
         return None
     if record.pr is None:
+        if record.kind in _NO_PR_KINDS:
+            return None  # a verify or review run never opens a PR: nothing to say
         end = next((s for s in reversed(record.steps) if s.node_type == "end"), last)
         return StorySentence(text="Finished without a pull request.", step_id=end.id if end else None)
     text = f"Opened PR #{record.pr.number}"

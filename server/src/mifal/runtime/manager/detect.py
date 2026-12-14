@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 from ... import merge_manager as mm
 from ...db import IssueRow, MergeOutcomeRow, RunRow
 from ...schemas import AttentionItem
-from ..runindex import RunIndex, is_cancelled_unstarted, is_withdrawn_feedback
+from ..runindex import RunIndex, latest_runs
 from ..states import ACTIVE, is_failed_or_interrupted
 from .. import web_requests as web_req
 from ..leftovers import short as leftovers_short
@@ -96,18 +96,7 @@ def _latest_runs(engine: Engine) -> dict[int, RunRow]:
     with Session(engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow).where(IssueRow.state == "open")).all()}
         rows = s.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None), RunRow.kind != "verify")).all()
-    latest: dict[int, RunRow] = {}
-    for r in rows:
-        issue = issues.get(r.issue_number) if r.issue_number is not None else None
-        if r.issue_number is None or issue is None:
-            continue
-        if is_withdrawn_feedback(r.kind, r.status, r.started_at) or is_cancelled_unstarted(r.kind, r.status, r.started_at):
-            continue
-        if issue.workflow_id is not None and r.workflow_id not in (None, issue.workflow_id):
-            continue
-        if r.issue_number not in latest or r.seq > latest[r.issue_number].seq:
-            latest[r.issue_number] = r
-    return latest
+    return latest_runs(rows, issues)
 
 
 # ---- the attention list --------------------------------------------------------------------------

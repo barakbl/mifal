@@ -42,6 +42,18 @@ def test_a_planner_or_coder_failure_recommends_start_over():
         assert out["recommend"] == "start_over"
 
 
+def test_a_check_judged_by_its_last_step():
+    def at(i, status):
+        s = step(f"t{i}", node_type="check", kind="test", status=status)
+        s.index = i
+        return s
+
+    assert replace_facts._check_passed(record([at(1, "failed"), at(2, "succeeded")]), "test") is True
+    assert replace_facts._check_passed(record([at(1, "succeeded"), at(2, "failed")]), "test") is False
+    assert replace_facts._check_passed(record([at(2, "succeeded"), at(1, "failed")]), "test") is True  # by index
+    assert replace_facts._check_passed(record([]), "test") is None
+
+
 def test_red_tests_recommend_start_over():
     rec = record([step("coder", "coder"), step("t", node_type="check", kind="test", status="failed")], failed="t")
     out = replace_facts.build(rec, PR, None, None)

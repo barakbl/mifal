@@ -30,6 +30,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   manager: { icon: CompassIcon, cls: 'text-brand' },
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   web_access: { icon: GlobeIcon, cls: 'text-status-warn-text' },
+  umbrella_stuck: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
