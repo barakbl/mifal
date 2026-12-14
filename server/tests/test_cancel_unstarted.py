@@ -78,6 +78,34 @@ def test_cancel_queued_feedback_run_returns_the_ticket_to_its_state(tmp_path):
     run(main())
 
 
+def test_retry_merge_after_cancelling_a_queued_feedback_run_still_looks_at_the_merge(tmp_path):
+    """The user-visible outcome (#692): the cancelled feedback run does not hide the last succeeded run from Retry merge."""
+    from mifal import merge_manager
+    from mifal.home import load_global_settings, open_home, save_global_settings
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        await h.rt.pause()
+        await h.rt.send_back(n, "change X <!-- mifal:fake -->")
+        await h.rt.cancel_issue(n)
+        assert h.record(n, 2).status == "cancelled"
+        home = open_home()
+        object.__setattr__(h.project, "home", home.root)  # the merge manager reads its switch from the project's home
+        save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+        result = await asyncio.to_thread(
+            merge_manager.run, h.project, h.engine, h.rt, h.workflow, n)
+        outcome = next((o for o in result.outcomes if o.number == n), None)
+        assert outcome is not None, "the card was skipped as if it had no finished run with a PR"
+        assert not (outcome.detail or "").startswith("Not retried")
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_cancel_running_run_still_marks_failed(tmp_path):
     async def main():
         h = Harness(tmp_path, responses=[slow("Coder", 5)])

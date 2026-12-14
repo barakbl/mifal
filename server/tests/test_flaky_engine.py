@@ -307,6 +307,35 @@ def test_a_retry_in_the_junit_file_records_a_check_flake(tmp_path):
     run(main())
 
 
+def test_a_check_with_more_than_the_overload_limit_of_retries_records_no_flake_and_warns_once(tmp_path):
+    """#2419: the guard reads the current step's JUnit file only; with more than `OVERLOAD_RETRIES` retried tests it is an
+    environment problem, not 21 flakes."""
+    n_tests = flaky.OVERLOAD_RETRIES + 11
+    xml = "<testsuite>" + "".join(
+        f'<testcase classname="tests.test_x" name="test_{i}"><failure message="x"/></testcase>'
+        f'<testcase classname="tests.test_x" name="test_{i}"/>' for i in range(n_tests)) + "</testsuite>"
+
+    async def main():
+        h = _local_harness(tmp_path, {"run-tests.sh": ["pass"]})
+        original = h.checks.run
+
+        async def run_and_report(req):
+            (req.step_dir / "junit.xml").write_text(xml)
+            return await original(req)
+
+        h.checks.run = run_and_report  # type: ignore[method-assign]
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        assert flaky.list_all(h.engine) == []
+        said = [e for e in h.events(n) if e["type"] == "warning" and e["message"].startswith("Ignored")]
+        assert len(said) == 1 and f"Ignored {n_tests} flaky tests" in said[0]["message"]
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_quarantined_test_is_not_a_known_flaky_test(tmp_path):
     from test_phase6_runtime import failing, steps
 

@@ -412,7 +412,7 @@ class Runtime:
         from .. import flaky_tickets
 
         try:
-            await flaky_tickets.open_due(self.engine, self.ports.github, self, ids)
+            await flaky_tickets.open_due(self.engine, self.ports.github, self, ids, self.bus.attention)
         except Exception:  # noqa: BLE001
             log.exception("could not open the flaky-test fix tickets")
 

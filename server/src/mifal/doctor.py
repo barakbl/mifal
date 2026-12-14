@@ -10,6 +10,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import time
@@ -130,16 +131,18 @@ def _check_gh() -> list[DoctorCheck]:
             _check("github_transport", "GitHub transport", "error", "Needs the GitHub CLI (gh).", "brew install gh"),
         ]
     ok, _login, detail = gh_auth_login()
+    transport_status = "ok"
     if os.environ.get(TRANSPORT_ENV, "").strip().lower() == "gh":
         transport = f"gh CLI (one process per call; {TRANSPORT_ENV}=gh)"
     elif ok:
-        transport = "http (persistent connection, ETag)"
+        transport = "http (persistent connection, ETag; inferred from the login, not read from the running adapter)"
     else:
         transport = "gh CLI (fallback: no token)"
+        transport_status = "warn"
     return [
         _check("gh", "GitHub CLI", "ok", f"gh {version}"),
         _check("gh_auth", "GitHub login", "ok" if ok else "error", detail, None if ok else "gh auth login"),
-        _check("github_transport", "GitHub transport", "ok", transport),
+        _check("github_transport", "GitHub transport", transport_status, transport),
     ]
 
 
@@ -211,7 +214,16 @@ def _check_claude_auth(cli: str | None) -> DoctorCheck:
 
 def _check_agent_shell() -> DoctorCheck:
     """#718: which shell agent Bash commands run under (the hook sets `nonomatch` for zsh)."""
-    shell = Path(os.environ.get("SHELL") or "").name or "sh"
+    raw = os.environ.get("SHELL") or ""
+    if not raw:
+        try:
+            raw = pwd.getpwuid(os.getuid()).pw_shell or ""
+        except (KeyError, OSError):
+            raw = ""
+    shell = Path(raw).name
+    if not shell:
+        return _check("agent_shell", "Agent shell", "warn",
+                      "unknown (the login shell is used); SHELL is not set for the server.")
     if shell == "zsh":
         detail = "Agent commands run under zsh; the Bash hook sets `nonomatch`, so an unmatched glob passes through."
     else:

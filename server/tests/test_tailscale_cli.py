@@ -127,3 +127,36 @@ def test_allow_and_disallow_edit_the_logins(monkeypatch):
     assert load_global_settings(open_home()).tailscale_allowed_logins == ["friend@x.com"]
     assert runner.invoke(cli.app, ["tailscale", "disallow", "friend@x.com"]).exit_code == 0
     assert load_global_settings(open_home()).tailscale_allowed_logins == []
+
+
+def test_allow_with_a_blank_login_fails_and_saves_nothing(monkeypatch):
+    patch(monkeypatch, Fake())
+    res = runner.invoke(cli.app, ["tailscale", "allow", "  "])
+    assert res.exit_code == 1 and "give a login such as you@example.com" in res.output
+    assert load_global_settings(open_home()).tailscale_allowed_logins == []
+
+
+class _Svc:
+    def install(self, host, port, restart=False):
+        self.args = (host, port, restart)
+        return 0
+
+
+def test_service_install_with_only_the_setting_on_warns_and_goes_on_when_tailscale_is_down(monkeypatch):
+    patch(monkeypatch, Fake(backend="NeedsLogin"))
+    svc = _Svc()
+    monkeypatch.setattr(cli, "_service", lambda home=None: svc)
+    h = open_home()
+    save_global_settings(h, load_global_settings(h).model_copy(update={"tailscale_serve": True}))
+    res = runner.invoke(cli.app, ["service", "install"])
+    assert res.exit_code == 0, res.output
+    assert "warning: not serving on the tailnet" in res.output and svc.args[0] == "127.0.0.1"
+
+
+def test_service_install_with_the_flag_still_fails_fast_when_tailscale_is_down(monkeypatch):
+    patch(monkeypatch, Fake(backend="NeedsLogin"))
+    svc = _Svc()
+    monkeypatch.setattr(cli, "_service", lambda home=None: svc)
+    res = runner.invoke(cli.app, ["service", "install", "--tailscale"])
+    assert res.exit_code == 1 and not hasattr(svc, "args")
+    assert load_global_settings(open_home()).tailscale_serve is False

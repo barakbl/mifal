@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import Engine
@@ -16,6 +17,8 @@ from . import triage as triage_mod
 from .schemas import MoveIssueRequest
 
 log = logging.getLogger("mifal.flaky")
+
+_COMMENT_OCCURRENCES = 3
 
 
 def _mark_low_priority(engine: Engine, number: int) -> None:
@@ -47,7 +50,9 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         existing = next((i for i in await asyncio.to_thread(hub.list_open_issues) if _same_test(i, test_id)), None)
         if existing is not None:  # the column lost its ticket (#496): reuse the open one, add the flakes as a comment
             await asyncio.to_thread(flaky.set_fix_ticket, engine, test_id, existing.number)
-            lines = [f"More flakes of `{test_id}` ({row.count} recorded):", ""] + flaky.occurrence_lines(row)
+            occ = flaky.occurrence_lines(row)
+            shown = f"latest {_COMMENT_OCCURRENCES} of {len(occ)}, " if len(occ) > _COMMENT_OCCURRENCES else ""
+            lines = [f"More flakes of `{test_id}` ({shown}{row.count} recorded):", ""] + occ[-_COMMENT_OCCURRENCES:]
             await asyncio.to_thread(hub.create_comment, existing.number, "\n".join(lines))
             return False
         title = flaky.FIX_TITLE.format(test_id)
@@ -67,7 +72,8 @@ async def open_fix_ticket(engine: Engine, hub: Any, runtime: Any, test_id: str, 
         return False
 
 
-def claim_due(engine: Engine, git: Any, test_id: str, now: datetime | None = None) -> bool:
+def claim_due(engine: Engine, git: Any, test_id: str, now: datetime | None = None,
+              on_change: Callable[[], None] | None = None) -> bool:
     """`flaky.claim_fix_ticket` after dropping the flakes recorded on commits older than the merged fix (#496). A test
     that is due while the hour's burst limit is used up is held (not claimed) and raises the environment notice; it
     stays due, so the next flake after the hour opens it."""
@@ -75,7 +81,7 @@ def claim_due(engine: Engine, git: Any, test_id: str, now: datetime | None = Non
         flaky.drop_before_fix(engine, test_id, git.is_ancestor)
     row = flaky.get(engine, test_id)
     if row is not None and flaky.fix_ticket_due(row, now) and flaky_guard.burst_full(engine, now):
-        flaky_guard.hold(engine, test_id, now)
+        flaky_guard.hold(engine, test_id, now, on_change)
         return False
     return flaky.claim_fix_ticket(engine, test_id, now)
 
@@ -102,11 +108,12 @@ async def close_duplicates(engine: Engine, hub: Any, ticket: int, test_ids: list
     return closed
 
 
-async def open_due(engine: Engine, hub: Any, runtime: Any, test_ids: list[str]) -> list[str]:
+async def open_due(engine: Engine, hub: Any, runtime: Any, test_ids: list[str],
+                   on_change: Callable[[], None] | None = None) -> list[str]:
     """Open the fix ticket of every test of `test_ids` that is due one. Returns the tests a ticket was opened for."""
     opened: list[str] = []
     for tid in dict.fromkeys(test_ids):
         git = getattr(getattr(runtime, "ports", None), "git", None)
-        if await asyncio.to_thread(claim_due, engine, git, tid) and await open_fix_ticket(engine, hub, runtime, tid):
+        if await asyncio.to_thread(claim_due, engine, git, tid, None, on_change) and await open_fix_ticket(engine, hub, runtime, tid):
             opened.append(tid)
     return opened

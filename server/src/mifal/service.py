@@ -370,8 +370,16 @@ class Service:
             self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
             self.launchctl.kickstart(self.label)
         elif loaded and unchanged:
-            self.echo(f"already installed and running ({self.label}); nothing to change")
-            changed = False
+            try:
+                running = parse_pid(self.launchctl.print(self.label)) is not None
+            except ServiceError as exc:
+                self.echo(str(exc))
+                return 1
+            if running:
+                self.echo(f"already installed and running ({self.label}); nothing to change")
+                changed = False
+            else:  # loaded but not running: `_ensure_running` below starts it
+                self.echo(f"already installed ({self.label}), but not running")
         else:
             if loaded:
                 self.echo("restarting the server to apply the new settings (active runs are interrupted and resume)")
@@ -412,6 +420,7 @@ class Service:
             self.echo(str(exc))
             return False
         url = f"http://{_display_host(host)}:{port}/api/health"
+        self.echo(f"waiting for the server (up to {self.wait_seconds:g}s)...")
         if self._poll(lambda: self.fetch(url) is not None):
             return True
         self.echo(f"the server did not come up within {self.wait_seconds:g}s (no response from {url}); see logs: {log_path(self.home)}")
@@ -426,6 +435,8 @@ class Service:
             if not self._tailscale_on():
                 return 0
             url = tailscale.url_for(tailscale.Tailscale().status())
+            if verify:
+                self.echo(f"waiting for the tailnet (up to {self.wait_seconds:g}s)...")
             if verify and not self._poll(self._serves_tailnet):
                 self.echo(
                     f"tailscale: on, but the server is not serving the tailnet yet (see {log_path(self.home)}; "

@@ -257,8 +257,13 @@ def service_install(
     svc = _service(home)
     h = open_home(home)
     settings = load_global_settings(h)
-    if tailscale or settings.tailscale_serve:
+    if tailscale:
         _tailscale_preflight_or_exit(settings, host or settings.host)  # fails before launchd is touched
+    elif settings.tailscale_serve:  # only the setting: the server's boot warns and goes on, so do the same
+        try:
+            _tailscale_preflight(settings, host or settings.host)
+        except ts_mod.TailscaleError as exc:
+            typer.echo(f"warning: not serving on the tailnet: {exc}", err=True)
     changed = tailscale and not settings.tailscale_serve
     if changed:
         save_global_settings(h, settings.model_copy(update={"tailscale_serve": True}))
@@ -1260,7 +1265,10 @@ def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, 
     h = open_home(home)
     settings = load_global_settings(h)
     login = login.strip().lower()
-    if login and login not in settings.tailscale_allowed_logins:
+    if not login:
+        typer.echo("give a login such as you@example.com", err=True)
+        raise typer.Exit(1)
+    if login not in settings.tailscale_allowed_logins:
         save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [*settings.tailscale_allowed_logins, login]}))
     typer.echo(f"{login} is allowed (restart the server to apply: `mifal service restart`)")
 

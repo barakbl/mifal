@@ -146,3 +146,11 @@ def test_a_failing_ticket_does_not_fail_the_run(tmp_path, monkeypatch):
         await h.rt.stop()
 
     run(main())
+
+
+def test_the_ticket_body_names_its_sections_and_explains_the_target():
+    occ = env_problems.EnvOccurrence(signature="s", target="setup", cause="environment", line="boom", sample="boom\n  at x",
+                                     ticket=1, run_seq=1, step_id="02-setup")
+    body = env_problems.ticket_body("s", [occ])
+    assert "## Error text (latest occurrence)" in body and "First error line" not in body
+    assert "the kind of check that failed" in body
