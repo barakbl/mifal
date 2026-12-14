@@ -1,6 +1,6 @@
 import { Hint } from '@/components/hint'
 import { FileIcon, FolderIcon, RefreshCwIcon, Trash2Icon, UndoIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -102,7 +102,7 @@ function VersionsSection({ skill, onApprove }: { skill: SkillDetailData; onAppro
     <section aria-labelledby="skill-versions-h" className="space-y-2" data-testid="skill-versions">
       <h3 id="skill-versions-h" className="text-sm font-medium">Versions</h3>
       {ahead && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-testid="skill-needs-approval-note">
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm" data-testid="skill-needs-approval-note">
           <span className="min-w-0 flex-1">Chats keep using v{skill.approved_version} until you approve v{skill.current_version}.</span>
           <Button type="button" className="max-md:h-11" onClick={onApprove} data-testid="skill-approve-update">Approve update</Button>
         </div>
@@ -113,7 +113,7 @@ function VersionsSection({ skill, onApprove }: { skill: SkillDetailData; onAppro
             <span className="font-medium">{label(v)}</span>
             <Hint text={v.pin}><span className="font-mono text-xs text-muted-foreground">{v.pin.slice(0, 10)}</span></Hint>
             {v.current && <Badge variant="secondary">Current</Badge>}
-            {v.approved && <Badge variant="outline" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Chats use this</Badge>}
+            {v.approved && <Badge variant="outline" className="border-status-ok/40 text-status-ok-text">Chats use this</Badge>}
             {!v.current && (
               confirm === v.version ? (
                 <span className="ml-auto flex items-center gap-1">
@@ -133,7 +133,7 @@ function VersionsSection({ skill, onApprove }: { skill: SkillDetailData; onAppro
   )
 }
 
-function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: SkillDetailData; onDeleted: () => void; updatesOn: boolean; onReview: () => void; onApprove: () => void }) {
+function Editor({ skill, onDeleted, updatesOn, onReview, onApprove, onOpenWhereActive }: { skill: SkillDetailData; onDeleted: () => void; updatesOn: boolean; onReview: () => void; onApprove: () => void; onOpenWhereActive?: () => void }) {
   const update = useUpdateSkill(skill.id)
   const del = useDeleteSkill()
   const [label, setLabel] = useState(skill.label)
@@ -157,7 +157,7 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
   const { body } = useMemo(() => splitFrontmatter(skill.skill_md), [skill.skill_md])
 
   return (
-    <div className="space-y-6" data-testid="skill-detail">
+    <div className="space-y-6 outline-none" tabIndex={-1} data-testid="skill-detail">
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted"><SkillIcon name={icon} className="size-5" /></span>
         <div className="min-w-0">
@@ -171,7 +171,7 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
         </div>
       </div>
 
-      {skill.id === 'tldr' && <TldrStyleControl />}
+      {skill.id === 'tldr' && <TldrStyleControl onOpenWhereActive={onOpenWhereActive} />}
 
       <form
         className="space-y-4"
@@ -267,30 +267,53 @@ function Editor({ skill, onDeleted, updatesOn, onReview, onApprove }: { skill: S
   )
 }
 
-/** The detail of one skill: the editable summary, the files and the SKILL.md. Keyed by id and version by the caller. */
-export function SkillDetail({ id, onDeleted }: { id: string; onDeleted: () => void }) {
+type View = 'detail' | 'update' | 'approve'
+
+/** The detail of one skill: the editable summary, the files and the SKILL.md. Keyed by id and version by the caller.
+ * `initialView`: open straight on the update review. `onOpenWhereActive`: how the TL;DR skill's "Where active" link leaves the detail. */
+export function SkillDetail({ id, onDeleted, initialView = 'detail', onOpenWhereActive }: { id: string; onDeleted: () => void; initialView?: 'detail' | 'update'; onOpenWhereActive?: () => void }) {
   const query = useSkill(id)
   const updatesOn = useSkillUpdatesOn()
   const approve = useApproveSkill()
-  const [view, setView] = useState<'detail' | 'update' | 'approve'>('detail')
+  const [view, setView] = useState<View>(initialView)
+  const root = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const prev = useRef<View>(initialView)
+  const go = (next: View) => {
+    if (view === 'detail' && next !== 'detail') opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setView(next)
+  }
+  // Moving between the views moves focus: into the review's heading, and back to the button that opened it.
+  useEffect(() => {
+    const was = prev.current
+    prev.current = view
+    if (view !== 'detail') heading.current?.focus()
+    else if (was !== 'detail') {
+      const back = opener.current?.isConnected ? opener.current
+        : root.current?.querySelector<HTMLElement>('[data-testid="skill-review-update"], [data-testid="skill-approve-update"]')
+          ?? root.current?.querySelector<HTMLElement>('[data-testid="skill-detail"]')
+      back?.focus()
+    }
+  }, [view, query.isPending])
   if (query.isError) return <LoadError title="Could not load the skill" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} testId="skill-error" />
   if (query.isPending) return <div className="space-y-3" aria-busy="true" aria-label="Loading the skill"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /></div>
   const skill = query.data
-  const editor = <Editor key={`${skill.id}-${skill.current_version}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => setView('update')} onApprove={() => setView('approve')} />
+  const editor = <Editor key={`${skill.id}-${skill.current_version}`} skill={skill} onDeleted={onDeleted} updatesOn={updatesOn} onReview={() => go('update')} onApprove={() => go('approve')} onOpenWhereActive={onOpenWhereActive} />
   // The editor stays mounted (hidden) while a review is open, so unsaved edits survive Cancel.
   return (
-    <>
+    <div ref={root}>
       <div hidden={view !== 'detail'}>{editor}</div>
-      {view === 'update' && <UpdateReview skillId={skill.id} label={skill.label} onClose={() => setView('detail')} />}
+      {view === 'update' && <UpdateReview skillId={skill.id} label={skill.label} headingRef={heading} onClose={() => go('detail')} />}
       {view === 'approve' && (
         <EnableReviewDialogBody
-          skill={skill} busy={approve.isPending} onCancel={() => setView('detail')} approveLabel={`Approve v${skill.current_version}`}
-          initialTools={skill.allowed_tools as SkillExtraTool[]}
+          skill={skill} busy={approve.isPending} onCancel={() => go('detail')} approveLabel={`Approve v${skill.current_version}`}
+          initialTools={skill.allowed_tools as SkillExtraTool[]} headingRef={heading} heading={`Approve v${skill.current_version} of ${skill.label}`}
           onApprove={(tools) => approve.mutate({ id: skill.id, body: { allowed_tools: tools, version: skill.current_version } }, {
-            onSuccess: () => { toast.success(`Version ${skill.current_version} approved`); setView('detail') },
+            onSuccess: () => { toast.success(`Version ${skill.current_version} approved`); go('detail') },
           })}
         />
       )}
-    </>
+    </div>
   )
 }

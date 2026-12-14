@@ -6,6 +6,7 @@ import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, Dr
 import { Textarea } from '@/components/ui/textarea'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
+import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import type { ChatQuestion, FollowUpFixed, FollowUpPick } from '@/lib/api/types'
@@ -191,10 +192,11 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
           <BoardPicker id="followups-chat-board" value={board.value} onChange={board.setPicked} />
         </div>
       )}
-      {((skills.data?.length ?? 0) > 0 || skill) && (
+      <TldrChip repo={repo} chat="followups" className="px-3 pt-1" />
+      {((skills.data?.length ?? 0) > 0 || skills.isError || skill) && (
         <div className="space-y-2 border-t px-3 pt-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => setSkill(null)} disabled={pending} />}
-          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || full} />
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || full} error={skills.isError} onRetry={() => void skills.refetch()} />
         </div>
       )}
       <form

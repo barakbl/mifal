@@ -22,6 +22,9 @@ export default function SkillsPage() {
   const repoParam = params.get('repo')
   const [tab, setTab] = useState(repoParam ? 'where' : 'library')
   const [openId, setOpenId] = useState<string | null>(null)
+  const [openView, setOpenView] = useState<'detail' | 'update'>('detail')
+  const openSkill = (id: string) => { setOpenView('detail'); setOpenId(id) }
+  const reviewSkill = (id: string) => { setOpenView('update'); setOpenId(id) }
   const [importing, setImporting] = useState(false)
   const skills = query.data ?? []
   const updatesOn = useSkillUpdatesOn()  // toggle mifal-141-skill-updates: checks, versions, usage and budget
@@ -60,7 +63,7 @@ export default function SkillsPage() {
               </div>
             ) : skills.every((s) => s.builtin) ? (
               <div className="space-y-4">
-                <SkillList skills={skills} onOpen={setOpenId} updates={updatesOn ? updates : {}} updatesOn={updatesOn} />
+                <SkillList skills={skills} onOpen={openSkill} onReview={reviewSkill} updates={updatesOn ? updates : {}} updatesOn={updatesOn} />
                 <div data-testid="skills-empty" className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
                   <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SparklesIcon className="size-5" /></div>
                   <h2 className="text-base font-semibold">No imported skills yet</h2>
@@ -69,7 +72,7 @@ export default function SkillsPage() {
                 </div>
               </div>
             ) : (
-              <SkillList skills={skills} onOpen={setOpenId} updates={updatesOn ? updates : {}} updatesOn={updatesOn} />
+              <SkillList skills={skills} onOpen={openSkill} onReview={reviewSkill} updates={updatesOn ? updates : {}} updatesOn={updatesOn} />
             )}
           </TabsContent>
           <TabsContent value="where" className="mt-4"><WhereActiveTab initialRepo={repoParam} /></TabsContent>
@@ -77,7 +80,7 @@ export default function SkillsPage() {
         </Tabs>
       </main>
       <ResponsiveModal open={open != null} onOpenChange={(o) => { if (!o) setOpenId(null) }} title={open?.label ?? 'Skill'} description={open?.purpose || undefined} wide>
-        {openId && <SkillDetail id={openId} onDeleted={() => setOpenId(null)} />}
+        {openId && <SkillDetail key={`${openId}-${openView}`} id={openId} initialView={openView} onDeleted={() => setOpenId(null)} onOpenWhereActive={() => { setOpenId(null); setTab('where') }} />}
       </ResponsiveModal>
       <ImportDialog open={importing} onOpenChange={setImporting} />
     </div>

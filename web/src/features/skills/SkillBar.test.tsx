@@ -22,6 +22,15 @@ describe('SkillBar', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('says "Skills unavailable" with a retry when the skills failed to load', async () => {
+    mobile(false)
+    const onRetry = vi.fn()
+    render(<SkillBar skills={[]} onStart={vi.fn()} error onRetry={onRetry} />)
+    expect(screen.getByTestId('skill-bar-error')).toHaveTextContent('Skills unavailable')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalled()
+  })
+
   it('shows up to three inline buttons in order and puts the rest in a searchable menu', async () => {
     mobile(false)
     const onStart = vi.fn()

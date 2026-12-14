@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { GrillFlow } from '@/features/grill/GrillFlow'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
+import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
@@ -197,10 +198,11 @@ export function ChatPanel({ className }: { className?: string }) {
         )}
         <div ref={end} />
       </div>
-      {((skills.data?.length ?? 0) > 0 || skill) && (
+      <TldrChip repo={repo} chat="workflow" className="px-3 pt-1" />
+      {((skills.data?.length ?? 0) > 0 || skills.isError || skill) && (
         <div className="space-y-2 border-t px-3 pt-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => set({ chatSkill: null })} disabled={pending} />}
-          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || full || grill !== null} />
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={pending || full || grill !== null} error={skills.isError} onRetry={() => void skills.refetch()} />
         </div>
       )}
       <form
