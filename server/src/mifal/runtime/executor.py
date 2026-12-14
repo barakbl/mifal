@@ -616,6 +616,7 @@ class RunExecutor:
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
         self._replan = False
+        self.replanned = False  # True once the run stopped at the replan boundary
         #: #398: the Claude usage limit paused the run: when it resumes, and the failure a research agent met meanwhile
         self._usage_until: datetime | None = None
         self._usage_failure: RunFailure | None = None
@@ -1113,6 +1114,7 @@ class RunExecutor:
         r, env = self.record, self.env
         while self._abort is None:
             if self._replan and not self._tasks:  # the inspector's re-plan: the step boundary (nothing in flight)
+                self.replanned = True  # the run stopped at the replan boundary, not by a cancel or a failure
                 self._abort_run(RunFailure("cancelled", "Sent back to the Planner by the umbrella inspector"))
                 break
             if r.frontier and not env.is_paused() and not self._replan:
