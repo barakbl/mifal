@@ -123,7 +123,7 @@ function RowActions({ row, a }: { row: Row; a: Actions }) {
       {a.tickets[id] ? (
         <a
           href={a.tickets[id].url} target="_blank" rel="noreferrer" data-testid={`toggle-cleanup-ticket-${id}`}
-          className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand max-md:min-h-11"
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand"
         >
           Cleanup ticket #{a.tickets[id].number}
         </a>
@@ -272,7 +272,7 @@ function OrphanSpecs({ service, a }: { service: ServiceToggles; a: Actions }) {
               {row && (a.tickets[id] ? (
                 <a
                   href={a.tickets[id].url} target="_blank" rel="noreferrer" data-testid={`orphan-ticket-${service.repo}-${o.ticket}`}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand max-md:min-h-11"
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 text-sm font-medium underline underline-offset-4 hover:text-brand"
                 >
                   Cleanup ticket #{a.tickets[id].number}
                 </a>

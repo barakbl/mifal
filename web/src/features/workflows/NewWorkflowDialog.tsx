@@ -349,7 +349,7 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
               data-selected={selected}
               onClick={() => { setStartFrom(s.value); setTemplateError(null) }}
               className={cn(
-                'flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors outline-none max-md:min-h-11',
+                'flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors outline-none ',
                 'hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40',
                 selected ? 'border-brand bg-brand/5 ring-1 ring-brand' : 'border-border',
               )}
@@ -472,7 +472,7 @@ function TemplatePicker({ query, templates, selected, onSelect, error }: {
               onClick={() => onSelect(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
               className={cn(
-                'flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-left transition-colors outline-none max-md:min-h-11',
+                'flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-left transition-colors outline-none ',
                 'hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40',
                 on ? 'border-brand bg-brand/5 ring-1 ring-brand' : 'border-border',
               )}

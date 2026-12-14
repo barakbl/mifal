@@ -90,7 +90,7 @@ export default function DeployPage() {
       <main className={cn('mx-auto max-w-4xl space-y-5 px-4 py-8 sm:px-6 sm:py-10', TAB_BAR_PAD)}>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="flex min-w-0 flex-1 items-center gap-2 text-xl font-semibold"><RocketIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />Deploy</h1>
-          <Button type="button" variant="outline" size="sm" data-testid="deploy-refresh" disabled={q.isFetching || locked} onClick={() => { first.current = true; void q.refetch() }} className="max-md:min-h-11">
+          <Button type="button" variant="outline" size="sm" data-testid="deploy-refresh" disabled={q.isFetching || locked} onClick={() => { first.current = true; void q.refetch() }}>
             <RefreshCwIcon className={cn('size-4', q.isFetching && 'motion-safe:animate-spin')} aria-hidden />Refresh
           </Button>
         </div>
@@ -113,7 +113,7 @@ export default function DeployPage() {
             <CommitList commits={view.commits} selected={selected} locked={locked} onPick={setPicked} />
             {selected && view.commits.length ? (
               <div className="flex justify-end">
-                <Link data-testid="deploy-continue" to={repoPath(repo, `/deploy/${selected}`)} className={cn(buttonVariants(), 'max-md:min-h-11')}>
+                <Link data-testid="deploy-continue" to={repoPath(repo, `/deploy/${selected}`)} className={buttonVariants()}>
                   Review {short(selected)}<ArrowRightIcon className="size-4" aria-hidden />
                 </Link>
               </div>

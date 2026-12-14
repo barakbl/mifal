@@ -9,7 +9,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const SIZES = [
   { name: '360', width: 360, height: 780, touch: true },
   { name: '390', width: 390, height: 844, touch: true }, // iPhone 13
-  { name: '768', width: 768, height: 1024, touch: false }, // tablet portrait (no 44 px rule: the desktop layout starts here): 768 px is `md`, so the tab bar is gone and the desktop header shows
+  { name: '768', width: 768, height: 1024, touch: true }, // tablet portrait, touch: 768 px is `md`, so the tab bar is gone and the desktop header shows, but a touch tablet has a coarse pointer, so the 44 px rule applies
 ] as const
 export const THEMES = ['light', 'dark'] as const
 export type SizeName = (typeof SIZES)[number]['name']

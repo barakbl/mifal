@@ -110,7 +110,7 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
           <li key={s.file} data-testid="shot" className="overflow-hidden rounded-xl border bg-card">
             <button
               type="button" onClick={() => setOpen(s)} aria-label={`Open ${shotTitle(s)}, ${VIEWPORT_LABEL[s.viewport]}, ${THEME_LABEL[s.theme]}`}
-              className={cn('block max-h-96 w-full overflow-hidden bg-muted/30 max-md:min-h-11', s.viewport === '360' ? 'aspect-[9/16]' : 'aspect-[4/3]')}
+              className={cn('block max-h-96 w-full overflow-hidden bg-muted/30 ', s.viewport === '360' ? 'aspect-[9/16]' : 'aspect-[4/3]')}
             >
               <img
                 src={url(s)} alt={`${shotTitle(s)} at ${VIEWPORT_LABEL[s.viewport]}, ${THEME_LABEL[s.theme].toLowerCase()} theme`} loading="lazy"
@@ -118,7 +118,7 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
               />
             </button>
             <div className="flex flex-wrap items-center gap-2 p-2.5 text-sm">
-              <Hint text={shotTitle(s)}><span className="min-w-0 flex-1 truncate font-medium">{shotTitle(s)}</span></Hint>
+              <Hint text={shotTitle(s)} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-medium">{shotTitle(s)}</span></Hint>
               {!s.reached && (
                 <span data-testid="shot-unreached" className="rounded-full bg-status-warn/15 px-2 py-0.5 text-xs font-medium text-status-warn-text">Unreachable</span>
               )}

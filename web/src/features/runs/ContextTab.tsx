@@ -66,7 +66,7 @@ function StartingBar({ report, onOpenSection }: { report: ContextReport; onOpenS
               data-testid="context-section"
               data-section={s.sectionId}
               onClick={() => s.sectionId && onOpenSection(s.sectionId)}
-              className={cn('flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11', s.sectionId && 'hover:bg-muted/60')}
+              className={cn('flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring ', s.sectionId && 'hover:bg-muted/60')}
             >
               <span aria-hidden className={cn('size-2.5 shrink-0 rounded-sm', segmentColor(s, i))} />
               <span className="min-w-0 flex-1 truncate" title={s.label}>{s.label}{s.cut ? ' (cut short)' : ''}</span>

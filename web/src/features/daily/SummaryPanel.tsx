@@ -22,7 +22,7 @@ export function SummaryPanel({ repo, daily, onRetry, retrying, retryError, onRea
 }) {
   return (
     <div data-testid="daily-summary-panel">
-      <Link to={repoPath(repo)} className="mb-3 inline-flex items-center gap-1 text-sm text-primary hover:underline max-md:min-h-11 max-md:items-center">
+      <Link to={repoPath(repo)} className="mb-3 inline-flex items-center gap-1 text-sm text-primary hover:underline max-md:items-center">
         <ChevronLeftIcon className="size-4" aria-hidden /> Back to {repo}
       </Link>
       <p className="text-xs text-muted-foreground">{metaLine(daily)}</p>

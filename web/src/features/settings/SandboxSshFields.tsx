@@ -126,7 +126,7 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
         </Field>
       </div>
       <details className="rounded-lg border text-xs">
-        <summary className="cursor-pointer px-3 py-2 font-medium max-md:min-h-11">Advanced</summary>
+        <summary className="cursor-pointer px-3 py-2 font-medium">Advanced</summary>
         <div className="grid gap-3 border-t p-3 @lg:grid-cols-3">
           <Field label="Address" error={show('hostname')} hint="Only to add a new Host block">
             <Input aria-label="Address" value={value.hostname} onChange={(e) => set({ hostname: e.target.value.trim() })} className="font-mono max-md:h-11" />

@@ -65,6 +65,31 @@ function useLongPress(onLong: () => void) {
  * parent. Keyboard reachable (the wrapper takes focus) and the text is always given to assistive
  * technology through `aria-describedby`.
  */
+/**
+ * Keyboard route for a hint that sits in a link or button (`focusable={false}`): focus (keyboard focus only) on the
+ * wrapper, or on the link/button around it, opens the tooltip; blur or Escape closes it.
+ */
+function useParentFocusOpen(wrapper: HTMLElement | null, enabled: boolean) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!wrapper || !enabled) return
+    const host = wrapper.parentElement?.closest<HTMLElement>('a[href], button, [role="button"], [tabindex]') ?? null
+    // a click or tap also focuses the control: only focus that did not come from a pointer is keyboard focus
+    let pointer = false
+    const onPointerDown = () => { pointer = true }
+    const onFocusIn = () => { if (!pointer) setOpen(true) }
+    const onFocusOut = () => { pointer = false; setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const targets = host ? [wrapper, host] : [wrapper]
+    for (const t of targets) { t.addEventListener('pointerdown', onPointerDown, true); t.addEventListener('focusin', onFocusIn); t.addEventListener('focusout', onFocusOut); t.addEventListener('keydown', onKey) }
+    return () => {
+      for (const t of targets) { t.removeEventListener('pointerdown', onPointerDown, true); t.removeEventListener('focusin', onFocusIn); t.removeEventListener('focusout', onFocusOut); t.removeEventListener('keydown', onKey) }
+      setOpen(false)
+    }
+  }, [wrapper, enabled])
+  return open
+}
+
 export function Hint({
   text,
   children,
@@ -83,6 +108,9 @@ export function Hint({
   const id = useId()
   const [open, setOpen] = useState(false)
   const press = useLongPress(() => setOpen(true))
+  const [wrapper, setWrapper] = useState<HTMLElement | null>(null)
+  const focusOpen = useParentFocusOpen(wrapper, !focusable && !coarse)
+  const [hoverOpen, setHoverOpen] = useState(false)
   if (text == null || text === false || text === '') return <>{children}</>
   const common = {
     'aria-describedby': id,
@@ -129,8 +157,8 @@ export function Hint({
   }
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger render={<span {...common} />}>{children}</TooltipTrigger>
+      <Tooltip open={hoverOpen || focusOpen} onOpenChange={setHoverOpen}>
+        <TooltipTrigger render={<span {...common} ref={setWrapper} />}>{children}</TooltipTrigger>
         <TooltipContent side={side}>{text}</TooltipContent>
       </Tooltip>
       {sr}

@@ -145,7 +145,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
             <li key={s.id} data-testid="skill-rule-card" className="rounded-xl border bg-card p-3">
               <div className="mb-2 flex items-center gap-2">
                 <SkillIcon name={s.icon} className="size-5 shrink-0" />
-                <Hint text={s.label}><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
+                <Hint text={s.label} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
                 {moveButtons(s, i)}
               </div>
               <div className="space-y-2">
@@ -204,7 +204,7 @@ export function WhereActiveTab({ initialRepo }: { initialRepo?: string | null })
                       <span className="flex items-center gap-2">
                         <GripVerticalIcon aria-hidden className="size-4 shrink-0 cursor-grab text-muted-foreground" />
                         <SkillIcon name={s.icon} className="size-4 shrink-0" />
-                        <Hint text={s.label}><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
+                        <Hint text={s.label} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-medium">{s.label}</span></Hint>
                         {moveButtons(s, i)}
                       </span>
                     </th>

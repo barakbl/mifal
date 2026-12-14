@@ -59,7 +59,7 @@ export function IconGrid({ value, color, onChange }: { value: WorkflowIcon; colo
             aria-label={icon.replace(/-/g, ' ')}
             title={icon.replace(/-/g, ' ')}
             className={cn(
-              'grid aspect-square min-h-9 place-items-center rounded-lg border outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11',
+              'grid aspect-square min-h-9 place-items-center rounded-lg border outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ',
               selected ? cn('border-transparent ring-2', WORKFLOW_COLOR_CLASSES[color].ring, WORKFLOW_COLOR_CLASSES[color].bg) : 'text-muted-foreground hover:bg-muted',
             )}
           >

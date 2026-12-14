@@ -77,7 +77,7 @@ function DraftView({ draft }: { draft: SandboxDraft }) {
       </dl>
       {[['sandbox.sh', draft.sandbox_sh] as const, ...files].filter(([, text]) => text).map(([fname, text]) => (
         <details key={fname} className="rounded-lg border text-xs">
-          <summary className="cursor-pointer px-3 py-2 font-mono max-md:min-h-11">{fname}</summary>
+          <summary className="cursor-pointer px-3 py-2 font-mono">{fname}</summary>
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t bg-muted/30 p-2.5 font-mono">{text}</pre>
         </details>
       ))}
@@ -235,7 +235,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
                 <button
                   key={k} type="button" role="radio" aria-checked={draft.kind === k} data-testid={`sandbox-kind-${k}`}
                   onClick={() => setDraft({ ...draft, kind: k, ssh: k === 'ssh' ? (draft.ssh ?? EMPTY_SSH) : draft.ssh })}
-                  className={cn('rounded-lg border p-3 text-left text-sm max-md:min-h-11', draft.kind === k ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50')}
+                  className={cn('rounded-lg border p-3 text-left text-sm ', draft.kind === k ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50')}
                 >
                   <span className="block font-medium">{label}</span>
                   <span className="text-xs text-muted-foreground">{hint}</span>
@@ -291,7 +291,7 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
                 <DraftView draft={draft} />
                 {ssh ? (
                   <details data-testid="sandbox-wizard-host" className="rounded-lg border text-xs" open={hostOpen || sshBad} onToggle={(e) => setHostOpen(e.currentTarget.open)}>
-                    <summary className="cursor-pointer px-3 py-2 font-medium max-md:min-h-11">Host details</summary>
+                    <summary className="cursor-pointer px-3 py-2 font-medium">Host details</summary>
                     <div className="border-t p-2"><SandboxSshFields repo={repo} value={draft.ssh ?? EMPTY_SSH} onChange={editHost} template={draft.template} /></div>
                   </details>
                 ) : null}

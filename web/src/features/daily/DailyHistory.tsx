@@ -55,7 +55,7 @@ export function DailyHistory({ repo, activeId }: { repo: string; activeId?: numb
                   <Link
                     to={repoPath(repo, `/dailies/${d.id}`)} aria-current={d.id === activeId ? 'page' : undefined}
                     className={cn(
-                      'block rounded-xl border bg-card p-3 outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11',
+                      'block rounded-xl border bg-card p-3 outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 ',
                       d.id === activeId && 'border-primary',
                     )}
                   >

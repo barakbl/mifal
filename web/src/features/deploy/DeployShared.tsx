@@ -122,9 +122,9 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
               placeholder={job.rollback_to ?? ''}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 font-mono text-sm max-md:min-h-11"
+              className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 font-mono text-sm"
             />
-            <Button type="button" variant="destructive" data-testid="deploy-rollback-go" disabled={confirm !== job.rollback_to || rollback.isPending} onClick={() => rollback.mutate()} className="max-md:min-h-11">
+            <Button type="button" variant="destructive" data-testid="deploy-rollback-go" disabled={confirm !== job.rollback_to || rollback.isPending} onClick={() => rollback.mutate()}>
               <UndoIcon className="size-4" aria-hidden />Roll back
             </Button>
           </div>
@@ -133,7 +133,7 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
       {job.rolled_back ? <p data-testid="deploy-rolled-back" className="text-sm text-status-ok-text">Rolled back to {job.rollback_to}.</p> : null}
       {job.log ? (
         <details open={failed} data-testid="deploy-log">
-          <summary className="cursor-pointer text-xs font-medium text-muted-foreground max-md:flex max-md:min-h-11 max-md:items-center">{failed ? 'Failure log' : 'Log'}</summary>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground max-md:flex max-md:items-center">{failed ? 'Failure log' : 'Log'}</summary>
           <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 font-mono text-xs">{job.log}</pre>
         </details>
       ) : null}

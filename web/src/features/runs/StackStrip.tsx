@@ -12,7 +12,7 @@ function Entry({ r, repo, dir }: { r: StackRef; repo: string; dir: 'below' | 'ab
     <>
       {dir === 'below' ? <ArrowDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <ArrowUpIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
       <span className="font-mono text-xs text-muted-foreground">#{r.number}</span>
-      {r.title && <Hint text={r.title}><span className="min-w-0 flex-1 truncate text-sm">{r.title}</span></Hint>}
+      {r.title && <Hint text={r.title} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate text-sm">{r.title}</span></Hint>}
       <StackChip state={r.stack_state} />
     </>
   )

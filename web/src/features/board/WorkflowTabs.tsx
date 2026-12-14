@@ -99,7 +99,7 @@ export function WorkflowTabs({ workflows, current, types }: {
                 data-workflow={w.meta.id}
                 data-testid={`workflow-tab-${w.meta.id}`}
                 className={cn(
-                  'relative inline-flex shrink-0 items-center gap-2 rounded-t-md px-3 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-md:min-h-11',
+                  'relative inline-flex shrink-0 items-center gap-2 rounded-t-md px-3 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ',
                   selected ? 'text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 )}
               >

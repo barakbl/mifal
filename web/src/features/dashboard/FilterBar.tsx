@@ -50,7 +50,7 @@ function WindowPicker({ filters, onChange }: Pick<Props, 'filters' | 'onChange'>
             key={w.key}
             value={w.key}
             data-testid={`window-${w.key}`}
-            className="h-7 min-w-9 flex-1 rounded-md px-2.5 text-xs tabular-nums text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm max-md:h-10"
+            className="h-7 min-w-9 pointer-coarse:min-w-11 flex-1 rounded-md px-2.5 text-xs tabular-nums text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm max-md:h-10"
           >
             {w.label}
           </ToggleGroupItem>

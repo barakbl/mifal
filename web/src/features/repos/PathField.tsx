@@ -188,7 +188,7 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
               {e.is_git ? <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-brand" /> : <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
               {/* the folder name: every suggestion shares the typed parent, so a long path would truncate to the
                   same prefix on each line */}
-              <Hint text={e.display || e.path}><span className="min-w-0 flex-1 truncate font-mono text-[13px]">{e.name}</span></Hint>
+              <Hint text={e.display || e.path} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate font-mono text-[13px]">{e.name}</span></Hint>
               {e.is_git && <span className="shrink-0 rounded-full bg-brand/10 px-1.5 text-[10px] font-medium text-brand">git</span>}
             </li>
           ))}

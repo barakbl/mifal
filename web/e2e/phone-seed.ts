@@ -85,7 +85,25 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: { ...real, pending: { branch: 'brain/pending', base: 'main', created_at: '2026-12-01T10:00:00Z', updating: false, error: null, ...(real.pending ?? {}), notes: [note(1), note(2), note(3)] } } })
     })
   }
+  if (pattern === '/r/:repo/daily') {
+    // "Since last daily: 4 merged · 1 failed · …": the recap line with its "·" separators (the #729 wrap case)
+    await page.route((u) => u.pathname === '/api/repos/alpha/dailies/preview', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const real = (await (await route.fetch()).json()) as Record<string, unknown>
+      const t = (n: number) => ({ number: n, title: LONG.slice(0, 60), url: null, detail: 'merged', origin: null, at: '2026-12-10T10:00:00Z', run_seq: 1 })
+      const recap = {
+        since: '2026-12-01T09:12:00Z', until: '2026-12-11T09:00:00Z', capped: true,
+        merged: [{ ...t(21), pr: 1021, total_ms: 5_400_000, cost_usd: 1.5, longest_phase: 'Coding', longest_phase_ms: 3_000_000 }],
+        failed: [{ ticket: 22, title: LONG.slice(0, 60), url: null, run_seq: 1, status: 'failed', step: '04-coder', reason: 'step_failed: tests', at: '2026-12-10T11:00:00Z' }],
+        closed: [t(23)], new: [t(24)],
+        items: [{ id: 'i1', title: 'Retry login', status: 'proposed', ticket: null, ticket_state: null, url: null }],
+        counts: { merged: 1, failed: 1, closed: 1, new: 1, open_items: 1 },
+      }
+      await route.fulfill({ json: { ...real, recap } })
+    })
+  }
   if (pattern === '/r/:repo/follow-ups') {
+    // the page also renders its "Ask" button (the floating chat button, WithFollowUpsChat) next to these items
     await page.route((u) => u.pathname === '/api/repos/alpha/follow-ups', async (route) => {
       if (route.request().method() !== 'GET' || new URL(route.request().url()).searchParams.has('status')) return route.fallback()
       const item = (id: number) => ({

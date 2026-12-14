@@ -11,8 +11,9 @@ test('the header nav stays reachable on a phone with 44 px targets', async ({ pa
   await page.goto(PAGE)
   for (const name of ['Screenshots', 'Install']) {
     const link = page.locator('.top nav').getByRole('link', { name })
-    await expect(link).toBeVisible()
+    await expect(link).toBeInViewport({ ratio: 1 })
     const box = (await link.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
     expect(box.width).toBeGreaterThanOrEqual(44)
     expect(box.height).toBeGreaterThanOrEqual(44)
   }

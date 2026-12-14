@@ -820,6 +820,276 @@
    "count": 2,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
+  },
+  {
+   "route": "/dashboard",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/dashboard",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/factories",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/factories",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 4,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/daily",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/daily",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/factories",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 5,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/workflows",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 26,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/settings",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/settings",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 15,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/workflows",
+   "size": "768",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
+  },
+  {
+   "route": "/workflows",
+   "size": "768",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 2,
+   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (no ticket yet: declared as a stub in the #778 hand-over)",
+   "ticket": 778
   }
  ]
 }

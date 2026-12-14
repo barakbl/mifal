@@ -22,6 +22,35 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(input).toHaveValue('')
     })
 
+    test('Return adds a new line in the follow-ups chat too', async ({ page }) => {
+      // the chat panel is behind a feature toggle: serve it on
+      await page.route(/\/api\/features$/, (r) => r.fulfill({
+        json: { new: [], toggles: [{ name: 'mifal-157-followups-chat', state: 'on' }, { name: 'mifal-156-followups-grouped', state: 'off' }] },
+      }))
+      await page.goto('/r/alpha/follow-ups')
+      await page.getByTestId('followups-chat-open').click()
+      const input = page.getByTestId('chat-input')
+      await input.fill('first question')
+      await input.press('Enter')
+      await expect(input).toHaveValue('first question\n')
+      await input.pressSequentially('second')
+      await expect(input).toHaveValue('first question\nsecond')
+    })
+
+    test('a tap on a disabled control shows the reason', async ({ page }) => {
+      await page.goto('/triage?repo=alpha')
+      await page.getByTestId('triage-new-ticket').click()
+      const add = page.getByTestId('task-add')
+      // add tasks until the limit disables the button
+      for (let i = 0; i < 20 && (await add.isEnabled()); i++) await add.click()
+      await expect(add).toBeDisabled()
+      const wrapper = page.locator('[data-disabled-reason] [data-hint]').filter({ has: add })
+      await wrapper.tap()
+      const pop = page.getByTestId('hint-popover')
+      await expect(pop).toBeVisible()
+      await expect(pop).toHaveText(/At most \d+ tasks/)
+    })
+
     test('a tap on a tab bar label still navigates', async ({ page }) => {
       await page.goto('/dashboard?repo=alpha')
       await page.getByTestId('tab-board').getByText('Board').tap()

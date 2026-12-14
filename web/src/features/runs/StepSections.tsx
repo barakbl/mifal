@@ -178,7 +178,7 @@ function Sources({ sources }: { sources: ResearchFinding['sources'] }) {
         <li key={`${s.url}-${i}`} className="flex min-w-0 items-start gap-1.5 text-xs">
           <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
           {safeUrl(s.url) ? (
-            <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-primary underline-offset-2 hover:underline touch-target-inline">{s.title || s.url}</a>
+            <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-primary underline-offset-2 hover:underline touch-target-block">{s.title || s.url}</a>
           ) : (
             <span className="min-w-0 break-all">{s.title || s.url}</span>
           )}

@@ -119,7 +119,7 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
           <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={() => onCreate(item)}>
             <TicketPlusIcon /> Create ticket
           </Button>
-          <Hint text="Close without creating a ticket" focusable={false}><Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`}>
+          <Hint text="Close without creating a ticket" focusable={false} className="max-sm:flex-1"><Button type="button" size="sm" variant="outline" className="max-md:h-11 max-sm:w-full" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`}>
             <XIcon /> Close
           </Button></Hint>
         </div>

@@ -20,6 +20,21 @@ describe('Hint', () => {
     expect(await screen.findByTestId('hint-popover')).toHaveTextContent('Full board name')
   })
 
+  it('opens the tooltip when the link or button around a non-focusable hint takes keyboard focus', async () => {
+    setPointer(false)
+    render(<button>go <Hint focusable={false} text="Why this">chip</Hint></button>)
+    expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull()
+    act(() => { screen.getByRole('button').focus() })
+    expect(await screen.findByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('button'), { key: 'Escape' })
+    await vi.waitFor(() => expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull())
+    act(() => { screen.getByRole('button').blur() })
+    act(() => { screen.getByRole('button').focus() })
+    expect(await screen.findByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
+    act(() => { screen.getByRole('button').blur() })
+    await vi.waitFor(() => expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull())
+  })
+
   it('describes the trigger for assistive technology', () => {
     setPointer(false)
     render(<Hint text="Why">chip</Hint>)
