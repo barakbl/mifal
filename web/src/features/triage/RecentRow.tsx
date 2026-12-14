@@ -11,13 +11,15 @@ const PRIORITY_LABEL: Record<string, string> = { low: 'Low', normal: 'Normal', h
 
 const VIA_LABEL: Record<string, string> = { board: 'board', run: 'run', github: 'GitHub', closed: 'closed from Triage' }
 
+const VIA_NOTE: Record<string, string> = { board: 'Decided on the board', run: 'Decided by a run', github: 'Decided on GitHub' }
+
 function Pill({ children, title, className }: { children: React.ReactNode; title?: string; className?: string }) {
   return <Hint text={title}><span className={cn('inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-foreground/80', className)}>{children}</span></Hint>
 }
 
 /**
  * One recently triaged ticket: what it became, and ONE full-width control under it that is always there, so rows
- * look alike: Undo with a live "N min left", Undoing…, Retry undo, or (window over / ticket moved on) a disabled
+ * look alike (a row decided elsewhere has a note instead): Undo with a live "N min left", Undoing…, Retry undo, or (window over / ticket moved on) a disabled
  * control that says why.
  */
 export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTriage; repoName: string; now: number; fetchedAt: number }) {
@@ -30,7 +32,7 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
 
   let control: React.ReactNode
   if (item.via && item.via !== 'closed') {
-    control = null // decided on the board, by a run or on GitHub: there is nothing to undo
+    control = <p data-testid="recent-no-undo" className="text-xs text-muted-foreground">{VIA_NOTE[item.via] ?? 'Decided elsewhere'}, nothing to undo</p>
   } else if (undo.isPending) {
     control = <Button data-testid="undo-button" variant="outline" disabled aria-busy="true" className="w-full max-md:h-11"><LoaderCircleIcon className="animate-spin" aria-hidden />Undoing…</Button>
   } else if (live) {

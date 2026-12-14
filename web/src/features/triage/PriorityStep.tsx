@@ -1,4 +1,5 @@
 import type { TriagePriority } from '@/lib/api/types'
+import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { PRIORITIES } from './lib'
 
@@ -9,7 +10,7 @@ export function PriorityStep({ priority, onPick }: { priority: TriagePriority; o
     <div className="flex flex-col gap-3">
       <h2 className="text-base font-semibold">Priority</h2>
       <div role="radiogroup" aria-label="Priority" className="grid gap-2 sm:grid-cols-3">
-        {PRIORITIES.map((p) => (
+        {PRIORITIES.map((p, i) => (
           <button
             key={p} type="button" role="radio" aria-checked={priority === p} data-testid="triage-priority-option" onClick={() => onPick(p)}
             className={cn(
@@ -17,7 +18,10 @@ export function PriorityStep({ priority, onPick }: { priority: TriagePriority; o
               priority === p ? 'bg-accent ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted',
             )}
           >
-            <span className="text-sm font-medium capitalize">{p}</span>
+            <span className="flex w-full items-center justify-between gap-2">
+              <span className="text-sm font-medium capitalize">{p}</span>
+              <Kbd data-testid="option-key" aria-hidden className="max-md:hidden">{i + 1}</Kbd>
+            </span>
             <span className="text-xs text-muted-foreground">{HINT[p]}</span>
           </button>
         ))}

@@ -89,12 +89,24 @@ describe('suggestion present', () => {
     expect(await screen.findByText(/belong to the factory/)).toBeInTheDocument()
   })
 
-  it('gives every step pill an accessible name with the full board name', async () => {
+  it('names every step pill by its visible text, the full value first, then the step count', async () => {
     open()
     await loaded()
-    expect(screen.getByRole('button', { name: 'Board: Checkout & payments, step 1 of 3' })).toHaveAttribute('aria-current', 'step')
-    expect(screen.getByRole('button', { name: 'Priority: normal, step 2 of 3' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Labels: None, step 3 of 3' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^1\. Board\s*Checkout & payments\s*, step 1 of 3$/ })).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByRole('button', { name: /^2\. Priority\s*normal\s*, step 2 of 3$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^3\. Labels\s*None\s*, step 3 of 3$/ })).toBeInTheDocument()
+    expect(screen.getByTestId('triage-step-board').innerHTML).not.toContain('line-clamp')
+  })
+
+  it('shows the digit of each option on the board, priority and label steps', async () => {
+    open()
+    await loaded()
+    const keys = (el: HTMLElement) => within(el).getAllByTestId('option-key').map((k) => k.textContent)
+    expect(keys(screen.getByRole('radiogroup', { name: 'Board' }))).toEqual(['1', '2', '3'])
+    await userEvent.click(screen.getByTestId('triage-step-priority'))
+    expect(keys(screen.getByRole('radiogroup', { name: 'Priority' }))).toEqual(['1', '2', '3'])
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    expect(keys(screen.getByRole('group', { name: 'Labels from the ticket' }))).toEqual(['1', '2'])
   })
 
   it('picks a runner-up with a key, saves with Enter, and skips with S', async () => {

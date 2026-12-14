@@ -205,3 +205,9 @@ export function undoErrorCopy(e: unknown): string {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }
+
+/** "#1, #2, #3, #4, #5 +7 more": the first `max` numbers, then how many are left out. */
+export function numberList(nums: number[], max = 5): string {
+  const shown = nums.slice(0, max).map((n) => `#${n}`).join(', ')
+  return nums.length > max ? `${shown} +${nums.length - max} more` : shown
+}

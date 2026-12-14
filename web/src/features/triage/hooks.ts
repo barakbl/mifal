@@ -82,23 +82,27 @@ export function useUndoTriage() {
 export function useUndoBatches() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (batches: AppliedBatch[]): Promise<{ undone: number; skipped: number }> => {
+    mutationFn: async (batches: AppliedBatch[]): Promise<{ undone: number; skipped: number; remaining: AppliedBatch[] }> => {
       const results = await Promise.allSettled(batches.map((b) => api.undoTriageBatch(b.repo, b.batch)))
       let undone = 0
       let skipped = 0
       let error: unknown = null
+      // what a retry still has to undo: a rejected batch whole, a fulfilled one only by its skipped tickets
+      const remaining: AppliedBatch[] = []
       for (const [i, res] of results.entries()) {
         if (res.status === 'rejected') {
           error ??= res.reason
           skipped += batches[i].numbers.length
+          remaining.push(batches[i])
           continue
         }
         const r: UndoBatchResult = res.value
         undone += r.undone.length
         skipped += r.skipped.length
+        if (r.skipped.length > 0) remaining.push({ ...batches[i], numbers: r.skipped.map((s) => s.number) })
       }
       if (undone === 0 && error) throw error
-      return { undone, skipped }
+      return { undone, skipped, remaining }
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['triage'] }),
   })

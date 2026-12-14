@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PlusIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { validLabel } from './lib'
 
@@ -26,8 +27,8 @@ export function LabelsStep({ labels, suggested, onChange }: { labels: string[]; 
       </div>
       {suggested.length > 0 && (
         <div role="group" aria-label="Labels from the ticket" className="flex flex-wrap gap-2">
-          {suggested.map((l) => (
-            <button key={l} type="button" aria-pressed={labels.includes(l)} data-testid="triage-label-chip" onClick={() => toggle(l)} className={chip(labels.includes(l))}>{l}</button>
+          {suggested.map((l, i) => (
+            <button key={l} type="button" aria-pressed={labels.includes(l)} data-testid="triage-label-chip" onClick={() => toggle(l)} className={chip(labels.includes(l))}>{l}{i < 9 && <Kbd data-testid="option-key" aria-hidden className="max-md:hidden">{i + 1}</Kbd>}</button>
           ))}
         </div>
       )}

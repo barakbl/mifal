@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import { HttpError } from '@/lib/api/client'
 import { makeTicket } from './fixtures'
-import { actionLabels, confidenceWord, groupByRepo, minutesLeft, otherBoards, parseFilters, percent, queueAfter, serializeFilters, suggestedOptions, ticketAge, ticketKey, toApiFilters, triageTicketPath, undoErrorCopy, validLabel, willSave } from './lib'
+import { actionLabels, confidenceWord, groupByRepo, minutesLeft, numberList, otherBoards, parseFilters, percent, queueAfter, serializeFilters, suggestedOptions, ticketAge, ticketKey, toApiFilters, triageTicketPath, undoErrorCopy, validLabel, willSave } from './lib'
 
 const board = (id: string, active: number | null = 1): WorkflowSummary => ({ meta: { id, name: id.toUpperCase(), active_version: active } }) as WorkflowSummary
 const t = (number: number): TriageTicket => ({ number }) as TriageTicket
@@ -118,5 +118,13 @@ describe('triageTicketPath / undoErrorCopy', () => {
     expect(undoErrorCopy(new HttpError(409, 'x', { reason: 'undo_expired' }))).toMatch(/window has passed/)
     expect(undoErrorCopy(new HttpError(409, 'x', { reason: 'moved_on' }))).toMatch(/moved on/)
     expect(undoErrorCopy(new HttpError(502, 'GitHub said no'))).toBe('GitHub said no')
+  })
+})
+
+describe('numberList', () => {
+  it('lists up to five numbers and counts the rest', () => {
+    expect(numberList([1, 2, 3])).toBe('#1, #2, #3')
+    expect(numberList([1, 2, 3, 4, 5])).toBe('#1, #2, #3, #4, #5')
+    expect(numberList([1, 2, 3, 4, 5, 6, 7])).toBe('#1, #2, #3, #4, #5 +2 more')
   })
 })
