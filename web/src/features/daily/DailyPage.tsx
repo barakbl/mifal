@@ -42,6 +42,9 @@ function HistoryPage({ repo }: { repo: string }) {
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+        <Button nativeButton={false} render={<Link to={repoPath(repo)} />} variant="ghost" size="sm" className="-ml-2 mb-2 max-md:h-11" data-testid="daily-history-back">
+          <ChevronLeftIcon /> Back to {repo}
+        </Button>
         <PageHeader title="Past dailies" description={`The saved stand-ups of ${repo}: transcript, summary and action items.`} />
         <DailyHistory repo={repo} />
       </main>
@@ -57,7 +60,7 @@ function Missing({ repo }: { repo: string }) {
       <main className="mx-auto flex max-w-3xl flex-col items-center px-4 py-20 text-center" data-testid="daily-missing">
         <h1 className="text-lg font-semibold">No such daily</h1>
         <p className="mt-1 text-sm text-muted-foreground">It may have been removed, or the link is wrong.</p>
-        <Button render={<Link to={repoPath(repo, '/dailies')} />} variant="outline" className="mt-5 max-md:h-11">All past dailies</Button>
+        <Button nativeButton={false} render={<Link to={repoPath(repo, '/dailies')} />} variant="outline" className="mt-5 max-md:h-11">All past dailies</Button>
       </main>
     </div>
   )
@@ -105,12 +108,12 @@ function OneDaily({ repo, id }: { repo: string; id: number }) {
         <main className="mx-auto flex w-full max-w-xl flex-col items-center px-6 py-20 text-center" data-testid="daily-in-progress">
           <h2 className="text-base font-semibold">This daily is in progress</h2>
           <p className="mt-1 text-sm text-muted-foreground">Its summary and action items appear here when it ends.</p>
-          <Button render={<Link to={repoPath(repo, `/daily/${id}`)} />} className="mt-5 max-md:h-11">Open the live daily</Button>
-          <Button render={<Link to={repoPath(repo)} />} variant="outline" className="mt-2 max-md:h-11">Back to {repo}</Button>
+          <Button nativeButton={false} render={<Link to={repoPath(repo, `/daily/${id}`)} />} className="mt-5 max-md:h-11">Open the live daily</Button>
+          <Button nativeButton={false} render={<Link to={repoPath(repo)} />} variant="outline" className="mt-2 max-md:h-11">Back to {repo}</Button>
         </main>
       ) : (
         <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_26rem]">
-          <section className={cn('min-h-0 overflow-y-auto px-4 py-5 sm:px-6 max-lg:order-2', tab === 'transcript' ? 'block' : 'max-lg:hidden')} aria-label="Transcript">
+          <section className={cn('min-h-0 overflow-y-auto px-4 py-5 sm:px-6 max-lg:order-2', tab === 'transcript' ? 'block' : 'max-lg:hidden')}>
             <DailyTranscript entries={daily.entries} />
             <p className="mx-auto mt-6 w-fit rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground" data-testid="daily-ended-line">{endedLine(daily)}</p>
             <p className="mt-4 border-t pt-3 text-center text-xs text-muted-foreground" data-testid="daily-readonly">A past daily is read-only.</p>

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { DailyEntry } from '@/lib/api/types'
 import DailyLivePage from './DailyLivePage'
 import { entry, view } from './testData'
@@ -157,6 +157,60 @@ describe('DailyLivePage', () => {
     await userEvent.type(box, 'hi @Rev')
     await userEvent.click(within(await screen.findByTestId('daily-mentions')).getByRole('button', { name: /Reviewer #13/ }))
     expect(box).toHaveValue('hi @Reviewer #13 ')
+  })
+
+  it('arrow keys and Enter choose a mention instead of sending', async () => {
+    renderPage()
+    const box = await screen.findByTestId('daily-composer')
+    await userEvent.type(box, 'hi @')
+    expect(box).toHaveAttribute('aria-expanded', 'true')
+    const first = box.getAttribute('aria-activedescendant')
+    expect(first).toBeTruthy()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(box.getAttribute('aria-activedescendant')).not.toBe(first)
+    await userEvent.keyboard('{Enter}')
+    expect(m.postDailyMessage).not.toHaveBeenCalled()
+    expect((box as HTMLTextAreaElement).value).toMatch(/^hi @\w.* #\d+ $/)
+    expect(screen.queryByTestId('daily-mentions')).toBeNull()
+  })
+
+  it('Escape closes the mention list and keeps the text', async () => {
+    renderPage()
+    const box = await screen.findByTestId('daily-composer')
+    await userEvent.type(box, 'hi @Rev')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('daily-mentions')).toBeNull()
+    expect(box).toHaveValue('hi @Rev')
+  })
+
+  it('the composer grows with its text, up to 160 px', async () => {
+    renderPage()
+    const box = await screen.findByTestId('daily-composer')
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 300 })
+    await userEvent.type(box, 'a')
+    expect((box as HTMLTextAreaElement).style.height).toBe('160px')
+  })
+
+  it('says so when joining fails, but not when the daily is over (409)', async () => {
+    m.joinDaily.mockRejectedValue(new HttpError(500, 'boom'))
+    const { unmount } = renderPage()
+    expect(await screen.findByTestId('daily-join-error')).toHaveTextContent('Could not join the daily')
+    unmount()
+    m.joinDaily.mockReset().mockRejectedValue(new HttpError(409, 'not_running'))
+    renderPage()
+    await waitFor(() => expect(m.joinDaily).toHaveBeenCalled())
+    expect(screen.queryByTestId('daily-join-error')).toBeNull()
+  })
+
+  it('stays on the page when leaving fails, and leaves anyway when the daily has ended (409)', async () => {
+    m.leaveDaily.mockRejectedValue(new HttpError(500, 'boom'))
+    const { router } = renderPage()
+    await userEvent.click(await screen.findByTestId('daily-leave'))
+    expect(await screen.findByTestId('daily-leave-error')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/r/widgets/daily/7')
+    m.leaveDaily.mockReset().mockRejectedValue(new HttpError(409, 'not_running'))
+    await userEvent.click(screen.getByTestId('daily-leave'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/daily'))
   })
 
   it('End daily asks first, then ends it', async () => {

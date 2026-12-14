@@ -13,6 +13,7 @@ const TONE: Record<AgentStatus, string> = {
 }
 
 function Chip({ p, status }: { p: DailyParticipant; status: AgentStatus }) {
+  const line = `${p.ticket != null ? `#${p.ticket} · ` : ''}${STATUS_LABEL[status]}`
   return (
     <li
       data-testid={`daily-agent-${p.key}`} data-status={status} aria-current={status === 'speaking' ? 'true' : undefined}
@@ -20,10 +21,8 @@ function Chip({ p, status }: { p: DailyParticipant; status: AgentStatus }) {
     >
       <span className="grid size-7 place-items-center rounded-full bg-muted"><AgentIcon name={p.node_name} className="size-4" /></span>
       <span className="min-w-0 leading-tight">
-        <span className="block truncate text-sm font-medium">{p.node_name}</span>
-        <span className="block truncate text-xs text-muted-foreground">
-          {p.ticket != null ? `#${p.ticket} · ` : ''}{STATUS_LABEL[status]}
-        </span>
+        <span className="block truncate text-sm font-medium" title={p.node_name}>{p.node_name}</span>
+        <span className="block truncate text-xs text-muted-foreground" title={line}>{line}</span>
       </span>
     </li>
   )

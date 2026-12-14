@@ -75,11 +75,15 @@ export function endedLine(d: Pick<DailySummary, 'ended_by' | 'duration_s'>): str
   return `Daily ended${by ? ` by ${by}` : ''}${d.duration_s != null ? ` · ${formatDuration(d.duration_s)}` : ''}`
 }
 
-/** "Since Tue 09:12" in the viewer's zone, or "Last 7 days" when the window is capped at a week. */
-export function windowLabel(since: string, capped: boolean): string {
+/**
+ * "Since 09:12 today"-style label in the viewer's zone: "Since Tue 09:12" within a day, "Since Tue 9 Dec · 09:12" for an
+ * older start (so a week-old window is not read as the previous Tuesday), or "Last 7 days" when the window is capped.
+ */
+export function windowLabel(since: string, capped: boolean, now: number = Date.now()): string {
   if (capped) return 'Last 7 days'
   const d = new Date(since)
   if (Number.isNaN(d.getTime())) return 'Since the last daily'
+  if (now - d.getTime() > 24 * 3_600_000) return `Since ${formatWhen(since)}`
   return `Since ${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
 }
 

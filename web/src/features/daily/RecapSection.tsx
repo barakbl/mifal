@@ -6,13 +6,15 @@ import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { formatMs, windowLabel } from './format'
 
+const proposedOf = (r: DailyRecap) => r.items.filter((i) => i.status === 'proposed')
+
 type Kind = 'merged' | 'failed' | 'closed' | 'new' | 'items'
 const KINDS: { id: Kind; label: string; count: (r: DailyRecap) => number }[] = [
   { id: 'merged', label: 'merged', count: (r) => r.counts.merged },
   { id: 'failed', label: 'failed', count: (r) => r.counts.failed },
   { id: 'closed', label: 'closed', count: (r) => r.counts.closed },
   { id: 'new', label: 'new', count: (r) => r.counts.new },
-  { id: 'items', label: 'open items', count: (r) => r.counts.open_items },
+  { id: 'items', label: 'open items', count: (r) => proposedOf(r).length },
 ]
 const HEADING: Record<Kind, string> = {
   merged: 'Merged', failed: 'Failed or cancelled', closed: 'Closed without a merge', new: 'New and triaged', items: 'Last daily’s action items',
@@ -75,15 +77,22 @@ function Item({ repo, i }: { repo: string; i: RecapItem }) {
   )
 }
 
-function List({ repo, recap, kind }: { repo: string; recap: DailyRecap; kind: Kind }) {
+function List({ repo, recap, kind, proposedOnly }: { repo: string; recap: DailyRecap; kind: Kind; proposedOnly?: boolean }) {
   const rows = {
     merged: () => recap.merged.map((m) => <Merged key={m.number} repo={repo} m={m} />),
     failed: () => recap.failed.map((f) => <Failed key={`${f.ticket}-${f.run_seq}`} repo={repo} f={f} />),
     closed: () => recap.closed.map((t) => <Ticket key={t.number} repo={repo} t={t} kind="closed" />),
     new: () => recap.new.map((t) => <Ticket key={t.number} repo={repo} t={t} kind="new" />),
-    items: () => recap.items.map((i) => <Item key={i.id} repo={repo} i={i} />),
+    items: () => (proposedOnly ? proposedOf(recap) : recap.items).map((i) => <Item key={i.id} repo={repo} i={i} />),
   }[kind]()
-  return <ul className="divide-y overflow-hidden rounded-xl border bg-card" data-testid={`recap-list-${kind}`}>{rows}</ul>
+  return (
+    <ul
+      className="max-h-80 divide-y overflow-y-auto rounded-xl border bg-card outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      tabIndex={0} aria-label={HEADING[kind]} data-testid={`recap-list-${kind}`}
+    >
+      {rows}
+    </ul>
+  )
 }
 
 /** The start panel's line: "Since Tue 09:12: 4 merged · 1 failed …", each count opens its tickets. */
@@ -95,8 +104,9 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
       <h2 id="daily-since" className="mb-2 text-sm font-medium">Since last daily</h2>
       <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground" data-testid="daily-recap-line">
         <HistoryIcon className="mr-1 size-3.5" aria-hidden />
-        <span>{windowLabel(recap.since, recap.capped)}:</span>
-        {shown.length === 0 && <span>nothing happened</span>}
+        {shown.length === 0
+          ? <span>{recap.capped ? 'Nothing happened in the last 7 days' : `Nothing happened ${windowLabel(recap.since, false).replace(/^Since/, 'since')}`}</span>
+          : <span>{windowLabel(recap.since, recap.capped)}:</span>}
         {shown.map((k, n) => (
           <span key={k.id} className="inline-flex items-center gap-1">
             <button
@@ -111,7 +121,7 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
           </span>
         ))}
       </p>
-      {open && <div id="daily-recap-open" className="mt-2"><List repo={repo} recap={recap} kind={open} /></div>}
+      {open && <div id="daily-recap-open" className="mt-2"><List repo={repo} recap={recap} kind={open} proposedOnly /></div>}
     </section>
   )
 }

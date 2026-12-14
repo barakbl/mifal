@@ -28,7 +28,7 @@ describe('DailyHistory', () => {
       total: 2, limit: 20, offset: 0,
     })
     renderHistory()
-    expect(await screen.findByTestId('daily-window-2')).toHaveTextContent(/^Since \w{3} \d\d:\d\d$/)
+    expect(await screen.findByTestId('daily-window-2')).toHaveTextContent(/^Since \w{3} 9 Dec · \d\d:\d\d$/)
     expect(screen.getByTestId('daily-window-1')).toHaveTextContent('Last 7 days')
   })
 
@@ -52,7 +52,16 @@ describe('DailyHistory', () => {
     m.listDailies.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
     renderHistory()
     expect(await screen.findByTestId('daily-history-empty')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Start the first daily' })).toHaveAttribute('href', '/r/widgets')
+    expect(screen.getByRole('button', { name: 'Start the first daily' })).toHaveAttribute('href', '/r/widgets')
+  })
+
+  it('does not make Base UI warn about a link rendered as a button', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    m.listDailies.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
+    renderHistory()
+    await screen.findByTestId('daily-history-empty')
+    expect(err.mock.calls.filter((c) => String(c[0]).includes('nativeButton'))).toEqual([])
+    err.mockRestore()
   })
 
   it('shows the error with its status and retries', async () => {

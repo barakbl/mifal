@@ -60,7 +60,7 @@ function Typing({ name }: { name: string }) {
       <p className="text-sm text-muted-foreground">
         <span className="font-medium text-foreground">{name}</span> is speaking
         <span className="ml-1 inline-flex gap-0.5 align-middle" aria-hidden>
-          {[0, 1, 2].map((i) => <span key={i} className="size-1 animate-pulse rounded-full bg-muted-foreground" style={{ animationDelay: `${i * 150}ms` }} />)}
+          {[0, 1, 2].map((i) => <span key={i} className="size-1 motion-safe:animate-pulse rounded-full bg-muted-foreground" style={{ animationDelay: `${i * 150}ms` }} />)}
         </span>
       </p>
     </div>

@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -50,7 +51,7 @@ describe('DailyPage', () => {
     renderDaily()
     const section = await screen.findByTestId('daily-recap-section')
     expect(section).toHaveTextContent('Since last daily')
-    expect(screen.getByTestId('daily-recap-window')).toHaveTextContent(/Since \w{3} \d\d:\d\d/)
+    expect(screen.getByTestId('daily-recap-window')).toHaveTextContent(/Since \w{3} 9 Dec · \d\d:\d\d/)
     expect(within(section).getByTestId('recap-merged-21')).toHaveTextContent('Dark mode')
     expect(within(section).getByRole('link', { name: '#21' })).toHaveAttribute('href', '/r/widgets/runs/21/2')
     expect(within(section).getByRole('link', { name: '#22' })).toHaveAttribute('href', '/r/widgets/runs/22/1')
@@ -58,6 +59,18 @@ describe('DailyPage', () => {
     expect(within(section).getByTestId('recap-new-24')).toHaveTextContent('from daily action item')
     expect(within(section).getByTestId('recap-item-i1')).toHaveTextContent('still proposed')
     expect(section.compareDocumentPosition(screen.getByTestId('daily-summary-text')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('announces the transcript once', async () => {
+    m.getDaily.mockResolvedValue(view(7))
+    renderDaily()
+    await screen.findByTestId('daily-transcript')
+    expect(screen.getAllByLabelText('Transcript').filter((el) => !el.matches('[role=tab]'))).toHaveLength(1)
+  })
+
+  it('the history page links back to the repo', async () => {
+    renderApp(<DailyPage />, { path: '/r/widgets/dailies', route: '/r/:repo/dailies' })
+    expect(await screen.findByRole('button', { name: /Back to widgets/ })).toHaveAttribute('href', '/r/widgets')
   })
 
   it('shows no recap section for a daily from before the recap', async () => {
@@ -252,9 +265,10 @@ describe('DailyPage', () => {
       m.getDaily.mockResolvedValue(view(7, { item_list: [opened, item('b')] }))
       await userEvent.click(within(card).getByRole('button', { name: /create ticket/i }))
       const board = await screen.findByTestId('daily-board')
-      expect(within(board).queryByText('Old')).toBeNull()
-      expect(board).toHaveValue('bugs')
-      await userEvent.selectOptions(board, 'feat')
+      expect(board).toHaveTextContent('Bugs')
+      await userEvent.click(board)
+      expect(screen.queryByRole('option', { name: 'Old' })).toBeNull()
+      await userEvent.click(await screen.findByRole('option', { name: 'Features' }))
       const title = screen.getByTestId('daily-ticket-title')
       await userEvent.clear(title)
       await userEvent.type(title, 'Sharper title')
@@ -265,6 +279,18 @@ describe('DailyPage', () => {
       )
       await waitFor(() => expect(screen.getByTestId('daily-item-a')).toHaveTextContent('Opened as #42 on feat'))
       await waitFor(() => expect(screen.queryByTestId('daily-board')).toBeNull())
+    })
+
+    it('a new ticket refreshes the boards and issues, not every query of the repo', async () => {
+      const card = await open()
+      m.decideDailyItem.mockResolvedValue(item('a', { status: 'ticket', ticket: 42, board: 'bugs', url: 'https://example.test/42' }))
+      const spy = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+      await userEvent.click(within(card).getByRole('button', { name: /create ticket/i }))
+      await screen.findByTestId('daily-board')
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Create ticket' }))
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['repo', 'widgets', 'issue'] }))
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: ['repo', 'widgets'] })
+      spy.mockRestore()
     })
 
     it('keeps the item a proposal and shows the error when it fails', async () => {
