@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ...settings import load_manager
+from .. import progress
 from . import detect, facts, store
 
 if TYPE_CHECKING:
