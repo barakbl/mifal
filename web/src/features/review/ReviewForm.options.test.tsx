@@ -119,6 +119,14 @@ describe('Accept all recommended', () => {
     await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['Postgres', '80'], note: '' }))
   })
 
+  it('keeps an answer the user already typed', async () => {
+    open([q('a', 'Which db?', ['SQLite', 'Postgres'], 'Postgres'), q('b', 'Which port?', ['80', '8080'], 'b1')])
+    await userEvent.click(await screen.findByTestId('option-0-other'))
+    await userEvent.type(screen.getByTestId('answer-0'), 'DuckDB')
+    await userEvent.click(screen.getByTestId('accept-all-recommended'))
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('test', 7, { answers: ['DuckDB', '8080'], note: '' }))
+  })
+
   it('is not offered when nothing is recommended', async () => {
     open([q('a', 'Which db?', ['SQLite', 'Postgres'])])
     await screen.findByTestId('option-0-a0')

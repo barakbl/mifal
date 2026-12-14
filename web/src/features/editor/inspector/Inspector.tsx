@@ -410,7 +410,9 @@ function PreviewLoading() {
 function WaitInput({ id, value, disabled, resetKey, onChange }: { id: string; value: number | null; disabled: boolean; resetKey: string; onChange: (v: number | null) => void }) {
   const [text, setText] = useState(value == null ? '' : String(value))
   const [key, setKey] = useState(resetKey)
-  if (key !== resetKey) {
+  const [focused, setFocused] = useState(false)
+  const shown = text === '' ? null : Number(text)
+  if (key !== resetKey || (!focused && value !== shown)) {
     setKey(resetKey)
     setText(value == null ? '' : String(value))
   }
@@ -418,6 +420,7 @@ function WaitInput({ id, value, disabled, resetKey, onChange }: { id: string; va
     <Input
       id={id}
       data-testid="inspector-ci-wait"
+      onFocus={() => setFocused(true)}
       type="number"
       min={1}
       max={240}
@@ -432,6 +435,7 @@ function WaitInput({ id, value, disabled, resetKey, onChange }: { id: string; va
         else if (Number.isFinite(n) && n >= 1 && n <= 240) onChange(Math.round(n))
       }}
       onBlur={() => {
+        setFocused(false)
         if (text === '') return
         const n = Math.min(240, Math.max(1, Math.round(Number(text)) || 1))
         setText(String(n))

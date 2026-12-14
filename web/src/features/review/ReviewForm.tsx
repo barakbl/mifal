@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { Link, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import { ArrowRightIcon, CheckCheckIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, InboxIcon, RotateCwIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -335,10 +336,12 @@ function ReviewFormBody({
   const recommendedCount = review.question_items?.filter((q) => recommendedOption(q)).length ?? 0
   const acceptAll = async () => {
     if (busy || stale) return
-    const answers = review.questions.map((_, i) => recommendedOption(review.question_items?.[i])?.label ?? draft.answers[i] ?? '')
+    const answers = review.questions.map((_, i) => draft.answers[i]?.trim() ? draft.answers[i] : (recommendedOption(review.question_items?.[i])?.label ?? ''))
     update({ ...draft, answers })
     if (answers.every((a) => a.trim() !== '')) {
       settle(await answer.mutateAsync({ answers: answers.map((a) => a.trim()), note: draft.note.trim() }))
+    } else {
+      toast.info('Some questions have no recommendation: answer them to send.')
     }
   }
   const closeIssue = async () => settle(await close.mutateAsync({ note: closeNote.trim() }))
