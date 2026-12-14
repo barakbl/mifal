@@ -222,6 +222,20 @@ Two `conflict` messages: "the rebase could not resolve the merge conflict" (a re
 listed) and "main kept moving while the merge waited" (the bound above). The issue comment, the card's merge detail and the
 steps use the same wording; the comment names the PR that moved main.
 
+### One CI per ticket: `tests_in: ci` (#838)
+
+For a repo whose tests run only in CI the run never waits for GitHub CI (docs/workflows.md); the turn is where CI counts:
+
+- branch up to date with the base **and** CI green on that head → merge at once, no new CI
+- CI already **red** on the current head when the turn starts → the turn goes straight to a Fix (Coder) round with the failing
+  tests and text (#825); the PR keeps its place (`keeps_place`) and the next PR takes the turn
+- behind → rebase → push (the push cancels the old CI run) → wait for the CI on the new head → merge
+- red CI in the turn (after one rerun of flaky jobs) or a conflict the Coder cannot resolve → Fix round, place kept
+
+No local tests run after a rebase: the merge stage's `merge-tests` step is skipped, and so are the Stacker's targeted tests
+after a restack or retarget; the rebased head is pushed and its CI must be green to merge. Every failing test then goes to
+the Coder (the tests ran only in CI). `tests_in: local` keeps today's flow.
+
 ## Where it shows
 
 - **The card in its turn** shows what the turn is doing: a live icon (rebase, Coder resolving, tests, Coder fixing,

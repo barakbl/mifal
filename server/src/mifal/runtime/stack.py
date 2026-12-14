@@ -432,6 +432,9 @@ class Stacker:
 
         rt, git = self.rt, self.rt.ports.git
         assert git is not None
+        if load_settings(rt.project).tests_in == "ci":  # #838: the rebased head's CI must be green to merge anyway
+            self._event(rec, "info", "No local tests after the rebase: the tests run in CI after the push")
+            return None
         wt = rt.paths.worktree(rec.ticket)
         changed = await asyncio.to_thread(git.changed_files, wt, base_ref)
         tests = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
@@ -646,7 +649,7 @@ class Stacker:
                         if force:
                             return False
                         raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
-                    tested = moved == "moved"
+                    tested = moved == "moved" and load_settings(rt.project).tests_in != "ci"
                     rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
                     if rebased != local:
                         self._add_step_sha(rec.ticket, rebased)

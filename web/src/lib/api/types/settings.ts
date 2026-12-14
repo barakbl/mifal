@@ -184,6 +184,7 @@ export interface RepoSettings {
   /** "Local tests": null = inherit (everything) */
   local_tests?: 'everything' | 'near_change' | null
   merge_tests?: 'local' | 'ci' | null
+  tests_in?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
   /** the board manager's overrides (docs/manager.md): null or an unlisted action inherits the global value */
   manager?: ManagerOverrides
@@ -228,6 +229,8 @@ export interface RepoSettingsView {
   merge_tests_default: 'local' | 'ci'
   /** why: "this repo has CI", "the merge rules require checks", "this repo has no CI" */
   merge_tests_reason: string
+  tests_in_default: 'local' | 'ci'
+  tests_in_reason: string
 }
 
 export type RepoState = 'ok' | 'missing' | 'not_git'

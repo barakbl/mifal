@@ -287,6 +287,9 @@ REPAIR_NOTE = (
 RERUN_SUFFIX = " (rerun after flake)"  # the name suffix of the one automatic rerun of a check
 
 
+TESTS_IN_CI_SUMMARY = "Tests run in CI"
+
+
 @dataclass
 class _DiffSnap:
     """What one step's readers share of the run's diff (issue #257); `head` is the commit `stat` and `patch` describe."""
@@ -3478,6 +3481,12 @@ class RunExecutor:
             from . import net_first_node
 
             return await net_first_node.run(self, step)
+        if kind == "test" and env.settings.tests_in == "ci":  # #838: the tests run only in GitHub CI (the merge turn's)
+            step.check_kind = kind
+            step.summary = TESTS_IN_CI_SUMMARY
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "pass"
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id

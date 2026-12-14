@@ -1062,3 +1062,29 @@ def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path
 
     asyncio.run(main([1, 0], False))  # a flake: the second try passes, the restack goes on
     asyncio.run(main([1, 1], True))  # failed twice: reported
+
+
+def test_a_ci_repo_runs_no_local_tests_after_a_restack_or_retarget(tmp_path, monkeypatch):
+    """#838: `tests_in: ci` pushes the rebased head with no targeted tests; CI on that head must be green to merge."""
+    from mifal import profile as repo_profile
+    from mifal.runtime import checks_runner, targeted_tests
+    from mifal.runtime.stack import Stacker
+    from mifal.schemas import RepoProfile, RepoSettings, VerifiedCommand
+    from mifal.settings import save_repo_settings
+
+    async def main():
+        h = await stacked_pair(tmp_path / "ci")
+        save_repo_settings(h.project, RepoSettings(tests_in="ci"))
+        repo_profile.save_profile(h.project, RepoProfile(
+            status="unverified", commands={"test": VerifiedCommand(kind="test", command="pytest -q")}))
+        monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: ["tests/test_x.py"])
+
+        async def boom(*a, **k):
+            raise AssertionError("no local test runs in a ci repo")
+
+        monkeypatch.setattr(checks_runner, "run_shell", boom)
+        assert await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main") is None
+        monkeypatch.undo()
+        await h.rt.stop()
+
+    asyncio.run(main())

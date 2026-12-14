@@ -35,6 +35,8 @@ const view = (o: RepoSettings): RepoSettingsView => ({
   manager: MANAGER_DEFAULTS,
   merge_tests_default: 'ci',
   merge_tests_reason: 'this repo has CI',
+  tests_in_default: 'ci',
+  tests_in_reason: 'this repo has CI',
   effective: { repo: null, base_branch: null, poll_interval_s: 30, max_concurrent: o.max_concurrent ?? 3, default_model: o.default_model ?? global.default_model, default_effort: o.default_effort ?? global.default_effort, limits: { ...global.limits, ...(o.limits.agent_max_turns ? { agent_max_turns: o.limits.agent_max_turns } : {}) } },
 })
 
@@ -156,7 +158,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, reuse_agent_tests: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
-      labels_locked: null, local_tests: null, merge_tests: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
+      labels_locked: null, local_tests: null, merge_tests: null, tests_in: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
       manager: NO_MANAGER_OVERRIDES, web_access: { domains: [], roles: ['planner', 'coder'], ask: true, hold_minutes: 10, builtin: true, added: [] },
     })
   })
@@ -192,6 +194,28 @@ describe('RepoSettingsPage', () => {
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).merge_tests).toBe('local')
     await userEvent.click(within(row).getByTestId('override-reset'))
     expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
+  })
+
+  it('shows the Merge tests row following Tests run in when the repo has no CI of its own', async () => {
+    m.getRepoSettings.mockResolvedValue({ ...view(overrides), merge_tests_default: 'local', merge_tests_reason: 'this repo has no CI', tests_in_default: 'ci' })
+    renderPage()
+    const row = await screen.findByTestId('row-merge-tests')
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (follows Tests run in)')
+  })
+
+  it('shows the Tests run in default with its reason and saves an override', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-tests-in')
+    expect(trigger).toHaveTextContent('Default (GitHub CI only)')
+    const row = screen.getByTestId('row-tests-in')
+    expect(within(row).getByTestId('tests-in-effective')).toHaveTextContent('GitHub CI only (default: this repo has CI)')
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'On this Mac' }))
+    expect(within(row).getByTestId('tests-in-effective')).toHaveTextContent('On this Mac (set for this repo)')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).tests_in).toBe('local')
   })
 
   it('has a Local tests row: picks Near the change, shows Overridden, saves it and resets to null', async () => {

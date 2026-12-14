@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from . import flaky, flaky_guard, flaky_tickets, merge_store, quarantine_edit, stability, test_time
 from . import merge_manager as mm
 from .runtime import junit, targeted_tests
+from .settings import load_settings
 from .runtime.ports import GhCheck, GhPr, GitError, GitHubError
 
 if TYPE_CHECKING:
@@ -397,15 +398,17 @@ class CiRecovery:
             return await self._rerun_jobs(head, scan, st, detail, "No test failed")
         ids = ", ".join(scan.failed[:10])
         rebased = self.s.rebase_context  # `merge_tests: ci`: the tests only ran in GitHub, so every failure is sent back
-        if rebased is not None:
+        tests_in_ci = load_settings(self.s.project).tests_in == "ci"  # #838: CI is the only place the tests ran
+        ci_only = rebased is not None or tests_in_ci
+        if ci_only:
             mapped = list(scan.failed)
         else:
             selected = await self._selected(pr)
             mapped = [t for t in scan.failed if is_mapped(t, selected)]
         known = await asyncio.to_thread(flaky.known_flaky, self.engine, scan.failed)
         real = [t for t in mapped if t not in known]
-        if rebased is None and not real and auto and scan.run_id is not None and st["rerun"] < RERUN_LIMIT:
-            # every failing test is known flaky or outside the PR: the Coder cannot fix it, a rerun may pass
+        if not real and auto and scan.run_id is not None and st["rerun"] < RERUN_LIMIT and (not ci_only or mapped):
+            # every failing test is known flaky (or, outside `tests_in: ci`, outside the PR): the Coder cannot fix it, a rerun may pass
             why = "Every failing test is known flaky or outside this PR"
             return await self._rerun_jobs(head, scan, st, detail, why, triage="known flaky or outside the PR: ")
         if real and auto and st["feedback"] < FEEDBACK_LIMIT:

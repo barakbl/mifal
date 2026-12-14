@@ -333,6 +333,20 @@ def _check_disk(project: Project, runtime: DoctorRuntime | None) -> DoctorCheck:
     return _check("disk", "Disk", "ok", detail)
 
 
+def _check_tests_in(project: Project, engine: Engine) -> list[DoctorCheck]:
+    """Warn when the repo has CI but sets `tests_in: local`: every ticket then tests on this Mac and again in CI (#838)."""
+    if load_repo_settings(project).tests_in != "local":
+        return []
+    default = merge_tests_default.compute(project, engine)
+    if default.value != "ci":
+        return []
+    return [_check(
+        "tests_in", "Tests run in", "warn",
+        f"tickets test locally and in CI ({default.reason}).",
+        "Set Repo settings → Tests run in to 'GitHub CI', or remove the override.",
+    )]
+
+
 def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
     """Warn when the repo has CI but sets `merge_tests: local`: the merge line then tests after a rebase and CI runs the
     full suite again on the same commit. Silent otherwise (the effective value is shown in Repo settings)."""
@@ -373,6 +387,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             _check_workflows(project, db, [m.id for m in WorkflowStore(project).list() if m.active_version is not None]),
             _check_disk(project, runtime),
             *_check_merge_tests(project, db),
+            *_check_tests_in(project, db),
         ]
     finally:
         if own_engine:

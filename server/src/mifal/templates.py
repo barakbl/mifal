@@ -121,6 +121,8 @@ def ensure_template_files(project: Project, graph: WorkflowGraph) -> list[str]:
     return written
 
 
+# The Tests (`n_tests`) and GitHub CI (`n_ci`) nodes are skipped at runtime when the repo sets `tests_in: ci` (#838);
+# the stored graph is not edited, so a `local` repo keeps the same workflow.
 CI_NODE_ID = "n_ci"
 
 

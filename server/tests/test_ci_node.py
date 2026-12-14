@@ -694,3 +694,28 @@ def test_a_branch_upload_that_failed_on_the_network_is_tried_again_but_a_rejecte
     with pytest.raises(RunFailure):
         go(down)
     assert down.uploads == 3
+
+
+def test_a_ci_repo_skips_the_tests_and_the_ci_wait_and_the_pr_is_ready_after_the_reviews(tmp_path):
+    """#838: `tests_in: ci` skips the Tests node and does not wait for CI in the run (the merge turn's CI counts)."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    async def main():
+        h = ci_harness(tmp_path)
+        save_repo_settings(h.project, RepoSettings(tests_in="ci"))
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle(60)
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        tests = next(s for s in rec.steps if s.check_kind == "test")
+        assert (tests.outcome, tests.summary) == ("pass", "Tests run in CI")
+        (ci,) = ci_steps(h, n)
+        assert ci.outcome == "pass" and ci.summary == "CI runs in the merge turn" and not ci.ci_heads
+        assert any(s.node_name == "Lint" or s.check_kind == "lint" for s in rec.steps)
+        pr = h.gh.state.prs[0]
+        assert not pr.draft and "## Steps" in pr.body  # opened as a draft, ready after the reviews
+        await h.rt.stop()
+
+    run(main())

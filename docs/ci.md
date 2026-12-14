@@ -284,6 +284,13 @@ stage skips the local Tests and Fix after rebase steps, pushes the rebased head 
 Red CI after such a rebase is rerun once (flakes) and then goes back to the Coder with the failing tests and the base
 commits that came in (docs/merge-stage.md, "Red CI"). Use it when CI runs the whole suite on every push.
 
+## Tests only in CI: `tests_in` (#838)
+
+With `tests_in: ci` (the default for a repo with a `pull_request` workflow) the run skips the local Tests node and does not wait
+for CI: the GitHub CI node pushes, opens the draft PR and is skipped. GitHub still runs CI on every push; the merge turn uses
+that run when it is already there (up to date and green: merge; red: Fix round) and otherwise rebases, pushes and waits for the
+one CI on the exact code that merges. `tests_in: local` keeps the old flow. Details: docs/workflows.md, docs/merge-stage.md.
+
 ## Same head, nothing changed (#520)
 
 The GitHub CI step remembers the heads it judged red in this run (`ci_red_heads`). When the Coder changes nothing and

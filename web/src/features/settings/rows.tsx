@@ -429,7 +429,7 @@ const MERGE_TESTS_LABELS = { ci: 'In GitHub CI only', local: 'On this Mac (targe
 const MERGE_TESTS_EFFECTIVE = { ci: 'In GitHub CI only', local: 'On this Mac, targeted tests' } as const
 
 /** Per-repo "Tests after a rebase": Default (computed from the repo's CI, with its reason) / On this Mac / In GitHub CI only. */
-export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string }) {
+export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '', testsIn = 'local' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string; testsIn?: 'local' | 'ci' }) {
   const f = useFieldIds()
   const value = values.merge_tests ?? INHERIT
   const items = [
@@ -438,7 +438,8 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
     { value: 'ci', label: MERGE_TESTS_LABELS.ci },
   ]
   const overridden = value !== INHERIT
-  const effective = overridden ? (value as 'local' | 'ci') : defaultValue
+  const followsTestsIn = !overridden && testsIn === 'ci' && defaultValue !== 'ci' // "Tests run in: GitHub CI" makes this CI too, unless set here
+  const effective = overridden ? (value as 'local' | 'ci') : followsTestsIn ? 'ci' : defaultValue
   return (
     <SettingRow label="Tests after a rebase" htmlFor={f.id} descId={f.descId} testId="row-merge-tests" badge={<OverrideBadge overridden={overridden} />} help={MERGE_TESTS_HELP}>
       <div className="flex items-center gap-1.5">
@@ -457,9 +458,53 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
       <p id={`${f.descId}-effective`} data-testid="merge-tests-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
         {overridden
           ? `${MERGE_TESTS_EFFECTIVE[effective]} (set for this repo)`
-          : `${MERGE_TESTS_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
+          : followsTestsIn
+            ? `${MERGE_TESTS_EFFECTIVE[effective]} (follows Tests run in)`
+            : `${MERGE_TESTS_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
       </p>
       <p data-testid="merge-tests-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
+    </SettingRow>
+  )
+}
+
+const TESTS_IN_HELP =
+  'Where a ticket\'s tests run. GitHub CI: the run skips its Tests and CI steps and the merge turn waits for the one CI on the rebased head; a red CI goes back to the Coder. On this Mac: the Tests step runs here as before.'
+
+const TESTS_IN_LABELS = { ci: 'GitHub CI only', local: 'On this Mac' } as const
+const TESTS_IN_EFFECTIVE = { ci: 'GitHub CI only', local: 'On this Mac' } as const
+
+/** Per-repo "Tests run in": Default (computed from the repo's CI, with its reason) / On this Mac / GitHub CI only. */
+export function TestsInRow({ values, set, defaultValue = 'local', reason = '' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string }) {
+  const f = useFieldIds()
+  const value = values.tests_in ?? INHERIT
+  const items = [
+    { value: INHERIT, label: `Default (${defaultValue === 'ci' ? 'GitHub CI only' : 'on this Mac'})` },
+    { value: 'local', label: TESTS_IN_LABELS.local },
+    { value: 'ci', label: TESTS_IN_LABELS.ci },
+  ]
+  const overridden = value !== INHERIT
+  const effective = overridden ? (value as 'local' | 'ci') : defaultValue
+  return (
+    <SettingRow label="Tests run in" htmlFor={f.id} descId={f.descId} testId="row-tests-in" badge={<OverrideBadge overridden={overridden} />} help={TESTS_IN_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('tests_in', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-tests-in" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="tests run in" onClick={() => set('tests_in', INHERIT)} />}
+      </div>
+      <p id={`${f.descId}-effective`} data-testid="tests-in-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
+        {overridden
+          ? `${TESTS_IN_EFFECTIVE[effective]} (set for this repo)`
+          : `${TESTS_IN_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
+      </p>
+      <p data-testid="tests-in-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
     </SettingRow>
   )
 }

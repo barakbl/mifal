@@ -1543,6 +1543,41 @@ def test_a_repo_with_ci_and_no_merge_tests_value_skips_the_tests_after_a_rebase(
     assert state_of(live, pr) == "merged"
 
 
+def test_tests_in_ci_rebases_a_behind_pr_without_local_tests_and_merges_the_pushed_head(live, stage_env):
+    """#838: behind -> rebase -> push -> the one CI on that head -> merge; `merge_tests` is unset and follows `tests_in`."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    ran, _, pushes = stage_env
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = clean_pr(live, 362)
+    land_on_main(live, "another change (#498)")
+
+    assert merge(live, 362) == {362: "merged"}
+
+    assert ran == []  # no local test command
+    steps = stage(live, 362)["steps"]
+    tests_step = next(s for s in steps if s["name"] == "Tests")
+    assert tests_step["status"] == "skipped" and tests_step["detail"] == merge_stage.TESTS_IN_CI
+    assert pushes == [("mifal/issue-362", True)]
+    assert state_of(live, pr) == "merged"
+
+
+def test_tests_in_ci_merges_an_up_to_date_pr_at_once_with_no_rebase_push_or_tests(live, stage_env):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    ran, _, pushes = stage_env
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = clean_pr(live, 363)
+
+    assert merge(live, 363) == {363: "merged"}
+
+    assert ran == [] and pushes == []
+    assert not any(s["name"].startswith(("Tests", "Push")) for s in stage(live, 363)["steps"])
+    assert state_of(live, pr) == "merged"
+
+
 def test_moved_by_reads_the_pr_named_by_the_tip_commit_without_listing_every_merged_pr():
     import asyncio
     from types import SimpleNamespace

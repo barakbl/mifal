@@ -37,7 +37,7 @@ log = logging.getLogger("mifal.manager")
 
 MAX_NOTE = 4000
 #: the settings `change_setting` may touch; anything else is refused
-SETTING_ALLOWLIST = ("max_concurrent", "max_concurrent_checks", "local_tests", "merge_tests")
+SETTING_ALLOWLIST = ("max_concurrent", "max_concurrent_checks", "local_tests", "merge_tests", "tests_in")
 
 
 #: True while the manager applies its own recommendation (`auto.maybe_auto`); an owner's click leaves it False. An answer
