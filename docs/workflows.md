@@ -299,10 +299,11 @@ It is read at runtime: **the stored workflow versions are not edited**, so a `lo
 - `local`: as before. The Tests node (`check_kind: test`) runs on this Mac; the GitHub CI node waits for CI in the run.
 - `ci`: the Tests node runs only the repo's fast repo-wide guard tests (scan tests, docs/ci.md, #849) and is skipped
   ("Tests run in CI") when the repo has none. Lint and typecheck stay local. The GitHub CI node pushes and opens the
-  draft PR, then is skipped ("CI runs in the merge turn") without waiting; the reviewers start right after lint and typecheck.
-  The bar to join the merge line is lint, typecheck, the reviews and the tests the Coder ran near its change. The merge turn
-  (rebase if behind → push → wait for CI on that head → merge) holds the one CI that counts, on the exact code that merges;
-  see docs/merge-stage.md. A red CI goes to a Fix round with the failing tests and their text (#825), and the PR keeps its place.
+  draft PR and **waits for CI in the run (#854)**, in parallel with the reviewers, as in a `local` repo: all jobs settle first,
+  known-flaky jobs are rerun once, and every failing test goes to the Coder in one round. The PR is ready, and joins the merge
+  line, only with lint, typecheck, the guard tests, **green CI and approved reviews**. The merge turn (up to date → merge now,
+  CI is already green on this head; behind → rebase → push → CI on the new head → merge) is in docs/merge-stage.md. A PR that
+  goes red after the run gets a Fix round with the failing tests and their text (#825), and keeps its place.
   `tests_in: ci` also makes `merge_tests` `ci` unless the repo sets that itself.
 
 ## The Net first and Safety net check nodes (`check_kind: net_first` / `net`, issue #693)

@@ -224,10 +224,11 @@ steps use the same wording; the comment names the PR that moved main.
 
 ### One CI per ticket: `tests_in: ci` (#838)
 
-For a repo whose tests run only in CI the run never waits for GitHub CI (docs/workflows.md); the turn is where CI counts:
+For a repo whose tests run only in CI the run waits for GitHub CI in parallel with the reviewers (#854, docs/workflows.md), so only
+a PR with green CI and approved reviews joins the line. The turn:
 
-- branch up to date with the base **and** CI green on that head → merge at once, no new CI
-- CI already **red** on the current head when the turn starts → the turn goes straight to a Fix (Coder) round with the failing
+- branch up to date with the base **and** CI green on that head (the run's `ci` step passed on it) → merge at once, no new CI
+- CI went **red** on the current head after the run (a rerun, a new push) when the turn starts → the turn goes straight to a Fix (Coder) round with the failing
   tests and text (#825); the PR keeps its place (`keeps_place`) and the next PR takes the turn
 - behind → rebase → push (the push cancels the old CI run) → wait for the CI on the new head → merge
 - red CI in the turn (after one rerun of flaky jobs) or a conflict the Coder cannot resolve → Fix round, place kept
