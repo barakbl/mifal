@@ -293,7 +293,8 @@ Existing repos get the node as a **new version** of their default workflow the f
 ### Where the tests run: `tests_in` (issue #838)
 
 A repo setting, `tests_in: ci | local` (Repo settings → "Tests run in", with the reason for the default). The default is `ci`
-when the repo has CI the merge waits for (a workflow on `pull_request`, or merge rules with required checks), else `local`.
+when a `pull_request` workflow runs the repo's tests (a known test runner such as pytest or `npm test`; a lint-only workflow or
+required checks alone do not count), else `local`. Setting `ci` by hand (settings or the merge manager) is refused when no such workflow exists.
 It is read at runtime: **the stored workflow versions are not edited**, so a `local` repo keeps the same workflow.
 
 - `local`: as before. The Tests node (`check_kind: test`) runs on this Mac; the GitHub CI node waits for CI in the run.

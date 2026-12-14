@@ -86,6 +86,20 @@ def test_change_setting_changes_the_four_allowed_keys_and_undo_restores_them(ctx
     assert load_repo_settings(c.project).max_concurrent is None
 
 
+def test_change_setting_tests_in_ci_needs_a_workflow_that_runs_the_tests(ctx):
+    from test_merge_tests_default import add_test_workflow
+
+    c = stub(ctx)
+    k = waiting(ctx, key="tests-in", ticket=3, options=option("change_setting", key="tests_in", value="ci"))
+    with pytest.raises(apply.ApplyError) as exc:
+        go(apply.apply_option(c, k, 0))
+    assert exc.value.status == 409 and "tests_in=ci" in exc.value.message
+    assert load_repo_settings(c.project).tests_in is None
+    add_test_workflow(c.project)
+    choose(c, "change_setting", ticket=4, key="tests_in", value="ci")
+    assert load_repo_settings(c.project).tests_in == "ci"
+
+
 def test_change_setting_refuses_an_invalid_value(ctx):
     c = stub(ctx)
     k = waiting(ctx, key="bad", ticket=3, options=option("change_setting", key="max_concurrent", value=99))

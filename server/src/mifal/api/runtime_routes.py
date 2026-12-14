@@ -21,6 +21,7 @@ from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
 from .. import merge_manager
+from .. import merge_tests_default
 from .. import phone_audit as phone_audit_mod
 from .. import settings as settings_mod
 from .. import entries as entries_mod
@@ -1099,7 +1100,12 @@ def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
     default = body.default_workflow
     if default is not None and not WorkflowStore(_project(request)).exists(default):
         raise HTTPException(422, f"default workflow {default!r} does not exist")
-    saved = settings_mod.save_repo_settings(_project(request), body)
+    project = _project(request)
+    if body.tests_in == "ci" and settings_mod.load_repo_settings(project).tests_in != "ci":
+        refusal = merge_tests_default.refuse_tests_in_ci(project)
+        if refusal:
+            raise HTTPException(422, refusal)
+    saved = settings_mod.save_repo_settings(project, body)
     bus = _bus(request)
     bus.runtime()
     bus.board()

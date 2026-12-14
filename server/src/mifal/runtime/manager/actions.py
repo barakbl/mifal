@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session, col, select
 
 from ... import merge_manager as mm
+from ... import merge_tests_default
 from ... import triage as triage_mod
 from ...db import IssueRow, ManagerProblemRow
 from ...home import load_global_settings, save_global_settings
@@ -513,6 +514,10 @@ async def _change_setting(ctx: RepoContext, row: ManagerProblemRow, p: SettingPa
     if p.key not in SETTING_ALLOWLIST:
         raise ApplyError(409, f"The manager may not change {p.key!r}; it may change {', '.join(SETTING_ALLOWLIST)}")
     old = _setting_now(ctx, p.key)
+    if p.key == "tests_in" and p.value == "ci" and old != "ci":
+        refusal = await asyncio.to_thread(merge_tests_default.refuse_tests_in_ci, ctx.project)
+        if refusal:
+            raise ApplyError(409, refusal)
     await asyncio.to_thread(_write_setting, ctx, p.key, p.value)
     return Outcome(f"Changed {p.key}: {old} -> {p.value}.", {"kind": "setting", "key": p.key, "old": old})
 
