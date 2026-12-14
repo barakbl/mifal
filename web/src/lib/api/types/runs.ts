@@ -221,9 +221,17 @@ export type RunEventType =
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'warning' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
   | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
-  | 'label.request' | 'label.reverted' | 'inspector.note' | 'inspector.note_hidden'
+  | 'label.request' | 'label.reverted' | 'inspector.note' | 'inspector.note_hidden' | 'run.held' | 'run.released'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
-export interface StackHold { blocker: number; reason: string; since: string }
+export interface StackHold {
+  /** `stack`: a blocker failed; `inspector`: the umbrella inspector's pause, approved by the owner (#829). Missing = `stack`. */
+  kind?: 'stack' | 'inspector'
+  blocker: number
+  reason: string
+  since: string
+  umbrella?: number | null
+  suggestion?: string | null
+}
 /** stacked umbrellas: the state chip of one sub-ticket */
 export type StackState =
   | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'merged'

@@ -10,7 +10,7 @@ import { PausedPanel, SlotHint, StackProgress, StackTree, buildStackTree } from 
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { stackRetryBlocker: vi.fn(), stackUnstack: vi.fn(), stackCancel: vi.fn() } }
+  return { ...mod, api: { stackRetryBlocker: vi.fn(), stackUnstack: vi.fn(), stackCancel: vi.fn(), holdResume: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -192,5 +192,33 @@ describe('cards', () => {
     renderCard(card(12, 'ready', { blocked_by: [blocker], blocked_waiting: true }))
     expect(screen.getByTestId('blocked-by-12')).toBeInTheDocument()
     expect(screen.queryByTestId('stack-on-12')).not.toBeInTheDocument()
+  })
+
+  it('a sub-ticket the inspector suggests pausing says so and links to the umbrella run (#829)', () => {
+    renderCard(card(12, 'node:coder', { inspector_suggestion: { kind: 'pause', umbrella: 10, key: 'inspector:10:pause:12:ab', link: '/r/widgets/runs/10/1' } }))
+    const badge = screen.getByTestId('inspector-suggestion-12')
+    expect(badge).toHaveTextContent('Inspector suggests pause')
+    expect(within(badge).getByRole('link')).toHaveAttribute('href', '/r/widgets/runs/10/1')
+  })
+
+  it('says re-plan for a re-plan suggestion', () => {
+    renderCard(card(12, 'node:coder', { inspector_suggestion: { kind: 'replan', umbrella: 10, key: 'k', link: '/r/widgets/runs/10/1' } }))
+    expect(screen.getByTestId('inspector-suggestion-12')).toHaveTextContent('Inspector suggests re-plan')
+  })
+
+  it('a run the inspector paused shows the reason and Resume, not the stack panel (#829)', async () => {
+    m.holdResume.mockResolvedValue({})
+    const hold = { kind: 'inspector' as const, blocker: 0, reason: 'its plan builds on a changed file', since: '2026-11-18T12:00:00Z', umbrella: 10 }
+    renderCard(card(12, 'node:coder', { run: run({ ticket: '12', stack_hold: hold }) }))
+    expect(screen.getByTestId('inspector-hold-text')).toHaveTextContent('Paused by the umbrella inspector: its plan builds on a changed file')
+    expect(screen.queryByTestId('stack-paused')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('inspector-hold-resume'))
+    await waitFor(() => expect(m.holdResume).toHaveBeenCalledWith(expect.anything(), 12))
+  })
+
+  it('an umbrella card does not call an inspector pause a paused stack', () => {
+    const hold = { kind: 'inspector' as const, blocker: 0, reason: 'x', since: '2026-11-18T12:00:00Z', umbrella: 10 }
+    renderCard(umbrellaCard({ sub_tickets: [subTicket(11, 'paused', { stack_hold: hold })], stack_hold: hold }))
+    expect(screen.queryByTestId('stack-paused')).not.toBeInTheDocument()
   })
 })

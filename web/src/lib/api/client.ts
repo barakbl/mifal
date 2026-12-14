@@ -296,6 +296,8 @@ export const api = {
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
   markReady: (repo: string, n: number) => req<Board>('POST', r(repo, `/issues/${n}/mark-ready`)),
   stackRetryBlocker: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/retry-blocker`)),
+  /** lift the umbrella inspector's pause on a run (#829) */
+  holdResume: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/hold/resume`)),
   stackUnstack: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/unstack`)),
   stackCancel: (repo: string, n: number) => req<RunSummary[]>('POST', r(repo, `/issues/${n}/stack/cancel-stack`)),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),

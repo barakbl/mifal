@@ -115,6 +115,27 @@ class NoteSiblingParams(_Params):
     note_id: str = Field(min_length=1, max_length=40)
 
 
+class PauseRunParams(_Params):
+    """The inspector's pause: the sibling `ticket` is held, with the reason and the evidence the owner read."""
+
+    umbrella: int
+    ticket: int
+    reason: str = Field(min_length=1, max_length=1200)
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ReplanParams(_Params):
+    """The inspector's re-plan: the sibling `ticket` goes back to its Planner, which reads `note`."""
+
+    umbrella: int
+    ticket: int
+    note: str = Field(default="", max_length=MAX_NOTE)
+    reason: str = Field(min_length=1, max_length=1200)
+    cause: str = Field(default="", max_length=200)
+    source: int | None = None
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+
+
 class TextParams(_Params):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -553,6 +574,94 @@ async def _undo_note_sibling(ctx: RepoContext, data: dict[str, Any]) -> str:
     return await asyncio.to_thread(inspector.hide, rt, umbrella, str(data["note_id"]))
 
 
+#: the actions only the umbrella inspector uses: the board manager is never offered them
+INSPECTOR_ONLY = ("note_sibling", "pause_run", "replan")
+
+
+async def _pause_run(ctx: RepoContext, row: ManagerProblemRow, p: PauseRunParams, label: str) -> Outcome:
+    from ...schemas import StackHold
+    from ..runindex import now_iso
+    from ..states import is_active
+
+    rt = _runtime(ctx)
+    record = rt.index.latest_for_issue(p.ticket)
+    if record is None:
+        raise ApplyError(404, f"#{p.ticket} has no runs")
+    if not is_active(record.status):
+        raise ApplyError(409, f"The run of #{p.ticket} is {record.status}: there is nothing to pause")
+    if record.stack_hold is not None:
+        raise ApplyError(409, f"The run of #{p.ticket} is paused already")
+    hold = StackHold(kind="inspector", reason=p.reason, since=now_iso(), umbrella=p.umbrella, suggestion=row.key)
+    await rt.stack.hold_run(record, hold)
+    return Outcome(f"Paused #{p.ticket}: {p.reason}", {"kind": "release_hold", "ticket": p.ticket})
+
+
+async def _undo_pause_run(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    await _runtime(ctx).release_hold(n)
+    return f"Lifted the pause of #{n}: its run goes on."
+
+
+def _replan_text(p: ReplanParams) -> str:
+    lines = ["**The umbrella inspector asks for a new plan**", "", p.reason.strip()]
+    if p.note.strip():
+        lines += ["", f"**What to do:** {p.note.strip()}"]
+    if p.evidence:
+        lines += ["", "_Evidence: " + ", ".join(p.evidence) + "._"]
+    return "\n".join(lines)
+
+
+async def _replan(ctx: RepoContext, row: ManagerProblemRow, p: ReplanParams, label: str) -> Outcome:
+    """Send the sibling back to its Planner, by where it is: mid-run (stop at the next step boundary, a new run reads the
+    note), a succeeded run with an open PR (a feedback run), or already merged (a follow-up ticket)."""
+    from ...schemas import InspectorEvidence, InspectorNote
+    from .. import inspector
+    from ..runindex import now_iso
+    from ..states import is_active
+
+    rt = _runtime(ctx)
+    n = p.ticket
+    latest = rt.index.latest_for_issue(n)
+    if latest is None:
+        raise ApplyError(404, f"#{n} has no runs")
+    text = _replan_text(p)[:MAX_NOTE]
+    if latest.pr is not None and latest.pr.state == "merged":
+        title = f"Follow-up to #{n}: {p.cause or p.reason}"[:200]
+        body = f"{text}\n\n_Opened by the umbrella inspector of #{p.umbrella}: #{n} is merged already._"
+        issue = await asyncio.to_thread(_github(ctx).create_issue, title, body, [])
+        triage_mod.mark_mifal_created(ctx.engine, issue.number)
+        return Outcome(f"#{n} is merged: opened the follow-up #{issue.number}.", {"kind": "close_new", "ticket": issue.number})
+    if latest.status == "succeeded":
+        run = await rt.send_back(n, text)
+        return Outcome(f"Sent #{n} back to its Coder with the note: run {run.seq} is {run.status}.", _new_run(n, run))
+    if not is_active(latest.status):
+        raise ApplyError(409, f"The run of #{n} is {latest.status}: nothing to send back")
+    umbrella = inspector.run_of(rt, p.umbrella)
+    if umbrella is None:
+        raise ApplyError(404, f"Umbrella #{p.umbrella} has no inspector run")
+    note = InspectorNote(
+        id=f"re{row.key[-10:]}", at=now_iso(), sibling=n, source=p.source, cause=p.cause or "re-plan", text=text,
+        why=p.reason, evidence=InspectorEvidence(files=list(p.evidence)), state="pending",
+    )
+    notes = [x for x in inspector.load_notes(rt.paths, umbrella) if x.id != note.id]
+    done = await asyncio.to_thread(inspector.deliver, rt, umbrella, note)
+    notes.append(done)
+    inspector.save_notes(rt.paths, umbrella, notes)
+    how = await rt.replan_run(n)
+    said = {
+        "stopping": "its run stops at the next step boundary and a new run starts at the Planner",
+        "restarted": "its parked run was ended and a new run starts at the Planner",
+        "noted": "its first Planner reads the note",
+    }[how]
+    return Outcome(f"Sent #{n} back for a new plan: {said}.")
+
+
+async def _undo_replan(ctx: RepoContext, data: dict[str, Any]) -> str:
+    if data.get("kind") == "close_new":
+        return await _undo_open_ticket(ctx, data)
+    return await _undo_new_run(ctx, data)
+
+
 def _a(
     name: str, params: type[BaseModel], description: str, run: Run, undo: Undo | None = None, no_undo: str = "",
     applies: tuple[str, ...] | None = None,
@@ -618,6 +727,11 @@ _CATALOG = [
     _a("note_sibling", NoteSiblingParams, "the umbrella inspector's own action: send a stored note to a sibling ticket "
        "(a comment, the next prompt of its run, its Planner brief). Never offered to the board manager.", _note_sibling,
        _undo_note_sibling),
+    _a("pause_run", PauseRunParams, "the umbrella inspector's own action: hold a sibling's run because it would build on "
+       "something that is no longer true. Never offered to the board manager.", _pause_run, _undo_pause_run,
+       applies=ACTIVE_STATUSES),
+    _a("replan", ReplanParams, "the umbrella inspector's own action: send a sibling back to its Planner with a note. "
+       "Never offered to the board manager.", _replan, _undo_replan),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`

@@ -12,7 +12,7 @@ from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime import inspector
 from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, store
-from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorView, RunChatRequest, RunChatResponse
+from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -146,6 +146,31 @@ async def undo(event_id: int, request: Request) -> ManagerActionResult:
     return ManagerActionResult(message=message)
 
 
+def _suggestions(ctx: RepoContext, umbrella: int) -> list[InspectorSuggestion]:
+    """The pauses and re-plans the inspector suggested for this umbrella, newest first: waiting for the owner, approved
+    (with the result and its Undo) or dismissed."""
+    out: list[InspectorSuggestion] = []
+    for row in store.list_problems(ctx.engine):
+        detail = store.data_of(row)
+        if row.kind != "inspector" or detail.get("umbrella") != umbrella or detail.get("action") not in ("pause", "replan"):
+            continue
+        evidence = detail.get("evidence")
+        item = InspectorSuggestion(
+            key=row.key, kind=detail["action"], sibling=row.ticket or 0, source=detail.get("source"),
+            cause=str(detail.get("cause") or ""), reason=str(detail.get("reason") or ""),
+            evidence=[str(e) for e in evidence] if isinstance(evidence, list) else [], at=row.first_seen,
+            state="waiting" if row.state == "waiting_owner" else "dismissed" if row.state == "ignored" else "approved",
+        )
+        if item.state == "approved":
+            for e in store.events_of(ctx.engine, problem_key=row.key, kinds=["owner_choice", "action"]):
+                data = store.data_of(e)
+                if data.get("action") in ("pause_run", "replan"):
+                    item.result, item.event_id, item.undone = str(data.get("result") or ""), e.id, bool(data.get("undone"))
+        out.append(item)
+    out.sort(key=lambda i: i.at, reverse=True)
+    return out
+
+
 @router.get("/umbrella/{number}/inspector", response_model=InspectorView)
 def umbrella_inspector(number: int, request: Request) -> InspectorView:
     """The umbrella run, the flight inspector (#828): its map, journal, notes, what it chose not to act on, and the
@@ -161,8 +186,9 @@ def umbrella_inspector(number: int, request: Request) -> InspectorView:
         for e in store.events_of(ctx.engine, kinds=["action", "decision"])
         if store.data_of(e).get("umbrella") == number and store.data_of(e).get("action") == "note_sibling"
     ]
+    suggestions = _suggestions(ctx, number)
     return InspectorView(
-        run=record.seq, parked=record.status == "waiting", pending_events=inspector.pending_count(paths, record),
+        run=record.seq, suggestions=suggestions, parked=record.status == "waiting", pending_events=inspector.pending_count(paths, record),
         map_md=inspector.read_text(paths, record, inspector.MAP), journal_md=inspector.read_text(paths, record, inspector.JOURNAL),
         notes=inspector.load_notes(paths, record), skipped=list(reversed(inspector.load_skipped(paths, record))), actions=actions,
     )

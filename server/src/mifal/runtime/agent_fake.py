@@ -32,7 +32,8 @@ Issue #25: the default reviewer reads nothing but the diff stat on `[fake:shallo
 until the retry note asks for more) and reads files outside the diff on `[fake:deep]`.
 
 Issue #828: the default planner sets `files` on `[fake:files=a.py,b.py]`; the `inspector` role (the umbrella inspector)
-answers a note per `[fake:inspector-note=<sibling>]` or `[fake:inspector-note=<sibling>:<path>]` marker in its prompt.
+answers a note per `[fake:inspector-note=<sibling>]` or `[fake:inspector-note=<sibling>:<path>]` marker in its prompt; the
+same markers `inspector-pause=` and `inspector-replan=` (#829) make it suggest a pause or a re-plan.
 
 Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
 
@@ -686,7 +687,7 @@ def _inspector_default(req: AgentRequest) -> dict[str, Any]:
     answers no note, except for each `[fake:inspector-note=<sibling>]` (or `=<sibling>:<path>`) marker in the evidence: one
     note naming that path, or the first file the sibling's plan lists in the prompt."""
     prompt = req.prompt
-    out: dict[str, Any] = {"analysis": "Fake analysis.", "journal": "Fake: looked at the events.", "map_md": "", "notes": [], "not_acted": []}
+    out: dict[str, Any] = {"analysis": "Fake analysis.", "journal": "Fake: looked at the events.", "map_md": "", "notes": [], "actions": [], "not_acted": []}
     if prompt.startswith("Write the cross-ticket map"):
         subs = re.findall(r"^### #(\d+) (.*)$", prompt, re.MULTILINE)
         out["map_md"] = "# Map\n\n" + "\n".join(f"- #{n} {t}" for n, t in subs) + "\n"
@@ -703,7 +704,18 @@ def _inspector_default(req: AgentRequest) -> dict[str, Any]:
             "what_changed": "Fake: a sibling changed a shared file.", "how_it_affects": f"It touches {path}, which this ticket plans to change.",
             "what_to_do": "Fake: rebase your plan on it.", "evidence": {"files": [path] if path else []},
         })
-    if not out["notes"]:
+    for m in re.finditer(r"\[fake:inspector-(pause|replan)=(\d+)(?::([^\]\s]+))?\]", prompt):
+        kind, sibling, path = m.group(1), int(m.group(2)), m.group(3)
+        if path is None:
+            line = re.search(rf"^- #{sibling} planned files: (.+)$", prompt, re.MULTILINE)
+            path = line.group(1).split(",")[0].strip() if line else ""
+        src = re.findall(r"^### Event \d+: #(\d+) ", prompt[: m.start()], re.MULTILINE)
+        out["actions"].append({
+            "kind": kind, "sibling": sibling, "source": int(src[-1]) if src else None, "cause": f"fake {kind}: {path} changed",
+            "reason": f"Fake: a sibling changed {path}, which #{sibling} plans to build on.",
+            "note": "Fake: plan again on the changed file.", "evidence": {"files": [path] if path else []},
+        })
+    if not out["notes"] and not out["actions"]:
         out["not_acted"] = [{"what": "the events", "why": "Fake: no evidence names a sibling."}]
     return out
 

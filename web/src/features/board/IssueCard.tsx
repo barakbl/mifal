@@ -22,7 +22,7 @@ import { isStackedDetail } from './mergeLine'
 import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
 import { ManagerNote } from './ManagerNote'
-import { StackBadge, StackSection } from './stack'
+import { InspectorHold, InspectorSuggestionBadge, StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
 
 const MAX_LABELS = 3
@@ -507,6 +507,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       ) : (
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
+      {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
+      {!overlay && card.inspector_suggestion && <InspectorSuggestionBadge cardNumber={card.number} suggestion={card.inspector_suggestion} />}
 
       {!overlay && <Overlaps card={card} />}
 

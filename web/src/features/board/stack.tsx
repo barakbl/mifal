@@ -16,7 +16,7 @@ import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
-import type { StackHold, StackState, SubTicket } from '@/lib/api/types'
+import type { CardSuggestion, StackHold, StackState, SubTicket } from '@/lib/api/types'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -257,12 +257,58 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
   )
 }
 
+/** A run the umbrella inspector paused (#829): the reason and Resume. */
+export function InspectorHold({ hold, ticket }: { hold: StackHold; ticket: number }) {
+  const repo = useOptionalRepoId() ?? ''
+  const qc = useQueryClient()
+  const resume = useMutation({
+    mutationFn: () => api.holdResume(repo, ticket),
+    onSuccess: () => {
+      toast.success(`#${ticket} resumed`)
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+      void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'issue'] })
+    },
+    onError: (e: unknown) => toast.error('Could not resume the run', { description: e instanceof Error ? e.message : undefined }),
+  })
+  return (
+    <div data-testid={`inspector-hold-${ticket}`} role="group" aria-label="Paused by the umbrella inspector" className="mx-3 mb-3 flex flex-col gap-2 rounded-md bg-status-warn/10 p-2 text-xs ring-1 ring-status-warn/25 ring-inset">
+      <p className="flex items-start gap-1.5 text-status-warn-text">
+        <PauseCircleIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words" data-testid="inspector-hold-text">Paused by the umbrella inspector: {hold.reason}</span>
+      </p>
+      <div>
+        <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={resume.isPending} data-testid="inspector-hold-resume" onClick={() => resume.mutate()}>
+          {resume.isPending ? <Loader2Icon className="animate-spin" aria-hidden /> : <RotateCcwIcon aria-hidden />} Resume
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** "Inspector suggests pause" / "Inspector suggests re-plan" on a sub-ticket's card; it links to the umbrella run, where the owner decides. */
+export function InspectorSuggestionBadge({ cardNumber, suggestion }: { cardNumber: number; suggestion: CardSuggestion }) {
+  const inRouter = useInRouterContext()
+  const text = suggestion.kind === 'pause' ? 'Inspector suggests pause' : 'Inspector suggests re-plan'
+  const cls = 'inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-xs font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset hover:bg-status-warn/20 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8'
+  const label = `${text}: open umbrella #${suggestion.umbrella}`
+  return (
+    <div data-testid={`inspector-suggestion-${cardNumber}`} className="flex px-3 pb-3 text-xs">
+      {inRouter && suggestion.link ? (
+        <Link to={suggestion.link} aria-label={label} className={cls}><PauseCircleIcon className="size-3" aria-hidden /> {text}</Link>
+      ) : (
+        <span className={cls}><PauseCircleIcon className="size-3" aria-hidden /> {text}</span>
+      )}
+    </div>
+  )
+}
+
 /** Everything the umbrella card and its preview show about the stack: tree, progress, slot hint, paused panel. */
 export function StackSection({
   subTickets, hold, waitingForSlot = 0, onOpen, className,
 }: { subTickets: SubTicket[]; hold?: StackHold | null; waitingForSlot?: number; onOpen: (n: number) => void; className?: string }): ReactNode {
   if (subTickets.length === 0) return null
-  const held = subTickets.find((t) => t.stack_hold)
+  const held = subTickets.find((t) => t.stack_hold && t.stack_hold.kind !== 'inspector') // (the inspector's pause has its own strip)
   const reason = hold ?? held?.stack_hold ?? null
   return (
     <div data-testid="stack-section" className={cn('flex flex-col gap-2', className)}>

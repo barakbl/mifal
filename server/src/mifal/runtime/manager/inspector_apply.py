@@ -6,14 +6,16 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import quote
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
-from ...schemas import InspectorNote, InspectorNoteOut, RunRecord
+from ...schemas import InspectorActionOut, InspectorNote, InspectorNoteOut, RunRecord
 from ...settings import load_manager
 from .. import inspector
-from . import levels, store
+from . import detect, levels, store
 from .actions import ACTIONS, ApplyError, execute
 from .apply import action_text, undo_data
 
@@ -111,3 +113,90 @@ async def send_pending(rt: Runtime, number: int, note_id: str) -> InspectorNote:
     if note.state != "pending":
         raise ApplyError(409, f"The note is {note.state}")
     return await send(rt, umbrella, note, note.why, auto=False)
+
+
+# ---- pause and re-plan (#829) -----------------------------------------------------------------------
+
+_ACTION_OF = {"pause": "pause_run", "replan": "replan"}
+_WORDS = {"pause": "pause", "replan": "re-plan"}
+
+
+def suggestion_known(rt: Runtime) -> Callable[[str], bool]:
+    """Whether a suggestion for this cause exists already, in any state: a dismissed cause is not suggested again."""
+    return lambda key: store.get_problem(rt.engine, key) is not None
+
+
+def _params(umbrella: int, a: InspectorActionOut) -> dict[str, Any]:
+    evidence = [*a.evidence.files, *(x for x in (a.evidence.contract, a.evidence.plan_ref) if x)]
+    base: dict[str, Any] = {"umbrella": umbrella, "ticket": a.sibling, "reason": a.reason, "evidence": evidence}
+    if a.kind == "replan":
+        base.update({"note": a.note, "cause": a.cause, "source": a.source})
+    return base
+
+
+def _analysis(a: InspectorActionOut, params: dict[str, Any]) -> str:
+    lines = [a.reason.strip()]
+    if a.source:
+        lines.append(f"Changed by: #{a.source}.")
+    if params["evidence"]:
+        lines.append("Evidence: " + ", ".join(params["evidence"]) + ".")
+    return " ".join(lines)
+
+
+async def propose_action(rt: Runtime, umbrella: RunRecord, a: InspectorActionOut, why: str) -> str:
+    """Record a pause or re-plan by the level of its action. `off`: dropped. `suggest` (the default): a problem of kind
+    `inspector` waits for the owner in the Inbox, the attention list and the run page. `auto`: done now and logged.
+    Returns a sentence for the journal."""
+    name = _ACTION_OF[a.kind]
+    word = _WORDS[a.kind]
+    number = int(umbrella.ticket)
+    level = levels.level_of(load_manager(rt.project), name)
+    if level == "off":
+        return f"{word} of #{a.sibling} not suggested: the action {name} is turned off"
+    key = inspector.suggestion_key(number, a)
+    now = rt.manager_clock()
+    params = _params(number, a)
+    link = f"/r/{quote(rt.repo_key, safe='')}/runs/{umbrella.ticket}/{umbrella.seq}"
+    problem = detect.Problem(
+        key=key, kind="inspector", ticket=a.sibling, summary=f"The inspector suggests a {word} of #{a.sibling}: {a.cause}",
+        link=link, detail={"umbrella": number, "source": a.source, "action": a.kind, "cause": a.cause, "reason": a.reason,
+                           "evidence": params["evidence"], "note": a.note},
+    )
+    store.upsert_problem(rt.engine, problem, now)
+    label = f"{'Pause' if a.kind == 'pause' else 'Send back for a new plan'}: #{a.sibling}"
+    if level == "suggest":
+        decision = {
+            "analysis": _analysis(a, params), "options": [{"action": name, "params": params, "label": label, "why": a.reason}],
+            "recommended": 0, "confidence": 1.0, "escalate": False, "model": inspector.MODEL, "valid": True,
+            "inspector": True, "umbrella": number, "evidence": a.evidence.model_dump(mode="json"),
+            "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": 0.0,
+        }
+        event_id = store.add_event(
+            rt.engine, "decision", f"The inspector suggests a {word} of #{a.sibling}: {a.cause}", at=now, problem_key=key,
+            ticket=a.sibling, link=link, data=decision,
+        )
+        store.set_state(rt.engine, key, "waiting_owner", last_decision_id=event_id)
+        rt.bus.attention()
+        rt.bus.run(umbrella.ticket, umbrella.seq)
+        rt.bus.board()
+        return f"{word} of #{a.sibling} waits for your approval (the action {name} is on suggest)"
+    ctx = _Ctx(rt)
+    action = ACTIONS[name]
+    row = store.get_problem(rt.engine, key)
+    assert row is not None
+    try:
+        outcome = await execute(ctx, action, row, params, label)
+    except ApplyError as exc:
+        store.set_state(rt.engine, key, "ignored")
+        return f"{word} of #{a.sibling} was refused: {exc.message}"
+    undo = undo_data(action, outcome)
+    store.add_event(
+        rt.engine, "action", action_text("The umbrella inspector", label, outcome, undo), at=now, problem_key=key,
+        ticket=a.sibling, link=link,
+        data={"action": name, "label": label, "result": outcome.message, "why": why, "auto": True, "params": params,
+              "evidence": params["evidence"], "undo": undo, "umbrella": number, "kind": "inspector"},
+    )
+    store.set_state(rt.engine, key, "handling")
+    rt.bus.attention()
+    rt.bus.board()
+    return f"{word} of #{a.sibling} done: {a.cause}"

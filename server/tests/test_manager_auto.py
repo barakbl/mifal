@@ -67,7 +67,7 @@ def actions_of(engine, key):
 
 def test_the_defaults_are_auto_for_six_actions_and_suggest_for_the_rest():
     s = ManagerSettings()
-    auto_names = {"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge", "stop_processes"}
+    auto_names = {"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge", "stop_processes", "note_sibling"}  # pause_run and replan (#829) stay on suggest
     from mifal.schemas import ACTION_NAMES
 
     for name in ACTION_NAMES:

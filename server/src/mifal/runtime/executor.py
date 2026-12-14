@@ -244,6 +244,9 @@ _poll_s = 2.0
 
 log = logging.getLogger("mifal.runtime")
 
+#: the failure reason of each hold kind (a hold ends the run `waiting`, see `pause_with_hold`)
+HOLD_REASONS = {"stack": "stack_paused", "inspector": "run_held"}
+
 #: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)
 _FOLLOW_UP_MAX = 2000
 _MAX_LEARNINGS = 10  # repair learnings kept per repair step
@@ -611,6 +614,7 @@ class RunExecutor:
         self._force_setup = False
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
+        self._replan = False
         #: #398: the Claude usage limit paused the run: when it resumes, and the failure a research agent met meanwhile
         self._usage_until: datetime | None = None
         self._usage_failure: RunFailure | None = None
@@ -665,11 +669,18 @@ class RunExecutor:
         """Stop the run: cancel running steps, finish as `cancelled`."""
         self._abort_run(RunFailure("cancelled", "Cancelled"))
 
-    def pause_for_stack(self, hold: StackHold) -> None:
-        """Stop the run because the blocker it is stacked on failed: it ends `waiting` with the hold (no failed label),
-        and `Runtime.resume_stack` resumes it from the step that was stopped."""
+    def pause_with_hold(self, hold: StackHold) -> None:
+        """Stop the run because of a hold (the blocker it is stacked on failed, or the umbrella inspector's pause): it
+        ends `waiting` with the hold (no failed label), and the stacker resumes it from the step that was stopped."""
         self._stack_pause = hold
-        self._abort_run(RunFailure("stack_paused", hold.reason))
+        self._abort_run(RunFailure(HOLD_REASONS[hold.kind], hold.reason))
+
+    pause_for_stack = pause_with_hold
+
+    def request_replan(self) -> None:
+        """The umbrella inspector's re-plan: stop at the next step boundary (never in the middle of a step) and end
+        the run `cancelled` with reason `replan`; the runtime then starts a new run at the Planner."""
+        self._replan = True
 
     def _abort_run(self, failure: RunFailure) -> None:
         if self._abort is None:
@@ -1097,7 +1108,10 @@ class RunExecutor:
         """Run the graph until nothing is left. True = parked: no task, no frontier and a User review is waiting."""
         r, env = self.record, self.env
         while self._abort is None:
-            if r.frontier and not env.is_paused():
+            if self._replan and not self._tasks:  # the inspector's re-plan: the step boundary (nothing in flight)
+                self._abort_run(RunFailure("cancelled", "Sent back to the Planner by the umbrella inspector"))
+                break
+            if r.frontier and not env.is_paused() and not self._replan:
                 await self._admit_all()
             if not self._tasks:
                 if not r.frontier:
@@ -5017,7 +5031,7 @@ class RunExecutor:
         for s in r.steps:  # first: the cancelled run's error names the step that was cancelled
             if is_in_flight(s.status):
                 self._finish_step(s, "cancelled")
-        if failure is not None and failure.reason == "stack_paused" and self._stack_pause is not None:
+        if failure is not None and failure.reason in HOLD_REASONS.values() and self._stack_pause is not None:
             await self._finish_paused(failure)
             return
         if failure is not None and failure.reason == "usage_limit":
@@ -5079,7 +5093,10 @@ class RunExecutor:
         r.status = "waiting"
         r.frontier = []
         r.waiting_since = r.waiting_since or now_iso()
-        self._event("stack.paused", failure.message, blocker=self._stack_pause.blocker if self._stack_pause else None)
+        if self._stack_pause is not None and self._stack_pause.kind == "inspector":
+            self._event("run.held", failure.message, umbrella=self._stack_pause.umbrella)
+        else:
+            self._event("stack.paused", failure.message, blocker=self._stack_pause.blocker if self._stack_pause else None)
         self._save()
         if self.comment is not None:
             await self.comment.flush()

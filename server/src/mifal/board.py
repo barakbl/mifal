@@ -38,6 +38,7 @@ from .schemas import (
     BoardColumn,
     BranchStatus,
     CardReview,
+    CardSuggestion,
     CardRun,
     CardSandbox,
     CardVerify,
@@ -520,7 +521,7 @@ def _line_text(entry: dict[str, Any] | None, run: Any, base_merged: bool = False
             return f"#{run.stack_on} merged: moving onto main"
         return f"after #{run.stack_on}, stacked"
     if run is not None and getattr(run, "stack_hold", None) is not None:
-        return f"{run.stack_hold.reason}: the stack is paused."
+        return run.stack_hold.card_text()
     if entry is None:
         return None
     return f"In line, #{entry['pos']}" + (f", after #{entry['after']}" if entry["after"] else "")
@@ -838,6 +839,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
     _flag_dependency_loops(cards, issues, status.repo)
     _flag_overlaps(cards, overlap_of)
+    if umbrellas_on:
+        _flag_inspector_suggestions(cards, engine)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column not in ("ready", "done")), key=lambda c: c.updated_at, reverse=True)
     merge = sorted((c for c in cards if c.column == "done"), key=_merge_order)
@@ -892,6 +895,22 @@ def _flag_overlaps(cards: list[BoardCard], overlap_of: dict[int, set[int]]) -> N
                 found.setdefault(b, set()).add(a)
     for c in cards:
         c.overlaps = sorted(found.get(c.number, ()))
+
+
+def _flag_inspector_suggestions(cards: list[BoardCard], engine: Engine) -> None:
+    """The umbrella inspector's pause or re-plan that waits for the owner: the card says so and links to the umbrella run."""
+    from .runtime.manager import store
+
+    by_ticket: dict[int, CardSuggestion] = {}
+    for row in store.list_problems(engine, "waiting_owner"):
+        if row.kind != "inspector" or row.ticket is None:
+            continue
+        detail = store.data_of(row)
+        kind = detail.get("action")
+        if kind in ("pause", "replan") and isinstance(detail.get("umbrella"), int):
+            by_ticket[row.ticket] = CardSuggestion(kind=kind, umbrella=detail["umbrella"], key=row.key, link=row.link)
+    for card in cards:
+        card.inspector_suggestion = by_ticket.get(card.number)
 
 
 def _decision_hold(project: Project, engine: Engine, number: int, row: RunRow | None) -> str | None:
