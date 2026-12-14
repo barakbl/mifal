@@ -11,7 +11,7 @@ from typing import Protocol
 class HasLevels(Protocol):
     """An `EffectiveManager` (what the engine reads), a `ManagerSettings` or a `ManagerDefaults`."""
 
-    levels: dict[str, str]  # noqa: the settings models declare `Literal` levels
+    levels: dict[str, str]  # the settings models declare `Literal` levels
 
 
 #: automatic by default: each is safe to repeat and changes nothing the owner would not retry by hand

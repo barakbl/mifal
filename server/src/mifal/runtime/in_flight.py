@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..schemas import Overlap, RunRecord
-from .paths import OUTPUT_MD, issue_branch
+from .paths import OUTPUT_MD
 
 log = logging.getLogger(__name__)
 

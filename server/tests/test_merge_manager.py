@@ -966,7 +966,7 @@ def test_a_second_interruption_on_the_same_head_waits_for_a_person(live, waits):
 
 
 def test_a_permanent_github_error_fails_at_once(live, waits, fast_clock, monkeypatch):
-    pr = seed_running(live, 98)
+    seed_running(live, 98)
     outcome_of(live, 98)
     assert eventually(lambda: stage_of(live, 98).get("steps"), seen=lambda: stage_of(live, 98))
     monkeypatch.setattr(fake(live), "get_pr", lambda n: (_ for _ in ()).throw(GitHubError("GitHub returned HTTP 404 for x")))

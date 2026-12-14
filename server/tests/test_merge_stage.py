@@ -427,7 +427,7 @@ def test_quarantined_tests_are_skipped_by_the_targeted_tests_and_reported(live, 
     from mifal import flaky
 
     ran, _, pushes = stage_env
-    pr = conflicting_pr(live, 340)
+    conflicting_pr(live, 340)
     engine = ctx_of(live).engine
     flaky.record_flake(engine, "tests/test_feature.py::test_it", pr=1, head="x", run_url="", source="rerun")
     flaky.quarantine(engine, "tests/test_feature.py::test_it")
@@ -790,7 +790,8 @@ def test_the_base_is_checked_again_right_before_the_merge_call(live, stage_env, 
 def test_two_ready_prs_merge_in_line_the_second_starts_on_the_moved_base(
         live, stage_env, monkeypatch):
     monkeypatch.setattr(merge_stage, "MAX_REREBASES", 0)
-    prs = {506: clean_pr(live, 506), 507: clean_pr(live, 507)}
+    clean_pr(live, 506)
+    clean_pr(live, 507)
     landed: list[int] = []
     original = merge_manager._decide
 

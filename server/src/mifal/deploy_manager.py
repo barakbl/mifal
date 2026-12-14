@@ -16,31 +16,27 @@ import re
 import shutil
 import tempfile
 import threading
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-import yaml
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from . import prod_verify, sandbox, toggles
 from .config import Project
 from .db import DeploymentRow, IssueRow, RunRow
-from .prod import CONFIG, ProdBusy, ProdError, ProdService, prod_dir
+from .prod import ProdBusy, ProdError, ProdService
 from .repo_base import base_branch_of
 from .runtime.paths import SMOKE_JSON
 from .schemas import (
     DeployCommit, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
     DeployToggle, DeployWarning, SandboxJobRef, SandboxView,
 )
-from .smoke.runner import run_smoke
 from .toggles_setup import sources_of
 from .sandbox_smoke import smoke_in_snapshot
-from .smoke_card import _fetch, _ref_of, _report_run, snapshot
+from .smoke_card import _fetch, _ref_of, _report_run
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
 

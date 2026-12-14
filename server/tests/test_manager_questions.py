@@ -153,7 +153,7 @@ def test_the_brief_of_an_environment_problem_says_whether_the_base_is_red(ctx, r
 def test_environment_auto_answer_sends_the_coder_a_note(ctx, rt):
     save_repo_settings(ctx.project, RepoSettings(manager=levels(answer="auto")))
     waiting_run(ctx, "environment", diagnosis_md="ImportError", target="n2")
-    key = decided(ctx, rt, [environment_options()[1], environment_options()[0]])
+    decided(ctx, rt, [environment_options()[1], environment_options()[0]])
     review = review_of(rt)
     assert review.note == "Fix the import." and review.answers == [] and review.answer_source == "manager"
 

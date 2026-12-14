@@ -45,6 +45,17 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
         working-directory: web
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Lint (Python)
+        # ruff, pyflakes rules only (`[tool.ruff.lint]` in server/pyproject.toml): undefined names, unused imports.
+        run: uv run ruff check --output-format github src tests ../scripts
+        working-directory: server
 
   changes:
     # Which parts of the repo a pull request touches. Anything but a pull request runs everything.

@@ -132,7 +132,7 @@ def warning_text(c: Comparison) -> str:
 def comment_body(c: Comparison, head: str) -> str:
     lines = [f"{MARKER}{head[:7]} -->", f"**{warning_text(c)}.** "
              f"The test time budget of this repo is {c.budget_s} s per PR"
-             + (f", and this PR is over it." if c.added_s > c.budget_s else ".")]
+             + (", and this PR is over it." if c.added_s > c.budget_s else ".")]
     if c.slow:
         lines += ["", f"New tests that take more than {SLOW_TEST_S:g} s:"]
         lines += [f"- `{flaky.clean_id(t)}`: {s:.1f} s" for t, s in c.slow[:10]]

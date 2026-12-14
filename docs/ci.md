@@ -8,7 +8,7 @@ commit. mifal reads that result to pause merging while `main` is red (`docs/merg
 
 | Job | Runs | Locally |
 |---|---|---|
-| `lint` | web lint and typecheck | `cd web && npm run lint && npm run typecheck` |
+| `lint` | web lint and typecheck, Python lint | `cd web && npm run lint && npm run typecheck`; `cd server && uv run ruff check src tests ../scripts` |
 | `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
 | `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine and not perf"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`) and the `perf` tests as another (artifact `perf-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
 | `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
@@ -25,7 +25,7 @@ complete.
 Server tests retry once inside CI (`--reruns 1`); the repo's `mifal-test.sh` runs `pytest -n auto --reruns 1 --reruns-delay 1`, so mifal's Tests step retries once too. mifal reads the JUnit
 report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.
 
-Python has no linter configured. e2e (Playwright) is not part of the required checks; the one exception is the `phone-audit` job (`docs/phone-audit.md`).
+Python is linted with ruff (pyflakes rules `F` only, config in `server/pyproject.toml`; test files ignore F401/F811 because pytest fixtures are imported and used as parameters). Python has no type checker. e2e (Playwright) is not part of the required checks; the one exception is the `phone-audit` job (`docs/phone-audit.md`).
 
 ## CI is part of the run
 

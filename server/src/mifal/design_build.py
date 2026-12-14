@@ -975,7 +975,6 @@ class DesignBuilder:
             os.replace(stage, target)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
-        src_meta = self._meta(design).get(option, {}).get(version, {})
         snap = ds.brief_snapshot_file(design, option, version)
         brief_text = snap.read_text(encoding="utf-8") if snap is not None and snap.is_file() else self._brief_text(design)
         self._write_meta(design, option, new, {

@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 import yaml
 from mifal import yamlio
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 

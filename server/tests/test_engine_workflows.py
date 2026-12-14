@@ -250,7 +250,7 @@ def test_two_workflows_run_side_by_side_with_separate_boards(tmp_path):
         await h.rt.start()
         a = h.issue(labels=("mifal:ready",))
         b = h.issue(labels=("mifal:go",))
-        c = h.issue(labels=())
+        h.issue(labels=())
         await h.rt.sync_now()
         await h.rt.run_until_idle(60)
         assert (h.record(a).workflow_id, h.record(b).workflow_id) == ("default", "second")
