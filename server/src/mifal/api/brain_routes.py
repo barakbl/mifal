@@ -8,13 +8,16 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, brain_recheck
+from .. import brain, brain_index, brain_map, brain_recheck
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
     BrainApproveRequest,
     BrainCandidate,
+    BrainMap,
+    BrainMapPosition,
+    BrainMapPositionsRequest,
     BrainNote,
     BrainPending,
     BrainRemoveRequest,
@@ -128,6 +131,31 @@ async def get_notes(request: Request) -> list[BrainNote]:
     if not (vault.path / ".git").exists():
         return []
     return await asyncio.to_thread(lambda: _with_use(ctx, brain_index.list_notes(vault, repo)))
+
+
+@router.get("/map")
+async def get_map(request: Request) -> BrainMap:
+    """One repo's notes (plus the topics they link to), their links and the saved box positions. Read-only."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if not repo or not (vault.path / ".git").exists():
+        return BrainMap(repo=repo or "")
+    return await asyncio.to_thread(
+        lambda: brain_map.build(vault, repo, lambda ns: _with_use(ctx, ns), brain_map.load_positions(ctx.project, repo)),
+    )
+
+
+@router.put("/map/positions")
+async def put_map_positions(body: BrainMapPositionsRequest, request: Request) -> dict[str, BrainMapPosition]:
+    """Remember where boxes were dragged (null forgets one). The vault is not touched."""
+    ctx = ctx_of(request)
+    repo = repo_name(ctx)
+    if not repo:
+        raise ApiError(404, "this repo has no brain yet", "not_found")
+    try:
+        return await asyncio.to_thread(brain_map.save_positions, ctx.project, repo, body.positions)
+    except ValueError as exc:
+        raise ApiError(422, str(exc), "too_many_positions") from exc
 
 
 @router.get("/search")

@@ -1,0 +1,59 @@
+openapi: 3.1.0
+info: {title: Brain map, version: 1.0.0}
+paths:
+  /api/repos/{repo}/brain/map:
+    get:
+      responses:
+        '200':
+          description: notes, links and saved positions of one repo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repo, notes, links, positions]
+                properties:
+                  repo: {type: string}
+                  notes: {type: array, items: {type: object}}
+                  links:
+                    type: array
+                    items:
+                      type: object
+                      required: [src, dst, broken]
+                      properties: {src: {type: string}, dst: {type: string}, broken: {type: boolean}}
+                  positions:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required: [x, y]
+                      properties: {x: {type: number}, y: {type: number}}
+              example:
+                repo: acme/app
+                notes: [{id: repos/acme/app/_hub, title: Hub, type: hub, cluster: hub, opened: 3, cited: 1}]
+                links: [{src: repos/acme/app/gotchas/a, dst: repos/acme/app/_hub, broken: false}]
+                positions: {repos/acme/app/_hub: {x: 0, y: 0}}
+  /api/repos/{repo}/brain/map/positions:
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [positions]
+              properties:
+                positions:
+                  type: object
+                  additionalProperties:
+                    anyOf:
+                      - type: object
+                        required: [x, y]
+                        properties: {x: {type: number}, y: {type: number}}
+                      - type: 'null'
+            example: {positions: {repos/acme/app/gotchas/a: {x: 120, y: -40}}}
+      responses:
+        '200':
+          description: the saved positions
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: {type: object}}
+              example: {repos/acme/app/gotchas/a: {x: 120, y: -40}}
+        '422': {description: invalid positions}

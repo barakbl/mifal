@@ -1,4 +1,4 @@
-import type { BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainMap, BrainMapNote, BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 
 export function pnote(over: Partial<BrainPendingNote> = {}): BrainPendingNote {
   return {
@@ -42,4 +42,12 @@ export function profile(over: Partial<RepoProfile> = {}): RepoProfile {
 
 export function profileView(over: Partial<RepoProfileView> = {}): RepoProfileView {
   return { profile: profile(), stale: false, checked_at: '2026-11-22T09:30:00Z', verifying: false, explore_run: null, ...over }
+}
+
+export function mapNote(over: Partial<BrainMapNote> = {}): BrainMapNote {
+  return { ...bnote(), cluster: 'gotcha', is_hub: false, is_topic: false, ...over }
+}
+
+export function brainMap(notes: BrainMapNote[], over: Partial<BrainMap> = {}): BrainMap {
+  return { repo: 'acme/widgets', notes, links: [], positions: {}, ...over }
 }

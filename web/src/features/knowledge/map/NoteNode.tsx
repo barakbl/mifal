@@ -1,0 +1,72 @@
+import { memo } from 'react'
+import { Handle, Position, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
+import { cn } from '@/lib/utils'
+import type { BrainMapNote } from '@/lib/api/types'
+import { BOX, CLUSTER_LABEL, clusterColor, clusterOf, usageOf, type BoxSize } from './style'
+import { useLod } from './useLod'
+
+export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
+export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
+
+function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
+  const { note, size } = data
+  const lod = useLod()
+  const cluster = clusterOf(note)
+  const used = usageOf(note)
+  const { w, h } = BOX[size]
+  return (
+    <div
+      data-testid="map-note"
+      data-id={note.id}
+      data-type={cluster}
+      data-size={size}
+      data-lod={lod}
+      role="img"
+      aria-label={`${note.title}, ${CLUSTER_LABEL[cluster]}, used ${used} ${used === 1 ? 'time' : 'times'}`}
+      style={{ width: w, height: h, ['--tc' as string]: clusterColor(cluster) }}
+      className={cn(
+        'cursor-grab overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
+        lod >= 2 ? 'border-transparent bg-[var(--tc)]' : 'border-l-[5px] border-l-[var(--tc)]',
+        note.is_hub && lod < 2 && 'ring-2 ring-[var(--tc)]/40',
+      )}
+    >
+      {/* the edges need a handle on each box to find it; they are drawn box edge to box edge, so these are not shown */}
+      <Handle type="target" position={Position.Top} isConnectable={false} className="!pointer-events-none !opacity-0" />
+      <Handle type="source" position={Position.Bottom} isConnectable={false} className="!pointer-events-none !opacity-0" />
+      {lod < 2 && (
+        <div className="flex h-full flex-col justify-center gap-0.5 px-3">
+          <div className={cn('font-medium leading-snug', lod === 0 ? 'line-clamp-2 text-[13px]' : 'line-clamp-1 text-[15px]')}>{note.title}</div>
+          {lod === 0 && (
+            <div className="flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
+              <span className="font-medium text-[var(--tc)]">{CLUSTER_LABEL[cluster]}</span>
+              {note.kind && <span>· {note.kind}</span>}
+              <span className="ml-auto tabular-nums">{used} used</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+export const NoteNode = memo(NoteNodeImpl)
+
+function ClusterNodeImpl({ data }: NodeProps<Node<ClusterNodeData>>) {
+  // far out the label grows with the zoom out, so it stays about the size of a button on screen
+  const zoom = useViewportStore((s) => (s.transform[2] >= 0.6 ? 1 : Math.round(s.transform[2] * 50) / 50))
+  const px = zoom >= 1 ? 13 : Math.min(300, 15 / Math.max(zoom, 0.02))
+  return (
+    <div
+      data-testid="map-cluster"
+      data-cluster={data.cluster}
+      style={{ ['--tc' as string]: clusterColor(data.cluster), fontSize: px }}
+      className="pointer-events-none flex h-full items-end overflow-visible"
+    >
+      <span className="inline-flex items-center gap-[0.5em] whitespace-nowrap rounded-full border bg-background/90 px-[0.8em] py-[0.25em] font-semibold shadow-sm">
+        <span className="size-[0.8em] rounded-full bg-[var(--tc)]" />
+        {CLUSTER_LABEL[data.cluster]}
+        <span className="font-normal tabular-nums text-muted-foreground">{data.count}</span>
+      </span>
+    </div>
+  )
+}
+export const ClusterNode = memo(ClusterNodeImpl)

@@ -16,7 +16,7 @@ import type {
   StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
-  BrainApproveRequest, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
+  BrainApproveRequest, BrainMap, BrainMapPosition, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
@@ -589,6 +589,9 @@ export const api = {
     req<CleanupTicket>('POST', `/api/toggles/${enc(repo)}/${enc(name)}/cleanup-ticket`),
   getEntry: (repo: string, ref: string) => req<EntryHit>('GET', r(repo, `/entries/${encodeURIComponent(ref)}`)),
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
+  getBrainMap: (repo: string) => req<BrainMap>('GET', r(repo, '/brain/map')),
+  putBrainMapPositions: (repo: string, positions: Record<string, BrainMapPosition | null>) =>
+    req<Record<string, BrainMapPosition>>('PUT', r(repo, '/brain/map/positions'), { positions }),
   approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
   removeAutoMerged: (repo: string, id: string, refusal: BrainRefusal) =>
@@ -739,6 +742,7 @@ export const qk = {
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
+  brainMap: (repo: string) => ['repo', repo, 'brain', 'map'] as const,
   brainRetired: (repo: string) => ['repo', repo, 'brain', 'retired'] as const,
   toggles: () => ['toggles'] as const,
   features: () => ['features'] as const,

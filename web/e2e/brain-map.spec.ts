@@ -1,0 +1,323 @@
+// The Knowledge page's Map tab (#870, design 867): one repo's notes as boxes on a zoomable canvas. The map API answers
+// from a stateful stub (GET /brain/map, PUT /brain/map/positions) so a 12-note repo, a 300-note repo, an empty brain,
+// a held request and a 500 are one `route` away; the server side is covered by server/tests/test_brain_map.py.
+// Screenshots (360 and desktop, light and dark) go to $MIFAL_SPEC_SHOTS_DIR/<screen>--<state>/<viewport>-<theme>.png.
+import fs from 'node:fs'
+import path from 'node:path'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { noHorizontalScroll, rp } from './helpers'
+
+const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
+const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
+const THEMES = ['light', 'dark'] as const
+const REPO = 'acme/app'
+const SCREEN = 'map-one-repo'
+
+interface Note { id: string; path: string; title: string; type: string; kind: string; cluster: string; is_hub: boolean; is_topic: boolean; repos: string[]; sources: string[]; verified: string; updated: string; team: boolean; summary: string; backlinks: number; stale: boolean; shown: number; inlined: number; opened: number; cited: number; last_used: string | null }
+interface Pos { x: number; y: number }
+
+const FOLDERS = [['gotcha', 'gotchas'], ['convention', 'conventions'], ['decision', 'decisions'], ['how-to-run', 'how-to-run'], ['topic', 'topics']] as const
+const TITLES: Record<string, string[]> = {
+  gotcha: ['uv sync needs the lockfile', 'Port 8790 is taken by the e2e server', 'Run pytest with MIFAL_BIND_HOST unset', 'macOS sed needs an empty backup argument'],
+  convention: ['New schemas go in their own module', 'Tests never touch the real home', 'Commit messages are phase-oriented prose'],
+  decision: ['Positions are saved per repo', 'The vault stays read-only for the UI', 'One canvas library for every graph'],
+  'how-to-run': ['Start the dev server', 'Run the web tests'],
+  topic: ['How the librarian works', 'Approval modes'],
+}
+
+function note(id: string, cluster: string, title: string, i: number): Note {
+  const hub = cluster === 'hub'
+  return {
+    id, path: `${id}.md`, title, type: hub ? 'hub' : cluster, kind: hub || cluster === 'topic' ? '' : ['decision', 'convention', 'environment', 'test-howto'][i % 4], cluster,
+    is_hub: hub, is_topic: cluster === 'topic', repos: [REPO], sources: [], verified: '2026-11-20', updated: '2026-11-20', team: false, summary: '',
+    backlinks: i % 3, stale: false, shown: 5 + (i % 7), inlined: i % 3, opened: hub ? 9 : [0, 3, 20][i % 3], cited: hub ? 3 : [0, 1, 6][i % 3], last_used: '2026-12-01T10:00:00Z',
+  }
+}
+
+function fixture(count: number) {
+  const hub = note(`repos/${REPO}/_hub`, 'hub', 'Hub: how to work in acme/app', 0)
+  const notes = [hub]
+  const links: { src: string; dst: string; broken: boolean }[] = []
+  for (let i = 0; i < count; i++) {
+    const [cluster, folder] = FOLDERS[i % FOLDERS.length]
+    const titles = TITLES[cluster]
+    const id = cluster === 'topic' ? `topics/t${i}` : `repos/${REPO}/${folder}/n${String(i).padStart(3, '0')}`
+    notes.push(note(id, cluster, `${titles[Math.floor(i / FOLDERS.length) % titles.length]}${i >= 15 ? ` (${i})` : ''}`, i + 1))
+    links.push({ src: hub.id, dst: id, broken: false })
+    if (i > 5) links.push({ src: id, dst: notes[i - 4].id, broken: false })
+  }
+  links.push({ src: notes[1].id, dst: '?nowhere', broken: true })
+  return { repo: REPO, notes, links }
+}
+
+type Mode = 'ok' | 'error' | 'hold'
+async function stubMap(page: Page, data: { repo: string; notes: Note[]; links: unknown[] }, mode: Mode = 'ok') {
+  const positions: Record<string, Pos> = {}
+  const calls: string[] = []
+  let release: () => void = () => undefined
+  const held = new Promise<void>((r) => { release = r })
+  let failing = mode === 'error'
+  await page.route('**/brain/map', async (route) => {
+    calls.push(route.request().method())
+    if (mode === 'hold') await held
+    if (failing) return route.fulfill({ status: 500, json: { detail: 'The brain index could not be read.' } })
+    return route.fulfill({ json: { ...data, positions } })
+  })
+  await page.route('**/brain/map/positions', async (route) => {
+    calls.push(route.request().method())
+    const body = route.request().postDataJSON() as { positions: Record<string, Pos | null> }
+    for (const [id, p] of Object.entries(body.positions)) { if (p) positions[id] = p; else delete positions[id] }
+    return route.fulfill({ json: positions })
+  })
+  return { positions, calls, release, recover: () => { failing = false } }
+}
+
+const openMap = (page: Page) => page.goto(rp('/knowledge?view=map'))
+const notes = (page: Page) => page.getByTestId('map-note')
+const flowPos = async (loc: Locator): Promise<Pos> => {
+  const t = (await loc.getAttribute('style')) ?? ''
+  const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(t)
+  if (!m) throw new Error(`no transform in ${t}`)
+  return { x: Number(m[1]), y: Number(m[2]) }
+}
+const zoomOf = (page: Page) => page.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a)
+
+function record(shot: { requirement: string; screen: string; state: string; viewport: string; theme: string; file: string }) {
+  const index = path.join(SHOTS, 'index.json')
+  const cur = fs.existsSync(index) ? (JSON.parse(fs.readFileSync(index, 'utf8')) as { shots: (typeof shot)[] }) : { shots: [] }
+  cur.shots = [...cur.shots.filter((s) => s.file !== shot.file || s.requirement !== shot.requirement), shot]
+  fs.writeFileSync(index, JSON.stringify(cur, null, 1))
+}
+
+/** The page as it is now at 360 and desktop, light and dark. `requirements` all point at the same pictures. */
+async function shoot(page: Page, requirements: string[], state: string, ready: () => Promise<void>) {
+  for (const v of VIEWPORTS) {
+    for (const theme of THEMES) {
+      await page.setViewportSize({ width: v.width, height: v.height })
+      await page.emulateMedia({ colorScheme: theme })
+      await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+      await ready()
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
+      const file = `${SCREEN}--${state}/${v.name}-${theme}.png`
+      fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
+      await page.screenshot({ path: path.join(SHOTS, file) })
+      for (const requirement of requirements) record({ requirement, screen: SCREEN, state, viewport: v.name, theme, file })
+    }
+  }
+}
+
+const fit = async (page: Page) => {
+  const before = await zoomOf(page)
+  await page.getByTestId('map-fit').click()
+  await expect.poll(() => zoomOf(page)).not.toBe(before)
+}
+/** The viewport has stopped moving (a fit or a zoom animates). */
+const settled = async (page: Page) => {
+  let last = ''
+  let same = 0
+  await expect.poll(async () => {
+    const t = await page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)
+    same = t === last ? same + 1 : 0
+    last = t
+    return same
+  }, { intervals: [120] }).toBeGreaterThanOrEqual(3)
+}
+const zoomIn = async (page: Page, times: number) => {
+  for (let i = 0; i < times; i++) {
+    const before = await zoomOf(page)
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    await expect.poll(() => zoomOf(page)).toBeGreaterThan(before)
+  }
+}
+
+test.describe('brain map', () => {
+  test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
+  test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
+
+  test('R59 the Map tab sits next to the note list', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await page.goto(rp('/knowledge'))
+    const tabs = page.getByTestId('knowledge-view')
+    await expect(tabs.getByRole('radio')).toHaveText(['Notes', 'Map'])
+    await expect(page.getByTestId('knowledge-map')).toHaveCount(0)
+    await tabs.getByRole('radio', { name: 'Map' }).click()
+    await expect(page.getByTestId('knowledge-map')).toBeVisible()
+    await expect(page).toHaveURL(/view=map/)
+    await page.reload()
+    await expect(page.getByTestId('knowledge-map')).toBeVisible() // a reload keeps the tab
+    await tabs.getByRole('radio', { name: 'Notes' }).click()
+    await expect(page.getByTestId('knowledge-map')).toHaveCount(0)
+  })
+
+  test('R1 default view: the hub in the middle, clusters around it, arrows from the linking note', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await expect(page.getByTestId('map-cluster')).toHaveCount(5)
+    await expect(page.getByTestId('map-link').first()).toBeAttached()
+    const hub = await flowPos(page.locator('.react-flow__node[data-id$="/_hub"]'))
+    for (const id of await page.locator('.react-flow__node[data-id*="/gotchas/"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))) {
+      const p = await flowPos(page.locator(`.react-flow__node[data-id="${id}"]`))
+      expect(Math.hypot(p.x - hub.x, p.y - hub.y)).toBeGreaterThan(300) // clusters sit around the hub, not on it
+    }
+    await shoot(page, ['R1'], 'default-view', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
+  })
+
+  test('R2 zoomed out, all clusters; R47 the cluster of each note', async ({ page }) => {
+    await stubMap(page, fixture(40))
+    await openMap(page)
+    await zoomIn(page, 2)
+    await fit(page)
+    await expect(page.getByTestId('map-cluster')).toHaveCount(5)
+    for (const c of await page.getByTestId('map-cluster').all()) await expect(c).toBeInViewport()
+    await shoot(page, ['R2', 'R47'], 'zoomed-out-all-clusters', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
+  })
+
+  test('R3 zoomed in, readable boxes; R46 type, kind and title', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await zoomIn(page, 3)
+    const box = page.locator('[data-testid="map-note"][data-lod="0"]').first()
+    await expect(box).toBeVisible()
+    await expect(box).toContainText(/Gotchas|Conventions|Decisions|How to run|Topics|Hub/)
+    await expect(box).toContainText(/used/)
+    await shoot(page, ['R3', 'R46'], 'zoomed-in-readable-boxes', async () => { await expect(box).toBeVisible() })
+  })
+
+  test('R4 empty brain: a new repo', async ({ page }) => {
+    await stubMap(page, { repo: 'acme/new-service', notes: [], links: [] })
+    await openMap(page)
+    const empty = page.getByTestId('map-empty')
+    await expect(empty).toContainText('No notes yet')
+    await expect(empty).toContainText('acme/new-service')
+    await expect(page.locator('.react-flow')).toHaveCount(0)
+    await shoot(page, ['R4'], 'empty-brain', async () => { await expect(empty).toBeVisible() })
+  })
+
+  test('R5 a repo with 300 notes: LOD keeps it readable, only what is on screen is drawn; R68', async ({ page }) => {
+    await stubMap(page, fixture(299))
+    await openMap(page)
+    await expect(page.getByTestId('map-cluster')).toHaveCount(5)
+    await zoomIn(page, 1)
+    await fit(page)
+    await expect.poll(() => zoomOf(page)).toBeLessThan(0.3) // far out: boxes are colour chips with a cluster label over each cluster
+    await expect(page.locator('[data-testid="map-note"][data-lod="2"], [data-testid="map-note"][data-lod="3"]').first()).toBeVisible()
+    await shoot(page, ['R5', 'R68'], 'a-repo-with-300-notes', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
+    // wheel-zoom on a box until the boxes are readable
+    const at = (await notes(page).nth(40).boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await expect.poll(async () => {
+      await page.mouse.wheel(0, -300)
+      return zoomOf(page)
+    }, { intervals: [150], timeout: 20_000 }).toBeGreaterThan(0.6)
+    const drawn = await notes(page).count()
+    expect(drawn).toBeGreaterThan(0)
+    expect(drawn).toBeLessThan(300) // the boxes off screen are not in the page
+    await expect(page.locator('[data-testid="map-note"][data-lod="0"]').first()).toBeVisible()
+  })
+
+  test('R6 loading', async ({ page }) => {
+    const stub = await stubMap(page, fixture(12), 'hold')
+    await openMap(page)
+    const loading = page.getByTestId('map-loading')
+    await expect(loading).toContainText('Loading the brain map for')
+    await shoot(page, ['R6'], 'loading', async () => { await expect(loading).toBeVisible() })
+    stub.release()
+    await expect(notes(page).first()).toBeVisible()
+    await expect(loading).toHaveCount(0)
+  })
+
+  test('R7 error, and Retry brings the map back', async ({ page }) => {
+    const stub = await stubMap(page, fixture(12), 'error')
+    await openMap(page)
+    const error = page.getByTestId('map-error')
+    await expect(error).toContainText('Could not load the brain map')
+    await expect(error).toContainText('The brain index could not be read.')
+    await shoot(page, ['R7'], 'error', async () => { await expect(error).toBeVisible() })
+    stub.recover()
+    await error.getByRole('button', { name: 'Retry' }).click()
+    await expect(notes(page).first()).toBeVisible()
+  })
+
+  test('R62 drag a box, it stays where it was put after a reload; fit to screen; reset layout', async ({ page }) => {
+    const stub = await stubMap(page, fixture(12))
+    await openMap(page)
+    const id = 'repos/acme/app/gotchas/n000'
+    const node = page.locator(`.react-flow__node[data-id="${id}"]`)
+    const before = await flowPos(node)
+    const b = (await node.boundingBox())!
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width / 2 + 90, b.y + b.height / 2 + 60, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(() => stub.positions[id]).toBeTruthy()
+    const moved = await flowPos(node)
+    expect(moved).not.toEqual(before)
+    expect(stub.positions[id]).toEqual({ x: Math.round(moved.x), y: Math.round(moved.y) })
+    await page.reload()
+    await expect(notes(page).first()).toBeVisible()
+    const again = await flowPos(page.locator(`.react-flow__node[data-id="${id}"]`))
+    expect(again).toEqual({ x: Math.round(moved.x), y: Math.round(moved.y) })
+    await zoomIn(page, 2)
+    await fit(page)
+    await expect(notes(page)).toHaveCount(13)
+    await page.getByTestId('map-reset').click()
+    await expect.poll(() => Object.keys(stub.positions).length).toBe(0)
+    await expect.poll(async () => flowPos(page.locator(`.react-flow__node[data-id="${id}"]`))).toEqual(before)
+  })
+
+  test('R62 pan and zoom with the mouse wheel and a drag on the background', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    const canvas = page.locator('.react-flow')
+    const z0 = await zoomOf(page)
+    const box = (await canvas.boundingBox())!
+    await page.mouse.move(box.x + 30, box.y + 30)
+    await page.mouse.wheel(0, -400)
+    await expect.poll(() => zoomOf(page)).toBeGreaterThan(z0)
+    const t0 = await page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 120, box.y + 90, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(() => page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)).not.toBe(t0)
+  })
+
+  test('R63 colour is the type, size is how much agents use the note', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    const info = await notes(page).evaluateAll((els) => els.map((e) => ({
+      type: e.getAttribute('data-type'), size: Number(e.getAttribute('data-size')), w: e.getBoundingClientRect().width,
+      color: getComputedStyle(e).getPropertyValue('--tc'),
+    })))
+    expect(new Set(info.map((i) => i.type)).size).toBeGreaterThanOrEqual(5)
+    for (const t of new Set(info.map((i) => i.type))) expect(new Set(info.filter((i) => i.type === t).map((i) => i.color)).size).toBe(1)
+    expect(new Set(info.map((i) => i.color)).size).toBe(new Set(info.map((i) => i.type)).size) // one colour per type
+    expect(new Set(info.map((i) => i.size)).size).toBeGreaterThan(1)
+    const small = info.find((i) => i.size === 1)!
+    const big = info.find((i) => i.size === 3)!
+    expect(big.w).toBeGreaterThan(small.w)
+  })
+
+  test('R60 read-only: no edit controls, and the only write is a box position', async ({ page }) => {
+    const stub = await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page).first()).toBeVisible()
+    await expect(page.getByTestId('knowledge-map').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
+    await notes(page).first().click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(stub.calls.filter((m) => m !== 'GET')).toEqual([])
+  })
+
+  test('R69 dark theme and a 390 px screen do not overflow', async ({ page }) => {
+    await stubMap(page, fixture(299))
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.setViewportSize({ width: 390, height: 780 })
+    await openMap(page)
+    await expect(page.locator('html')).toHaveClass(/dark/)
+    await expect(notes(page).first()).toBeVisible()
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await expect(page.getByRole('button', { name: 'Fit to screen' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Fit to screen' })).toBeInViewport()
+  })
+})

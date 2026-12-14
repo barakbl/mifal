@@ -585,3 +585,13 @@ def pack_candidates(vault: Vault, repo: str) -> list[dict]:
         if _in_scope(r["path"], repo) and r["path"] != "index.md"
         and Path(r["path"]).name not in ("_hub.md", "how-to-run.md") and (r["body"] or "").strip()
     ]
+
+
+def list_links(vault: Vault, ids: set[str]) -> list[tuple[str, str]]:
+    """The links written in the notes `ids`: (src, dst), dst `?target` when broken or ambiguous."""
+    con = _connect(vault)
+    try:
+        rows = con.execute("SELECT src, dst FROM links ORDER BY src, dst").fetchall()
+    finally:
+        con.close()
+    return [(r[0], r[1]) for r in rows if r[0] in ids]

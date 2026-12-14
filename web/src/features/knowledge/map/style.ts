@@ -1,0 +1,35 @@
+import type { BrainMapNote } from '@/lib/api/types'
+
+/** The clusters of the map, in the order they are placed around the hub. A note's cluster is its type folder. */
+export const CLUSTERS = ['hub', 'how-to-run', 'gotcha', 'convention', 'decision', 'topic', 'note'] as const
+export type Cluster = (typeof CLUSTERS)[number]
+
+export const CLUSTER_LABEL: Record<Cluster, string> = {
+  hub: 'Hub', 'how-to-run': 'How to run', gotcha: 'Gotchas', convention: 'Conventions', decision: 'Decisions', topic: 'Topics', note: 'Other',
+}
+
+export function clusterOf(n: Pick<BrainMapNote, 'cluster'>): Cluster {
+  return (CLUSTERS as readonly string[]).includes(n.cluster) ? (n.cluster as Cluster) : 'note'
+}
+
+/** Colour = type. The tokens live in map.css (light and dark). */
+export const clusterColor = (c: Cluster) => `var(--map-${c})`
+
+export type BoxSize = 1 | 2 | 3
+export const BOX: Record<BoxSize, { w: number; h: number }> = { 1: { w: 168, h: 60 }, 2: { w: 208, h: 72 }, 3: { w: 248, h: 88 } }
+
+/** How much agents use a note: the times it was opened and cited. */
+export const usageOf = (n: Pick<BrainMapNote, 'opened' | 'cited'>) => n.opened + n.cited
+
+/** Size = usage on a log scale into three sizes (0-1 uses → 1, 2-10 → 2, 11+ → 3); the hub is never the smallest. */
+export function boxSize(n: Pick<BrainMapNote, 'opened' | 'cited' | 'is_hub'>): BoxSize {
+  const l = Math.log2(1 + usageOf(n))
+  const s: BoxSize = l < 1.5 ? 1 : l < 3.5 ? 2 : 3
+  return n.is_hub ? (Math.max(s, 2) as BoxSize) : s
+}
+
+/** Level of detail from the zoom: 0 full box, 1 title only, 2 colour chip, 3 chip with the links hidden. */
+export type Lod = 0 | 1 | 2 | 3
+export const lodOf = (zoom: number): Lod => (zoom >= 0.6 ? 0 : zoom >= 0.3 ? 1 : zoom >= 0.2 ? 2 : 3)
+/** Above this many links, they are not drawn when zoomed far out. */
+export const MANY_EDGES = 600

@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useMemo } from 'react'
+import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
+import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { LoadError } from '@/features/settings/layout'
+import { useRepoId } from '@/lib/repo'
+import type { BrainMap as BrainMapData } from '@/lib/api/types'
+import { useBrainMap, useSaveMapPositions } from '../hooks'
+import { buildGraph, type MapNode } from './graph'
+import { ArrowDefs, LinkEdge } from './LinkEdge'
+import { ClusterNode, NoteNode } from './NoteNode'
+import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf } from './style'
+import './map.css'
+
+const NODE_TYPES = { note: NoteNode, cluster: ClusterNode }
+const EDGE_TYPES = { link: LinkEdge }
+const FIT = { padding: '10%', maxZoom: 1, minZoom: 0.02 } as const
+
+function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolean }) {
+  const rf = useReactFlow()
+  const btn = 'size-9 bg-card shadow-sm max-md:size-11'
+  return (
+    <Panel position="bottom-right" className="flex flex-col gap-1.5" data-testid="map-controls">
+      <Button variant="outline" size="icon" className={btn} aria-label="Zoom in" title="Zoom in" onClick={() => void rf.zoomIn({ duration: 120 })}><PlusIcon /></Button>
+      <Button variant="outline" size="icon" className={btn} aria-label="Zoom out" title="Zoom out" onClick={() => void rf.zoomOut({ duration: 120 })}><MinusIcon /></Button>
+      <Button variant="outline" size="icon" className={btn} aria-label="Fit to screen" title="Fit to screen" data-testid="map-fit" onClick={() => void rf.fitView({ ...FIT, duration: 200 })}><MaximizeIcon /></Button>
+      <Button variant="outline" size="icon" className={btn} aria-label="Reset layout" title="Reset layout" data-testid="map-reset" disabled={!canReset} onClick={onReset}><RotateCcwIcon /></Button>
+    </Panel>
+  )
+}
+
+function Canvas({ map }: { map: BrainMapData }) {
+  const graph = useMemo(() => buildGraph(map), [map])
+  const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
+  const rf = useReactFlow()
+  const save = useSaveMapPositions()
+  useEffect(() => { setNodes(graph.nodes) }, [graph.nodes, setNodes])
+
+  const onDragStop = useCallback((_e: unknown, _n: Node, dragged: Node[]) => {
+    const positions: Record<string, { x: number; y: number }> = {}
+    for (const n of dragged) if (n.type === 'note') positions[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) }
+    if (Object.keys(positions).length) save.mutate(positions)
+  }, [save])
+
+  const saved = Object.keys(map.positions)
+  const reset = () => {
+    save.mutate(Object.fromEntries(saved.map((id) => [id, null])), { onSuccess: () => { void rf.fitView({ ...FIT, duration: 200 }) } })
+  }
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={graph.edges}
+      onNodesChange={onNodesChange}
+      nodeTypes={NODE_TYPES}
+      edgeTypes={EDGE_TYPES}
+      onNodeDragStop={onDragStop}
+      fitView
+      fitViewOptions={FIT}
+      minZoom={0.02}
+      maxZoom={2}
+      onlyRenderVisibleElements
+      nodesConnectable={false}
+      elementsSelectable={false}
+      deleteKeyCode={null}
+      proOptions={{ hideAttribution: true }}
+      aria-label="Brain map"
+    >
+      <Controls onReset={reset} canReset={saved.length > 0} />
+    </ReactFlow>
+  )
+}
+
+function Legend({ map }: { map: BrainMapData }) {
+  const counts = new Map<string, number>()
+  for (const n of map.notes) counts.set(clusterOf(n), (counts.get(clusterOf(n)) ?? 0) + 1)
+  return (
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground" data-testid="map-legend" aria-label="Note types">
+      {CLUSTERS.filter((c) => counts.has(c)).map((c) => (
+        <li key={c} className="inline-flex items-center gap-1.5">
+          <span className="size-2.5 rounded-full" style={{ background: clusterColor(c) }} />
+          {CLUSTER_LABEL[c]} <span className="tabular-nums">{counts.get(c)}</span>
+        </li>
+      ))}
+      <li className="text-muted-foreground/80 sm:ml-auto">Bigger box = used more · drag a box to move it</li>
+    </ul>
+  )
+}
+
+function MapSkeleton({ repo }: { repo: string }) {
+  const spots = ['left-[8%] top-[12%] w-40', 'left-[38%] top-[8%] w-52', 'left-[62%] top-[22%] w-44', 'left-[16%] top-[52%] w-48', 'left-[44%] top-[44%] w-56', 'left-[70%] top-[60%] w-40']
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" data-testid="map-loading" className="relative h-full overflow-hidden">
+      {spots.map((s) => <Skeleton key={s} className={`absolute h-14 rounded-lg ${s}`} />)}
+      <div className="absolute inset-x-0 bottom-6 mx-auto flex w-fit items-center gap-2 rounded-full border bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm">
+        <span className="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground" aria-hidden />
+        Loading the brain map for {repo}…
+      </div>
+    </div>
+  )
+}
+
+/** The Map tab of the Knowledge page: one repo's notes as boxes on a zoomable canvas (read-only; boxes can be moved). */
+export function BrainMapView() {
+  const repo = useRepoId()
+  const q = useBrainMap()
+  const map = q.data
+  const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
+  return (
+    <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
+      {map && !empty && <Legend map={map} />}
+      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+        {q.isPending ? <MapSkeleton repo={repo} />
+          : q.isError ? (
+            <div className="grid h-full place-items-center p-4">
+              <LoadError title="Could not load the brain map" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} testId="map-error" />
+            </div>
+          ) : !map || empty ? (
+            <div className="grid h-full place-items-center p-4">
+              <div role="status" data-testid="map-empty" className="max-w-md rounded-2xl border bg-card px-6 py-10 text-center">
+                <h2 className="text-base font-semibold">No notes yet</h2>
+                <p className="mt-1 font-mono text-xs text-muted-foreground">{map?.repo || repo}</p>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  The librarian writes notes after runs on this repo finish, and they show up here once you approve the pending diff. The hub was created when the repo was added.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <ReactFlowProvider>
+              <ArrowDefs />
+              <Canvas map={map} />
+            </ReactFlowProvider>
+          )}
+      </div>
+    </section>
+  )
+}
