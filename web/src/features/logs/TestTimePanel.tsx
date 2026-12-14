@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { TimerIcon } from 'lucide-react'
+import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
 import type { TestTime, TestTimeFile, TestTimePoint } from '@/lib/api/types'
@@ -35,6 +36,11 @@ function TotalChart({ points }: { points: TestTimePoint[] }) {
   const line = points.map((p, i) => `${x(i).toFixed(1)},${y(p.seconds).toFixed(1)}`).join(' ')
   const first = points[0]
   const last = points[points.length - 1]
+  const peak = points.reduce((a, p) => (p.seconds > a.seconds ? p : a), first)
+  const low = points.reduce((a, p) => (p.seconds < a.seconds ? p : a), first)
+  const summary = points.length > 1
+    ? `${points.length} commits from ${day(first.at)} to ${day(last.at)}. Lowest ${fmtSeconds(low.seconds)} on ${day(low.at)}, highest ${fmtSeconds(peak.seconds)} on ${day(peak.at)}, latest ${fmtSeconds(last.seconds)} at ${last.short_sha}.`
+    : `One commit, ${day(last.at)}: ${fmtSeconds(last.seconds)} at ${last.short_sha}.`
   return (
     <figure className="rounded-xl border bg-card p-3" data-testid="test-time-chart">
       <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
@@ -44,21 +50,31 @@ function TotalChart({ points }: { points: TestTimePoint[] }) {
           <span className="font-semibold text-foreground">{fmtSeconds(last.seconds)}</span>
         </span>
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-28 w-full text-brand" role="img"
-        aria-label={`Total test time: ${fmtSeconds(last.seconds)} at ${last.short_sha}`} preserveAspectRatio="none">
-        <polyline points={line} fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-        {points.length === 1 && <circle cx={x(0)} cy={y(first.seconds)} r={3} fill="currentColor" />}
-      </svg>
+      <p className="sr-only" data-testid="test-time-summary">{summary}</p>
+      <div className="relative">
+        <span aria-hidden data-testid="test-time-max" className="pointer-events-none absolute top-0 left-1 text-[11px] tabular-nums text-muted-foreground">{fmtSeconds(max)}</span>
+        <span aria-hidden className="pointer-events-none absolute bottom-0 left-1 text-[11px] tabular-nums text-muted-foreground">0 s</span>
+        {points.length === 1 ? (
+          <svg viewBox={`0 0 ${W} ${H}`} className="h-28 w-full text-brand" role="img" aria-label={summary} preserveAspectRatio="xMidYMid meet">
+            <circle cx={x(0)} cy={y(first.seconds)} r={4} fill="currentColor" />
+          </svg>
+        ) : (
+          <svg viewBox={`0 0 ${W} ${H}`} className="h-28 w-full text-brand" role="img" aria-label={summary} preserveAspectRatio="none">
+            <line x1={0} x2={W} y1={H - PAD} y2={H - PAD} stroke="currentColor" strokeOpacity={0.15} vectorEffect="non-scaling-stroke" />
+            <polyline points={line} fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          </svg>
+        )}
+      </div>
     </figure>
   )
 }
 
-function FileList({ title, rows, testId, growth }: { title: string; rows: TestTimeFile[]; testId: string; growth?: boolean }) {
+function FileList({ title, rows, testId, growth, empty }: { title: string; rows: TestTimeFile[]; testId: string; growth?: boolean; empty?: string }) {
   return (
     <div data-testid={testId} className="min-w-0 rounded-xl border bg-card">
       <h3 className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">{title}</h3>
       {rows.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-muted-foreground">{growth ? 'Nothing grew yet.' : 'No files.'}</p>
+        <p className="px-3 py-3 text-sm text-muted-foreground">{empty ?? (growth ? 'Nothing grew yet.' : 'No files.')}</p>
       ) : (
         <ol className="divide-y">
           {rows.map((f) => (
@@ -100,7 +116,17 @@ export function TestTimePanel() {
       </div>
     )
   }
-  if (!query.data) return null
+  if (!query.data) {
+    return (
+      <section data-testid="test-time-skeleton" aria-busy="true" aria-label="Loading the test time" className="mb-8">
+        <Skeleton className="mb-3 h-6 w-32" />
+        <div className="space-y-3">
+          <Skeleton className="h-40 w-full" />
+          <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-32" /><Skeleton className="h-32" /></div>
+        </div>
+      </section>
+    )
+  }
   const data = query.data
   return (
     <section data-testid="test-time-panel" aria-labelledby="test-time-title" className="mb-8">
@@ -119,7 +145,7 @@ export function TestTimePanel() {
           <TotalChart points={data.totals} />
           <div className="grid gap-3 md:grid-cols-2">
             <FileList title="Slowest test files" rows={data.slowest} testId="test-time-slowest" />
-            <FileList title="Grew most in 7 days" rows={data.growth} testId="test-time-growth" growth />
+            <FileList title="Grew most in 7 days" rows={data.growth} testId="test-time-growth" growth empty={data.totals.length < 2 ? 'Needs a second commit to compare.' : undefined} />
           </div>
         </div>
       )}

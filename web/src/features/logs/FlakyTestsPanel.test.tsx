@@ -53,7 +53,7 @@ describe('FlakyTestsPanel', () => {
     renderPanel()
     const active = await screen.findAllByTestId('flaky-row')
     expect(active).toHaveLength(1) // Active is the default
-    expect(active[0]).toHaveTextContent('flaky')
+    expect(active[0]).toHaveTextContent('active')
     expect(active[0]).toHaveTextContent('—')
     expect(screen.getAllByTestId('flaky-card')).toHaveLength(1) // the narrow-screen list carries the same rows
     fireEvent.click(screen.getByTestId('flaky-tab-quarantined'))
@@ -99,7 +99,8 @@ describe('FlakyTestsPanel', () => {
     expect(dormant[0]).toHaveTextContent('d1')
     expect(dormant[0]).toHaveTextContent('not seen since')
     expect(dormant[0]).toHaveClass('opacity-60')
-    expect(screen.getByTestId('flaky-last-source')).toHaveTextContent('Base run')
+    expect(dormant[0]).toHaveTextContent('Base run')
+    expect(screen.queryByTestId('flaky-last-source')).toBeNull()
     fireEvent.click(screen.getByTestId('flaky-tab-fixed'))
     expect(await screen.findAllByTestId('flaky-row')).toHaveLength(3)
   })
@@ -135,7 +136,7 @@ describe('FlakyTestsPanel', () => {
     expect(rows[1]).toHaveTextContent('Repair')
     expect(rows[2]).toHaveTextContent('CI')
     const cards = screen.getAllByTestId('flaky-card')
-    expect(cards[0]).toHaveTextContent('seen in Local check, CI')
+    expect(cards[0]).toHaveTextContent('seen in Local check, CI (latest: Local check)')
     expect(cards[1]).toHaveTextContent('seen in Repair')
   })
 
@@ -150,5 +151,44 @@ describe('FlakyTestsPanel', () => {
     m.listFlakyTests.mockRejectedValue(new Error('down'))
     renderPanel()
     expect(await screen.findByTestId('flaky-error')).toBeInTheDocument()
+  })
+
+  it('shows a skeleton while loading, then the panel', async () => {
+    let resolve: (v: FlakyTest[]) => void = () => {}
+    m.listFlakyTests.mockReturnValue(new Promise<FlakyTest[]>((r) => { resolve = r }))
+    renderPanel()
+    expect(await screen.findByTestId('flaky-skeleton')).toHaveAttribute('aria-busy', 'true')
+    resolve([row({})])
+    expect(await screen.findByTestId('flaky-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('flaky-skeleton')).toBeNull()
+  })
+
+  it('leaves no skeleton behind when the registry is empty', async () => {
+    m.listFlakyTests.mockResolvedValue([])
+    renderPanel()
+    await vi.waitFor(() => expect(screen.queryByTestId('flaky-skeleton')).toBeNull())
+  })
+
+  it('announces the empty state as a status', async () => {
+    m.listFlakyTests.mockResolvedValue([row({ state: 'fixed' })])
+    renderPanel()
+    expect(await screen.findByRole('status')).toHaveTextContent('No active flaky tests')
+  })
+
+  it('says the 7-day window on the card, also for a run count of zero', async () => {
+    m.listFlakyTests.mockResolvedValue([row({ runs: 0, load_runs: 1 }), row({ test_id: 'tests/test_b.py::b', runs: 2 })])
+    renderPanel()
+    const cards = await screen.findAllByTestId('flaky-card')
+    expect(cards[0]).toHaveTextContent('Not seen in a run in the last 7 days (1 under load)')
+    expect(cards[1]).toHaveTextContent('Seen in 2 runs in the last 7 days')
+  })
+
+  it('names the source and date of the failure text', async () => {
+    const occ = (source: string, date: string, excerpt: string) => ({ pr: null, head: 'abc', run_url: '', date, source, both_attempts_failed: false, excerpt })
+    m.listFlakyTests.mockResolvedValue([row({ occurrences: [occ('check', '2026-11-27T10:00:00Z', ''), occ('nightly', '2026-11-26T10:00:00Z', 'boom')] })])
+    renderPanel()
+    const rows = await screen.findAllByTestId('flaky-row')
+    const summary = rows[0].querySelector('[data-testid="flaky-excerpt"] summary')
+    expect(summary).toHaveTextContent(/Failure text · Nightly · Nov 26/)
   })
 })

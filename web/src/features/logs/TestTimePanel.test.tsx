@@ -80,4 +80,26 @@ describe('TestTimePanel', () => {
   it('formats seconds', () => {
     expect([fmtSeconds(34), fmtSeconds(60), fmtSeconds(651), fmtSeconds(3900)]).toEqual(['34 s', '1 min', '10 min 51 s', '1 h 5 min'])
   })
+
+  it('shows a skeleton while loading', async () => {
+    m.getTestTime.mockReturnValue(new Promise(() => {}))
+    renderPanel()
+    expect(await screen.findByTestId('test-time-skeleton')).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('asks for a second commit when there is only one total', async () => {
+    m.getTestTime.mockResolvedValue(data({ totals: [data().totals[0]], growth: [] }))
+    renderPanel()
+    expect(await screen.findByTestId('test-time-growth')).toHaveTextContent('Needs a second commit to compare.')
+    expect(screen.getByTestId('test-time-chart').querySelector('circle')).not.toBeNull()
+  })
+
+  it('labels the chart with its peak and a screen reader summary', async () => {
+    const t = (sha: string, day: string, seconds: number) => ({ sha: sha.repeat(40), short_sha: sha.repeat(7), at: `2026-11-${day}T10:00:00Z`, seconds })
+    m.getTestTime.mockResolvedValue(data({ totals: [t('a', '20', 100), t('b', '21', 900), t('c', '22', 200)] }))
+    renderPanel()
+    expect(await screen.findByTestId('test-time-max')).toHaveTextContent('15 min')
+    expect(screen.getByTestId('test-time-summary')).toHaveTextContent(/highest 15 min on Nov 21/)
+    expect(screen.getByRole('img')).toHaveAccessibleName(expect.stringContaining('highest 15 min'))
+  })
 })
