@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from engine_stubs import Harness
@@ -265,7 +265,6 @@ def test_weekly_ticket_waits_for_the_day_the_week_and_the_last_ticket(tmp_path):
     h = Harness(tmp_path)
     seed_pending(h.engine)
     state: dict = {}
-    assert ft.weekly_ticket(h.rt, state, TUE) is None  # not the weekday (Monday by default)
     first = ft.weekly_ticket(h.rt, state, MON)
     assert first is not None
     assert ft.weekly_ticket(h.rt, state, MON) is None  # once a week
@@ -284,6 +283,108 @@ def test_weekly_ticket_off_and_weekday_setting(tmp_path):
     save_repo_settings(h.project, RepoSettings(follow_up_cleanup=True, follow_up_cleanup_day="tue"))
     assert ft.weekly_ticket(h.rt, {}, MON) is None
     assert ft.weekly_ticket(h.rt, {}, TUE) is not None
+
+
+def test_a_later_day_of_the_week_opens_the_missed_ticket_once(tmp_path):
+    h = Harness(tmp_path)
+    seed_pending(h.engine)
+    state: dict = {}
+    n = ft.weekly_ticket(h.rt, state, TUE)  # the server was down on Monday (the default day)
+    assert n is not None
+    assert ft.weekly_ticket(h.rt, state, TUE + timedelta(days=1)) is None  # still one per week
+
+
+def test_tick_blocking_opens_the_ticket_the_day_after(tmp_path):
+    h = Harness(tmp_path)
+    seed_pending(h.engine)
+    ft.tick_blocking(h.rt, TUE)
+    state = ft._state(h.engine)
+    assert state["cleanup_ticket"] is not None and state["last_cleanup_week"] == "2026-W50"
+    before = len(h.gh._state.issues)
+    ft.tick_blocking(h.rt, TUE + timedelta(days=1))
+    assert len(h.gh._state.issues) == before
+
+
+def test_state_is_saved_once_right_after_create_issue(tmp_path, monkeypatch):
+    h = Harness(tmp_path)
+    seed_pending(h.engine)
+    ft.run_pass(h.rt, MON)  # the close pass saves its own state first; not what is counted here
+    order: list[str] = []
+    real_create = h.gh.create_issue
+
+    def create(*a, **k):
+        order.append("create")
+        return real_create(*a, **k)
+
+    h.gh.create_issue = create  # type: ignore[method-assign]
+    real_set = ft.set_setting
+
+    def spy(engine, key, value):
+        if key == ft.SETTING_KEY:
+            order.append("save")
+        return real_set(engine, key, value)
+
+    monkeypatch.setattr(ft, "set_setting", spy)
+    import sqlalchemy
+
+    # the row update fails: the state must already be saved
+
+    @sqlalchemy.event.listens_for(h.engine, "before_cursor_execute")
+    def _boom(conn, cursor, statement, *a):
+        if statement.lstrip().upper().startswith("UPDATE FOLLOW_UP") and "ticket_number" in statement:
+            raise RuntimeError("db down")
+
+    try:
+        try:
+            ft.tick_blocking(h.rt, MON)
+        except Exception:  # noqa: BLE001 - the simulated crash
+            pass
+    finally:
+        sqlalchemy.event.remove(h.engine, "before_cursor_execute", _boom)
+    assert order == ["create", "save"]
+    state = ft._state(h.engine)
+    assert state["cleanup_ticket"] is not None and state["last_cleanup_week"] == "2026-W50"
+    n_issues = len(h.gh._state.issues)
+    ft.tick_blocking(h.rt, MON)  # the next tick does not open a second ticket
+    assert len(h.gh._state.issues) == n_issues
+
+
+def test_a_flag_written_during_the_github_call_survives(tmp_path):
+    h = Harness(tmp_path)
+    seed_pending(h.engine)
+    real_create = h.gh.create_issue
+
+    def create(*a, **k):
+        issue = real_create(*a, **k)
+        other = ft._state(h.engine)
+        other["duplicates_done"] = True
+        ft.set_setting(h.engine, ft.SETTING_KEY, other)  # a concurrent writer
+        return issue
+
+    h.gh.create_issue = create  # type: ignore[method-assign]
+    ft.tick_blocking(h.rt, MON)
+    state = ft._state(h.engine)
+    assert state["duplicates_done"] is True and state["cleanup_ticket"] is not None
+
+
+# ---- _file_state -----------------------------------------------------------------------------
+
+
+def test_file_state_true_false_and_none_for_other_git_errors(tmp_path, monkeypatch):
+    root = tmp_path / "r"
+    root.mkdir()
+    git(root, "init", "-q")
+    commit(root, {"a.py": "x\n"}, "one")
+    assert ft._file_state(root, "HEAD", "a.py") is True
+    assert ft._file_state(root, "HEAD", "gone.py") is False
+
+    def fake(stderr: bytes):
+        return lambda *a, **k: subprocess.CompletedProcess(a, 128, b"", stderr)
+
+    monkeypatch.setattr(ft, "_git", fake(b"fatal: not in a git repository\n"))
+    assert ft._file_state(root, "HEAD", "a.py") is None
+    monkeypatch.setattr(ft, "_git", fake(b""))
+    assert ft._file_state(root, "HEAD", "a.py") is None
 
 
 def test_failed_github_puts_the_rows_back(tmp_path):

@@ -172,6 +172,14 @@ def head_of(root: Path, ref: str) -> str | None:
     return p.stdout.decode().strip() if p is not None and p.returncode == 0 else None
 
 
+_MISSING_PATH = re.compile(
+    r"^fatal: path '.*' does not exist in '.*'$"
+    r"|^fatal: path '.*' exists on disk, but not in '.*'$"
+    r"|^fatal: Not a valid object name",
+    re.MULTILINE,
+)
+
+
 def _file_state(root: Path, ref: str, path: str) -> bool | None:
     """True when `path` exists at `ref`, False when it does not, None when git cannot say."""
     p = _git(root, "cat-file", "-e", f"{ref}:{path}")
@@ -180,7 +188,7 @@ def _file_state(root: Path, ref: str, path: str) -> bool | None:
     if p.returncode == 0:
         return True
     err = p.stderr.decode("utf-8", "replace")
-    return False if ("does not exist" in err or "not in" in err or "exists on disk" in err or "Not a valid object" in err or not err.strip()) else None
+    return False if _MISSING_PATH.search(err) else None
 
 
 def _pr_merge_commit(root: Path, ref: str, pr: int) -> str | None:
@@ -365,8 +373,8 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
     settings = load_settings(rt.project)
     if not settings.follow_up_cleanup:
         return None
-    if WEEKDAYS[now.weekday()] != settings.follow_up_cleanup_day:
-        return None
+    if settings.follow_up_cleanup_day not in WEEKDAYS or now.weekday() < WEEKDAYS.index(settings.follow_up_cleanup_day):
+        return None  # a week with no ticket is due from the configured day on, so a down day does not skip it
     iso = now.isocalendar()
     week = f"{iso.year}-W{iso.week:02d}"
     if state.get("last_cleanup_week") == week:
@@ -402,13 +410,19 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
             s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(status="pending"))  # type: ignore[call-overload]
             s.commit()
         return None
+    # save the number first: a crash after this cannot open a second ticket. Fresh read, weekly keys only.
+    fresh = _state(rt.engine)
+    fresh["cleanup_ticket"] = issue.number
+    fresh["last_cleanup_week"] = week
+    _record(fresh, now, "cleanup_ticket", 1)
+    set_setting(rt.engine, SETTING_KEY, fresh)
+    state["cleanup_ticket"] = issue.number
+    state["last_cleanup_week"] = week
+    state["events"] = fresh.get("events", [])
     with Session(rt.engine) as s:
         s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(  # type: ignore[call-overload]
             ticket_number=issue.number, ticket_url=issue.url, group_ticket=issue.number))
         s.commit()
-    state["cleanup_ticket"] = issue.number
-    state["last_cleanup_week"] = week
-    _record(state, now, "cleanup_ticket", 1)
     return issue.number
 
 
@@ -454,9 +468,7 @@ def run_duplicates_once(rt: Runtime, now: datetime | None = None) -> list[int] |
 def tick_blocking(rt: Runtime, now: datetime | None = None) -> None:
     now = _utc(now)
     run_pass(rt, now)
-    state = _state(rt.engine)
-    if weekly_ticket(rt, state, now) is not None:
-        set_setting(rt.engine, SETTING_KEY, state)
+    weekly_ticket(rt, _state(rt.engine), now)  # saves its own state
 
 
 async def tick(rt: Runtime, now: datetime | None = None) -> None:
