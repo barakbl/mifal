@@ -284,3 +284,21 @@ def minimal_graph() -> dict:
 def wf_body(wid: str = "w", source: str = "empty", **extra) -> dict:
     """A `POST /workflows` body."""
     return {"id": wid, "name": wid.upper(), "description": f"The {wid} workflow", "type": "dev", "source": source, **extra}
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """#836: pytest-rerunfailures runs every attempt inside pytest-timeout's one timer, so a retry that hangs gets no
+    timeout of its own. Re-arm the timer at the start of each retry (attempt 2 and later)."""
+    if getattr(item, "execution_count", 1) <= 1:
+        return
+    try:
+        from pytest_timeout import _get_item_settings
+    except ImportError:  # pytest-timeout is not installed: nothing to arm
+        return
+    settings = _get_item_settings(item)
+    if settings.timeout is None or settings.timeout <= 0 or settings.func_only:
+        return
+    hooks = item.config.pluginmanager.hook
+    hooks.pytest_timeout_cancel_timer(item=item)
+    hooks.pytest_timeout_set_timer(item=item, settings=settings)
