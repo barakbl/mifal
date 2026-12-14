@@ -1,15 +1,33 @@
 import { memo } from 'react'
-import { Handle, Position, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
+import { Handle, Position, useReactFlow, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
 import { cn } from '@/lib/utils'
 import type { BrainMapNote } from '@/lib/api/types'
 import { BOX, CLUSTER_LABEL, clusterColor, clusterOf, usageOf, type BoxSize } from './style'
+import { useSaveMapPositions } from '../hooks'
 import { useLod } from './useLod'
 
 export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
 export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
 
+const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+
 function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
   const { note, size } = data
+  const rf = useReactFlow()
+  const save = useSaveMapPositions()
+  // keyboard route: Tab to a box, arrow keys move it (Shift = bigger step) and the position is saved like a drag
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const d = NUDGE[e.key]
+    if (!d) return
+    e.preventDefault()
+    e.stopPropagation()
+    const cur = rf.getNode(note.id)
+    if (!cur) return
+    const step = e.shiftKey ? 50 : 10
+    const pos = { x: Math.round(cur.position.x + d[0] * step), y: Math.round(cur.position.y + d[1] * step) }
+    rf.updateNode(note.id, { position: pos })
+    save.mutate({ [note.id]: pos })
+  }
   const lod = useLod()
   const cluster = clusterOf(note)
   const used = usageOf(note)
@@ -21,11 +39,13 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       data-type={cluster}
       data-size={size}
       data-lod={lod}
-      role="img"
+      role="group"
+      tabIndex={0}
+      onKeyDown={onKeyDown}
       aria-label={`${note.title}, ${CLUSTER_LABEL[cluster]}, used ${used} ${used === 1 ? 'time' : 'times'}`}
       style={{ width: w, height: h, ['--tc' as string]: clusterColor(cluster) }}
       className={cn(
-        'cursor-grab overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
+        'cursor-grab overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
         lod >= 2 ? 'border-transparent bg-[var(--tc)]' : 'border-l-[5px] border-l-[var(--tc)]',
         note.is_hub && lod < 2 && 'ring-2 ring-[var(--tc)]/40',
       )}

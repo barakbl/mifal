@@ -61,6 +61,7 @@ function Canvas({ map }: { map: BrainMapData }) {
       maxZoom={2}
       onlyRenderVisibleElements
       nodesConnectable={false}
+      nodesFocusable
       elementsSelectable={false}
       deleteKeyCode={null}
       proOptions={{ hideAttribution: true }}
