@@ -101,6 +101,9 @@ def is_mapped(test_id: str, selected: list[str]) -> bool:
     return any(s == fp or s.endswith("/" + fp) or fp.endswith("/" + s) for s in selected)
 
 
+ERROR_TAIL = 4000  # chars of the failed log the flaky guard reads: a long log would match "timeout" by chance
+
+
 @dataclass
 class ReportRead:
     scan: CiScan
@@ -110,6 +113,7 @@ class ReportRead:
     report: str | None = None
     retried: dict[str, str] = field(default_factory=dict)  # test id -> failure text of its retried attempt
     unreadable: bool = False  # GitHub could not be read (set by callers that catch the error)
+    error: str = ""  # the tail of the failed jobs' log: the guard looks for a full disk or a timeout in it (#880)
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
@@ -155,6 +159,7 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
         # no usable report: the failed jobs' log says which tests failed. With a report (it holds the server shards
         # only), the log adds the tests of jobs it does not cover: a failing vitest job has no JUnit (#849)
         log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
+        out.error = (log_text or "")[-ERROR_TAIL:]
         ids = junit.parse_log(log_text)
         if results is None:
             if log_text.strip():
@@ -247,6 +252,7 @@ class CiRecovery:
             _save_state(self.engine, self.number, st)
             allowed = set(flaky_guard.admit(
                 self.engine, "retry", head, [flaky.clean_id(f[0]) for f in flakes], retried=len(flakes),
+                error=read.error or None,
                 on_change=self._attention, event=lambda kind, msg: log.warning("merge: %s", msg)))
             flakes = [f for f in flakes if flaky.clean_id(f[0]) in allowed]
             scan.flaked = [f[0] for f in flakes]

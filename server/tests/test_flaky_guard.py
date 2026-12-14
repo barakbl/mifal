@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +16,7 @@ from mifal.db import create_tables, make_engine
 from mifal.github.fake import FakeGitHub
 from mifal.runtime.executor import RunExecutor
 from mifal.runtime.ports import GhWorkflowRun
+from mifal.settings import get_setting
 
 T0 = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 SHA = "a" * 40
@@ -252,3 +255,79 @@ def test_open_due_passes_on_change_to_the_hold(engine):
     pushed: list[int] = []
     assert run(flaky_tickets.open_due(engine, FakeGitHub(), None, ["t::x"], lambda: pushed.append(1))) == []
     assert pushed == [1]
+
+
+# ---- race safety and the claim count (#880) ----------------------------------------------------------------------
+
+
+def _threads(n: int, target) -> None:
+    barrier = threading.Barrier(n)
+    errors: list[BaseException] = []
+
+    def work(i: int) -> None:
+        try:
+            barrier.wait(timeout=10)
+            target(i)
+        except BaseException as exc:  # noqa: BLE001 - re-raised below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(i,), name=f"test-worker-{i}") for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not errors and not any(t.is_alive() for t in threads)
+
+
+def test_threaded_admits_keep_every_entry_of_the_burst_log(engine, monkeypatch):
+    monkeypatch.setattr(flaky, "RUN_BURST", 1000)
+    monkeypatch.setattr(flaky, "WINDOW_BURST", 1000)
+    n = 8
+    _threads(n, lambda i: flaky_guard.admit(engine, "check", SHA, [f"t::{i}-{k}" for k in range(3)], run=f"{i}/1", now=T0))
+    log = get_setting(engine, flaky_guard.BURST_LOG_KEY, [])
+    assert len(log) == n * 3 and len({e["id"] for e in log}) == n * 3
+
+
+def test_parallel_claims_do_not_exceed_the_ticket_limit(engine):
+    tests = [f"t::{i}" for i in range(8)]
+    for t in tests:
+        seed_due(engine, t)
+    won: list[bool] = []
+    _threads(len(tests), lambda i: won.append(flaky_tickets.claim_due(engine, None, tests[i], T0)))
+    assert sum(won) == flaky.MAX_TICKETS_PER_HOUR
+    assert len(get_setting(engine, flaky_guard.BURST_KEY, [])) == flaky.MAX_TICKETS_PER_HOUR
+    assert flaky_guard.burst_full(engine, T0)
+    claimed = [t for t in tests if flaky.get(engine, t).fix_ticket == 0]
+    assert len(claimed) == flaky.MAX_TICKETS_PER_HOUR  # a held test gave its row back
+
+
+def test_a_ticket_that_fails_to_open_frees_its_slot(engine):
+    for t in ("t::a", "t::b"):
+        seed_due(engine, t)
+    for _ in range(flaky.MAX_TICKETS_PER_HOUR - 1):
+        flaky_guard.ticket_opened(engine, T0)
+
+    class Broken(FakeGitHub):
+        def create_issue(self, *a, **k):
+            raise RuntimeError("boom")
+
+    assert flaky_tickets.claim_due(engine, None, "t::a", T0)
+    assert flaky_guard.burst_full(engine, T0)
+    assert not run(flaky_tickets.open_fix_ticket(engine, Broken(), None, "t::a", now=T0))
+    assert not flaky_guard.burst_full(engine, T0) and flaky.get(engine, "t::a").fix_ticket is None
+    assert flaky_tickets.claim_due(engine, None, "t::b", T0)
+
+
+def test_a_ci_scan_with_a_full_disk_in_the_job_log_records_no_flakes_and_raises_the_notice(engine):
+    from mifal import merge_ci
+    from mifal.runtime.ports import GhCheck
+
+    hub = FakeGitHub()
+    hub.set_checks(SHA, [GhCheck(name="test", state="failure", url="https://github.com/o/r/actions/runs/77/job/1")])
+    hub.set_run_report(77, merge_ci.TEST_REPORT, (Path(__file__).parent / "data" / "junit_green_retry.xml").read_text())
+    hub.set_run_log(77, "collecting...\nOSError: [Errno 28] No space left on device\n")
+    stage = SimpleNamespace(engine=engine, hub=hub, req=SimpleNamespace(number=5, pr=5), rt=None)
+    recovery = merge_ci.CiRecovery(stage)  # type: ignore[arg-type]
+    scan = run(recovery.scan(SHA))
+    assert scan.run_id == 77 and scan.flaked == [] and flaky.list_all(engine) == []
+    assert "environment problem" in notice_text(engine)
