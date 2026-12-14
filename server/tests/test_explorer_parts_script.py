@@ -25,9 +25,12 @@ def repo(tmp_path: Path) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in {
-        "uvx": 'for a in "$@"; do last="$a"; done\ngrep "^$last/" "$STUB_UVX_OUT"\nexit "${STUB_UVX_CODE:-0}"\n',
+        "uvx": 'for a in "$@"; do last="$a"; done\n'
+        'if [ "${STUB_UVX_CODE:-0}" = 2 ] || [ "${STUB_UVX_CODE:-0}" = 127 ]; then exit "$STUB_UVX_CODE"; fi\n'
+        'grep "^$last/" "$STUB_UVX_OUT" && exit "${STUB_UVX_CODE:-0}"\nexit 0\n',
         "npm": 'echo "npm $*"\nexit "${STUB_NPM_CODE:-0}"\n',
         "npx": 'echo "npx $*"\nexit "${STUB_NPX_CODE:-0}"\n',
+        "shellcheck": "exit 0\n",  # never the real one: CI has it installed and it would flag the fixture script
     }.items():
         f = bin_dir / name
         f.write_text("#!/bin/sh\n" + body)
@@ -112,6 +115,11 @@ def test_probe_counts_the_findings_on_main_and_never_fails_on_them(tmp_path, rep
     assert res["status"] == "pass"
     assert "2 findings already on main, not counted" in res["summary"]
     assert {(p["part"], p["findings"]) for p in res["details"]["parts"] if p["language"] == "Python"} == {("server", 2), ("scripts", 0)}
+
+
+def test_probe_fails_when_the_baseline_tool_cannot_run(tmp_path, repo):
+    res = run(tmp_path, repo, changed=None, uvx_out="", uvx_code=2, probe=True)
+    assert res["status"] == "fail" and "exit code 2" in res["summary"]
 
 
 def test_repo_command_failure_fails_by_exit_code(tmp_path, repo):

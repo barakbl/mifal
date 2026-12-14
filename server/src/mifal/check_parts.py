@@ -100,15 +100,16 @@ for part in PARTS:
         scoped = part["scope"] and changed is not None
         mine = [f for f in found if not scoped or f["file"] in changed_set]
         row["findings"] = len(found) if probe else len(found) - len(mine)
-        if probe:
+        if code != 0 and not found:
+            # The tool could not run (offline uvx, invalid config): never record that as verified, not even when probing.
+            row["status"] = "fail"
+            fails.append(label + " (exit code " + str(code) + ")")
+        elif probe:
             pass
         elif mine:
             row["status"] = "fail"
             row["new"] = len(mine)
             shown += mine
-        elif code != 0 and not found:
-            row["status"] = "fail"
-            fails.append(label + " (exit code " + str(code) + ")")
     elif code != 0:
         row["status"] = "fail"
         fails.append(label + " (exit code " + str(code) + ")")
