@@ -167,6 +167,8 @@ def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettings
         overrides.pop("env_allow", None)
     if not overrides.get("shared_files"):
         overrides.pop("shared_files", None)
+    if not overrides.get("integration_checks"):
+        overrides.pop("integration_checks", None)
     if not overrides.get("test_map_global_files"):
         overrides.pop("test_map_global_files", None)
     manager = overrides.get("manager", {})
