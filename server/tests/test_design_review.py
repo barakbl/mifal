@@ -851,3 +851,17 @@ def test_reopen_is_refused_when_the_design_is_closed(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_approving_a_screen_is_refused_while_an_approved_change_for_it_waits(tmp_path):
+    from mifal.schemas import AddPinRequest, ScreenRequest
+
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        rv = dr.DesignReview(b)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Wider", screen="Main screen"))
+        with pytest.raises(dr.BadPin, match="apply or reject the approved changes"):
+            rv.approve_screen(n, "a", ScreenRequest(screen="Main screen"))
+        await h.rt.stop()
+
+    run(main())

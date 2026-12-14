@@ -24,7 +24,7 @@ _BACKEND = re.compile(
     r"\b(permission|permissions|authori[sz]|limit|limits|store|stored|storage|persist|persisted|validate|validation|"
     r"api|server|database|retention|expire|expires|rate|quota|audit|log|logged|encrypt|encrypted|write back|sync)\b", re.I,
 )
-_WORD = re.compile(r"[a-z0-9]{3,}")
+_WORD = re.compile(r"\w{3,}")
 _STOP = frozenset(
     "who what which when where does should will would could can may the and for are was were with from that this there "
     "have has not any all its our their into onto than then also how why".split()

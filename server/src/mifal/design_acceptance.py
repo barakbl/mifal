@@ -55,6 +55,8 @@ REVIEW_MODEL = "claude-sonnet-5-5"
 REVIEW_TURNS = 40
 MAX_FINDINGS = 30
 APP_START_TIMEOUT_S = 90.0
+#: seconds the app gets to end after SIGTERM before its process group is killed
+TEARDOWN_GRACE_S = 10.0
 
 # states
 RUNNING, FAILED, PASSED, ACCEPTED, UNAVAILABLE, ERROR, EXHAUSTED, BLOCKED = (
@@ -279,6 +281,11 @@ async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_n
         _ACTIVE.discard(key)
 
 
+def _accepted(rt: Runtime, number: int) -> bool:
+    """The owner accepted the design as it is (maybe while a check ran): a check result must not overwrite that."""
+    return (state(rt, number) or {}).get("status") == ACCEPTED
+
+
 async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -> None:
     """One check: walk, review, then pass (a comment; the next sync closes the umbrella) or fail (the fix ticket)."""
     from .settings import load_settings
@@ -303,12 +310,16 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
     except (asyncio.TimeoutError, TimeoutError) as exc:
         raise RuntimeError(f"the walk took longer than {settings.acceptance_timeout_s} s") from exc
     except ChromiumMissing as exc:  # the umbrella is not let go unchecked: the owner installs it or accepts as is
+        if _accepted(rt, number):
+            return
         _save(rt, number, {"status": BLOCKED, "round": round_no, "ref": ref, "note": str(exc)})
         await asyncio.to_thread(
             gh.create_comment, number,
             f"{ACCEPTANCE_MARKER}\nThe design acceptance needs Chromium and cannot run ({exc}). The umbrella stays open: "
             f"install it (`playwright install chromium`), or {accept_hint(number)}.",
         )
+        return
+    if _accepted(rt, number):
         return
     if walk.status == "unavailable":
         _save(rt, number, {
@@ -326,6 +337,8 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
         reviewer = REVIEWER or _agent_reviewer
         findings = await reviewer(rt, walk, design, out, settings.acceptance_max_cost_usd)
         findings = [f for f in findings if f.severity in SEVERITIES][:MAX_FINDINGS]
+    if _accepted(rt, number):  # accepted as is while the walk and the review ran
+        return
     broken = [f for f in walk.flows if not f.reached]
     blocking = [f for f in findings if f.severity == "blocking"]
     data: dict[str, Any] = {
@@ -339,6 +352,8 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
         await _close_now(rt, gh, umbrella)
         return
     fix, linked = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, out, design, data)
+    if not fix:  # accepted as is meanwhile: nothing is saved
+        return
     _save(rt, number, {**data, "status": FAILED, "fix_ticket": fix, "linked": linked})
 
 
@@ -404,15 +419,24 @@ async def _open_fix_ticket(
     rt: Runtime, gh: GitHub, umbrella: Any, ref: str, broken: list[FlowResult], blocking: list[Finding],
     out: Path, design: Path, data: dict[str, Any],
 ) -> tuple[int, bool]:
-    """Make the fix ticket; (its number, whether it is linked as a sub-issue). Once it exists nothing here raises: a retry
+    """Make the fix ticket; (its number, whether it is linked as a sub-issue), or `(0, False)` when the design was
+    accepted as it is meanwhile (no ticket, no save). Once it exists nothing here raises: a retry
     of the whole check would make a second ticket. The state is saved at once, and `decide` links a ticket that is loose."""
     number = umbrella.number
+    if _accepted(rt, number):
+        return 0, False
     with Session(rt.engine) as s:
         row = s.get(IssueRow, number)
         workflow = row.workflow_id if row is not None else None
     labels = [claim_label(workflow)] if workflow else []
     body = fix_body(rt, number, ref, broken, blocking, out, design)
     issue = await asyncio.to_thread(gh.create_issue, FIX_TITLE.format(n=number), body, labels)
+    if _accepted(rt, number):  # accepted while the ticket was made: do not leave it open on a closed umbrella
+        try:
+            await asyncio.to_thread(gh.close_issue, issue.number, None, "not_planned")
+        except Exception:  # noqa: BLE001 - nothing is saved either way; the owner can close it
+            log.warning("could not close fix ticket #%s of accepted umbrella #%s", issue.number, number, exc_info=True)
+        return 0, False
     _save(rt, number, {**data, "status": FAILED, "fix_ticket": issue.number, "linked": False})
     linked = False
     try:
@@ -507,7 +531,14 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
             os.killpg(proc.pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
             pass
-        await proc.wait()
+        try:
+            await asyncio.wait_for(proc.wait(), TEARDOWN_GRACE_S)
+        except (asyncio.TimeoutError, TimeoutError):  # the app ignores SIGTERM: kill the whole group
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            await proc.wait()
 
 
 async def _walk_app(ctx: Ctx) -> Walk:

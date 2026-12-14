@@ -700,3 +700,47 @@ def test_a_brief_with_many_screen_states_still_makes_a_one_ticket_draft():
     screens = [SplitScreen(screen=f"Screen {i}", state=f"state {j}") for i in range(9) for j in range(5)]
     draft = SplitDraft(key="t1", title="Design", screens=screens)
     assert len(draft.screens) == 45
+
+
+def test_two_concurrent_finish_calls_make_one_pr_and_the_second_gets_409(tmp_path):
+    import asyncio
+
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        inside, release = asyncio.Event(), asyncio.Event()
+
+        class Blocking(Calls):
+            async def __call__(self, *a):
+                inside.set()
+                await release.wait()
+                return await super().__call__(*a)
+
+        calls = Blocking(h.gh)
+        first = asyncio.create_task(fin.finish(n, request("t1"), create_tickets=calls, end_run=h.rt.finish_design))
+        await asyncio.wait_for(inside.wait(), 60)
+        with pytest.raises(df.FinishInProgress) as err:
+            await fin.finish(n, request("t1"), create_tickets=calls, end_run=h.rt.finish_design)
+        assert err.value.status == 409
+        release.set()
+        res = await first
+        assert res.closed and res.pr is not None
+        assert len(h.gh._state.prs) == 1 and len(calls.calls) == 1
+        assert n not in df._FINISHING  # released: a retry is allowed
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_finish_guard_is_released_after_an_error(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+
+        async def boom(*a):
+            raise RuntimeError("GitHub is down")
+
+        with pytest.raises(RuntimeError):
+            await fin.finish(n, request("t1"), create_tickets=boom, end_run=h.rt.finish_design)
+        assert n not in df._FINISHING
+        await h.rt.stop()
+
+    run(main())

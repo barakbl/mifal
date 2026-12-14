@@ -169,7 +169,7 @@ def answers(markdown: str) -> dict[str, str]:
     constraint reads `Coder decides` or `Coder decides: <constraint>`."""
     out: dict[str, str] = {}
     for item in section_items(markdown, ANSWERS_HEADING):
-        q, sep, a = item.partition(_ARROW)
+        q, sep, a = item.rpartition(_ARROW)
         if sep and q.strip() and a.strip():
             out[q.strip()] = a.strip()
     return out
@@ -194,7 +194,7 @@ def set_answer(markdown: str, question: str, answer: str, coder_decides: bool = 
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     for i in range(start + 1, end):
         m = _BULLET_RE.match(lines[i])
-        if m and m.group(1).partition(_ARROW)[0].strip() == q:
+        if m and m.group(1).rpartition(_ARROW)[0].strip() == q:
             lines[i] = line
             return "\n".join(lines) + "\n"
     at = end
