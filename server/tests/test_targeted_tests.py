@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mifal.runtime.targeted_tests import (
-    ShellCommand, build_commands, is_test_file, select_after_rebase, select_tests,
+    ShellCommand, build_commands, is_test_file, select_after_rebase, select_near_change, select_tests,
 )
 
 
@@ -205,3 +205,40 @@ def test_node_commands_rerun_exact_pytest_ids_and_fall_back_to_the_whole_check()
     assert build_node_commands("uv run pytest", ["web/a.test.ts > case"]) == []  # a non-pytest id
     assert build_node_commands("uv run pytest", ["--bad::x"]) == []
     assert build_node_commands("(cd server && pytest) && (cd lib && pytest)", ["other/a.py::t"]) == []
+
+
+def scan_repo(tmp_path: Path) -> Path:
+    write(tmp_path, {
+        "web/src/lib/scan.test.ts": "import { readdirSync } from 'fs'\nreaddirSync('src')\n",
+        "web/src/lib/read.test.ts": "import { readFileSync } from 'fs'\nreadFileSync('x')\n",
+        "web/src/features/x.tsx": "export const x = 1\n",
+        "server/src/pkg/a.py": "A = 1\n",
+        "server/tests/test_a.py": "from pkg import a\n",
+    })
+    return tmp_path
+
+
+def test_a_repo_wide_scan_test_runs_when_a_file_it_scans_changed(tmp_path):
+    root = scan_repo(tmp_path)
+    sel = select_near_change(root, ["web/src/features/x.tsx"], [])
+    assert sel.scan == ["web/src/lib/scan.test.ts"] and sel.tests == ["web/src/lib/scan.test.ts"]
+    assert "web/src/lib/read.test.ts" not in sel.tests  # reading one file is not a scan
+
+
+def test_a_scan_test_is_not_added_when_only_server_files_changed(tmp_path):
+    root = scan_repo(tmp_path)
+    sel = select_near_change(root, ["server/src/pkg/a.py"], [])
+    assert sel.scan == [] and sel.tests == ["server/tests/test_a.py"]
+
+
+def test_scan_tests_are_kept_when_the_cap_is_full(tmp_path):
+    root = scan_repo(tmp_path)
+    write(root, {f"web/src/features/t{i}.test.ts": "" for i in range(25)})
+    sel = select_near_change(root, ["web/src/features/x.tsx", *(f"web/src/features/t{i}.test.ts" for i in range(25))], [])
+    assert "web/src/lib/scan.test.ts" in sel.tests and sel.scan == ["web/src/lib/scan.test.ts"]
+
+
+def test_select_after_rebase_includes_scan_tests_for_a_conflicted_source(tmp_path):
+    root = scan_repo(tmp_path)
+    sel = select_after_rebase(root, ["web/src/features/x.tsx"], [], ["web/src/features/x.tsx"])
+    assert "web/src/lib/scan.test.ts" in sel.tests

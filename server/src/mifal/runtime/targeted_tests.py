@@ -21,7 +21,7 @@ import os
 import re
 import shlex
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _SKIP_DIRS = frozenset({
@@ -214,6 +214,40 @@ class Selection:
     limited: bool
     #: what chose the Python test files: "" (the import rule) or "the map of abc1234" (#255)
     source: str = ""
+    #: repo-wide scan tests (a test that walks a source tree) added because a file they scan changed; they always run
+    scan: list[str] = field(default_factory=list)
+
+
+_JS_SCAN = re.compile(r"\b(?:readdirSync|readdir|globSync|glob|opendirSync)\s*\(|import\.meta\.glob|fast-glob|\bwalk\s*\(")
+_PY_SCAN = re.compile(r"\.rglob\(|os\.walk\(|\.glob\(\s*[rf]?[\"']\*\*")
+
+
+def is_scan_test(source: str, rel: str) -> bool:
+    """A test file that walks a source tree (`readdirSync`, `import.meta.glob`, `rglob`, `os.walk`): any change under
+    the tree it scans can break it, so the import graph never reaches it."""
+    if rel.endswith(".py"):
+        return bool(_PY_SCAN.search(source))
+    return bool(_JS_SCAN.search(source))
+
+
+def _scan_root(rel: str) -> str | None:
+    """The directory a JS scan test walks: the nearest `src` directory above it (`web/src/lib/x.test.ts` -> `web/src`)."""
+    roots = _src_roots(rel)
+    return roots[-1] if roots else None
+
+
+def scan_selected(root: Path, files: list[str], changed: list[str]) -> list[str]:
+    """The scan tests (JS tests under a `src` directory) whose `src` tree holds a changed non-test, non-doc file."""
+    sources = [c for c in changed if c.endswith((".py", *_JS_EXTS)) and not is_test_file(c)]
+    if not sources:
+        return []
+    out: list[str] = []
+    for f in files:
+        if not is_test_file(f) or f.endswith(".py") or (base := _scan_root(f)) is None:
+            continue
+        if any(c.startswith(base + "/") for c in sources) and is_scan_test(_read(root, f), f):
+            out.append(f)
+    return sorted(out)
 
 
 def _name_matches(source: str) -> set[str]:
@@ -258,8 +292,9 @@ def select_after_rebase(root: Path, own_changed: list[str], base_changed: list[s
     mapped_sorted = sorted(mapped - set(own) - set(base))
     room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
     kept = mapped_sorted[:room]
+    scan = sorted(set(scan_selected(root, files, [*own_changed, *conflicted])) - {*own, *base})
     return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
-                     tests=sorted({*own, *base, *kept}), limited=len(kept) < len(mapped_sorted))
+                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan)
 
 
 def select_near_change(root: Path, changed: list[str], previous_failed: list[str]) -> Selection:
@@ -277,8 +312,9 @@ def select_near_change(root: Path, changed: list[str], previous_failed: list[str
     mapped_sorted = sorted(_map_sources(root, files, sources) - set(own) - set(base))
     room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
     kept = mapped_sorted[:room]
+    scan = sorted(set(scan_selected(root, files, changed)) - {*own, *base})
     return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
-                     tests=sorted({*own, *base, *kept}), limited=len(kept) < len(mapped_sorted))
+                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan)
 
 
 # ---- the command -------------------------------------------------------------------------------

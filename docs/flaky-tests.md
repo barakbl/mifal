@@ -299,3 +299,12 @@ Coder's rules and in the reviewer's brief (`seeds/agents`).
 - **Overloaded runs.** A check that retries more than 10 tests, or fails with `ENOSPC` or a timeout, records one warning
   and no flake per test. The registry was cleaned once: only rows with 2 or more occurrences on 2 or more days stayed.
 - **Restack.** The targeted tests after a restack run once more when they fail; a second failure shows on the card.
+
+## CI log parsing and repo-wide scan tests (#825)
+
+- **Job logs.** Every line of a GitHub Actions job log starts with an ISO timestamp. `junit.strip_log` drops the ANSI codes and
+  that timestamp before `parse_log` and `excerpt` match, so a vitest `FAIL` or pytest `FAILED` line is found when the JUnit
+  report is missing. In that case the excerpt is the `##[error]` lines and the `Failed Tests` block (`junit.log_tail`), never empty.
+- **Scan tests.** A JS test that walks a source tree (`readdirSync`, `import.meta.glob`, ...), such as
+  `web/src/lib/no-info-title.test.ts`, is found by content (`targeted_tests.is_scan_test`). The targeted Tests step always runs
+  it when a non-test file under the `src` root it scans changed, outside the `MAX_AFTER_REBASE` cap.

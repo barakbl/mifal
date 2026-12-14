@@ -75,12 +75,19 @@ def failure_text(xml: str | bytes, ids: list[str]) -> str:
 _PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?::\S+?)(?:\s+-\s.*)?$", re.M)
 _VITEST_FAIL = re.compile(r"^[ \t]*(?:FAIL|✗|×|❯)\s+(\S+\.(?:test|spec)\.[mc]?[jt]sx?(?:\s+>\s+.+?)?)\s*(?:\d+ms)?$", re.M)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+#: every line of a GitHub Actions job log starts with `2026-12-14T10:46:36.7910832Z `
+_LOG_TS = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?", re.M)
+
+
+def strip_log(text: str) -> str:
+    """`text` without ANSI colour codes and without the leading timestamp of each job-log line."""
+    return _LOG_TS.sub("", _ANSI.sub("", text))
 
 
 def parse_log(text: str) -> list[str]:
     """Failing tests named in a job log: pytest `FAILED <nodeid>` lines and vitest/jest `FAIL path > name` lines. In order,
     without duplicates."""
-    text = _ANSI.sub("", text)
+    text = strip_log(text)
     seen: dict[str, None] = {}
     for m in _PYTEST_FAILED.finditer(text):
         seen.setdefault(m.group(1), None)
@@ -96,11 +103,46 @@ def file_of(test_id: str) -> str:
 
 def excerpt(text: str, cap: int = EXCERPT_CAP) -> str:
     """The end of `text` (where the failure summary is) in at most `cap` bytes."""
-    text = _ANSI.sub("", text).strip()
+    text = strip_log(text).strip()
     raw = text.encode("utf-8")
     if len(raw) <= cap:
         return text
     return "…" + raw[-(cap - 3):].decode("utf-8", errors="ignore")
+
+
+_FAILED_BLOCK = re.compile(r"^[ \t]*(?:Failed Tests|=+ FAILURES =+|=+ short test summary info =+)", re.M | re.I)
+
+
+def log_tail(text: str, cap: int = EXCERPT_CAP) -> str:
+    """The part of a job log worth showing when it names no test: the `##[error]` lines and the failure summary block
+    (`Failed Tests`, pytest's `FAILURES`), else the tail of the log. Empty only when the log has no text."""
+    text = strip_log(text).strip()
+    if not text:
+        return ""
+    errors = [ln.strip() for ln in text.splitlines() if ln.lstrip().startswith("##[error]")]
+    block = ""
+    blocks = list(_FAILED_BLOCK.finditer(text))
+    if blocks:
+        block = text[blocks[0].start():].strip()
+    parts = [*errors, block] if block else errors
+    picked = "\n".join(p for p in parts if p).strip()
+    if block and errors:
+        picked = "\n".join(errors[-5:]) + "\n\n" + block
+    return excerpt(picked or text, cap)
+
+
+def log_context(text: str, test_id: str, cap: int = 600) -> str:
+    """The stripped log lines from the `FAIL`/`FAILED` line of `test_id` on, in at most `cap` bytes."""
+    text = strip_log(text)
+    pos = text.find(test_id)
+    if pos < 0:
+        pos = text.find(file_of(test_id))
+    if pos < 0:
+        return ""
+    start = text.rfind("\n", 0, pos) + 1
+    chunk = text[start:start + cap * 2].strip()
+    raw = chunk.encode("utf-8")
+    return chunk if len(raw) <= cap else raw[:cap].decode("utf-8", errors="ignore") + "…"
 
 
 @dataclass(frozen=True)

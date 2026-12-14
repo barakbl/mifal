@@ -64,3 +64,30 @@ def test_the_retried_attempt_text_keeps_the_last_attempt_and_its_tail_and_skips_
     assert list(out) == ["tests/a.py::t"]
     assert len(out["tests/a.py::t"]) == 4000 and out["tests/a.py::t"].endswith("END")
     assert junit.parse_rerun_text(None) == {} and junit.parse_rerun_text(b"") == {}
+
+
+VITEST = ("2026-12-14T10:46:36.7910832Z \x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m src/lib/no-info-title.test.ts"
+          "\x1b[2m > \x1b[22mno informational title\x1b[2m > \x1b[22mevery native title repeats an aria-label or visible text")
+
+
+def test_a_timestamped_vitest_fail_line_with_ansi_codes_gives_the_test_id():
+    assert junit.parse_log(VITEST) == [
+        "src/lib/no-info-title.test.ts > no informational title > every native title repeats an aria-label or visible text"]
+
+
+def test_a_timestamped_pytest_failed_line_gives_the_node_id():
+    log = "2026-12-14T10:00:00.1234567Z FAILED tests/test_a.py::test_x - assert 1 == 2\n2026-12-14T10:00:01Z 1 failed\n"
+    assert junit.parse_log(log) == ["tests/test_a.py::test_x"]
+
+
+def test_excerpt_and_log_tail_drop_the_timestamps_and_are_never_empty_for_a_log_with_text():
+    log = "2026-12-14T10:00:00.1Z building\n2026-12-14T10:00:01.2Z ##[error]Process completed with exit code 1.\n"
+    assert junit.excerpt(log) == "building\n##[error]Process completed with exit code 1."
+    assert junit.log_tail(log) == "##[error]Process completed with exit code 1."
+    assert junit.log_tail("2026-12-14T10:00:00Z only this\n") == "only this"
+    assert junit.log_tail("") == ""
+
+
+def test_log_tail_keeps_the_failed_tests_block():
+    log = "2026-12-14T10:00:00Z noise\n2026-12-14T10:00:01Z Failed Tests 1\n2026-12-14T10:00:02Z  FAIL a.test.ts > x\n"
+    assert junit.log_tail(log).startswith("Failed Tests 1")
