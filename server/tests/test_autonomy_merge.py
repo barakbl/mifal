@@ -51,6 +51,20 @@ def test_a_high_risk_decision_holds_the_merge_with_its_count(live, merge_on):
     assert hold == {"pending": 2, "unreadable": False, "approved": False, "ids": ["d1", "d2"]}
 
 
+def test_the_hold_text_starts_with_the_prefix_the_board_shows(live):
+    for count in (1, 2):
+        assert autonomy.hold_detail(count).startswith("Waiting for your approval")  # web/src/features/autonomy/lib.ts HOLD_PREFIX
+
+
+def test_the_board_card_says_the_merge_is_held(live, merge_on):
+    from test_merge_manager import board_card
+
+    seed_decisions(live, 403, ["high"])
+    outcome_of(live, 403)
+    card = board_card(live, 403)
+    assert card["merge_held"] is True and card["merge_detail"] == "Waiting for your approval of 1 high-risk decision"
+
+
 def test_one_decision_is_singular(live, merge_on):
     seed_decisions(live, 401, ["high"])
     assert outcome_of(live, 401)["detail"] == "Waiting for your approval of 1 high-risk decision"

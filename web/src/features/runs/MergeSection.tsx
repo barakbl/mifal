@@ -22,20 +22,26 @@ const STAGE_TITLE: Record<MergeStageRecord['status'], string> = { running: 'Merg
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—')
 const span = (a: string | null, b: string | null) => (a ? formatDuration((b ? Date.parse(b) : Date.now()) - Date.parse(a)) : '—')
 
+/** "1" -> "1"; "2-1" (round 1 of the second rebase) -> "1 (rebase 2)". */
+export function traceLabel(label: string): string {
+  const [rebase, round] = label.split('-')
+  return round ? `${round} (rebase ${rebase})` : label
+}
+
 /** The Coder's trace of one conflict round: loaded when asked for (a compact list of what it did). */
-function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket: string; seq: number; stage: MergeStageRecord; round: number; kind?: 'resolve' | 'fix' }) {
+function ConflictTrace({ ticket, seq, stage, round, kind = 'resolve' }: { ticket: string; seq: number; stage: MergeStageRecord; round: string; kind?: 'resolve' | 'fix' }) {
   const repo = useRepoId()
   const [open, setOpen] = useState(false)
   const q = useQuery({
     enabled: open,
     queryKey: ['merge-trace', kind, repo, ticket, seq, stage.n, round],
-    queryFn: () => (kind === 'fix' ? api.getMergeFixTrace : api.getMergeResolveTrace)(repo, ticket, seq, stage.n, round),
+    queryFn: () => (kind === 'fix' ? api.getMergeFixTrace : api.getMergeResolveTrace)(repo, ticket, seq, stage.n, /^\d+$/.test(round) ? Number(round) : round),
     refetchInterval: stage.status === 'running' ? 3000 : false,
   })
   return (
     <div data-testid="merge-trace">
       <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <ScrollTextIcon /> {kind === 'fix' ? 'Fix trace' : 'Conflict trace'} {round}
+        <ScrollTextIcon /> {kind === 'fix' ? 'Fix trace' : 'Conflict trace'} {traceLabel(round)}
       </Button>
       {open && (
         <div className="mt-2 max-h-72 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed">
@@ -78,7 +84,11 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
       </div>
       {stage.test_time && (
         <p data-testid="merge-test-time" className="mt-1.5 text-xs text-status-warn-text break-words">
-          <span className="font-medium">Adds {Math.max(0, Math.round(stage.test_time.added_s))} s of tests</span>
+          {stage.test_time.added_s <= stage.test_time.budget_s && stage.test_time.slow.length > 0 ? (
+            <span className="font-medium">A new test is over 5 s</span>
+          ) : (
+            <span className="font-medium">Adds {Math.max(0, Math.round(stage.test_time.added_s))} s of tests</span>
+          )}
           {' '}(budget {stage.test_time.budget_s} s; the merge is not blocked)
           {stage.test_time.slow.length > 0 && <> · new slow tests: <span className="font-mono">{stage.test_time.slow.join(', ')}</span></>}
         </p>
@@ -111,9 +121,8 @@ function Stage({ ticket, seq, stage, testsProgress }: { ticket: string; seq: num
       {stage.resolve_dirs.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-2">
           {stage.resolve_dirs.map((d) => {
-            const fix = /fix-(\d+)$/.test(d)
-            const round = Number(/(?:resolve|fix)-(\d+)$/.exec(d)?.[1])
-            return Number.isFinite(round) ? <ConflictTrace key={d} ticket={ticket} seq={seq} stage={stage} round={round} kind={fix ? 'fix' : 'resolve'} /> : null
+            const m = /(resolve|fix)-(\d+(?:-\d+)?)$/.exec(d)
+            return m ? <ConflictTrace key={d} ticket={ticket} seq={seq} stage={stage} round={m[2]} kind={m[1] as 'resolve' | 'fix'} /> : null
           })}
         </div>
       )}

@@ -868,7 +868,8 @@ def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(liv
     assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith(
         "Stepped aside: Waiting for `test`")
     assert merge_manager.merge_states(ctx_of(live).engine)[94] == "pending"
-    assert re.fullmatch(r"Stepped aside: Waiting for CI: test · \d+m", board_card(live, 94)["merge_detail"])
+    assert re.fullmatch(r"Stepped aside: Waiting for CI: test · \d+m\. Retries at its next turn\.",
+                          board_card(live, 94)["merge_detail"])
     assert board_card(live, 94)["merge_step"] == "stepped_aside" and board_card(live, 94)["merge_line_pos"] == 1  # `fast_clock`: minutes pass
     assert comments_of(live) == 0
     go_green(live, pr)
@@ -953,6 +954,16 @@ def test_a_stage_interrupted_by_a_restart_is_retried_once_by_the_tick(live, wait
     assert state_of(live, pr) == "merged"
     record = stage_of(live, 190)
     assert record["steps"][0]["name"] == "Retry after restart" and record["auto_retried_head"] == head
+
+
+def test_a_hidden_stage_row_stays_hidden_after_a_restart(live, waits):
+    running_record(live, 192)
+    engine = ctx_of(live).engine
+    merge_manager.write_stage(engine, 192, None)  # the card's latest-stage view was cleared; the rows stay as history
+    merge_manager.write_stage(engine, 192, {**stage_of(live, 192), "status": "running", "n": 3}, shown=False)
+    assert 192 not in merge_manager.stage_records(engine)
+    assert merge_manager.interrupt_stages(engine) == [192]
+    assert 192 not in merge_manager.stage_records(engine)  # failed, and still not on the card
 
 
 def test_a_second_interruption_on_the_same_head_waits_for_a_person(live, waits):

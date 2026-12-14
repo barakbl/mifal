@@ -144,8 +144,11 @@ export interface MergeBadge { label: string; tone: MergeTone; busy: boolean; ari
 type BadgeCard = Pick<BoardCard, 'merge_state' | 'merge_step' | 'merge_line_pos' | 'merge_line_after' | 'merge_detail' | 'merge_reviewed'>
 
 /** The merge is held for the owner's approval of the high-risk decisions (autonomy 3, #622). */
-export function isDecisionHold(card: { merge_state?: string | null; merge_detail?: string | null }): boolean {
-  return card.merge_state === 'needs_review' && (card.merge_detail ?? '').startsWith(HOLD_PREFIX)
+export function isDecisionHold(card: { merge_state?: string | null; merge_detail?: string | null; merge_held?: boolean }): boolean {
+  if (card.merge_state !== 'needs_review') return false
+  if (card.merge_held != null) return card.merge_held
+  return (card.merge_detail ?? '').startsWith(HOLD_PREFIX) // an older server
+
 }
 
 /** The badge of a card in the Merge column: In progress for the card holding the turn, Queued · #k / Queued · after #N for

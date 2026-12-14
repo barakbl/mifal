@@ -52,9 +52,9 @@ const ts = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0)
 // ---- the Merge column: the line, Can't merge yet, Merged ----------------------------------------------
 
 export type MergeGroup = NonNullable<BoardCard['merge_group']>
-export const MERGE_GROUP_TITLE: Record<MergeGroup, string> = { line: 'In line', blocked: 'Can’t merge yet', merged: 'Merged' }
+export const MERGE_GROUP_TITLE: Record<MergeGroup, string> = { line: 'Queued', blocked: 'Can’t merge yet', merged: 'Merged' }
 const GROUP_RANK: Record<MergeGroup, number> = { line: 0, blocked: 1, merged: 2 }
-const groupRank = (c: BoardCard) => GROUP_RANK[c.merge_group ?? 'merged']
+const groupRank = (c: BoardCard) => GROUP_RANK[c.merge_group ?? 'blocked']
 
 /** The card waits in the merge line (or holds its turn). */
 export function inMergeLine(card: BoardCard): boolean {

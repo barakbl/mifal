@@ -13,6 +13,16 @@ import { RefLink } from '@/features/logs/RefLink'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
+/** A message with `backticked` parts shown as inline code (the server writes label and check names that way). */
+export function InlineCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/`([^`]+)`/).map((part, i) =>
+        i % 2 ? <code key={i} className="rounded bg-muted px-1 font-mono text-[12px]">{part}</code> : part)}
+    </>
+  )
+}
+
 const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   'run.created': { icon: FlagIcon, tone: 'text-muted-foreground' },
   'run.started': { icon: PlayIcon, tone: 'text-status-active-text' },
@@ -106,7 +116,7 @@ export function ActivityFeed({ ticket, seq }: { ticket: string; seq: number }) {
             <span aria-hidden className="absolute top-6 bottom-0 left-[11px] w-px bg-border group-last/li:hidden" />
             <span className={cn('relative z-[1] mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background', m.tone)}><Icon className="size-3.5" aria-hidden /></span>
             <div className="min-w-0 flex-1">
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words">{e.message || e.type}</span><Chips e={e} /></p>
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug"><span className="break-words"><InlineCode text={e.message || e.type} /></span><Chips e={e} /></p>
               <p className="mt-0.5 text-[11px] text-muted-foreground"><Hint text={new Date(e.ts).toLocaleString()}><time dateTime={e.ts} className="tabular-nums">{clock(e.ts)}</time></Hint> · {formatRelative(e.ts)} · <span className="font-mono">{e.type}</span></p>
               {(e.refs ?? []).length > 0 && (
                 <p className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">

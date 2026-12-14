@@ -185,7 +185,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
         log.info("merge: main passed at %s after a rerun; recorded %d flaky test(s)", health.short_sha, len(mine["failed"]))
     health.overridden = bool(mine.get("override"))
     health.failed_tests = list(mine.get("last") or [])
-    health.note = str(mine.get("note") or "")
+    health.note = str(mine.get("note") or "") if health.state == "red" else ""
     if health.state == "red":
         health.paused = not health.overridden
     elif health.state == "running" and mine.get("reruns"):

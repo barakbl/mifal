@@ -18,6 +18,7 @@ import { StepProgress } from '@/features/runs/StepProgress'
 import { MergeStep } from './MergeStep'
 import { CardVerifyBlock } from './prodVerify'
 import { PendingSpinner } from './PendingSpinner'
+import { isStackedDetail } from './mergeLine'
 import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
 import { ManagerNote } from './ManagerNote'
@@ -204,6 +205,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       style={style}
       data-testid={overlay ? `drag-overlay-${card.number}` : `card-${card.number}`}
       data-column={card.column}
+      data-card-number={overlay ? undefined : card.number}
       data-dragging={dragging || undefined}
       className={cn(
         'group/card relative rounded-lg border bg-card shadow-[var(--shadow-card)] transition-[box-shadow,border-color,opacity] duration-150 [content-visibility:auto] [contain-intrinsic-size:auto_96px] hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/40',
@@ -299,7 +301,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         )}
         {card.merge_step == null && card.merge_state === 'train' && card.merge_detail && (
           <span data-testid={`merge-line-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
-            {/, stacked$/.test(card.merge_detail) ? `Queued · ${card.merge_detail}` : card.merge_detail}
+            {isStackedDetail(card.merge_detail) ? `Queued · ${card.merge_detail}` : card.merge_detail}
           </span>
         )}
         {card.merge_step == null && card.merge_state === 'merging' && card.merge_detail && !card.merge_detail.includes('Paused: main is red') && (

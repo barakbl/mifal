@@ -1,5 +1,5 @@
 import { Hint } from '@/components/hint'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRightIcon, FileDiffIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -37,17 +37,23 @@ function visibleHunks(file: DiffFile, cap: number) {
 
 const STATUS_LABEL: Record<DiffFile['status'], string | null> = { modified: null, added: 'new', deleted: 'deleted', renamed: 'renamed' }
 
-const FileSection = memo(function FileSection({ file, id, defaultOpen, focused = false }: { file: DiffFile; id: string; defaultOpen: boolean; focused?: boolean }) {
+const FileSection = memo(function FileSection({ file, id, defaultOpen, focused = false, onFocused }: { file: DiffFile; id: string; defaultOpen: boolean; focused?: boolean; onFocused?: () => void }) {
   const [chosen, setChosen] = useState<boolean | null>(null) // null: not toggled by hand yet
   const open = chosen ?? defaultOpen
   const setOpen = (f: (o: boolean) => boolean) => setChosen(f(open))
   const ref = useRef<HTMLElement>(null)
   // a "Where to look" link: open this file (and keep it open once the link is spent) and bring it into view
+  const spent = useRef(onFocused)
+  spent.current = onFocused
   useEffect(() => {
-    if (!focused) return
-    setChosen(true)
-    ref.current?.scrollIntoView?.({ block: 'start' })
+    if (focused) setChosen(true)
   }, [focused])
+  // scroll once the file is open (its body is in the page), then the link is spent: no timer
+  useEffect(() => {
+    if (!focused || !open) return
+    ref.current?.scrollIntoView?.({ block: 'start' })
+    spent.current?.()
+  }, [focused, open])
   const [all, setAll] = useState(false)
   const total = file.hunks.reduce((n, h) => n + h.lines.length + 1, 0)
   const label = STATUS_LABEL[file.status]
@@ -111,7 +117,7 @@ const FileSection = memo(function FileSection({ file, id, defaultOpen, focused =
   )
 })
 
-export function DiffBody({ patch, stats, focusPath }: { patch: string; stats?: DiffFileStat[] | null; focusPath?: string | null }) {
+export function DiffBody({ patch, stats, focusPath, onFocused }: { patch: string; stats?: DiffFileStat[] | null; focusPath?: string | null; onFocused?: () => void }) {
   const files = useMemo(() => parseUnifiedDiff(patch), [patch])
   const lineTotal = useMemo(() => files.reduce((n, f) => n + f.hunks.reduce((m, h) => m + h.lines.length, 0), 0), [files])
   const collapseAll = lineTotal > TOTAL_COLLAPSE_LINES
@@ -150,6 +156,7 @@ export function DiffBody({ patch, stats, focusPath }: { patch: string; stats?: D
           file={f}
           id={`diff-file-${i}`}
           focused={focusPath != null && (f.path === focusPath || f.oldPath === focusPath)}
+          onFocused={onFocused}
           defaultOpen={!collapseAll && f.hunks.reduce((n, h) => n + h.lines.length, 0) <= FILE_COLLAPSE_LINES}
         />
       ))}
@@ -161,13 +168,9 @@ export function DiffView({ ticket, seq, step, stats }: { ticket: string; seq: nu
   const q = useStepFile(ticket, seq, step, 'diff.patch')
   const [focus, setFocus] = useState<DiffFocus | null>(() => pendingDiffFocus(step))
   useEffect(() => onDiffFocus((f) => { if (f.step === step) setFocus(f) }), [step])
-  // the link is spent once the file is in view: a later visit to the tab does not jump again
-  useEffect(() => {
-    if (!focus || !q.data) return
-    const t = window.setTimeout(() => { clearDiffFocus(focus); setFocus(null) }, 400)
-    return () => window.clearTimeout(t)
-  }, [focus, q.data])
+  // the link is spent once the file is open and scrolled to: a later visit to the tab does not jump again
+  const spend = useCallback(() => { if (focus) clearDiffFocus(focus); setFocus(null) }, [focus])
   if (q.isPending) return <div className="space-y-2" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-40 w-full" /></div>
   if (q.isError) return <p className="text-sm text-status-fail-text">Could not load the diff. <button className="underline" onClick={() => void q.refetch()}>Retry</button></p>
-  return <DiffBody patch={q.data} stats={stats} focusPath={focus?.path} />
+  return <DiffBody patch={q.data} stats={stats} focusPath={focus?.path} onFocused={spend} />
 }

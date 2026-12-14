@@ -40,7 +40,7 @@ describe('MergeQueueStrip', () => {
   it('tapping a PR scrolls to its card', async () => {
     const scrollIntoView = vi.fn()
     const el = document.createElement('div')
-    el.dataset.testid = 'card-331'
+    el.dataset.cardNumber = '331'
     el.scrollIntoView = scrollIntoView
     document.body.appendChild(el)
     render(<MergeQueueStrip cards={line} mobile={false} />)
@@ -54,5 +54,16 @@ describe('MergeQueueStrip', () => {
     expect(screen.queryByTestId('merge-queue-list')).not.toBeInTheDocument()
     await userEvent.click(screen.getByTestId('merge-queue-toggle'))
     expect(screen.getByTestId('merge-queue-list')).toBeInTheDocument()
+  })
+})
+
+describe('MergeQueueStrip accessibility', () => {
+  it('announces the head step politely', () => {
+    render(<MergeQueueStrip cards={line} mobile={false} />)
+    expect(screen.getByTestId('merge-queue-step')).toHaveAttribute('aria-live', 'polite')
+  })
+  it('announces the summary on mobile', () => {
+    render(<MergeQueueStrip cards={line} mobile />)
+    expect(screen.getByTestId('merge-queue-summary')).toHaveAttribute('aria-live', 'polite')
   })
 })

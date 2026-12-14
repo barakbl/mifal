@@ -443,9 +443,14 @@ class MergeStage:
         lock = rt.git_lock
         waited = 0.0
         while True:
+            restack_t0 = time.monotonic()
             while rt.stack.busy(str(number)):
-                self._step(step, "running", f"Waiting for the restack of this PR's tests (#{number}).")
+                secs = int(time.monotonic() - restack_t0)
+                since = f" · {secs // 60}m {secs % 60:02d}s" if secs >= 60 else f" · {secs}s" if secs else ""
+                self._step(step, "running", f"Waiting for the restack of this PR's tests (#{number}){since}.")
                 await asyncio.sleep(min(2.0, _GIT_LOCK_REFRESH_S))
+            if lock.locked():  # say so at once, not after the first notice
+                self._step(step, "running", f"Waiting for the git lock ({rt.git_holder or 'another git operation'}).")
             acquiring = asyncio.ensure_future(lock.acquire())
             try:
                 interval = GIT_LOCK_NOTICE_S
@@ -511,7 +516,8 @@ class MergeStage:
                 # An earlier stage rebased this branch and was stopped before the push: its commits are only local.
                 await self._keep_replaced(local)
                 await self._git(git.reset_hard, wt, remote)
-                dropped = f"Dropped an unpushed rebase of this stage ({local[:7]}); starting again from origin/{branch}. "
+                dropped = (f"Dropped an unpushed rebase of this stage ({local[:7]}), kept as "
+                           f"refs/mifal/replaced/{self.req.number}-{local[:7]}; starting again from origin/{branch}. ")
                 self._step(rebase_step, "running", dropped)
                 local = remote
             self._clear_own()
@@ -799,8 +805,8 @@ class MergeStage:
                 await self._fix_round(round_no, suffix, base, output, context)
                 await self._git(git.commit_all, wt, "Fix tests after rebase (mifal merge stage)")
                 self._record_own(await self._git(git.rev_parse, "HEAD", wt))
-            except StageFailed:
-                self._step(step, "failed", "The Coder could not fix the tests.")
+            except StageFailed as exc:
+                self._step(step, "failed", _cap(f"Round {round_no}: {exc.message}", 300))
                 raise
             try:
                 await self._run_targeted_tests(base, suffix, rerun=False)
@@ -1154,8 +1160,11 @@ class MergeStage:
             if kind in ("pending", "unknown") or (kind in ("blocked", "conflict", "behind") and grace):
                 await self._note_progress(wait, expected, outcome.detail)
                 no_ci = outcome.detail.startswith("Waiting for CI to start")
-                self._expire(wait, f"No CI check started on {expected[:7]} within {int(mm._CHECKS_IDLE_S // 60)} minutes."
-                             if no_ci else "Still waiting for the GitHub checks; merge again when CI finishes.")
+                missing = re.search(r"Waiting for required checks on \S+: (.+) \(not started\)", outcome.detail)
+                minutes = int(mm._CHECKS_IDLE_S // 60)
+                self._expire(wait, f"No CI check started on {expected[:7]} within {minutes} minutes."
+                             if no_ci else f"No check named {missing.group(1)} started on {expected[:7]} within {minutes} minutes."
+                             if missing else "Still waiting for the GitHub checks; merge again when CI finishes.")
                 await asyncio.sleep(mm._WAIT_INTERVAL_S)
                 continue
             if kind == "checks":
@@ -1170,7 +1179,8 @@ class MergeStage:
                     if verdict == "wait":  # the run has not completed: GitHub would refuse the rerun
                         await self._note_progress(wait, expected, "", recovery.pending_names)
                         self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
-                                   + (f": {', '.join(wait.pending)}." if wait.pending else "."))
+                                   f": {', '.join(wait.pending)}." if wait.pending else
+                                   "GitHub says the run is still running; the failed jobs are rerun when it completes.")
                         wait.idle_deadline = time.monotonic() + mm._CHECKS_IDLE_S  # the wait is progress
                         self._expire(wait, "Still waiting for the other CI jobs; merge again when CI finishes.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)

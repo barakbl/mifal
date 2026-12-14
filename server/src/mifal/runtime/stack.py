@@ -786,8 +786,13 @@ class Stacker:
             self._event(fresh, "error", f"Moving onto {base} {fix.problem}; no Fix could start: {exc}")
             from .. import merge_manager  # local: merge_manager -> board -> runtime
 
+            try:  # the head the note is about: a later head (a hand-made rebase) makes the note stale
+                head = (await asyncio.to_thread(rt.ports.github.get_pr, fresh.pr.number)).head_sha  # type: ignore[union-attr]
+            except Exception as head_exc:  # noqa: BLE001 - without it the note stays until a new run
+                log.info("stack: could not read the head of PR #%s: %s", fresh.pr.number, head_exc)
+                head = ""
             merge_manager.remember_retarget_conflict(
-                rt.engine, int(rec.ticket), fresh.seq, f"Can't merge: moving onto {base} {fix.problem}")
+                rt.engine, int(rec.ticket), fresh.seq, f"Can't merge: moving onto {base} {fix.problem}", head=head)
             rt.bus.board()
         rt._wake.set()
 

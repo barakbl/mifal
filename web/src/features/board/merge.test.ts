@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { mergeBadge } from './merge'
+import { isDecisionHold, mergeBadge } from './merge'
+
+describe('isDecisionHold', () => {
+  it('follows merge_held, not the wording of the detail', () => {
+    expect(isDecisionHold({ merge_state: 'needs_review', merge_held: true, merge_detail: 'Something else' })).toBe(true)
+    expect(isDecisionHold({ merge_state: 'needs_review', merge_held: false, merge_detail: 'Waiting for your approval of 1 high-risk decision' })).toBe(false)
+    expect(isDecisionHold({ merge_state: 'needs_review', merge_detail: 'Waiting for your approval of 1 high-risk decision' })).toBe(true) // an older server
+  })
+})
 
 describe('mergeBadge', () => {
   it('a card holding the turn is In progress and spins', () => {

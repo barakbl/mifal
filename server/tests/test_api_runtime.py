@@ -412,6 +412,16 @@ def test_run_detail_lists_the_merge_stages_of_its_pr_and_serves_the_conflict_tra
     assert api.get(f"{R}/runs/43/1/merge/1/fix/1/trace").status_code == 200
     assert api.get(f"{R}/runs/43/1/merge/1/fix/2/trace").status_code == 404
     assert api.get(f"{R}/runs/43/1/merge/2/fix/1/trace").status_code == 404
+    # rounds of a re-rebase are saved as `fix-<rebase>-<round>`: the route takes the full label
+    again = paths.ticket_dir("43") / "merge" / "fix-2-1"
+    again.mkdir(parents=True)
+    (again / "trace.jsonl").write_text("")
+    stage_two = {**stage, "resolve_dirs": ["merge/fix-1", "merge/fix-2-1"]}
+    merge_manager.write_stage_file(paths, "43", 1, stage_two)
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/2-1/trace").status_code == 200
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/3-1/trace").status_code == 404
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/2-1-1/trace").status_code == 422
+    assert api.get(f"{R}/runs/43/1/merge/1/fix/..%2Fx/trace").status_code in (404, 422)
 
 
 def test_list_runs(api, run):

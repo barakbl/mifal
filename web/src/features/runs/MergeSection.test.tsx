@@ -59,6 +59,16 @@ describe('Merge section of the run page', () => {
     expect(m.getMergeResolveTrace).not.toHaveBeenCalled()
   })
 
+  it('opens the trace of a round after a re-rebase by its full label', async () => {
+    m.getRun.mockResolvedValue({ ...buildRun(), merge_stages: [makeStage({ n: 1, resolve_dirs: ['merge/fix-2-1'] })] })
+    m.getMergeFixTrace.mockResolvedValue({ entries: [], next_offset: 0, done: true })
+    renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={vi.fn()} />)
+    const stage = await screen.findByTestId('merge-stage')
+    await userEvent.click(within(stage).getByRole('button', { name: /Fix trace 1 \(rebase 2\)/ }))
+    await within(stage).findByText(/The trace is empty/)
+    expect(m.getMergeFixTrace).toHaveBeenCalledWith('test', '42', 2, 1, '2-1')
+  })
+
   it('shows no Merge section when the run has no merge stage', async () => {
     m.getRun.mockResolvedValue(buildRun())
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={vi.fn()} />)

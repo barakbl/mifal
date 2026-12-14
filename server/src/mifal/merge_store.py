@@ -185,14 +185,19 @@ def stage_history(engine: Engine, number: int) -> list[dict[str, Any]]:
     return [_record_of(r) for r in sorted(rows, key=lambda r: (r.n == 0, r.n))]
 
 
-def running_stages(engine: Engine) -> list[tuple[int, dict[str, Any]]]:
-    """Every stage row that says it is running, shown or not."""
+def running_stage_rows(engine: Engine) -> list[tuple[int, dict[str, Any], bool]]:
+    """Every stage row that says it is running, shown or not: (ticket, record, shown)."""
     with Session(engine) as s:
         rows = list(s.exec(select(MergeStageRow).where(MergeStageRow.status == "running")).all())
-    return [(r.ticket, _record_of(r)) for r in rows]
+    return [(r.ticket, _record_of(r), r.shown) for r in rows]
 
 
-def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> None:
+def running_stages(engine: Engine) -> list[tuple[int, dict[str, Any]]]:
+    """Every stage row that says it is running, shown or not."""
+    return [(t, rec) for t, rec, _ in running_stage_rows(engine)]
+
+
+def write_stage(engine: Engine, number: int, record: dict[str, Any] | None, shown: bool = True) -> None:
     """Save the task's stage `record` (its own row, by `n`), or with None clear the card's latest-stage view: the rows
     stay as history, the queued one (no file yet) goes."""
     with Session(engine) as s:
@@ -204,7 +209,7 @@ def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> N
                 s.exec(update(MergeStageRow).where(  # type: ignore[call-overload]
                     col(MergeStageRow.ticket) == number, col(MergeStageRow.n) == top).values(shown=False))
         else:
-            values = _stage_values(number, record)
+            values = {**_stage_values(number, record), "shown": shown}
             if values["n"]:
                 s.exec(delete(MergeStageRow).where(  # type: ignore[call-overload]
                     col(MergeStageRow.ticket) == number, col(MergeStageRow.n) == 0))

@@ -147,6 +147,11 @@ class BoardCard(BaseModel):
     merge_step_started_at: str | None = None
     merge_line_pos: int | None = None
     merge_line_after: int | None = None
+    #: how each finished step of the card's merge stage ended (`done`, `skipped`, `failed`), by steps-row id (`rebase`,
+    #: `tests`, `ci`, `merge`, `verify`); None when there is no stage record
+    merge_steps: dict[str, str] | None = None
+    #: the merge waits for the owner's approval of high-risk decisions (autonomy 3, issue #622); `merge_detail` says how many
+    merge_held: bool = False
     #: the Merge column's group (docs/merge-stage.md): `line` (waits for or holds the turn), `blocked` ("Can't merge yet",
     #: with `merge_gate`, the short reason) or `merged`. None outside the Merge column.
     merge_group: Literal["line", "blocked", "merged"] | None = None

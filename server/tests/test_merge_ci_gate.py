@@ -115,6 +115,16 @@ def test_the_stage_ends_at_the_idle_limit_when_no_check_ever_starts(live, waits,
     assert "No CI check started on" in stage_of(live, 307)["detail"]
 
 
+def test_the_idle_limit_names_the_required_check_that_never_started(live, waits, monkeypatch):
+    monkeypatch.setattr(merge_manager, "_CHECKS_IDLE_S", 0.3)
+    pr, sha = seed_ci(live, 308)
+    fake(live).set_checks(sha, [GhCheck(name="build", state="success")])  # another check ran; the required `test` did not
+    merge_started(live, 308)
+    wait_for_stages(live)
+    assert state_of(live, pr) == "open"
+    assert f"No check named test started on {sha[:7]}" in stage_of(live, 308)["detail"]
+
+
 def test_required_checks_default_and_round_trip(live):
     assert MergeRules().required_checks == ["test"]
     assert MergeRules(required_checks=[" test ", "test", "lint", ""]).required_checks == ["test", "lint"]

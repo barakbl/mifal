@@ -118,8 +118,14 @@ describe('the run page', () => {
 
   it('a file link opens the Diff tab of the step and expands the file', async () => {
     setup({ ...BLOCK, outside_plan: ['src/api/issues.py'], file_steps: { 'src/api/issues.py': '03-coder' } })
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
     await userEvent.click(await screen.findByText('src/api/issues.py'))
     await waitFor(() => expect(screen.getByTestId('diff-view')).toBeInTheDocument())
-    expect(screen.getAllByTestId('diff-file')[0]).toHaveAttribute('data-focused', 'true')
+    // scrolled once the file was open, then the link is spent (no timer): it does not jump again
+    const fileScrolls = () => (scroll.mock.contexts as HTMLElement[]).filter((el) => el.dataset?.testid === 'diff-file').length
+    await waitFor(() => expect(fileScrolls()).toBe(1))
+    await waitFor(() => expect(screen.getAllByTestId('diff-file')[0]).not.toHaveAttribute('data-focused'))
+    expect(fileScrolls()).toBe(1)
   })
 })

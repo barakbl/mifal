@@ -25,13 +25,17 @@ export const STEP_ARIA: Record<string, string> = {
   queued: 'Queued', stepped_aside: 'Stepped aside',
 }
 
-export function stepsRow(card: Pick<BoardCard, 'merge_step' | 'merge_state'>, prodVerify: boolean, skipped: StepId[] = []): { id: StepId; status: StepStatus }[] {
+export function stepsRow(card: Pick<BoardCard, 'merge_step' | 'merge_state' | 'merge_steps'>, prodVerify: boolean, skipped: StepId[] = []): { id: StepId; status: StepStatus }[] {
   const ids: StepId[] = prodVerify ? ['rebase', 'tests', 'ci', 'merge', 'deploy', 'verify'] : ['rebase', 'tests', 'ci', 'merge']
   const cur = ROW_STEP[card.merge_step ?? ''] ?? null
   const at = cur ? ids.indexOf(cur) : -1
   const failed = card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
+  const recorded = card.merge_steps ?? {}
   return ids.map((id, i) => {
     if (skipped.includes(id)) return { id, status: 'skipped' }
+    // what the stage recorded wins for a step it finished (a failure of an earlier step shows after the turn moved on)
+    const done = recorded[id]
+    if (i !== at && (done === 'failed' || done === 'skipped' || (done === 'done' && i < at))) return { id, status: done }
     if (at < 0) return { id, status: 'todo' }
     if (i < at) return { id, status: 'done' }
     if (i === at) return { id, status: failed ? 'failed' : 'current' }
@@ -119,14 +123,25 @@ export function stepText(card: BoardCard, turnSeconds: number[] | undefined, now
   }
 }
 
+/** A card that waits for its base PR ("after #N, stacked") or whose base merged and moves onto main ("#N merged: moving onto main"). */
+export function isStackedDetail(detail: string | null | undefined): boolean {
+  return /, stacked$|moving onto main$/.test(detail ?? '')
+}
+
+/** The step of a card in its turn without the elapsed minutes: what a screen reader hears when the step changes. */
+export function stepLabel(card: BoardCard): string {
+  return stepText({ ...card, merge_step_started_at: null }, undefined, 0).replace(/ · \d+m.*$/, '')
+}
+
 /** What a card waiting in the line says; null when it is not waiting. */
 export function waitingText(card: BoardCard, turnSeconds: number[] | undefined, now: number, headStarted?: string | null): string | null {
   const detail = card.merge_detail ?? ''
   if (card.merge_step === 'stepped_aside') {
-    const reason = detail.replace(/^Stepped aside:\s*/, '').replace(/[.;]\s*$/, '')
+    const reason = detail.replace(/^Stepped aside:\s*/, '').replace(/\s*Retries at its next turn\.?$/, '').replace(/[.;]\s*$/, '')
     return `Stepped aside${reason ? `: ${reason}` : ''}; tries again at its turn`
   }
-  if (/, stacked$/.test(detail)) return `Queued · ${detail}`
+  if (isStackedDetail(detail)) return `Queued · ${detail}`
+  if (card.merge_line_pos === 1 && card.merge_step === 'queued') return 'Next in line'
   if (card.merge_line_pos == null || card.merge_line_pos < 2) return null
   const after = card.merge_line_after != null ? ` (after #${card.merge_line_after})` : ''
   const eta = cardEta(card, turnSeconds, now, headStarted)

@@ -12,16 +12,17 @@ const board = makeBoard({
     card(40, 'done', { merge_group: 'line', merge_line_pos: 1, merge_state: 'merging' }),
     card(41, 'done', { merge_group: 'line', merge_line_pos: 2, merge_state: 'train' }),
     card(42, 'done', { merge_group: 'blocked', merge_state: 'needs_review', merge_gate: 'Needs your review' }),
+    card(43, 'done', { merge_group: null, merge_state: null }),
   ],
 })
 const byNum = (n: number) => board.cards.find((c) => c.number === n)!
 const col = (id: string) => board.columns.find((c) => c.id === id)!
 const columnsById = new Map(board.columns.map((c) => [c.id, c]))
 
-function view(columnId: string, activeNumber: number) {
+function view(columnId: string, activeNumber: number, only?: (c: (typeof board.cards)[number]) => boolean) {
   const ctx = { workflow: 'default', columns: columnsById, dnd: true, runAction: vi.fn(), openCard: vi.fn(), confirm: vi.fn() } as unknown as BoardCtxValue
   const column = col(columnId)
-  const cards = board.cards.filter((c) => c.column === columnId)
+  const cards = board.cards.filter((c) => c.column === columnId && (only?.(c) ?? true))
   render(
     <TooltipProvider>
       <BoardCtx.Provider value={ctx}>
@@ -60,10 +61,18 @@ describe('the Merge column', () => {
     expect(screen.getByTestId('column-done')).toHaveAttribute('data-drop', 'blocked')
   })
   it('titles the groups and shows why a card can’t merge yet', () => {
-    view('done', 41)
-    expect(screen.getByTestId('merge-group-line')).toHaveTextContent('In line')
+    view('done', 41, (c) => c.number >= 40)
+    expect(screen.getByRole('heading', { name: 'Queued' })).toBe(screen.getByTestId('merge-group-line'))
+    expect(screen.getByTestId('merge-group-line')).toHaveTextContent('Queued')
     expect(screen.getByTestId('merge-group-blocked')).toHaveTextContent('Can’t merge yet')
     expect(screen.getByTestId('merge-gate-42')).toHaveTextContent('Needs your review')
+  })
+})
+
+describe('the Merge column, a card with no group yet', () => {
+  it('waits under "Can’t merge yet", without a header of its own', () => {
+    view('done', 41, (c) => c.number === 40 || c.number === 42 || c.number === 43)
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Queued', 'Can’t merge yet'])
   })
 })
 
