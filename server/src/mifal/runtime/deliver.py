@@ -14,6 +14,7 @@ from typing import Any, TypeVar
 from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
+from . import integration
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from ..github.undraft import undraft
 from .ports import Git, GitError, GitHub, GitHubError, is_transient
@@ -386,7 +387,10 @@ def _base_failures_section(record: RunRecord, checks: list[StepRecord]) -> list[
 
 def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
-    out = [f"{'Refs' if record.not_done == 'hold' else 'Closes'} #{n}", ""]  # #710: a parked run closes nothing
+    if integration.is_branch(record.base_branch):  # a sub-ticket of an umbrella run as one: the final PR closes it
+        out = [f"Part of #{n}", ""]
+    else:
+        out = [f"{'Refs' if record.not_done == 'hold' else 'Closes'} #{n}", ""]  # #710: a parked run closes nothing
     if stacked_on_pr is not None:
         out += [f"Stacked on #{stacked_on_pr}", ""]
     if record.where_to_look is not None:
@@ -581,7 +585,8 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
     existing = await _call(gh.find_pr, branch)
     if existing is not None and existing.state == "open":
         env.emit("info", f"Reusing open PR #{existing.number}")
-        if record.stack_on is None and existing.base != record.base_branch and existing.base.startswith("mifal/issue-"):
+        if record.stack_on is None and existing.base != record.base_branch and (
+                existing.base.startswith("mifal/issue-") or integration.is_branch(record.base_branch)):
             # still on a merged blocker's branch: the run moved onto the base branch (GitHub may not have retargeted it)
             await _call(gh.update_pr_base, existing.number, record.base_branch)
             env.emit("info", f"Retargeted PR #{existing.number} onto {record.base_branch}", pr=existing.number)

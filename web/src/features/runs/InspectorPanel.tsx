@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { api, qk } from '@/lib/api/client'
 import type { InspectorNote, InspectorSuggestion, InspectorView, RunRecord } from '@/lib/api/types'
+import { PHASE_TEXT } from '@/features/board/stack'
 import { useRepoId } from '@/lib/repo'
 
 function errMsg(e: unknown): string {
@@ -32,12 +33,12 @@ function SuggestionCard({
 }: { s: InspectorSuggestion; busy: boolean; onApprove: () => void; onDismiss: () => void; onUndo: () => void }) {
   const st = s.undone ? { label: 'Undone', tone: 'bg-muted text-muted-foreground' } : SUGGESTION_STATE[s.state]
   const Icon = s.kind === 'pause' ? PauseCircleIcon : RefreshCwIcon
-  const what = s.kind === 'pause' ? 'Pause' : 'Send back for a new plan'
+  const what = s.kind === 'pause' ? 'Pause' : s.kind === 'replan' ? 'Send back for a new plan' : 'Run this umbrella as one'
   return (
     <li data-testid="inspector-suggestion" data-state={s.state} className="space-y-1.5 rounded-md border bg-background px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium">{what}: #{s.sibling}</span>
+        <span className="font-medium">{s.kind === 'run_as_one' ? what : `${what}: #${s.sibling}`}</span>
         {s.source != null && <span className="text-xs text-muted-foreground">after a change in #{s.source}</span>}
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.tone}`}>{st.label}</span>
       </div>
@@ -81,6 +82,11 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
     onSuccess: (r) => { toast.success(r.message || 'Note sent'); void refresh() },
     onError: (e) => toast.error('Could not send the note', { description: errMsg(e) }),
   })
+  const retry = useMutation({
+    mutationFn: () => api.retryIntegration(repo, number),
+    onSuccess: (r) => { toast.success(r.message || 'Checking again'); void refresh(); void qc.invalidateQueries({ queryKey: ['repo', repo] }) },
+    onError: (e) => toast.error('Could not retry', { description: errMsg(e) }),
+  })
   const approve = useMutation({
     mutationFn: (key: string) => api.applyManagerOption(repo, key, 0),
     onSuccess: (r) => { toast.success(r.message || 'Done'); void refresh(); void qc.invalidateQueries({ queryKey: ['repo', repo] }) },
@@ -103,6 +109,19 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
           {view == null ? 'Loading…' : view.pending_events > 0 ? `${view.pending_events} sibling event(s) to read` : view.parked ? 'Parked: it wakes on a sibling event' : 'Working'}
         </span>
       </header>
+
+      {view?.mode === 'integrated' && (
+        <div data-testid="inspector-mode" className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="min-w-0 break-words rounded-md bg-brand/10 px-2 py-1 font-medium text-brand">
+            Run as one on {view.branch ?? 'the integration branch'}: {PHASE_TEXT[view.phase ?? 'subs'] ?? view.phase}
+          </span>
+          {view.phase === 'stuck' && (
+            <Button size="sm" variant="outline" className="max-md:h-11" disabled={retry.isPending} onClick={() => retry.mutate()} data-testid="inspector-retry">
+              <RefreshCwIcon aria-hidden /> Check again
+            </Button>
+          )}
+        </div>
+      )}
 
       {q.isError && <p className="text-status-fail-text" role="alert">Could not load the inspector: {errMsg(q.error)}</p>}
 

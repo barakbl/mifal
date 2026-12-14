@@ -182,6 +182,10 @@ export interface BoardCard {
   stack_hold?: StackHold | null
   /** the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet (#829) */
   inspector_suggestion?: CardSuggestion | null
+  /** run as one (#830): on an umbrella and its sub-tickets; the umbrella's phase and its branch `mifal/umbrella-N` */
+  umbrella_mode?: 'separate' | 'integrated' | null
+  umbrella_phase?: string | null
+  umbrella_branch?: string | null
 }
 
 export type SandboxHold = 'smoke_failed' | 'cannot_start' | 'crash'

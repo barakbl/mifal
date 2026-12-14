@@ -72,6 +72,9 @@ class RuntimeSettings(BaseModel):
     #: this many routes per run (0 = no shots) and this many seconds for each side (before, after)
     phone_audit_max_routes: int = Field(6, ge=0, le=50)
     phone_audit_timeout_s: int = Field(240, ge=30, le=3600)
+    #: shell commands an umbrella that runs as one checks its integration branch with before its final PR is reviewed
+    #: (the web e2e, the phone audit, the design flows); empty = none (docs/workflows.md, "Run as one")
+    integration_checks: list[str] = Field(default_factory=list)
     #: repo-relative globs of files a change should draw attention to ("Where to look"); empty by default
     shared_files: list[str] = Field(default_factory=list)
     #: files whose change makes the test map select everything (#255); globs, a name without `/` matches at any depth
@@ -371,6 +374,7 @@ class RepoSettings(BaseModel):
     #: routes per run with phone shots (0 = off) and seconds per side; None = the defaults, 6 and 240
     phone_audit_max_routes: int | None = Field(None, ge=0, le=50)
     phone_audit_timeout_s: int | None = Field(None, ge=30, le=3600)
+    integration_checks: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(default_factory=list, max_length=10)
     #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off
     idle_poll_interval_s: int | None = Field(None, ge=5, le=3600)
     #: files shared across the repo (globs); a change to one is listed under "Where to look"

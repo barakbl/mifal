@@ -850,6 +850,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     _flag_overlaps(cards, overlap_of)
     if umbrellas_on:
         _flag_inspector_suggestions(cards, engine)
+        _flag_umbrella_mode(cards, engine)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column not in ("ready", "done")), key=lambda c: c.updated_at, reverse=True)
     merge = sorted((c for c in cards if c.column == "done"), key=_merge_order)
@@ -920,10 +921,25 @@ def _flag_inspector_suggestions(cards: list[BoardCard], engine: Engine) -> None:
             continue
         detail = store.data_of(row)
         kind = detail.get("action")
-        if kind in ("pause", "replan") and isinstance(detail.get("umbrella"), int):
+        if kind in ("pause", "replan", "run_as_one") and isinstance(detail.get("umbrella"), int):
             by_ticket[row.ticket] = CardSuggestion(kind=kind, umbrella=detail["umbrella"], key=row.key, link=row.link)
     for card in cards:
         card.inspector_suggestion = by_ticket.get(card.number)
+
+
+def _flag_umbrella_mode(cards: list[BoardCard], engine: Engine) -> None:
+    """Run as one: the mode on the umbrella card and on its sub-ticket cards (the phase and the branch too)."""
+    from .runtime import integration
+
+    integrated = {n: integration.state(engine, n) for n in integration.integrated_umbrellas(engine)}
+    for card in cards:
+        umbrella = card.number if card.number in integrated else card.parent if card.parent in integrated else None
+        if umbrella is not None:
+            st = integrated[umbrella]
+            card.umbrella_mode, card.umbrella_phase = "integrated", str(st.get("phase") or "subs")
+            card.umbrella_branch = str(st.get("branch") or integration.branch_name(umbrella))
+        elif card.umbrella:
+            card.umbrella_mode = "separate"
 
 
 def _decision_hold(project: Project, engine: Engine, number: int, row: RunRow | None) -> str | None:

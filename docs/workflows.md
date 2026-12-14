@@ -606,7 +606,23 @@ A note is the gentle way and almost always enough. When the sibling would otherw
 
 Rollback: turn the toggle off. The new columns stay unused; the umbrella marker and sub-issue links on GitHub are harmless.
 
+### Run as one (issue #830)
+
+For a tightly coupled umbrella (sub-tickets that share files, a contract or a migration) the inspector can propose **running it as one**, at the umbrella's start (from the map) or later when the coupling shows up. The proposal is a suggestion card like the pause and re-plan ones (same approval, Inbox and Telegram path; action `run_as_one`, default level `suggest`; once per umbrella, a dismissed one is never repeated; it needs two or more sub-tickets that are not merged yet and a reason that names shared files or a contract). It is behind the umbrellas toggle like the rest.
+
+Approving switches the umbrella's mode from `separate` to `integrated` (stored in the `settings` table, key `umbrella_mode:<n>`, so a restart resumes where it was) and creates `mifal/umbrella-N` from the base branch. The mode shows as a "Run as one" badge on the umbrella card and its sub-ticket cards. Undo goes back to separate runs while no sub-PR has merged into the branch.
+
+* **Sub-tickets** still run Planner, Coder and reviewers. Their worktree starts from the integration branch and their PR **targets `mifal/umbrella-N`** ("Part of #n", not "Closes"). There is no stacking inside an integrated umbrella: a blocker whose PR merged into the branch is simply done. After its reviews a sub-PR merges into the branch through that branch's own merge line (docs/merge-stage.md, "Integration branches"), not through the main line. The sub-ticket stays open until the final PR merges.
+* **Main moving.** While the sub-tickets work, the umbrella keeps the branch up to date by merging the base branch into it (a merge, not a rebase: the sub-PRs build on it). A conflict is recorded in the umbrella run's events and carried into the final PR, where the merge line's Coder resolves it.
+* **Final stage.** When every open sub-ticket is merged into the branch, one PR from the branch to the base branch opens (`Closes` for each sub-ticket; risk is the highest of the sub-tickets). The repo's `integration_checks` (shell commands, for example the web e2e suite, the phone audit, the design acceptance flows) run on the branch; then the reviewers run on the whole diff, and the PR goes through the normal merge line (CI, risk rules, merge stage).
+* **Failures** (an integration check, CI, the review) go to the **umbrella run's own Coder** on the integration branch, with the failure text and the inspector's guess at the sub-ticket that caused it (the sub-ticket whose changed files the failure names). The checks run again; after three fix rounds the umbrella stops and waits for a person. The way out of that "stuck" phase (also when the final PR was closed without merging) is **Check again** on the umbrella run page (`POST /umbrella/{n}/integration/retry`): it resets the rounds and runs the checks again. `runtime.integration_checks` is a list of at most 10 shell commands (500 characters each), empty by default; a repo with none configured skips that step, so the e2e, the phone audit and the design flows do not run on their own.
+* **Close.** When the final PR merges, every sub-ticket gets one comment linking the final PR and its own sub-PR and closes, then the umbrella closes with its summary (which names the final PR).
+
+Rollback: turn the umbrellas toggle off, or Undo the action before the first sub-PR merges.
+
 ## Stacked umbrellas (issue #168)
+
+An umbrella that runs as one (see above) does not stack: its sub-tickets start from the integration branch.
 
 Behind the same toggle as umbrellas. A sub-ticket does not have to wait for its blocker to *merge*: it can start on top of the blocker's branch as soon as the blocker passed review. Its PR is stacked on the blocker's PR, and mifal keeps the stack in sync (code: `server/src/mifal/runtime/stack.py`).
 

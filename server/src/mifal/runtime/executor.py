@@ -185,7 +185,7 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from . import in_flight, inspector, review_panel
+from . import in_flight, inspector, integration, review_panel
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -813,7 +813,7 @@ class RunExecutor:
         git = ports.git
         assert r.issue is not None
         base = r.base_branch or self.env.settings.base_branch or (await self._gh(ports.github.repo)).default_branch
-        branch = r.branch or issue_branch(r.issue.number)
+        branch = r.branch or integration.final_branch(self.env.engine, r.issue.number) or issue_branch(r.issue.number)
         async with self.env.git("fetching the base for a run"):
             await self._git(git.fetch, base)
             await self._git(git.fetch, branch)  # unlike feedback, a branch we cannot fetch is fatal
@@ -856,8 +856,11 @@ class RunExecutor:
                 assert r.stack_on is not None
                 base = issue_branch(r.stack_on)
             else:
-                base = self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
-            branch = issue_branch(r.issue.number)
+                base = (
+                    integration.target_base(self.env.engine, r.issue.number)  # a sub-ticket of an umbrella run as one
+                    if r.kind in ("issue", "feedback") else None
+                ) or self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
+            branch = integration.final_branch(self.env.engine, r.issue.number) or issue_branch(r.issue.number)
             async with self.env.git("fetching the base for a run"):
                 await self._git(git.fetch, base)
                 if r.kind == "feedback":
@@ -924,7 +927,7 @@ class RunExecutor:
                 raise RunFailure("github_error", "No GitHub repository is configured")
             assert r.issue is not None
             base = r.base_branch or self.env.settings.base_branch or "main"
-            branch = r.branch or issue_branch(r.issue.number)
+            branch = r.branch or integration.final_branch(self.env.engine, r.issue.number) or issue_branch(r.issue.number)
             async with self.env.git("adding a worktree"):
                 await self._git(ports.git.ensure_worktree, self.worktree, branch, f"origin/{base}", False)
             self._load_issue()
@@ -1338,7 +1341,8 @@ class RunExecutor:
         if hub is None or r.issue is None:
             return None
         try:
-            pr = await asyncio.to_thread(hub.find_pr, r.branch or issue_branch(r.issue.number))
+            pr = await asyncio.to_thread(
+                hub.find_pr, r.branch or integration.final_branch(self.env.engine, r.issue.number) or issue_branch(r.issue.number))
         except GitHubError as exc:
             log.info("could not look for the PR of #%s: %s", r.issue.number, exc)
             return None

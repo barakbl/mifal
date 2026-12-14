@@ -136,6 +136,14 @@ class ReplanParams(_Params):
     evidence: list[str] = Field(default_factory=list, max_length=20)
 
 
+class RunAsOneParams(_Params):
+    """The inspector's "run as one": the umbrella's sub-tickets merge into `mifal/umbrella-N` and one PR goes to main."""
+
+    umbrella: int
+    reason: str = Field(min_length=1, max_length=1200)
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+
+
 class TextParams(_Params):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -575,7 +583,7 @@ async def _undo_note_sibling(ctx: RepoContext, data: dict[str, Any]) -> str:
 
 
 #: the actions only the umbrella inspector uses: the board manager is never offered them
-INSPECTOR_ONLY = ("note_sibling", "pause_run", "replan")
+INSPECTOR_ONLY = ("note_sibling", "pause_run", "replan", "run_as_one")
 
 
 async def _pause_run(ctx: RepoContext, row: ManagerProblemRow, p: PauseRunParams, label: str) -> Outcome:
@@ -600,6 +608,29 @@ async def _undo_pause_run(ctx: RepoContext, data: dict[str, Any]) -> str:
     n = int(data["ticket"])
     await _runtime(ctx).release_hold(n)
     return f"Lifted the pause of #{n}: its run goes on."
+
+
+async def _run_as_one(ctx: RepoContext, row: ManagerProblemRow, p: RunAsOneParams, label: str) -> Outcome:
+    from .. import integration
+
+    rt = _runtime(ctx)
+    if integration.mode_of(rt.engine, p.umbrella) == integration.INTEGRATED:
+        raise ApplyError(409, f"#{p.umbrella} runs as one already")
+    try:
+        message = await integration.switch(rt, p.umbrella, p.reason)
+    except (GitError, GitHubError) as exc:
+        raise ApplyError(502, f"Could not create the umbrella branch: {exc}") from exc
+    return Outcome(message, {"kind": "separate", "umbrella": p.umbrella})
+
+
+async def _undo_run_as_one(ctx: RepoContext, data: dict[str, Any]) -> str:
+    from .. import integration
+
+    rt = _runtime(ctx)
+    number = int(data["umbrella"])
+    if not integration.revert_possible(rt, number):
+        raise ApplyError(409, "A sub-ticket merged into the umbrella branch already: it cannot go back to separate runs")
+    return integration.switch_back(rt, number)
 
 
 def _replan_text(p: ReplanParams) -> str:
@@ -732,6 +763,8 @@ _CATALOG = [
        applies=ACTIVE_STATUSES),
     _a("replan", ReplanParams, "the umbrella inspector's own action: send a sibling back to its Planner with a note. "
        "Never offered to the board manager.", _replan, _undo_replan),
+    _a("run_as_one", RunAsOneParams, "the umbrella inspector's own action: run the umbrella on one integration branch "
+       "(sub-PRs merge into it, one PR to main). Never offered to the board manager.", _run_as_one, _undo_run_as_one),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`

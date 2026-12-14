@@ -183,6 +183,11 @@ class BoardCard(BaseModel):
     stack_hold: StackHold | None = None
     #: umbrellas: the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet
     inspector_suggestion: CardSuggestion | None = None
+    #: run as one: "integrated" on an umbrella that runs on `mifal/umbrella-N` and on its sub-tickets, "separate" on an
+    #: umbrella that does not, None elsewhere; the umbrella's phase ("subs", "checks", "merging", ...) and its branch
+    umbrella_mode: Literal["separate", "integrated"] | None = None
+    umbrella_phase: str | None = None
+    umbrella_branch: str | None = None
 
 
 class Board(BaseModel):

@@ -10,7 +10,7 @@ from sqlalchemy import Engine
 from .. import manager_chat
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
-from ..runtime import inspector
+from ..runtime import inspector, integration
 from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, store
 from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
@@ -152,7 +152,7 @@ def _suggestions(ctx: RepoContext, umbrella: int) -> list[InspectorSuggestion]:
     out: list[InspectorSuggestion] = []
     for row in store.list_problems(ctx.engine):
         detail = store.data_of(row)
-        if row.kind != "inspector" or detail.get("umbrella") != umbrella or detail.get("action") not in ("pause", "replan"):
+        if row.kind != "inspector" or detail.get("umbrella") != umbrella or detail.get("action") not in ("pause", "replan", "run_as_one"):
             continue
         evidence = detail.get("evidence")
         item = InspectorSuggestion(
@@ -164,7 +164,7 @@ def _suggestions(ctx: RepoContext, umbrella: int) -> list[InspectorSuggestion]:
         if item.state == "approved":
             for e in store.events_of(ctx.engine, problem_key=row.key, kinds=["owner_choice", "action"]):
                 data = store.data_of(e)
-                if data.get("action") in ("pause_run", "replan"):
+                if data.get("action") in ("pause_run", "replan", "run_as_one"):
                     item.result, item.event_id, item.undone = str(data.get("result") or ""), e.id, bool(data.get("undone"))
         out.append(item)
     out.sort(key=lambda i: i.at, reverse=True)
@@ -187,8 +187,10 @@ def umbrella_inspector(number: int, request: Request) -> InspectorView:
         if store.data_of(e).get("umbrella") == number and store.data_of(e).get("action") == "note_sibling"
     ]
     suggestions = _suggestions(ctx, number)
+    stored = integration.state(ctx.engine, number)
     return InspectorView(
-        run=record.seq, suggestions=suggestions, parked=record.status == "waiting", pending_events=inspector.pending_count(paths, record),
+        run=record.seq, suggestions=suggestions, mode=integration.mode_of(ctx.engine, number),
+        phase=integration.phase_of(ctx.engine, number), branch=stored.get("branch"), parked=record.status == "waiting", pending_events=inspector.pending_count(paths, record),
         map_md=inspector.read_text(paths, record, inspector.MAP), journal_md=inspector.read_text(paths, record, inspector.JOURNAL),
         notes=inspector.load_notes(paths, record), skipped=list(reversed(inspector.load_skipped(paths, record))), actions=actions,
     )
@@ -205,6 +207,20 @@ async def umbrella_send_note(number: int, note_id: str, request: Request) -> Man
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "inspector_send") from exc
     return ManagerActionResult(message=f"Sent the note to #{note.sibling}.")
+
+
+@router.post("/umbrella/{number}/integration/retry", response_model=ManagerActionResult)
+async def umbrella_integration_retry(number: int, request: Request) -> ManagerActionResult:
+    """The owner's way out of a stuck final stage: reset the fix rounds and run the checks again."""
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "The runtime is disabled", "no_runtime")
+    try:
+        message = integration.retry_stuck(ctx.runtime, number)
+    except ValueError as exc:
+        raise ApiError(409, str(exc), "integration_not_stuck") from exc
+    ctx.runtime._spawn_side_job(integration.advance_all(ctx.runtime))  # noqa: SLF001
+    return ManagerActionResult(message=message)
 
 
 def _status(ctx: RepoContext) -> ManagerStatus:

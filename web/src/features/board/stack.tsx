@@ -289,7 +289,7 @@ export function InspectorHold({ hold, ticket }: { hold: StackHold; ticket: numbe
 /** "Inspector suggests pause" / "Inspector suggests re-plan" on a sub-ticket's card; it links to the umbrella run, where the owner decides. */
 export function InspectorSuggestionBadge({ cardNumber, suggestion }: { cardNumber: number; suggestion: CardSuggestion }) {
   const inRouter = useInRouterContext()
-  const text = suggestion.kind === 'pause' ? 'Inspector suggests pause' : 'Inspector suggests re-plan'
+  const text = suggestion.kind === 'pause' ? 'Inspector suggests pause' : suggestion.kind === 'replan' ? 'Inspector suggests re-plan' : 'Inspector suggests running as one'
   const cls = 'inline-flex items-center gap-1 rounded-full bg-status-warn/12 px-1.5 py-px text-xs font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset hover:bg-status-warn/20 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8'
   const label = `${text}: open umbrella #${suggestion.umbrella}`
   return (
@@ -332,6 +332,31 @@ export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: 
         </a></Hint>
       ) : (
         <Hint text={label === 'on' ? `Stacked on #${on}` : `Part of umbrella #${on}`}><span className={cls}>{content}</span></Hint>
+      )}
+    </div>
+  )
+}
+
+export const PHASE_TEXT: Record<string, string> = {
+  subs: 'sub-tickets merging into the branch', pr: 'opening the final PR', checks: 'final checks', fixing: 'fixing the final checks',
+  merging: 'final PR in the merge line', stuck: 'final checks need you', closing: 'closing the sub-tickets', done: 'merged',
+}
+
+/** "Run as one" on an umbrella card and on its sub-ticket cards (#830): the branch and, on the umbrella, the phase of the final stage. */
+export function UmbrellaModeBadge({
+  cardNumber, branch, phase, link,
+}: { cardNumber: number; branch?: string | null; phase?: string | null; link?: string | null }) {
+  const inRouter = useInRouterContext()
+  const detail = phase ? PHASE_TEXT[phase] ?? phase : null
+  const cls = 'inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px font-medium text-brand ring-1 ring-brand/20 ring-inset'
+  const text = `Run as one${branch ? ` on ${branch}` : ''}${detail ? `: ${detail}` : ''}`
+  const body = (<><ArrowUpFromLineIcon className="size-3 shrink-0" aria-hidden /> <span className="min-w-0 truncate" title={text}>{text}</span></>)
+  return (
+    <div data-testid={`umbrella-mode-${cardNumber}`} className="flex px-3 pb-3 text-xs">
+      {phase === 'stuck' && link && inRouter ? (
+        <Link to={link} aria-label={`${text}: open the umbrella run`} className={`${cls} underline-offset-2 hover:underline max-md:min-h-8`}>{body}</Link>
+      ) : (
+        <span className={cls}>{body}</span>
       )}
     </div>
   )

@@ -31,8 +31,9 @@ class InspectorActionOut(BaseModel):
     """A pause or a re-plan the inspector suggests for a sibling (the owner approves): only when the sibling would build
     on something that is no longer true. Its evidence is checked like a note's."""
 
-    kind: Literal["pause", "replan"]
-    sibling: int
+    kind: Literal["pause", "replan", "run_as_one"]
+    #: the sibling ticket; for `run_as_one` the umbrella itself (0 = the umbrella)
+    sibling: int = 0
     source: int | None = None
     #: the cause (one per sibling and kind: a dismissed cause is not suggested again)
     cause: str = Field(min_length=1, max_length=200)
@@ -90,7 +91,7 @@ class CardSuggestion(BaseModel):
     """What a sub-ticket's board card shows while the inspector's pause or re-plan waits for the owner: "Inspector
     suggests pause" / "Inspector suggests re-plan", linking to the umbrella run."""
 
-    kind: Literal["pause", "replan"]
+    kind: Literal["pause", "replan", "run_as_one"]
     umbrella: int
     key: str
     #: the app path of the umbrella run page
@@ -101,7 +102,7 @@ class InspectorSuggestion(BaseModel):
     """A pause or re-plan the inspector suggested, with where the owner's choice stands (the run page's waiting card)."""
 
     key: str
-    kind: Literal["pause", "replan"]
+    kind: Literal["pause", "replan", "run_as_one"]
     sibling: int
     source: int | None = None
     cause: str = ""
@@ -126,6 +127,10 @@ class InspectorView(BaseModel):
     journal_md: str = ""
     notes: list[InspectorNote] = Field(default_factory=list)
     suggestions: list[InspectorSuggestion] = Field(default_factory=list)
+    #: run as one: "separate" or "integrated", the phase of an integrated umbrella and its branch
+    mode: str = "separate"
+    phase: str | None = None
+    branch: str | None = None
     skipped: list[InspectorSkipped] = Field(default_factory=list)
     #: the manager action events (`note_sibling`) with their Undo state
     actions: list[dict[str, Any]] = Field(default_factory=list)

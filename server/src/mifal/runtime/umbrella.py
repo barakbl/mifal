@@ -22,7 +22,7 @@ from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
 from .labels import NO_STACK
 from .ports import GhSubIssue, GitHub
-from . import inspector
+from . import inspector, integration
 from . import stubs as stubs_mod
 from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
 
@@ -175,6 +175,8 @@ async def sync_pass(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[
     try:
         children = await _detect(rt, gh, issues, may_touch)
         inspector.watch(rt)
+        if integration.integrated_umbrellas(rt.engine):  # run as one: the branch, the final PR, the closing (own task)
+            rt._spawn_side_job(integration.advance_all(rt))  # noqa: SLF001
         for issue in issues:
             if issue.number in children and may_touch(issue.number):
                 subs = children[issue.number]
@@ -280,6 +282,8 @@ async def _stubs_block(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]
 async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]) -> None:
     if not subs or any(s.state != "closed" for s in subs):
         return
+    if integration.holds_close(rt.engine, umbrella.number):
+        return  # run as one: the umbrella closes after its final PR merged and the sub-tickets closed
     if stubs_mod.open_for_tickets(rt.engine, {str(s.number) for s in subs}):
         return  # a stand-in still waits on another ticket: the umbrella stays open (issue #532)
     sig = _signature(subs)
@@ -335,6 +339,10 @@ def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) 
         lines += ["", f"**Design acceptance:** accepted as it is. Reason: {accepted.get('reason', '')}"]
     elif accepted.get("status") == design_acceptance.PASSED:
         lines += ["", f"**Design acceptance:** passed (screenshots: `{accepted.get('screenshots', '')}`)."]
+    final = integration.state(rt.engine, number)
+    if final.get("final_pr"):
+        lines += ["", f"**Run as one:** the sub-tickets merged into `{final.get('branch')}`, then one PR to the base branch: "
+                      f"[#{final['final_pr']}]({final.get('final_url', '')})."]
     lines += [
         "",
         f"**Cost:** ${cost:.2f} across {len(runs)} run(s). **Tokens:** {t_in:,} in, {t_out:,} out, {t_cache:,} cache.",
