@@ -45,7 +45,24 @@ export interface VerifiedCommand {
   check_path: string | null
   confidence: 'high' | 'medium' | 'low'
   note: string
+  /** what the per-part check script reported for each part when it was verified */
+  parts_result?: PartResult[]
 }
+export interface PartResult { part: string; language: string; status: 'pass' | 'fail' | 'skipped'; findings: number; files: number }
+export type PartSource = 'repo' | 'baseline' | 'none'
+/** What one kind of check does for one part of the repo (a folder with its own manifest, or loose scripts). */
+export interface PartCommand {
+  part: string
+  language: string
+  kind: 'lint' | 'typecheck' | 'test'
+  command: string
+  confidence: 'high' | 'medium' | 'low'
+  source: PartSource
+  note: string
+}
+export interface CoverageNotice { id: string; notes: string[]; dismissed: boolean }
+/** A check script the owner edited: the new generated text waits for them to accept. */
+export interface PendingCheckUpdate { id: string; path: string; kind: string; new_text_path: string; diff: string }
 export interface RepoProfile {
   schema_version: 1
   status: ProfileStatus
@@ -62,6 +79,10 @@ export interface RepoProfile {
   /** a setup change that needed no re-verify (CI flags or lockfile versions only), until the next verify */
   setup_note: string
   setup_note_at: string | null
+  /** part x kind coverage, `source` repo | baseline | none (#797); empty for a profile from before */
+  parts?: PartCommand[]
+  coverage_notice?: CoverageNotice | null
+  pending_check_updates?: PendingCheckUpdate[]
 }
 export interface RepoProfileView {
   profile: RepoProfile | null

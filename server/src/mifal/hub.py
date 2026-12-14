@@ -420,6 +420,7 @@ class Hub:
             changes = [*changes, *await asyncio.to_thread(profile_mod.migrate_contract_node, ctx.project, ctx.workflows)]
             changes = [*changes, *await asyncio.to_thread(profile_mod.migrate_net_nodes, ctx.project, ctx.workflows)]
             changes = [*changes, *await asyncio.to_thread(profile_mod.migrate_manager, ctx.project)]
+            changes = [*changes, *await asyncio.to_thread(profile_mod.migrate_check_parts, ctx.project)]
         except Exception:  # a failed migration must never keep the runtime from starting
             log.exception("repo %s: phase 6 migration failed", ctx.id, extra={"repo": ctx.id})
             return

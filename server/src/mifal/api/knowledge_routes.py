@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlmodel import Session
 
 from .. import claude_md, envvars, repo_base
 from .. import profile as profile_mod
@@ -52,6 +53,36 @@ def get_profile(request: Request) -> RepoProfileView:
     )
     ref = _explore_ref(ctx)
     return RepoProfileView(profile=profile, stale=stale, checked_at=checked_at, verifying=ref is not None, explore_run=ref)
+
+
+# -- per-part checks (#797) ------------------------------------------------------------------------
+
+
+@router.post("/checks/updates/accept")
+def accept_check_update(request: Request, id: str) -> RepoProfileView:
+    """Write the new per-part version of a check script the owner had edited (the old text stays in `.history/`)."""
+    ctx = ctx_of(request)
+    with Session(ctx.engine) as session:
+        if not profile_mod.accept_check_update(ctx.project, session, id):
+            raise ApiError(404, "No such pending check update", "not_found")
+    return get_profile(request)
+
+
+@router.post("/checks/updates/dismiss")
+def dismiss_check_update(request: Request, id: str) -> RepoProfileView:
+    """Keep the owner's script; forget the offered one."""
+    ctx = ctx_of(request)
+    if not profile_mod.dismiss_check_update(ctx.project, id):
+        raise ApiError(404, "No such pending check update", "not_found")
+    return get_profile(request)
+
+
+@router.post("/checks/coverage/dismiss")
+def dismiss_coverage_notice(request: Request) -> RepoProfileView:
+    """The coverage notice in the Inbox is read: it does not come back until the notes change."""
+    ctx = ctx_of(request)
+    profile_mod.dismiss_coverage_notice(ctx.project)
+    return get_profile(request)
 
 
 # -- env ------------------------------------------------------------------------------------------
