@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import type { LoopStatus, NetLoopState, NetView } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
-import { repoPath, useRepoId } from '@/lib/repo'
+import { repoPath, useOptionalRepoId, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FinalReport } from './FinalReport'
 import { Gauge, GAUGE_NAMES } from './Gauge'
@@ -29,6 +29,8 @@ const PAUSE_TEXT = {
   usage_limit: 'The Claude usage limit is in effect. The net goes on by itself when it lifts.',
 } as const
 
+const openTickets = (loop: NetLoopState) => loop.children.filter((c) => c.status === 'open' || c.status === 'in_progress').length
+
 function detail(loop: NetLoopState, net: NetView): string {
   const s = loop.stop
   const inFlight = loop.children.filter((c) => c.kind !== 'harness' && (c.status === 'open' || c.status === 'in_progress')).length
@@ -44,6 +46,7 @@ function detail(loop: NetLoopState, net: NetView): string {
 }
 
 export function StopBanner({ loop, net }: { loop: NetLoopState; net: NetView }) {
+  const repo = useOptionalRepoId()
   const t = TONES[loop.stop.state]
   const state = loop.stop.state === 'paused' && loop.paused_reason ? `paused-${loop.paused_reason}` : loop.stop.state
   return (
@@ -52,6 +55,12 @@ export function StopBanner({ loop, net }: { loop: NetLoopState; net: NetView }) 
       <div className="min-w-0">
         <h2 className="text-base font-semibold">{t.title}{loop.stop.state === 'paused' && loop.paused_reason === 'usage_limit' && ' · usage limit'}</h2>
         <p className="mt-0.5 text-sm text-muted-foreground">{detail(loop, net)}</p>
+        {loop.stop.state === 'paused' && (
+          <p className="mt-1 text-sm text-muted-foreground" data-testid="net-paused-more">
+            {openTickets(loop)} open ticket{openTickets(loop) === 1 ? '' : 's'} of this net.{' '}
+            {repo && <Link className="font-medium text-foreground underline underline-offset-4 touch-target-inline" to={repoPath(repo, '')} data-testid="net-paused-board">See the board</Link>}
+          </p>
+        )}
       </div>
     </div>
   )

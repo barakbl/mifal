@@ -69,6 +69,10 @@ function Section({ title, children, testId }: { title: string; children: React.R
   )
 }
 
+function Hint({ id, children }: { id: string; children: React.ReactNode }) {
+  return <span id={id} className="text-xs font-normal text-destructive">{children}</span>
+}
+
 function SurveyBody({ net }: { net: NetView }) {
   const repo = useRepoId()
   const retry = useRetrySurvey(net.issue)
@@ -89,6 +93,7 @@ function SurveyBody({ net }: { net: NetView }) {
           <Button className="max-md:h-11" data-testid="survey-retry" onClick={() => retry.mutate()} disabled={retry.isPending}>{retry.isPending ? 'Retrying…' : 'Retry the survey'}</Button>
           <Button variant="outline" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
         </div>
+        {retry.error && <p role="alert" data-testid="survey-retry-error" className="mt-3 text-sm text-destructive">{retry.error.message}</p>}
       </div>
     )
   }
@@ -107,14 +112,17 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
   const close = useCloseNet(net.issue)
   const done = net.state === 'approved' || net.state === 'closed'
   const unsupported = survey.languages.filter((l) => !l.reach_available || !l.mutation_available)
-  const bad = (['surface', 'reach', 'mutation'] as const).some((k) => num(targets[k], -1) < 0 || num(targets[k], -1) > 100) || num(budget, 0) <= 0 || num(plateau, 0) < 1
+  const targetBad = (k: keyof NetTargets) => num(targets[k], -1) < 0 || num(targets[k], -1) > 100
+  const budgetBad = num(budget, 0) <= 0
+  const plateauBad = num(plateau, 0) < 1
+  const bad = (['surface', 'reach', 'mutation'] as const).some(targetBad) || budgetBad || plateauBad
   const kinds = Object.entries(survey.counts) as [SurfaceKind, number][]
 
   return (
     <div className="grid gap-4" data-testid="survey-ready">
       {done && (
-        <div role="status" data-testid="survey-approved" className="flex items-start gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/5 p-4 text-sm">
-          <CheckCircle2Icon className="mt-0.5 size-4 text-emerald-600" aria-hidden />
+        <div role="status" data-testid="survey-approved" className="flex items-start gap-2 rounded-2xl border border-status-ok/40 bg-status-ok/5 p-4 text-sm text-status-ok-text">
+          <CheckCircle2Icon className="mt-0.5 size-4" aria-hidden />
           <span className="flex-1">
             {net.state === 'closed' ? 'Closed. ' : 'Approved. '}
             {net.harness_issue ? `The harness ticket is #${net.harness_issue}.` : 'The repo already has a harness; it is reused.'}
@@ -169,14 +177,20 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
           {(['surface', 'reach', 'mutation'] as const).map((k) => (
             <label key={k} className="grid gap-1 text-sm font-medium capitalize">{k} %
               <Input inputMode="decimal" data-testid={`target-${k}`} value={targets[k]} disabled={done} className="max-md:h-11"
+                aria-invalid={targetBad(k) || undefined} aria-describedby={targetBad(k) ? `target-${k}-hint` : undefined}
                 onChange={(e) => setTargets({ ...targets, [k]: e.target.value })} />
+              {targetBad(k) && <Hint id={`target-${k}-hint`}>A number from 0 to 100</Hint>}
             </label>
           ))}
           <label className="grid gap-1 text-sm font-medium">Plateau after (rounds under 1% gain)
-            <Input inputMode="numeric" data-testid="plateau-rounds" value={plateau} disabled={done} className="max-md:h-11" onChange={(e) => setPlateau(e.target.value)} />
+            <Input inputMode="numeric" data-testid="plateau-rounds" value={plateau} disabled={done} className="max-md:h-11"
+              aria-invalid={plateauBad || undefined} aria-describedby={plateauBad ? 'plateau-hint' : undefined} onChange={(e) => setPlateau(e.target.value)} />
+            {plateauBad && <Hint id="plateau-hint">A whole number of 1 or more</Hint>}
           </label>
           <label className="grid gap-1 text-sm font-medium">Budget (USD)
-            <Input inputMode="decimal" data-testid="budget" value={budget} disabled={done} className="max-md:h-11" onChange={(e) => setBudget(e.target.value)} />
+            <Input inputMode="decimal" data-testid="budget" value={budget} disabled={done} className="max-md:h-11"
+              aria-invalid={budgetBad || undefined} aria-describedby={budgetBad ? 'budget-hint' : undefined} onChange={(e) => setBudget(e.target.value)} />
+            {budgetBad && <Hint id="budget-hint">An amount above 0</Hint>}
           </label>
         </div>
         <label className="mt-3 grid gap-1 text-sm font-medium">Allowed differences (one per line)
@@ -194,6 +208,7 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
             })}
           >{approve.isPending ? 'Approving…' : 'Approve'}</Button>
           <Button variant="outline" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, '/net')} />}>Back</Button>
+          {approve.error && <p role="alert" data-testid="survey-approve-error" className="basis-full text-sm text-destructive">{approve.error.message}</p>}
         </div>
       )}
     </div>

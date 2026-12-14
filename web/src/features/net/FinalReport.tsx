@@ -9,6 +9,14 @@ const WHY = {
   budget: 'The budget ran out before the targets were reached.',
 } as const
 
+/** "Dev v2" from a server note like "Dev: v2 (active)"; the whole note when it does not parse. Names may contain ': '. */
+export function checkChipLabel(check_step: string[]): string {
+  return check_step.map((note) => {
+    const m = /^(.*): (v\d+)(?:\s.*)?$/.exec(note)
+    return m ? `${m[1]} ${m[2]}` : note
+  }).join(', ')
+}
+
 /** What the net ended with: why it stopped, what is still not covered, and the action that puts it into the dev workflow. */
 export function FinalReport({ net, loop }: { net: NetView; loop: NetLoopState }) {
   const add = useAddNetCheck(net.issue)
@@ -32,7 +40,7 @@ export function FinalReport({ net, loop }: { net: NetView; loop: NetLoopState })
           </Button>
         ) : (
           <span role="status" data-testid="net-check-ticket" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-status-ok/10 px-3 text-sm text-status-ok-text md:min-h-9">
-            <ListChecksIcon className="size-4" aria-hidden /> {loop.check_step.length === 0 ? 'The dev workflow already has the Safety net check' : `Safety net check added to the dev workflow (${loop.check_step.map((n) => n.split(': ')[0] + ' ' + (n.split(': ')[1]?.split(' ')[0] ?? '')).join(', ')})`}
+            <ListChecksIcon className="size-4" aria-hidden /> {loop.check_step.length === 0 ? 'No dev workflow needed the check' : `Safety net check added to the dev workflow (${checkChipLabel(loop.check_step)})`}
           </span>
         )}
       </div>

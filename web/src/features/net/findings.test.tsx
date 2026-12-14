@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -42,6 +42,7 @@ describe('FindingsPage', () => {
     expect(m.fileNetBugTicket).toHaveBeenCalledWith('widgets', 7, 'b1')
     expect(await screen.findByTestId('bug-ticket-link-b1')).toHaveTextContent('#31')
     expect(screen.queryByTestId('bug-ticket-b1')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('bug-ticket-link-b1')).toHaveFocus())
     expect(screen.getByTestId('bug-ticket-b2')).toBeEnabled()
   })
 
@@ -50,6 +51,8 @@ describe('FindingsPage', () => {
     m.decideNetDeadCode.mockResolvedValue(state({ dead_code: [dead('d1', 'confirmed'), dead('d2')] }))
     render()
     await userEvent.click(await screen.findByTestId('dead-confirm-d1'))
+    expect(m.decideNetDeadCode).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByTestId('dead-decision-ok'))
     expect(m.decideNetDeadCode).toHaveBeenCalledWith('widgets', 7, 'd1', 'confirm')
     expect(await screen.findByTestId('dead-status-d1')).toHaveTextContent('Confirmed dead')
     expect(screen.queryByTestId('dead-confirm-d1')).toBeNull()
@@ -61,8 +64,21 @@ describe('FindingsPage', () => {
     m.decideNetDeadCode.mockResolvedValue(state({ dead_code: [dead('d1', 'rejected')] }))
     render()
     await userEvent.click(await screen.findByTestId('dead-reject-d1'))
+    expect(await screen.findByTestId('dead-decision-dialog')).toHaveTextContent('starts gap work')
+    await userEvent.click(screen.getByTestId('dead-decision-ok'))
     expect(m.decideNetDeadCode).toHaveBeenCalledWith('widgets', 7, 'd1', 'reject')
     expect(await screen.findByTestId('dead-status-d1')).toHaveTextContent('Reopened as a gap')
+    await waitFor(() => expect(screen.getByTestId('dead-status-d1')).toHaveFocus())
+  })
+
+  it('cancelling the confirm step does not call the API', async () => {
+    m.getNetLoop.mockResolvedValue(state({ dead_code: [dead('d1')] }))
+    render()
+    await userEvent.click(await screen.findByTestId('dead-reject-d1'))
+    await userEvent.click(await screen.findByTestId('dead-decision-cancel'))
+    expect(m.decideNetDeadCode).not.toHaveBeenCalled()
+    expect(screen.getByTestId('dead-status-d1')).toHaveTextContent('Waiting for you')
+    expect(screen.getByTestId('dead-status-d1').className).toContain('text-status-warn-text')
   })
 
   it('disables only the row being saved', async () => {
@@ -70,7 +86,8 @@ describe('FindingsPage', () => {
     m.decideNetDeadCode.mockReturnValue(new Promise(() => {}))
     render()
     await userEvent.click(await screen.findByTestId('dead-confirm-d1'))
-    expect(screen.getByTestId('dead-confirm-d1')).toBeDisabled()
+    await userEvent.click(await screen.findByTestId('dead-decision-ok'))
+    await waitFor(() => expect(screen.getByTestId('dead-confirm-d1')).toBeDisabled())
     expect(screen.getByTestId('dead-reject-d1')).toBeDisabled()
     expect(screen.getByTestId('dead-confirm-d2')).toBeEnabled()
   })

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -27,6 +27,15 @@ export function NetDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const [area, setArea] = useState('')
   const start = useStartNet((net: NetView) => navigate(repoPath(repo, `/net/${net.issue}`)))
   const running = nets?.find((n) => n.state !== 'failed' && n.state !== 'closed')?.issue ?? runningIssue(start.error)
+  const radios = useRef(new Map<NetScope, HTMLButtonElement>())
+  const onRadioKey = (e: React.KeyboardEvent) => {
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const next = SCOPES[(SCOPES.findIndex((s) => s.id === scope) + step + SCOPES.length) % SCOPES.length].id
+    setScope(next)
+    radios.current.get(next)?.focus()
+  }
   const list = splitPaths(paths)
   const missing = (scope === 'paths' && list.length === 0) || (scope === 'area' && !area.trim())
 
@@ -46,12 +55,12 @@ export function NetDialog({ open, onClose }: { open: boolean; onClose: () => voi
           </div>
         ) : (
           <div className="grid gap-4">
-            <div role="radiogroup" aria-label="Scope" className="grid gap-2">
+            <div role="radiogroup" aria-label="Scope" onKeyDown={onRadioKey} className="grid gap-2">
               {SCOPES.map((s) => (
                 <button
-                  key={s.id} type="button" role="radio" aria-checked={scope === s.id} data-testid={`scope-${s.id}`}
+                  key={s.id} type="button" role="radio" aria-checked={scope === s.id} tabIndex={scope === s.id ? 0 : -1} ref={(el) => { if (el) radios.current.set(s.id, el); else radios.current.delete(s.id) }} data-testid={`scope-${s.id}`}
                   onClick={() => setScope(s.id)}
-                  className={cn('flex min-h-11 flex-col rounded-xl border px-4 py-2 text-left transition-colors hover:bg-muted/50',
+                  className={cn('flex min-h-11 flex-col rounded-xl border px-4 py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring',
                     scope === s.id && 'border-primary bg-primary/5')}
                 >
                   <span className="text-sm font-medium">{s.title}</span>
