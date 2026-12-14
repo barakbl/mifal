@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,28 @@ def test_an_ssh_proof_passes_over_the_fake_host(repo, fake_ssh):
     assert fake_ssh.calls()  # it went through ssh
     last = sb.last_test_of(project, "local")
     assert last is not None and last.ok
+    wait_for_sync(lambda: sandbox_setup._running == {})
+
+
+def test_the_last_result_is_recorded_before_the_proof_reads_as_finished(repo, fake_ssh, monkeypatch):
+    project = ctx_of(repo).project
+    (project.root / "index.html").write_text("on main")
+    from cli_helpers import sh
+
+    sh("git", "add", "-A", cwd=project.root)
+    sh("git", "commit", "-m", "page", cwd=project.root)
+    states: list[str] = []
+    real = sb.record_last_test
+
+    def spy(proj, name, result):
+        jobs = sandbox_setup.jobs_dir(proj)
+        states.extend(json.loads(p.read_text())["state"] for p in jobs.glob("*/state.json"))
+        return real(proj, name, result)
+
+    monkeypatch.setattr(sb, "record_last_test", spy)
+    done = finished(repo, repo.post(f"{S}/proof", json={"draft": ssh_draft()}).json()["id"])
+    assert done["state"] == "passed", done
+    assert states == ["running"]  # the state flips only after the last result is on disk
     wait_for_sync(lambda: sandbox_setup._running == {})
 
 
