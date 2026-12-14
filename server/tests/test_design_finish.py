@@ -691,3 +691,12 @@ def test_a_ticket_body_lists_its_transitions_and_the_receiving_screens_ticket_li
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_brief_with_many_screen_states_still_makes_a_one_ticket_draft():
+    """The one-ticket fallback lists every screen x state of the brief: 45 of them failed Finish with a 500."""
+    from mifal.schemas.studio import SplitDraft, SplitScreen
+
+    screens = [SplitScreen(screen=f"Screen {i}", state=f"state {j}") for i in range(9) for j in range(5)]
+    draft = SplitDraft(key="t1", title="Design", screens=screens)
+    assert len(draft.screens) == 45
