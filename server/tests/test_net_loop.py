@@ -9,7 +9,7 @@ import pytest
 
 from mifal.net_loop import ChildInfo, NetLoop
 from mifal.net_service import NetError
-from mifal.schemas import LanguageGauges, Mutant, NetTargets, NetView, Survey
+from mifal.schemas import LanguageGauges, Mutant, NetTargets, NetView, StopStatus, Survey
 
 
 class FakeGh:
@@ -253,6 +253,12 @@ def test_findings_are_captured_and_dead_code_leaves_the_reach_denominator(projec
     assert len([i for i in gh.issues if i[2] == ["suspected-bug"]]) == 1
 
     assert loop.confirm_dead_code(1, "d1").dead_code[0].status == "confirmed"
+    assert s.stop.state == "targets_met"
+    with pytest.raises(NetError):  # a finished net files no more tickets
+        loop.reject_dead_code(1, "d1")
+    running = loop.get(1)
+    running.stop = StopStatus(state="running")
+    loop._save(running)
     s = loop.reject_dead_code(1, "d1")
     assert s.dead_code[0].status == "rejected" and s.children[-1].kind == "gap" and s.children[-1].targets == ["file:app/api.py"]
     assert len(loop.reject_dead_code(1, "d1").children) == len(s.children)  # idempotent
@@ -375,3 +381,38 @@ def test_a_blank_reach_gauge_carries_the_env_reason(project, gh, env) -> None:
     env.last_reach_error = "the reach command failed (exit 3): boom"
     s = _loop(project, gh, env).tick(1)
     assert s.unavailable["reach"] == "the reach tool could not run: the reach command failed (exit 3): boom"
+
+
+def test_a_failed_second_create_keeps_the_round_open_for_the_first_child(project, env) -> None:
+    class FailsSecond(FakeGh):
+        def create_issue(self, title: str, body: str, labels: list[str]):
+            if self.issues:
+                raise RuntimeError("github is down")
+            return super().create_issue(title, body, labels)
+
+    gh = FailsSecond()
+    _approve(project)
+    loop = _loop(project, gh, env)
+    state, view = loop.get(1), loop.service.get(1)
+    assert not state.round_open
+    loop._file(state, view, "scenario", "one", "body", ["a"], "safety-net-scenario")
+    with pytest.raises(RuntimeError):
+        loop._file(state, view, "scenario", "two", "body", ["b"], "safety-net-scenario")
+    saved = loop.get(1)
+    assert saved.round_open and len(saved.children) == 1
+
+
+@pytest.mark.parametrize("terminal", ["targets_met", "plateau", "budget"])
+def test_rejecting_dead_code_on_a_finished_net_is_refused(project, gh, env, terminal) -> None:
+    from mifal.schemas.net_loop import DeadCode
+
+    _approve(project)
+    loop = _loop(project, gh, env)
+    state = loop.get(1)
+    state.stop = StopStatus(state=terminal, reason="done")
+    state.dead_code = [DeadCode(id="d1", file="app/api.py", lines=[5], reason="no caller")]
+    loop._save(state)
+    with pytest.raises(NetError) as e:
+        loop.reject_dead_code(1, "d1")
+    assert e.value.status == 409
+    assert not gh.issues and loop.get(1).dead_code[0].status == "waiting"

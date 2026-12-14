@@ -168,6 +168,7 @@ class NetLoop:
         self._ensure_labels()
         issue = self.github.create_issue(title, body, [label])
         state.children.append(ChildTicket(issue=issue.number, kind=kind, targets=targets, round=len(state.rounds)))  # type: ignore[arg-type]
+        state.round_open = True  # before the save: a later failure still leaves a round for these children to close
         self._save(state)  # saved before linking: a retry never opens a second ticket for the same gap
         self.service._link(view.issue, issue.number)
 
@@ -300,6 +301,8 @@ class NetLoop:
             dead = self._find(state, "dead", ident)
             if dead.status == "rejected":
                 return state
+            if state.stop.state in TERMINAL:  # no later tick measures a ticket filed now
+                raise NetError(409, "the net has finished", "net_finished")
             dead.status = "rejected"
             view = self.service.get(issue)
             self._file(state, view, "gap", f"Safety net gap: reach {dead.file} (umbrella #{issue})",

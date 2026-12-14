@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from mifal import net_service
@@ -56,3 +57,29 @@ def test_a_survey_in_flight_is_not_taken_for_dead_even_at_its_final_save(tmp_pat
     assert out.state == "ready"
     assert svc.get(1).state == "ready"
     assert (str(tmp_path), 1) not in net_service._live
+
+
+class _FlipsToReady:
+    """A `_live` that finishes the survey between `get()`'s read and its liveness check."""
+
+    def __init__(self, svc: NetService, view: NetView) -> None:
+        self.svc, self.view = svc, view
+
+    def __contains__(self, key: object) -> bool:
+        self.svc._save(self.view.model_copy(update={"state": "ready", "survey": Survey()}))
+        return False
+
+
+def test_get_keeps_a_survey_that_finished_between_its_read_and_the_live_check(tmp_path: Path, monkeypatch) -> None:
+    svc = _service(tmp_path)
+    view = svc._save(NetView(issue=1, state="surveying", scope="repo"))
+    monkeypatch.setattr(net_service, "_live", _FlipsToReady(svc, view))
+    assert svc.get(1).state == "ready"
+    assert svc.get(1).state == "ready"
+    assert json.loads((tmp_path / ".mifal" / "net" / "1.json").read_text())["state"] == "ready"
+
+
+def test_get_fails_a_survey_that_is_really_dead(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    svc._save(NetView(issue=1, state="surveying", scope="repo"))
+    assert svc.get(1).state == "failed"
