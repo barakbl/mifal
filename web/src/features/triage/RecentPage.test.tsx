@@ -86,6 +86,7 @@ describe('Recently triaged', () => {
     const row = await screen.findByTestId('recent-row')
     expect(within(row).getByTestId('recent-via')).toHaveTextContent('via board')
     expect(within(row).queryByTestId('undo-button')).toBeNull()
+    expect(within(row).getByTestId('recent-no-undo')).toHaveTextContent('Decided on the board, nothing to undo')
   })
 
   it('counts "N min left" down live and turns into "Undo expired" when the window closes', async () => {

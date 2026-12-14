@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Hint } from '@/components/hint'
 import { CheckIcon, FilterXIcon, ListChecksIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { Autonomy, CloseRequest, TriageTicket } from '@/lib/api/types'
@@ -19,7 +19,7 @@ import { TriageRow } from './TriageRow'
 import { TriageShell } from './TriageShell'
 import { TriageSkeleton } from './TriageSkeleton'
 import { UndoBatchBar } from './UndoBatchBar'
-import { AGE_OPTIONS, canApply, groupByRepo, isFiltered, parseFilters, plural, serializeFilters, ticketKey, toApiFilters, UNDO_MINUTES, undoErrorCopy, type AgeId, type TriageUiFilters } from './lib'
+import { AGE_OPTIONS, canApply, groupByRepo, isFiltered, numberList, parseFilters, plural, serializeFilters, ticketKey, toApiFilters, UNDO_MINUTES, undoErrorCopy, type AgeId, type TriageUiFilters } from './lib'
 
 const SELECT = 'h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
 
@@ -86,17 +86,17 @@ function NewTicketButton({ filterRepo }: { filterRepo: string | null }) {
           open={open}
           onOpenChange={setOpen}
           repoControl={repos.length > 1 && (
-            <label className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-              Repo
-              <select
-                data-testid="new-ticket-repo"
-                value={repo}
-                onChange={(e) => setPicked(e.target.value)}
-                className="h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground max-md:h-11"
-              >
-                {repos.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
-            </label>
+            <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+              <span id="new-ticket-repo-label">Repo</span>
+              <Select value={repo} items={repos.map((r) => ({ value: r.id, label: r.name }))} onValueChange={(v) => setPicked(v as string)}>
+                <SelectTrigger aria-labelledby="new-ticket-repo-label" data-testid="new-ticket-repo" className="h-11 min-w-0 md:h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  {repos.map((r) => <SelectItem key={r.id} value={r.id} className="min-h-11 md:min-h-0">{r.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
           )}
         />
       </RepoScope>
@@ -190,8 +190,11 @@ export default function TriagePage() {
     setUndoError(null)
     undoBatches.mutate(applied.batches, {
       onSuccess: (r) => {
-        if (r.skipped > 0) setUndoError(`${plural(r.undone, 'ticket')} back in the list; ${r.skipped} could not be undone (the window passed or the ticket moved on).`)
-        else setApplied(null)
+        if (r.skipped > 0) {
+          setUndoError(`${plural(r.undone, 'ticket')} back in the list; ${r.skipped} could not be undone (the window passed or the ticket moved on).`)
+          // a second "Undo all" targets only what is left
+          setApplied((a) => a && { ...a, batches: r.remaining })
+        } else setApplied(null)
       },
       onError: (e) => setUndoError(undoErrorCopy(e)),
     })
@@ -291,7 +294,7 @@ export default function TriagePage() {
       )}
       <CloseDialog
         open={closing !== null} count={closing?.length ?? 0}
-        title={closing && closing.length === 1 ? String(closing[0].number) : (closing ?? []).map((t) => `#${t.number}`).join(', ')}
+        title={closing && closing.length === 1 ? String(closing[0].number) : numberList((closing ?? []).map((t) => t.number))}
         pending={closer.isPending} error={closer.isError ? 'The server could not be reached.' : null}
         onConfirm={onClose} onCancel={() => setClosing(null)}
       />
@@ -341,15 +344,16 @@ function BulkLevel({ value, onChange }: { value: Autonomy | null; onChange: (v: 
       <span id="bulk-level-label" className="text-xs text-muted-foreground">Autonomy for all</span>
       <div role="radiogroup" aria-labelledby="bulk-level-label" className="flex gap-1">
         {options.map((o) => (
-          <Hint key={String(o.v)} text={o.v ? autonomyLabel(o.v) : 'Each ticket keeps the level Haiku suggested'} focusable={false}><button
-            type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
+          <button
+            key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} data-testid={`bulk-level-${o.v ?? 'suggested'}`}
             onClick={() => onChange(o.v)}
             className={cn('min-h-11 rounded-lg px-3 text-sm ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8', value === o.v ? 'bg-accent font-medium ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted')}
           >
             {o.label}
-          </button></Hint>
+          </button>
         ))}
       </div>
+      <span data-testid="bulk-level-note" className="basis-full text-xs text-muted-foreground">{value ? autonomyLabel(value) : 'Each ticket keeps the level Haiku suggested'}</span>
     </div>
   )
 }

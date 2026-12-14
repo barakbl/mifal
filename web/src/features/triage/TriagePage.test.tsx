@@ -230,6 +230,47 @@ describe('Triage list', () => {
     await waitFor(() => expect(screen.queryByTestId('undo-batch-bar')).toBeNull())
   })
 
+  it('after a partial undo, a second Undo all sends only the batches that are left', async () => {
+    const items = [makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 })]
+    m.getTriage.mockResolvedValue(makeTriage(items))
+    m.applyTriage.mockImplementation((repo: string, numbers: number[]) => Promise.resolve({ batch: `b-${repo}`, applied: numbers, skipped: [] }))
+    m.undoTriageBatch.mockImplementation((_r: string, batch: string) => Promise.resolve(
+      batch === 'b-widgets' ? { batch, undone: [1], skipped: [] } : { batch, undone: [], skipped: [{ number: 2, reason: 'moved_on' }] }))
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-apply'))
+    await userEvent.click(await screen.findByTestId('undo-all'))
+    await waitFor(() => expect(m.undoTriageBatch).toHaveBeenCalledTimes(2))
+    expect(await screen.findByTestId('undo-batch-bar')).toHaveTextContent('1 could not be undone')
+    m.undoTriageBatch.mockClear()
+    await userEvent.click(screen.getByTestId('undo-all'))
+    await waitFor(() => expect(m.undoTriageBatch).toHaveBeenCalledTimes(1))
+    expect(m.undoTriageBatch).toHaveBeenCalledWith('api', 'b-api')
+  })
+
+  it('shortens the bulk close dialog to the first five numbers and a count', async () => {
+    const items = Array.from({ length: 8 }, (_, i) => makeTicket({ number: i + 1, title: `T${i + 1}` }))
+    m.getTriage.mockResolvedValue(makeTriage(items))
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-close'))
+    const dialog = await screen.findByTestId('close-dialog')
+    expect(dialog).toHaveTextContent('#1, #2, #3, #4, #5 +3 more')
+    expect(dialog).not.toHaveTextContent('#6')
+  })
+
+  it('keeps the autonomy radios as direct children of their group', async () => {
+    m.getTriage.mockResolvedValue(makeTriage(three))
+    open()
+    await userEvent.click((await screen.findAllByTestId('triage-select'))[0])
+    const group = screen.getByRole('radiogroup', { name: 'Autonomy for all' })
+    const radios = within(group).getAllByRole('radio')
+    expect(radios.length).toBeGreaterThan(1)
+    for (const r of radios) expect(r.parentElement).toBe(group)
+  })
+
   it('says why a ticket was skipped and when a repo failed', async () => {
     m.getTriage.mockResolvedValue(makeTriage([makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'api', number: 2 })]))
     m.applyTriage.mockImplementation((repo: string) => repo === 'api'
@@ -347,11 +388,11 @@ describe('New ticket', () => {
     const user = userEvent.setup()
     const { unmount } = open('?repo=widgets')
     await user.click(await screen.findByTestId('triage-new-ticket'))
-    expect(await screen.findByTestId('new-ticket-repo')).toHaveValue('widgets')
+    expect(await screen.findByTestId('new-ticket-repo')).toHaveTextContent('Widgets')
     unmount()
     open()
     await user.click(await screen.findByTestId('triage-new-ticket'))
-    expect(await screen.findByTestId('new-ticket-repo')).toHaveValue('api')
+    expect(await screen.findByTestId('new-ticket-repo')).toHaveTextContent('API')
   })
 
   it('opens the form, which ends with the board step showing Haiku\'s suggestion and the three save buttons', async () => {
