@@ -514,7 +514,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
                   <AlertDialogTitle>{confirm?.kind === 'backlog' ? `Move #${confirm.number} to Backlog?` : confirm?.kind === 'triage' ? `Send #${confirm.number} back to Triage?` : `Cancel the run for #${confirm?.number}?`}</AlertDialogTitle>
                   <AlertDialogDescription>
                     {confirm?.kind === 'backlog' || confirm?.kind === 'triage'
-                      ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” goes back to the ${confirm.kind === 'triage' ? 'Triage page' : 'Backlog'}.`)
+                      ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” ${confirm.kind === 'triage' ? 'goes back to the Triage page and loses its board' : 'stays on this board, in the Backlog'}.`)
                       : `The active run stops and “${confirmCard?.title ?? 'this issue'}” moves to Failed. You can retry it later.`}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -619,6 +619,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
                   void actions.sendToReady(issueParam)
                   setSheet('issue', null)
                 }}
+                onBackToTriage={previewCard?.workflow_id ? () => {
+                  runAction('back_to_triage', issueParam)
+                  setSheet('issue', null)
+                } : undefined}
                 onOpenRun={(t, s) => openRun(t, s)}
               />
             )}

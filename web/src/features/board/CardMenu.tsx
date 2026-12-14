@@ -117,8 +117,13 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
           }
           return (
             <DropdownMenuItem key={a} variant={m.destructive ? 'destructive' : 'default'} data-testid={`action-${a}`} onClick={() => runAction(a, card.number)}>
-              <m.icon /> {m.label}
-              {m.hint && <span className="sr-only">{m.hint}</span>}
+              <m.icon />
+              {m.hint ? (
+                <span className="flex min-w-0 flex-col">
+                  <span>{m.label}</span>
+                  <span className="text-xs whitespace-normal text-muted-foreground" data-testid={`action-${a}-hint`}>{m.hint}</span>
+                </span>
+              ) : m.label}
             </DropdownMenuItem>
           )
         })}

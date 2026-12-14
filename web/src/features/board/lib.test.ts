@@ -48,7 +48,7 @@ describe('availableActions', () => {
   it('offers only valid actions per state', () => {
     expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'move_workflow', 'open_github'])
     expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'back_to_triage', 'move_workflow', 'open_github'])
-    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'move_backlog', 'back_to_triage', 'move_workflow', 'open_run', 'open_github'])
+    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'back_to_triage', 'move_workflow', 'open_run', 'open_github'])
     expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
     expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume
@@ -103,10 +103,10 @@ describe('planDrop / canDropOn', () => {
     expect(planDrop(board, byNum(4), col('ready'), byNum(4))).toBeNull()
     expect(planDrop(board, byNum(4), col('ready'), null)).toBeNull()
   })
-  it('Backlog is a drop target from Ready, Failed and the flow, never from Backlog or Merge', () => {
+  it('Backlog is a drop target from Ready only (a started or failed run would show in Failed again)', () => {
     for (const c of board.cards) {
       const from = board.columns.find((x) => x.id === c.column)!
-      const ok = from.kind === 'ready' || from.kind === 'failed' || from.kind === 'node' || from.kind === 'group'
+      const ok = from.kind === 'ready'
       expect(canDropOn(board, c, col('backlog'))).toBe(ok)
       expect(planDrop(board, c, col('backlog'), null)).toEqual(ok ? { type: 'backlog' } : null)
     }
@@ -118,12 +118,12 @@ describe('planDrop / canDropOn', () => {
     expect(planDrop(board, byNum(5), col('node:tests'), null)).toBeNull()
     expect(canDropOn(board, byNum(1), col('done'))).toBe(false)
     expect(canDropOn(board, byNum(1), col('ready'))).toBe(true)
-    expect(canDropOn(board, byNum(5), col('backlog'))).toBe(true)
+    expect(canDropOn(board, byNum(5), col('backlog'))).toBe(false)
   })
   it('explains why a column refuses the card', () => {
     expect(dropRefusal(board, byNum(5), col('ready'))).toBe('Running: wait for it or cancel it')
     expect(dropRefusal(board, byNum(5), col('done'))).toBe('Running: wait for it or cancel it')
-    expect(dropRefusal(board, byNum(5), col('backlog'))).toBeNull()
+    expect(dropRefusal(board, byNum(5), col('backlog'))).toBe('Running: wait for it or cancel it')
     expect(dropRefusal(board, byNum(1), col('backlog'))).toBe('Already in Backlog')
     expect(dropRefusal(board, byNum(1), col('ready'))).toBeNull()
     expect(dropRefusal(board, byNum(1), col('done'))).toBe('Cards move to Done on their own')

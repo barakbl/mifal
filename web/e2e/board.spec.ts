@@ -103,7 +103,7 @@ test.describe('board (desktop)', () => {
     expect(moves[0]).toEqual({ to: 'ready', workflow: 'default', before: 2 })
   })
 
-  test('Cancel run of an in-flow card asks first, and dragging it to Backlog asks too', async ({ page }) => {
+  test('Cancel run of an in-flow card asks first, and dragging it to Backlog does nothing', async ({ page }) => {
     let nodeCol = ''
     await mockBoard(page, (b) => {
       nodeCol = b.columns.find((c) => c.kind === 'node')!.id
@@ -134,10 +134,10 @@ test.describe('board (desktop)', () => {
     await expect.poll(() => calls.length).toBe(1)
     await expect(page.getByTestId('cancel-dialog')).toBeHidden()
 
-    // dragging a running card to Backlog asks first (it cancels the run, the card keeps its board)
+    // a started run would stay the card's latest run (Failed), so there is no drag to Backlog for it
     await dragTo(page, c, page.getByTestId('column-backlog'))
-    await expect(page.getByTestId('cancel-dialog')).toContainText('Move #2 to Backlog?')
-    await page.getByRole('button', { name: 'Keep running' }).click()
+    await page.waitForTimeout(300)
+    await expect(page.getByTestId('cancel-dialog')).toBeHidden()
     await expect(c).toHaveAttribute('data-column', /node:/)
   })
 

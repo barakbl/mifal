@@ -104,7 +104,7 @@ describe('review helpers', () => {
   it('menu actions: Answer for waiting cards, not once answered', () => {
     const b = makeReviewBoard()
     const col = b.columns.find((c) => c.kind === 'review')
-    expect(availableActions(b.cards.find((c) => c.number === 20)!, col)).toEqual(expect.arrayContaining(['answer', 'move_backlog']))
+    expect(availableActions(b.cards.find((c) => c.number === 20)!, col)).toEqual(expect.arrayContaining(['answer', 'back_to_triage']))
     expect(availableActions(b.cards.find((c) => c.number === 22)!, col)).not.toContain('answer')
     expect(availableActions(b.cards.find((c) => c.number === 20)!, col)).not.toContain('cancel_run')
   })
@@ -183,11 +183,11 @@ describe('Review column', () => {
     expect(window.localStorage.getItem('mifal:review-draft:test:20/1/04-planner-questions')).toBeNull()
   })
 
-  it('the card menu offers Answer… and Return to backlog', async () => {
+  it('the card menu offers Answer… and Back to Triage', async () => {
     setup(makeReviewBoard())
     await userEvent.click(await screen.findByTestId('card-menu-20'))
     expect(await screen.findByTestId('action-answer')).toHaveTextContent('Answer…')
-    expect(screen.getByTestId('action-move_backlog')).toBeInTheDocument()
+    expect(screen.getByTestId('action-back_to_triage')).toBeInTheDocument()
     expect(screen.queryByTestId('action-cancel_run')).not.toBeInTheDocument()
     await userEvent.click(screen.getByTestId('action-answer'))
     expect(await screen.findByTestId('review-panel')).toBeInTheDocument()

@@ -173,15 +173,17 @@ describe('BoardPage', () => {
     await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 5))
   })
 
-  it('Move to Backlog confirms with the run and step, then returns', async () => {
+  it('a running card has no Move to Backlog (its run stays the latest: Failed); Back to Triage confirms with the run and step', async () => {
     m.moveIssue.mockResolvedValue(makeBoard())
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('card-menu-5'))
-    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    expect(screen.queryByTestId('action-move_backlog')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('action-back_to_triage-hint')).toBeVisible()
+    await userEvent.click(await screen.findByTestId('action-back_to_triage'))
     expect(await screen.findByTestId('cancel-dialog')).toHaveTextContent('This cancels run 1 of #5 (step Coder). Its branch and PR stay.')
     expect(m.moveIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('cancel-confirm'))
-    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 5, { to: 'backlog', workflow: 'default' }))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 5, { to: 'triage' }))
   })
 
   it('Move to Backlog of a card with no active run does not ask', async () => {

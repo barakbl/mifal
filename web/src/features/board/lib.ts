@@ -200,17 +200,17 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (kind === 'ready') out.push('move_backlog', 'back_to_triage')
   if (isFlowColumn(column)) {
     if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
-    out.push('move_backlog', 'back_to_triage')
+    out.push('back_to_triage') // a started run cancelled stays the card's latest run (Failed): Backlog is only for a card not started
   }
   if (kind === 'review') {
     // runtime-driven column: answer it, or hand it back (the waiting run is cancelled)
     if (card.run?.review && !card.run.review.answered) out.push('answer')
-    out.push('move_backlog', 'back_to_triage')
+    out.push('back_to_triage')
   }
   if (kind === 'failed') {
     out.push('retry_scratch')
     if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
-    out.push('move_backlog', 'back_to_triage')
+    out.push('back_to_triage')
     out.push('close_failed')
   }
   // an open PR can have its reviews redone without a new plan or code (not while a run is going, nor for failed work)
@@ -333,7 +333,7 @@ export function planDrop(
     const move = lineMovePlan(board, card, { over: overCard })
     return 'before' in move ? { type: 'merge', before: move.before } : null
   }
-  if (target.kind === 'backlog') return from.kind === 'ready' || from.kind === 'failed' || isFlowColumn(from) ? { type: 'backlog' } : null
+  if (target.kind === 'backlog') return from.kind === 'ready' ? { type: 'backlog' } : null
   return null
 }
 
@@ -351,7 +351,7 @@ export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): b
   if (!from) return false
   if (target.kind === 'ready') return from.kind === 'backlog' || from.kind === 'ready' || from.kind === 'failed'
   if (target.kind === 'done') return from.kind === 'done' && inMergeLine(card) && !inTurn(card)
-  if (target.kind === 'backlog') return from.kind === 'ready' || from.kind === 'failed' || isFlowColumn(from)
+  if (target.kind === 'backlog') return from.kind === 'ready'
   return false
 }
 

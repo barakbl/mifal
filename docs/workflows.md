@@ -99,7 +99,7 @@ line in the summary.
   version** (snapshotted at queue time, as today). Inactive W → 409 `workflow_inactive`.
 - **Move to Backlog** (`{to: "backlog", workflow}`): keeps the board. Cancels an active or queued run, queues none,
   removes the trigger/failed labels and keeps (or sets) the claim. A run cancelled before it started does not decide
-  the card's column. On an umbrella, `hold_sub_tickets: true` does the same for its open sub-tickets.
+  the card's column. On an umbrella, `hold_sub_tickets: true` does the same for its open sub-tickets (the web asks "Hold the N sub-tickets too" / "Only the umbrella"); Ready on the umbrella queues them again in order. The web offers it from Ready and Backlog cards only: a started run stays the card's latest run and would show in Failed.
 - **Back to Triage** (`{to: "triage"}`, or `{to: "backlog"}` without a workflow): cancels an active run, removes the
   trigger/failed/claim labels, clears the claim. The issue is on no board then (it shows in a Backlog only on a
   `backlog: all` board) and is back on the Triage page.
@@ -134,7 +134,7 @@ line in the summary.
   `expect`). `MoveIssueRequest.expect = {column, run_seq}` is the card's column and latest run seq as the caller's board
   showed them (`run_seq` null = no run). When either differs from the server's board, the move answers `409 stale` with
   the current card (`card`), and the web refetches and toasts "#N changed (now <column>). Nothing was moved." The CLI and
-  other callers may omit `expect`; they still get the state checks above. The web confirms "Return to backlog" only when
+  other callers may omit `expect`; they still get the state checks above. The web confirms a move to Backlog or Back to Triage only when
   it cancels a run: "This cancels run S of #N (step X). Its branch and PR stay."; a card with no active run, or one
   queued in Ready, returns without a confirm. The web sends `expect` for Backlog → Ready, and for Failed → Ready, which goes through
   `POST …/issues/{n}/retry` (`RetryRequest` takes the same `workflow` + `expect`, and answers `409 stale`, `run_active`
@@ -160,7 +160,7 @@ line in the summary.
     the board". A claim label of an unknown or inactive workflow, or two claim labels, keeps the local claim: the label
     is put back and the extra one removed, with the comment.
   - *Trigger* (`mifal:ready`) removed from a queued run that has not started: the run is cancelled and the card goes
-    back to Backlog (like "Return to backlog"). A started run is not touched (the trigger is already gone, `on_start`).
+    back to Backlog (like "Move to Backlog"). A started run is not touched (the trigger is already gone, `on_start`).
     *Added* to a finished ticket: starts a new run on the existing branch (a sync never resets after `succeeded`, and
     never resets a branch with an open PR; only a confirmed hand start does, see `replaces_pr` above).
   - *Trigger* added while a run is running, waiting or interrupted is a refused move (`run_active`): sync removes the
@@ -443,7 +443,7 @@ sends the run back to the Coder with the text as the note. Only an exact `coder`
   done". The Planner is also told the work is already on the branch and not to plan from scratch.
 - **Close as won't fix** (`wontfix`): the PR is closed, and the issue is closed as `not_planned` with the note as the
   comment. The run ends as succeeded.
-- **Return to backlog** (`backlog`): the PR is closed with a comment, the issue stays open and goes back to its
+- **Back to Triage** (`triage`): the PR is closed with a comment, the issue stays open and goes back to its
   workflow's Backlog. The run ends as cancelled.
 
 While the run is parked the PR body says `Refs #N`, not `Closes #N` (`run.json` `not_done: "hold"`), so nothing closes
@@ -786,7 +786,7 @@ Error bodies are `{detail, reason?, …}`; 409 reasons: `workflow_exists`, `work
 
 - **Tab strip**: one tab per active workflow (type icon in its color, name, Ready+running count badge), "+"
   → New workflow; horizontally scrollable on mobile; keyboard arrows.
-- **Board card actions**: Ready (claims for this workflow), Return to backlog, Move to workflow… (submenu of other
+- **Board card actions**: Ready (claims for this workflow), Move to Backlog (Ready cards; keeps the board), Back to Triage, Move to workflow… (submenu of other
   active workflows). Backlog shows "needs a workflow" and "claimed" chips. A card with open blockers shows a "Blocked by
   #12, owner/repo#3" chip (each reference links to the issue; same-repo ones as `#n`); a held-back Ready card reads
   "Waiting on blockers" and a two-issue loop is flagged "dependency loop" (see Dependencies).
