@@ -159,3 +159,28 @@ def test_the_runtime_tree_is_walked_once_per_minute(tmp_path, monkeypatch):
     assert doctor._dir_size(tmp_path) == 5  # cached: no second walk
     now[0] += doctor._SIZE_TTL_S + 1
     assert doctor._dir_size(tmp_path) == 8
+
+
+def test_the_fallback_transport_is_a_warning_and_http_says_it_is_inferred(clean_env, monkeypatch):
+    monkeypatch.setattr(doctor, "gh_version", lambda: "2.50.0")
+    monkeypatch.setattr(doctor, "gh_auth_login", lambda: (False, None, "not logged in"))
+    assert doctor._check_gh()[2].status == "warn"
+    monkeypatch.setattr(doctor, "gh_auth_login", lambda: (True, "octo", "Logged in as octo"))
+    transport = doctor._check_gh()[2]
+    assert transport.status == "ok" and "inferred" in transport.detail
+    monkeypatch.setenv("MIFAL_GITHUB_TRANSPORT", "gh")
+    assert doctor._check_gh()[2].status == "ok"
+
+
+def test_the_agent_shell_falls_back_to_the_login_shell_and_says_when_it_is_unknown(monkeypatch):
+    import types
+
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    assert doctor._check_agent_shell().status == "ok"
+    monkeypatch.delenv("SHELL")
+    monkeypatch.setattr(doctor.pwd, "getpwuid", lambda uid: types.SimpleNamespace(pw_shell="/bin/bash"))
+    check = doctor._check_agent_shell()
+    assert check.status == "ok" and "bash" in check.detail
+    monkeypatch.setattr(doctor.pwd, "getpwuid", lambda uid: types.SimpleNamespace(pw_shell=""))
+    check = doctor._check_agent_shell()
+    assert check.status == "warn" and "unknown (the login shell is used)" in check.detail

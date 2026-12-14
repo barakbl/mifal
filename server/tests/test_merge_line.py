@@ -360,3 +360,32 @@ def test_the_card_gets_how_each_finished_step_ended():
         {"name": "Fix after rebase (Coder)", "status": "succeeded"}, {"name": "Checks", "status": "running"}]}
     assert board._merge_steps(stage_rec) == {"rebase": "skipped", "tests": "done"}
     assert board._merge_steps(None) is None and board._merge_steps({"steps": []}) is None
+
+
+@pytest.mark.parametrize("case", ["cancelled holder", "red base"])
+def test_the_cards_keep_their_place_when_the_holder_is_cancelled_or_main_is_red(live, case):
+    """The cards behind the turn: a holder that is cancelled releases it (the next card is first), a red base only
+    pauses the line (the cards keep their places and the holder, if any, stays)."""
+    from test_base_health import set_base
+
+    occupy(live)
+    for n in (720, 721):
+        seed(live, n, "low")
+    merge_started(live)
+    assert [(board_card(live, n)["merge_line_pos"], board_card(live, n)["merge_line_after"]) for n in (720, 721)] \
+        == [(2, 999), (3, 720)]
+    if case == "cancelled holder":
+        ctx_of(live).runtime.release_turn("main", 999)  # the cancelled stage's `finally`
+        assert ctx_of(live).runtime.line_holder("main") is None
+        assert (board_card(live, 720)["merge_line_pos"], board_card(live, 720)["merge_line_after"]) == (1, None)
+        assert (board_card(live, 721)["merge_line_pos"], board_card(live, 721)["merge_line_after"]) == (2, 720)
+    else:
+        with fake(live)._mutate() as s:
+            if not s.trees:
+                s.trees[fake(live).DEMO_SHA] = dict(fake(live).DEMO_TREE)
+                s.refs["main"] = fake(live).DEMO_SHA
+        set_base(live, "failure")
+        merge_started(live)
+        assert positions(live) == [720, 721]
+        assert [(board_card(live, n)["merge_line_pos"], board_card(live, n)["merge_line_after"]) for n in (720, 721)] \
+            == [(2, 999), (3, 720)]

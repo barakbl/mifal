@@ -182,3 +182,12 @@ def test_the_merged_fix_closes_the_duplicate_ticket(engine, hub):
     assert run(flaky_tickets.close_duplicates(engine, hub, b.number, ids, FIX)) == [a.number]
     assert {i.number for i in hub.list_open_issues()} == {b.number, other.number}
     assert any(f"#{b.number}" in c for c in hub.comment_bodies(a.number))
+
+
+def test_the_more_flakes_comment_lists_only_the_latest_three_occurrences(engine, hub):
+    add_flakes(engine, n=5)
+    existing = hub.add_issue(flaky.FIX_TITLE.format(TID), "body\n" + flaky.marker_of(TID))
+    run(flaky_tickets.open_due(engine, hub, rt(None), [TID]))
+    comment = next(c for c in hub.comment_bodies(existing.number) if "More flakes" in c)
+    assert "latest 3 of 5" in comment
+    assert sum(1 for line in comment.splitlines() if line.startswith("- ")) == 3

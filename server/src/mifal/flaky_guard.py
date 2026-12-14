@@ -43,7 +43,7 @@ def _when(raw: Any) -> datetime | None:
 
 
 def notice(engine: Engine, text: str, now: datetime | None = None, count: int = 0,
-           on_change: Callable[[], None] | None = None) -> dict[str, Any]:
+           on_change: Callable[[], None] | None = None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """Raise the notice, or update the current one when it was raised less than an hour ago."""
     now = now or _now()
     cur = get_setting(engine, NOTICE_KEY)
@@ -52,6 +52,7 @@ def notice(engine: Engine, text: str, now: datetime | None = None, count: int = 
         rec = {"id": cur["id"], "at": cur["at"], "text": text, "count": int(cur.get("count") or 0) + 1}
     else:
         rec = {"id": now.strftime("%Y%m%d%H%M%S%f"), "at": now.isoformat(), "text": text, "count": 1}
+    rec.update(extra or {})
     set_setting(engine, NOTICE_KEY, rec)
     if on_change is not None:
         try:
@@ -133,7 +134,18 @@ def burst_full(engine: Engine, now: datetime | None = None) -> bool:
     return len(_recent_tickets(engine, now or _now())) >= flaky.MAX_TICKETS_PER_HOUR
 
 
+HELD_MARK = "Fix tickets held: "
+
+
 def hold(engine: Engine, test_id: str, now: datetime | None = None, on_change: Callable[[], None] | None = None) -> None:
-    """A fix ticket is held by the burst limit: raise the environment notice (the same one, updated)."""
-    notice(engine, f"{flaky.MAX_TICKETS_PER_HOUR} flaky-test fix tickets opened in the last hour; the next ones are held "
-                   f"(e.g. `{test_id}`): treated as an environment problem, not flakes. {CHECK}", now, 1, on_change)
+    """A fix ticket is held by the burst limit: raise the environment notice (the same one, updated). The text says how
+    many fix tickets are held, and keeps an earlier mass-flake text of the same hour (#783)."""
+    cur = current_notice(engine, now)
+    held = [t for t in (cur.get("held") if cur else None) or [] if isinstance(t, str)]
+    if test_id not in held:
+        held.append(test_id)
+    base = str(cur.get("text") or "").split(HELD_MARK)[0].strip() if cur else ""
+    sentence = (f"{HELD_MARK}{len(held)} (the limit is {flaky.MAX_TICKETS_PER_HOUR} opened per hour; "
+                f"e.g. `{held[0]}`).")
+    text = f"{base} {sentence}" if base else f"{sentence} Treated as an environment problem, not flakes. {CHECK}"
+    notice(engine, text, now, 1, on_change, extra={"held": held})

@@ -199,9 +199,9 @@ def ticket_body(sig: str, occs: list[EnvOccurrence]) -> str:
     parts = [
         MARKER.format(sig), "",
         f"The same environment problem happened {len(occs)} times in {WINDOW.days} days "
-        f"(target `{last.target}`, cause `{last.cause}`). Each repeat costs a Repair step and often a wait for the owner, "
+        f"(target `{last.target}`, the kind of check that failed, such as `setup` or a test run; cause `{last.cause}`). Each repeat costs a Repair step and often a wait for the owner, "
         "so this ticket asks for the cause to be fixed. It is in Backlog and mifal does not start it.", "",
-        "## First error line", "", "```", last.sample.strip() or last.line, "```", "", "## Occurrences", "",
+        "## Error text (latest occurrence)", "", "```", last.sample.strip() or last.line, "```", "", "## Occurrences", "",
         *[_row(o) for o in shown],
     ]
     diagnoses = [o for o in shown if o.diagnosis.strip()]

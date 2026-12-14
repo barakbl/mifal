@@ -220,3 +220,35 @@ def test_entries_older_than_the_window_do_not_count(engine):
 def test_ci_sources_are_not_in_the_local_window(engine):
     for i in range(3):
         assert flaky_guard.admit(engine, "retry", SHA, ids(8), run="", now=T0 + timedelta(minutes=i), retried=8)
+
+
+def test_a_hold_keeps_the_mass_flake_text_and_counts_the_held_tickets(engine):
+    flaky_guard.notice(engine, f"A Tests step on aaaaaaa had {MANY} tests fail and then pass.", T0, MANY)
+    flaky_guard.hold(engine, "t::a", T0 + timedelta(minutes=5))
+    flaky_guard.hold(engine, "t::b", T0 + timedelta(minutes=6))
+    flaky_guard.hold(engine, "t::b", T0 + timedelta(minutes=7))  # the same test again: not counted twice
+    text = notice_text(engine, T0 + timedelta(minutes=7))
+    assert f"had {MANY} tests fail and then pass" in text
+    assert text.count(flaky_guard.HELD_MARK) == 1 and f"{flaky_guard.HELD_MARK}2 " in text
+
+
+def test_a_hold_alone_says_how_many_are_held_and_pushes_the_attention_bus(engine):
+    tests = [f"t::{i}" for i in range(flaky.MAX_TICKETS_PER_HOUR + 2)]
+    for t in tests:
+        seed_due(engine, t)
+    for _ in range(flaky.MAX_TICKETS_PER_HOUR):
+        flaky_guard.ticket_opened(engine, T0)
+    pushed: list[int] = []
+    for t in tests[-2:]:
+        assert not flaky_tickets.claim_due(engine, None, t, T0, lambda: pushed.append(1))
+    assert pushed == [1, 1]
+    assert f"{flaky_guard.HELD_MARK}2 " in notice_text(engine, T0)
+
+
+def test_open_due_passes_on_change_to_the_hold(engine):
+    seed_due(engine, "t::x")
+    for _ in range(flaky.MAX_TICKETS_PER_HOUR):
+        flaky_guard.ticket_opened(engine)
+    pushed: list[int] = []
+    assert run(flaky_tickets.open_due(engine, FakeGitHub(), None, ["t::x"], lambda: pushed.append(1))) == []
+    assert pushed == [1]

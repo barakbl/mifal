@@ -402,3 +402,45 @@ def test_open_file_limit_stays_under_the_hard_limit_and_is_never_lowered() -> No
 def test_open_file_limit_unchanged_when_every_value_is_refused() -> None:
     fake = FakeRlimit(256, FakeRlimit.RLIM_INFINITY, max_soft=300)
     assert service.raise_open_file_limit(fake) is None and fake.soft == 256
+
+
+def test_install_on_an_unchanged_plist_starts_a_job_that_is_loaded_but_not_running(env) -> None:
+    svc, out = env
+    svc.install("127.0.0.1", 8765)
+    started: set[str] = set()
+    real = svc.launchctl._run
+
+    def run(args):
+        if args[1] == "kickstart":
+            started.add(args[-1].split("/")[-1])
+        proc = real(args)
+        if args[1] == "print" and proc.returncode == 0 and args[-1].split("/")[-1] not in started:
+            return subprocess.CompletedProcess(args, 0, "gui/501/x = {\n\tstate = not running\n}\n", "")
+        return proc
+
+    svc.launchctl.run = run
+    out.clear()
+    assert svc.install("127.0.0.1", 8765) == 0
+    assert svc.launchctl.verbs() == ["bootstrap", "kickstart"]
+    assert not any("nothing to change" in line for line in out)
+
+
+def test_install_says_it_is_waiting_before_it_polls(env) -> None:
+    svc, out = env
+    _tailscale_on(svc)
+    from mifal import tailscale
+
+    clock = _Clock()
+    svc.clock, svc.sleep = clock, clock.sleep
+    seen: list[str] = []
+    svc.fetch = lambda url: seen.append(out[-1]) or {"version": "0"}
+    svc.tailscale_check = lambda: seen.append(out[-1]) or True
+    node = tailscale.TsNode(dns_name="mac.tail1.ts.net", login="me@x")
+    original = tailscale.Tailscale.status
+    tailscale.Tailscale.status = lambda self: node  # type: ignore[method-assign]
+    try:
+        assert svc.install("127.0.0.1", 8765) == 0
+    finally:
+        tailscale.Tailscale.status = original  # type: ignore[method-assign]
+    assert seen[0] == "waiting for the server (up to 30s)..."
+    assert seen[-1] == "waiting for the tailnet (up to 30s)..."
