@@ -28,7 +28,7 @@ function shortStep(card: BoardCard, now: number): string {
 }
 
 /** "Merge queue" above the board: the line in order, the current step of #1, the ETA. One line on mobile. */
-export function MergeQueueStrip({ cards, turnSeconds, mobile }: { cards: BoardCard[]; turnSeconds?: number[]; mobile: boolean }) {
+export function MergeQueueStrip({ cards, turnSeconds, mobile, ciMerge = false }: { cards: BoardCard[]; turnSeconds?: number[]; mobile: boolean; ciMerge?: boolean }) {
   const now = useNow(true, 30_000)
   const [open, setOpen] = useState(false)
   const line = lineCards(cards)
@@ -52,7 +52,7 @@ export function MergeQueueStrip({ cards, turnSeconds, mobile }: { cards: BoardCa
               <span className="font-mono font-medium text-muted-foreground">{c.merge_line_pos}.</span>
               <span className="font-mono font-medium">#{c.number}</span>
               <Hint focusable={false} text={c.title} className="min-w-0"><span className="block max-w-[16rem] truncate text-muted-foreground max-md:max-w-[12rem]">{c.title}</span></Hint>
-              {inTurn(c) && <span data-testid="merge-queue-step" aria-live="polite" className="shrink-0 text-brand tabular-nums">{stepText(c, turnSeconds, now)}</span>}
+              {inTurn(c) && <span data-testid="merge-queue-step" aria-live="polite" className="shrink-0 text-brand tabular-nums">{stepText(c, turnSeconds, now, ciMerge)}</span>}
               {c.merge_line_pos !== 1 && eta && <span className="shrink-0 text-muted-foreground tabular-nums">{eta}</span>}
             </button>
           </li>
