@@ -28,6 +28,7 @@ from sqlmodel import Session, select
 
 from .states import is_in_flight, is_succeeded_or_failed
 from .. import autonomy as autonomy_mod
+from .. import model_override
 from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
@@ -2858,6 +2859,18 @@ class RunExecutor:
                 gate.leave(step.id)
                 self._gates.pop(step.id, None)
 
+    def _apply_model_changes(self, step: StepRecord) -> None:
+        """Issue #832: the owner's changes made since the last Coder step first apply to this step; record them."""
+        r = self.record
+        for change in model_override.take_pending(self.env.engine, int(r.ticket)):
+            change.first_step = step.id
+            change.followed_tip = model_override.followed_tip(change.to, r.coder_tip)
+            r.model_changes.append(change)
+            self._event(
+                "model.applied", f"{step.node_name}: the Coder runs on {step.model} · {step.effort or 'default'}",
+                step=step.id, first_step=step.id,
+            )
+
     async def _run_agent_body(self, step: StepRecord, node: AgentNode) -> Outcome:
         r, env = self.record, self.env
         assert self.workflow is not None
@@ -2868,6 +2881,11 @@ class RunExecutor:
         step.role = role
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
+        if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
+            step.model, step.effort = model_override.resolve_for_ticket(  # type: ignore[assignment]
+                env.engine, int(r.ticket), node.model, node.effort, meta, env.settings,
+            )
+            self._apply_model_changes(step)
         stat = await self._diff_stat() if node.paths or role == "reviewer" else None
         if node.paths and stat is not None and not any(matches_paths(name, node.paths) for name, _, _ in stat):
             step.summary = f"No changes under {', '.join(node.paths)}"

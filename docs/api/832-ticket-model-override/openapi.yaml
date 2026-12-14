@@ -1,0 +1,72 @@
+openapi: 3.1.0
+info: {title: Ticket model override, version: 1.0.0}
+paths:
+  /api/issues/{number}/model:
+    get:
+      summary: The ticket's Coder model and effort override
+      parameters: [{name: number, in: path, required: true, schema: {type: integer}}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueModel'}
+              example: {model: opus, effort: high, effective_model: opus, effective_effort: high, default_model: sonnet, default_effort: medium}
+        '404': {description: issue not found}
+    put:
+      summary: Set or reset (nulls) the override; applies at the next Coder step
+      parameters: [{name: number, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueModelBody'}
+            example: {model: opus, effort: high}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueModel'}
+              example: {model: opus, effort: high, effective_model: opus, effective_effort: high, default_model: sonnet, default_effort: medium}
+        '404': {description: issue not found}
+        '422': {description: invalid model or effort}
+  /api/issues/{number}/model/estimate:
+    get:
+      summary: Price estimate per Coder round for a from to change
+      parameters:
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: model, in: query, schema: {type: string, enum: [sonnet, opus]}}
+        - {name: effort, in: query, schema: {type: string, enum: [low, medium, high, xhigh, max]}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelEstimate'}
+              example: {from_usd: 0.9, to_usd: 4.5, basis: history, from_samples: 30, to_samples: 12, cheaper: false}
+components:
+  schemas:
+    IssueModelBody:
+      type: object
+      properties:
+        model: {type: [string, 'null'], enum: [sonnet, opus, null]}
+        effort: {type: [string, 'null'], enum: [low, medium, high, xhigh, max, null]}
+    IssueModel:
+      type: object
+      properties:
+        model: {type: [string, 'null']}
+        effort: {type: [string, 'null']}
+        effective_model: {type: string}
+        effective_effort: {type: [string, 'null']}
+        default_model: {type: string}
+        default_effort: {type: [string, 'null']}
+    ModelEstimate:
+      type: object
+      properties:
+        from_usd: {type: [number, 'null']}
+        to_usd: {type: [number, 'null']}
+        basis: {type: string, enum: [history, price_ratio]}
+        from_samples: {type: integer}
+        to_samples: {type: integer}
+        cheaper: {type: boolean}

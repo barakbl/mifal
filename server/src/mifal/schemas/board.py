@@ -124,6 +124,9 @@ class BoardCard(BaseModel):
     #: a flaky-test fix: sorted after every other Ready card (docs/flaky-tests.md)
     low_priority: bool = False
     run: CardRun | None = None
+    #: issue #832: the ticket's own Coder model family (sonnet | opus) and effort; None = Default (the card shows no chip)
+    model_override: str | None = None
+    effort_override: str | None = None
     feedback_pending: bool = False
     #: phase 4: the claiming workflow (None = unclaimed); `needs_workflow`: bare trigger label, no workflow chosen
     workflow_id: str | None = None

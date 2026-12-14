@@ -9,6 +9,7 @@ import { Link, useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { StatusBadge, StatusDot } from '@/components/run-status'
 import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
+import { ModelChip } from '@/features/modelpicker/ModelChip'
 import { NetFrozenChip } from './NetStepInfo'
 import { ReviewPanel } from '@/features/review/ReviewPanel'
 import { RiskBadge } from '@/features/review/RiskBadge'
@@ -240,7 +241,7 @@ export function RunHeader({
           )}
           {r.status === 'waiting' && (
             <span data-testid="waiting-note" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand">
-              {r.kind === 'verify' ? 'Waiting for your approval' : 'Waiting for your answer'}
+              {r.kind === 'verify' ? 'Waiting for your approval' : r.kind === 'umbrella' ? 'Parked: wakes on a sibling event' : 'Waiting for your answer'}
             </span>
           )}
           {r.status === 'queued' && (
@@ -253,7 +254,7 @@ export function RunHeader({
         </div>
       </div>
 
-      {issueNo != null && <div className="flex flex-wrap items-center gap-2"><AutonomyChip number={issueNo} />{r.net_frozen && <NetFrozenChip />}</div>}
+      {issueNo != null && <div className="flex flex-wrap items-center gap-2"><AutonomyChip number={issueNo} /><ModelChip number={issueNo} tip={r.coder_tip ?? null} />{r.net_frozen && <NetFrozenChip />}</div>}
 
       {r.risk && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="run-risk">

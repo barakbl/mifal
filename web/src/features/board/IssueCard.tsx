@@ -21,6 +21,7 @@ import { PendingSpinner } from './PendingSpinner'
 import { isStackedDetail } from './mergeLine'
 import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
+import { CardModelChip } from '@/features/modelpicker/ModelChip'
 import { ManagerNote } from './ManagerNote'
 import { InspectorHold, InspectorSuggestionBadge, StackBadge, StackSection } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
@@ -511,6 +512,10 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       {!overlay && card.inspector_suggestion && <InspectorSuggestionBadge cardNumber={card.number} suggestion={card.inspector_suggestion} />}
 
       {!overlay && <Overlaps card={card} />}
+
+      {(card.model_override || card.effort_override) && (
+        <div className="px-3 pb-2"><CardModelChip model={card.model_override} effort={card.effort_override} /></div>
+      )}
 
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 

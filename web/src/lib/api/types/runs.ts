@@ -1,6 +1,6 @@
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
-import type { CoderTip, DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
+import type { CoderTip, ModelChange, DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
 import type { RuntimeLimits } from './runtime'
 import type { Effort, Outcome } from './workflow'
 
@@ -180,6 +180,8 @@ export interface RunRecord {
   risk_effective?: EffectiveRisk | null
   /** #827: the Planner's model and effort advice for the Coder */
   coder_tip?: CoderTip | null
+  /** #832: the owner's changes of the Coder's model and effort */
+  model_changes?: ModelChange[]
   waiting_step?: string | null
   /** #398: `usage_limit` = paused for the Claude usage limit, resumes at `wait_until` */
   /** #693: a refactor ticket whose area net is ready: the net folder may not change for this run */
@@ -221,7 +223,8 @@ export type RunEventType =
   | 'git.commit' | 'git.push' | 'limit.hit' | 'error' | 'warning' | 'info'
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
   | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
-  | 'label.request' | 'label.reverted' | 'inspector.note' | 'inspector.note_hidden' | 'run.held' | 'run.released'
+  | 'label.request' | 'label.reverted' | 'model.changed' | 'model.applied'
+  | 'inspector.note' | 'inspector.note_hidden' | 'run.held' | 'run.released'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold {
   /** `stack`: a blocker failed; `inspector`: the umbrella inspector's pause, approved by the owner (#829). Missing = `stack`. */

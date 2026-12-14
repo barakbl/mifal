@@ -299,10 +299,11 @@ It is read at runtime: **the stored workflow versions are not edited**, so a `lo
 - `local`: as before. The Tests node (`check_kind: test`) runs on this Mac; the GitHub CI node waits for CI in the run.
 - `ci`: the Tests node runs only the repo's fast repo-wide guard tests (scan tests, docs/ci.md, #849) and is skipped
   ("Tests run in CI") when the repo has none. Lint and typecheck stay local. The GitHub CI node pushes and opens the
-  draft PR, then is skipped ("CI runs in the merge turn") without waiting; the reviewers start right after lint and typecheck.
-  The bar to join the merge line is lint, typecheck, the reviews and the tests the Coder ran near its change. The merge turn
-  (rebase if behind → push → wait for CI on that head → merge) holds the one CI that counts, on the exact code that merges;
-  see docs/merge-stage.md. A red CI goes to a Fix round with the failing tests and their text (#825), and the PR keeps its place.
+  draft PR and **waits for CI in the run (#854)**, in parallel with the reviewers, as in a `local` repo: all jobs settle first,
+  known-flaky jobs are rerun once, and every failing test goes to the Coder in one round. The PR is ready, and joins the merge
+  line, only with lint, typecheck, the guard tests, **green CI and approved reviews**. The merge turn (up to date → merge now,
+  CI is already green on this head; behind → rebase → push → CI on the new head → merge) is in docs/merge-stage.md. A PR that
+  goes red after the run gets a Fix round with the failing tests and their text (#825), and keeps its place.
   `tests_in: ci` also makes `merge_tests` `ci` unless the repo sets that itself.
 
 ## The Net first and Safety net check nodes (`check_kind: net_first` / `net`, issue #693)
@@ -552,6 +553,12 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
 The Planner recommends the Coder's model and effort for every ticket: `coder_tip: {model, effort, why}` in its structured result. `model` is `sonnet` or `opus`, `effort` is one of `low`, `medium`, `high`, `xhigh`, `max`, and `why` is one short, concrete reason ("opus, high: changes the merge-stage state machine; concurrency in 6 files"). The prompt asks for opus or high effort for concurrency, state machines, wide refactors, security-sensitive code and a ticket that failed before.
 
 It is **advice only**: stored in `planner.json` and `run.json` (`coder_tip`), shown on the plan comment ("Coder tip: opus · high — why, ran: sonnet · medium" once the Coder has run) and on the run page next to the Coder step ("Tip: opus · high, ran: sonnet · medium"). Nothing applies it. An unknown model or effort, or an empty `why`, drops the tip with a log line; the plan is kept. A full model id (`claude-opus-5-5`) counts as its family. A re-plan replaces the tip. The repo's own `.mifal/agents/agent-planner.md` is write-if-absent: an existing repo gets the new "Coder tip" section by editing the agent; the brief carries the same rules either way. The dashboard's Model tips section (docs/dashboard.md) shows whether the tips were right.
+
+### Change a ticket's Coder model and effort (issue #832)
+
+An agent's model and effort come from, in order: the workflow node, the agent file (`model:` / `effort:` in the frontmatter), the repo's `default_model` / `default_effort`. The owner can put a **ticket override** on top (**ticket override > node > agent file > repo default**, for model and effort separately) with "Model & effort" in the ticket card's menu (two sliders, Default · Sonnet · Opus and Default · Low … Max) or the chip in the run page header. Nothing changes until the owner confirms the price warning (from → to, the average cost of the last 30 Coder steps of each setting in this repo; fewer than 5 samples: the published price ratio, and it says so). It applies to the Coder and all its fix rounds (CI, review, conflict and feedback rounds, and the merge stage's fix rounds); the Planner, reviewers and research keep their models.
+
+It takes effect at the next Coder step: the step running now finishes on its model. It is stored on the ticket (`issues.model_override`, `issues.effort_override`, added by `ensure_columns`) until set back to Default, so retries and feedback runs keep it. API: `GET/PUT /api/issues/{n}/model` (`{model: sonnet|opus|null, effort: low|medium|high|xhigh|max|null}`, 422 on other values) and `GET /api/issues/{n}/model/estimate`. Each change is a `model.changed` event; the first Coder step it applies to adds a `model.applied` event and a `model_changes` entry to `run.json` (`{at, by, from: {model, effort}, to: {model, effort}, first_step, followed_tip}`). Each step keeps recording what it ran with (`model`, `effort`). The runs feed the dashboard's Model tips report as the group "owner chose".
 
 ## Umbrellas (issue #167)
 

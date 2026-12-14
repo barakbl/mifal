@@ -146,6 +146,8 @@ On a phone the table scrolls sideways and the reviewer name column stays fixed. 
 
 Groups are exclusive, in this order: `tip_opus_ran_sonnet` ("tip opus, ran sonnet"), `tip_sonnet_ran_sonnet` ("tip sonnet, ran sonnet"), `matched` ("tip matched": the same model family in any other pair, such as opus and opus) and `other` (the rest: tip sonnet but ran opus, or no Coder step with a model yet). The tip is advice only; the report only shows whether it was right.
 
+A run where the owner changed the Coder's model or effort (issue #832, `model_changes` in `run.json`) is listed even without a tip and goes to a first group, `owner_chose` ("owner chose"); its row shows the owner's setting and whether it followed the tip.
+
 ## Needs you
 
 The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list

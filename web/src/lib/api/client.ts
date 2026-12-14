@@ -5,7 +5,7 @@ import type {
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
-  SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, DecisionHold,
+  SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
   UpdateWorkflowRequest, UpdateWorkflowTypeRequest, WorkflowDetail, WorkflowGraph, WorkflowSummary, WorkflowType,
   SuggestBoardRequest, SuggestBoardResponse, CreatedIssue, CreatedIssues, CreateIssueRequest, CreateIssuesRequest, FlakyTest, TestTime, FollowUp, FollowUpFilters, CreateFollowUpTicketRequest, FixedFollowUp, FollowUpsTicketRequest, LinkFollowUpsRequest, TriageSummary, DraftChatRequest, DraftChatResponse, RunChatRequest, RunChatResponse, ManagerChatResponse,
@@ -232,6 +232,15 @@ export const api = {
   getIssueAutonomy: (repo: string, n: number) => req<IssueAutonomy>('GET', r(repo, `/issues/${n}/autonomy`)),
   setIssueAutonomy: (repo: string, n: number, level: Autonomy | null) =>
     req<IssueAutonomy>('PUT', r(repo, `/issues/${n}/autonomy`), { level }),
+  /** #832: a ticket's Coder model and effort override, what Default resolves to, and the price estimate of a change */
+  getIssueModel: (repo: string, n: number) => req<IssueModel>('GET', r(repo, `/issues/${n}/model`)),
+  setIssueModel: (repo: string, n: number, body: IssueModelBody) => req<IssueModel>('PUT', r(repo, `/issues/${n}/model`), body),
+  getModelEstimate: (repo: string, n: number, model: ModelFamily | null, effort: Effort | null) => {
+    const q = new URLSearchParams()
+    if (model) q.set('model', model)
+    if (effort) q.set('effort', effort)
+    return req<ModelEstimate>('GET', r(repo, `/issues/${n}/model/estimate${q.size ? `?${q}` : ''}`))
+  },
   getDecisionsHold: (repo: string, ticket: string, seq: number) =>
     req<DecisionHold>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/decisions-hold`)),
   approveDecisions: (repo: string, ticket: string, seq: number) =>
@@ -680,6 +689,7 @@ export const qk = {
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
   autonomy: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'autonomy'] as const,
   issueAutonomy: (repo: string, n: number) => ['repo', repo, 'issue', n, 'autonomy'] as const,
+  issueModel: (repo: string, n: number) => ['repo', repo, 'issue', n, 'model'] as const,
   decisionsHold: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'decisions-hold'] as const,
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeCheckNames: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules', 'check-names'] as const,

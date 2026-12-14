@@ -825,6 +825,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_summary=_merge_summary(card_stage, card_state),
                 merge_run_seq=_merge_run_seq(card_stage, card_state),
                 verify=verify_card,
+                model_override=issue.model_override,
+                effort_override=issue.effort_override,
                 umbrella=umbrellas_on and issue.umbrella,
                 tracking=tracking,
                 sub_done=issue.sub_done if umbrellas_on else 0,

@@ -34,6 +34,8 @@ const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   'label.removed': { icon: TagIcon, tone: 'text-muted-foreground' },
   'label.request': { icon: TagIcon, tone: 'text-status-warn-text' },
   'label.reverted': { icon: TagIcon, tone: 'text-status-warn-text' },
+  'model.changed': { icon: TagIcon, tone: 'text-node-agent' },
+  'model.applied': { icon: TagIcon, tone: 'text-node-agent' },
   'inspector.note': { icon: MessageSquareIcon, tone: 'text-node-agent' },
   'inspector.note_hidden': { icon: MessageSquareIcon, tone: 'text-muted-foreground' },
   'comment.created': { icon: MessageSquareIcon, tone: 'text-node-agent' },

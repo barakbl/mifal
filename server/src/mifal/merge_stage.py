@@ -52,6 +52,7 @@ from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
 from .runtime.trace import TraceWriter
 from .schemas import MergeOutcome, Risk, TokenUsage
+from . import model_override
 from .settings import load_settings
 
 log = logging.getLogger("mifal.merge")
@@ -703,14 +704,17 @@ class MergeStage:
             "Conflicted files:",
             *[f"- `{f}`" for f in files],
         ])
+        coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
+            self.engine, self.req.number, None, None, None, settings,
+        )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
         (step_dir / "prompt.md").write_text(_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
         req = AgentRequest(
             step_dir=step_dir, cwd=self.worktree, role="coder", agent_file=None, node_name="Merge: resolve conflicts",
-            system_prompt=_SYSTEM_PROMPT, prompt=prompt, model=settings.default_model,
+            system_prompt=_SYSTEM_PROMPT, prompt=prompt, model=coder_model,
             tools=tools_for("coder", None), max_turns=max_turns, timeout_s=timeout_s,
             max_budget_usd=max(limits.run_max_cost_usd - self.cost_usd, 0.01), ticket=str(self.req.number),
-            attempt=round_no, effort=settings.default_effort, disallowed_tools=denied_tools_for("coder"),
+            attempt=round_no, effort=coder_effort, disallowed_tools=denied_tools_for("coder"),
             env=allowed,
         )
         self._step(resolve_step, "running", f"Round {round_no}: {', '.join(files[:5])}.")
@@ -856,14 +860,17 @@ class MergeStage:
             "",
             context,
         ])
+        coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
+            self.engine, self.req.number, None, None, None, settings,
+        )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
         (step_dir / "prompt.md").write_text(_FIX_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
         req = AgentRequest(
             step_dir=step_dir, cwd=self.worktree, role="coder", agent_file=None, node_name="Merge: fix tests after rebase",
-            system_prompt=_FIX_SYSTEM_PROMPT, prompt=prompt, model=settings.default_model,
+            system_prompt=_FIX_SYSTEM_PROMPT, prompt=prompt, model=coder_model,
             tools=tools_for("coder", None), max_turns=max_turns, timeout_s=timeout_s,
             max_budget_usd=max(limits.run_max_cost_usd - self.cost_usd, 0.01), ticket=str(self.req.number),
-            attempt=round_no, effort=settings.default_effort, disallowed_tools=denied_tools_for("coder"),
+            attempt=round_no, effort=coder_effort, disallowed_tools=denied_tools_for("coder"),
             env=allowed,
         )
         try:

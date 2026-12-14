@@ -13,6 +13,7 @@ from .retro import RetroRecord
 from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
+from .model_override import ModelChange
 from .risk import DiffRisk, EffectiveRisk
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
@@ -420,6 +421,7 @@ class RunRecord(WebRunState):
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)
+    model_changes: list[ModelChange] = Field(default_factory=list)  # issue #832: the owner's Coder model/effort changes
     waiting_step: str | None = None
     #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
     studio_jobs: list[StudioJob] = Field(default_factory=list)
@@ -488,7 +490,8 @@ class RunEvent(BaseModel):
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "warning", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "run.held", "run.released", "usage_limit.hit", "usage_limit.paused",
-        "usage_limit.resumed", "label.request", "label.reverted", "inspector.note", "inspector.note_hidden",
+        "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied",
+        "inspector.note", "inspector.note_hidden",
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)

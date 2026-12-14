@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from api_helpers import ctx_of, R, set_features
+from engine_stubs import wait_for_sync
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_skill_runner import WRITE, _add_skill, _home, _spy, _toggle, _usage
@@ -195,6 +197,18 @@ def test_idle_sessions_expire_on_the_next_access(live, chat):
     assert not spy.requests and not _rows(live)
 
 
+def _first_issue(live):
+    """Sync, then wait (with a deadline) until the sync has loaded an issue; the sync finishes in the background."""
+    live.post(f"{R}/sync")
+
+    def load():
+        with Session(ctx_of(live).engine) as s:
+            row = s.exec(select(IssueRow).order_by(IssueRow.number)).first()
+            return SimpleNamespace(number=row.number, title=row.title) if row else None
+
+    return wait_for_sync(load, describe=lambda: "no issue loaded by /sync")
+
+
 def test_starting_a_second_session_replaces_the_first(live, chat):
     _setup(live)
     _begin(chat)
@@ -205,9 +219,7 @@ def test_starting_a_second_session_replaces_the_first(live, chat):
 def test_a_session_on_a_task_carries_the_task(live, chat):
     _setup(live)
     spy = _spy(live)
-    live.post(f"{R}/sync")
-    with Session(ctx_of(live).engine) as s:
-        issue = s.exec(select(IssueRow)).first()
+    issue = _first_issue(live)
     started = chat.tap(f"z:{_idx(chat)}:{issue.number}")
     assert f"#{issue.number}" in started.text
     chat("explain")
@@ -218,9 +230,7 @@ def test_a_session_on_a_task_carries_the_task(live, chat):
 
 def test_the_task_screen_offers_skills(live, chat):
     _setup(live)
-    live.post(f"{R}/sync")
-    with Session(ctx_of(live).engine) as s:
-        issue = s.exec(select(IssueRow)).first()
+    issue = _first_issue(live)
     assert f"z:*:{issue.number}" in _data(chat.tap(f"t:{issue.number}"))
     pick = chat.tap(f"z:*:{issue.number}")
     assert f"z:{_idx(chat)}:{issue.number}" in _data(pick)

@@ -39,6 +39,7 @@ import type { ReplaceChoice } from './replaces'
 import type { ReplaceFacts } from '@/lib/api/types/issues'
 import { canRetryMerge, useRetryMerge } from './merge'
 import { SendBackDialog } from '@/features/runs/SendBackDialog'
+import { BoardModelSheet } from '@/features/modelpicker/BoardModelSheet'
 import { CloseTaskDialog } from './CloseTaskDialog'
 import { IssueCardView } from './IssueCard'
 import { IssuePreviewSheet } from './IssuePreviewSheet'
@@ -218,6 +219,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [holdAsk, setHoldAsk] = useState<{ number: number; open: number } | null>(null)
   const [closing, setClosing] = useState<number | null>(null)
   const [sendingBack, setSendingBack] = useState<number | null>(null)
+  const [modelFor, setModelFor] = useState<number | null>(null)
   const [reviewNumber, setReviewNumber] = useState<number | null>(null)
   const [activeNumber, setActiveNumber] = useState<number | null>(null)
   const [hint, setHint] = useState<DragState['hint']>(null)
@@ -290,6 +292,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'close_failed': setClosing(n); break
         case 'resume': void actions.retry(n, 'resume'); break
         case 'move_workflow': break // a submenu in the card menu
+        case 'model': setModelFor(n); break
         case 'open_run': if (card.run) openRun(card.run.ticket, card.run.seq); break
         case 'open_pr': if (card.run?.pr) window.open(card.run.pr.url, '_blank', 'noopener,noreferrer'); break
         case 'open_github': window.open(card.url, '_blank', 'noopener,noreferrer'); break
@@ -571,6 +574,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
               onContinue={() => { replace?.choice.onContinue(); setReplace(null) }}
               onStartOver={() => { replace?.choice.onStartOver(); setReplace(null) }}
             />
+
+            <BoardModelSheet number={modelFor} card={modelFor != null ? cardsByNumber.get(modelFor) : undefined} onClose={() => setModelFor(null)} />
 
             <SendBackDialog
               number={sendingBack}

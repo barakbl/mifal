@@ -159,8 +159,8 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
       <ContextSummary ticket={ticket} seq={seq} onGotoStep={goto} />
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
-      {r.kind !== 'explore' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
-      {r.kind !== 'explore' && <DecisionsHold ticket={ticket} seq={seq} steps={r.steps} onSelectSeq={onSelectSeq} />}
+      {r.kind !== 'explore' && r.kind !== 'umbrella' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
+      {r.kind !== 'explore' && r.kind !== 'umbrella' && <DecisionsHold ticket={ticket} seq={seq} steps={r.steps} onSelectSeq={onSelectSeq} />}
       <FlowStrip columns={flow} status={r.status} onSelect={goto} stages={stages} onStage={gotoStage}
         stagesPending={r.kind === 'issue' && !!r.workflow_id && r.status !== 'failed' && r.status !== 'cancelled' && board.isLoading} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'timeline' | 'activity')}>

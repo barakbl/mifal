@@ -118,12 +118,6 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         raise RunFailure("github_error", "The GitHub CI step has no PR to wait on")
     ex._save()
 
-    if env.settings.tests_in == "ci":  # #838: the run does not wait for CI; the merge turn's CI is the one that counts
-        step.summary = "CI runs in the merge turn"
-        ex._skipped.add(step.id)
-        ex._event("info", f"{step.node_name}: {step.summary}", step=step.id, pr=number)
-        return "pass"
-
     head = await _pr_head(ex, step, number, local_head, _clock() + minutes * 60.0)
     short = head[:7]
     step.ci_heads = list(dict.fromkeys([local_head, head]))

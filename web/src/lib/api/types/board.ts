@@ -5,7 +5,7 @@ import type { EffectiveRisk, ReviewKind, Risk } from './review'
 import type { CardSuggestion } from './inspector'
 import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, SubTicket, Verdict } from './runs'
 import type { RuntimeStatus } from './runtime'
-import type { NodeType } from './workflow'
+import type { Effort, NodeType } from './workflow'
 
 export interface CheckRunResult extends CheckResult {
   exit_code: number | null
@@ -123,6 +123,9 @@ export interface BoardCard {
   /** a flaky-test fix: waits behind every other Ready task */
   low_priority?: boolean
   run: CardRun | null
+  /** #832: the ticket's own Coder model family and effort (null = Default) */
+  model_override?: 'sonnet' | 'opus' | null
+  effort_override?: Effort | null
   feedback_pending: boolean
   /** phase 4: claiming workflow (null = unclaimed) */
   workflow_id: string | null
