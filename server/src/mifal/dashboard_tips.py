@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
@@ -30,10 +32,47 @@ def _fmt(model: str | None, effort: str | None) -> str | None:
     return " · ".join(parts) or None
 
 
+_TIP_CACHE_MAX = 4096
+_tip_cache: dict[tuple[str, int, int], tuple[DashTipRun, str | None] | None] = {}
+_tip_cache_lock = threading.Lock()
+
+
+def clear_tip_cache() -> None:
+    with _tip_cache_lock:
+        _tip_cache.clear()
+
+
 def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, seq: int, pr_merged: bool) -> tuple[DashTipRun, str | None] | None:
-    """(row, ran model family) of a run with a tip or an owner change; None without either or with an unreadable run.json."""
+    """(row, ran model family) of a run with a tip or an owner change; None without either or with an unreadable run.json.
+
+    Parsed rows are cached by (path, mtime_ns, size): an unchanged run.json is not opened again (issue #894)."""
+    path = paths.run_json(ticket, seq)
     try:
-        data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _tip_cache_lock:
+        hit = key in _tip_cache
+        cached = _tip_cache.get(key)
+    if not hit:
+        cached = _parse_tip_run(path)
+        with _tip_cache_lock:
+            if len(_tip_cache) >= _TIP_CACHE_MAX:
+                _tip_cache.clear()
+            _tip_cache[key] = cached
+    if cached is None:
+        return None
+    row, ran = cached
+    update: dict = {"repo": repo, "repo_name": repo_name, "ticket": ticket, "seq": seq}
+    if pr_merged:
+        update["outcome"] = "merged"
+    return row.model_copy(update=update), ran
+
+
+def _parse_tip_run(path: Path) -> tuple[DashTipRun, str | None] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     tip = data.get("coder_tip")
@@ -52,13 +91,13 @@ def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, se
     status = str(data.get("status") or "")
     title = (data.get("ticket_title") or data.get("title") or None)
     row = DashTipRun(
-        repo=repo, repo_name=repo_name, ticket=ticket, seq=seq, title=title if isinstance(title, str) else None,
+        repo="", repo_name="", ticket="", seq=0, title=title if isinstance(title, str) else None,
         tip=_fmt(tip.get("model"), tip.get("effort")) or "", why=str(tip.get("why") or ""),
         ran=_fmt(ran_step.get("model"), ran_step.get("effort")) if ran_step else None,
         coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
         ci_failures=sum(s.get("check_kind") == "ci" and s.get("status") == "failed" for s in steps),
         review_rounds=len(rounds), cost_usd=round(float(data.get("cost_usd") or 0.0), 6),
-        outcome="merged" if pr_merged or pr.get("state") == "merged" else status,
+        outcome="merged" if pr.get("state") == "merged" else status,
     )
     if changes:
         last = changes[-1]
