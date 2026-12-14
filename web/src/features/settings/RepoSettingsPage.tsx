@@ -32,7 +32,7 @@ import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
 import { SandboxesSection } from './SandboxesSection'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TextRow, WebAccessRow, WebAskRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -353,6 +353,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <EnvSection repo={repo} values={values} set={set} errors={errors} />
 
           <MergeSection repo={repo}>
+            <TestsInRow values={values} set={set} defaultValue={view.tests_in_default} reason={view.tests_in_reason} />
             <MergeTestsRow values={values} set={set} defaultValue={view.merge_tests_default} reason={view.merge_tests_reason} />
           </MergeSection>
           <SandboxesSection repo={repo} />

@@ -57,6 +57,9 @@ class RuntimeSettings(BaseModel):
     #: the merge stage's Tests step after a rebase (docs/merge-stage.md): targeted tests on this Mac, or only GitHub CI
     #: "Tests after a rebase" in the merge stage; the repo's computed default when it sets none (merge_tests_default.py)
     merge_tests: Literal["local", "ci"] = "local"
+    #: where a ticket's tests run (#838): "ci" = only in GitHub CI (the run skips the Tests and CI nodes, the merge turn
+    #: waits for the one CI); "local" = on this Mac as before. The repo's computed default when it sets none
+    tests_in: Literal["local", "ci"] = "local"
     #: the Run tests check skips the test files the Coder already ran cleanly on exactly this code (#395,
     #: docs/repo-knowledge.md); only in effect when CI runs the full suite
     reuse_agent_tests: bool = True
@@ -357,6 +360,8 @@ class RepoSettings(BaseModel):
     local_tests: Literal["everything", "near_change"] | None = None
     #: "Tests after a rebase" (docs/merge-stage.md); None = the computed default: ci for a repo with CI, else local
     merge_tests: Literal["local", "ci"] | None = None
+    #: "Tests run in" (#838); None = the computed default: ci for a repo with CI, else local
+    tests_in: Literal["local", "ci"] | None = None
     #: "Reusing the Coder's tests" (docs/repo-knowledge.md); None = the default, on
     reuse_agent_tests: bool | None = None
     #: "Ask me to approve" for brain notes (docs/brain.md); None = the default, everything
@@ -400,3 +405,6 @@ class RepoSettingsView(BaseModel):
     #: what `merge_tests` is when the repo sets none, and why ("this repo has CI")
     merge_tests_default: Literal["local", "ci"] = "local"
     merge_tests_reason: str = ""
+    #: what `tests_in` is when the repo sets none, and why
+    tests_in_default: Literal["local", "ci"] = "local"
+    tests_in_reason: str = ""

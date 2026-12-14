@@ -286,6 +286,20 @@ Existing repos get the node as a **new version** of their default workflow the f
 (`profile.migrate_ci_node`; once, so a node a person removes stays removed; drafts and old versions are not touched).
 
 
+### Where the tests run: `tests_in` (issue #838)
+
+A repo setting, `tests_in: ci | local` (Repo settings → "Tests run in", with the reason for the default). The default is `ci`
+when the repo has CI the merge waits for (a workflow on `pull_request`, or merge rules with required checks), else `local`.
+It is read at runtime: **the stored workflow versions are not edited**, so a `local` repo keeps the same workflow.
+
+- `local`: as before. The Tests node (`check_kind: test`) runs on this Mac; the GitHub CI node waits for CI in the run.
+- `ci`: the Tests node is skipped ("Tests run in CI"). Lint and typecheck stay local. The GitHub CI node pushes and opens the
+  draft PR, then is skipped ("CI runs in the merge turn") without waiting; the reviewers start right after lint and typecheck.
+  The bar to join the merge line is lint, typecheck, the reviews and the tests the Coder ran near its change. The merge turn
+  (rebase if behind → push → wait for CI on that head → merge) holds the one CI that counts, on the exact code that merges;
+  see docs/merge-stage.md. A red CI goes to a Fix round with the failing tests and their text (#825), and the PR keeps its place.
+  `tests_in: ci` also makes `merge_tests` `ci` unless the repo sets that itself.
+
 ## The Net first and Safety net check nodes (`check_kind: net_first` / `net`, issue #693)
 
 Net first sits between the Planner and the Coder (on a refactor ticket the area net must be ready first; `fail` leads to

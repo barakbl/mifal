@@ -56,6 +56,12 @@ flake: it may be a real breakage.
    paused and the owner is told (`docs/merge-stage.md`, "Red main"). The shard reports of every attempt are kept
    (`server-junit-shard-N-a<attempt>`), so a rerun never deletes the failing report.
 
+### Where flakes are detected per mode (#838)
+
+`tests_in: ci`: no local Tests step and no baseline runs of main. Flakes are found in CI and in the merge turn: JUnit reports,
+the job's own retries, the one rerun of flaky jobs (`CiRecovery`) and the flaky registry. `tests_in: local`: the run's Tests
+step, with its base comparison and local flake rerun, as described below.
+
 ### The base comparison in a run's Tests step
 
 This is separate from the layers above. When a run's Tests step fails, mifal runs the same check on the base commit.

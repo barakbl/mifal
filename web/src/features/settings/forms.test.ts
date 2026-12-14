@@ -16,6 +16,17 @@ describe('merge_tests in the repo form', () => {
   })
 })
 
+describe('tests_in in the repo form', () => {
+  const base = { tests_in: null, limits: {} } as RepoSettings
+
+  it('round-trips an override and inherits when unset', () => {
+    const form = toRepoForm({ ...base, tests_in: 'local' })
+    expect(form.tests_in).toBe('local')
+    expect(fromRepoForm(form, base).tests_in).toBe('local')
+    expect(fromRepoForm(toRepoForm(base), base).tests_in).toBeNull()
+  })
+})
+
 describe('reuse_agent_tests in the repo form', () => {
   const base = { limits: {} } as RepoSettings
 

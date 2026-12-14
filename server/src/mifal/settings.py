@@ -78,12 +78,14 @@ def manager_enabled(project: Project) -> bool:
 
 def effective_settings(
     global_: GlobalSettings, repo: RepoSettings, *, umbrellas: bool = False, merge_tests_default: Literal["local", "ci"] = "local",
+    tests_in_default: Literal["local", "ci"] = "local",
 ) -> RuntimeSettings:
     """global ⊕ repo overrides, in the phase-2 `RuntimeSettings` shape the engine uses. `merge_tests_default` is what a
     repo without a `merge_tests` value gets (computed per repo, `merge_tests_default.py`)."""
     limits = global_.limits.model_copy(
         update={k: v for k, v in repo.limits.model_dump().items() if v is not None}
     )
+    tests_in = repo.tests_in or tests_in_default  # "ci": the tests run only in GitHub CI (docs/workflows.md)
     return RuntimeSettings(
         repo=repo.repo,
         base_branch=repo.base_branch,
@@ -105,7 +107,8 @@ def effective_settings(
         stack_umbrellas=repo.stack_umbrellas if repo.stack_umbrellas is not None else True,
         labels_locked=bool(repo.labels_locked),
         local_tests=repo.local_tests or "everything",
-        merge_tests=repo.merge_tests or merge_tests_default,
+        tests_in=tests_in,
+        merge_tests=repo.merge_tests or ("ci" if tests_in == "ci" else merge_tests_default),
         reuse_agent_tests=repo.reuse_agent_tests if repo.reuse_agent_tests is not None else True,
         brain_approval=repo.brain_approval or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
@@ -133,6 +136,7 @@ def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSetting
         umbrellas=features.is_on("mifal-167-umbrellas", project.home),  # the toggle, not a setting
         # the cached default, only read when the repo sets no value (never a GitHub call or a rescan per merge)
         merge_tests_default=merge_tests_default.cached(project).value if repo.merge_tests is None else "local",
+        tests_in_default=merge_tests_default.cached(project).value if repo.tests_in is None else "local",
     )
     override = poll_interval_override() if apply_env else None
     if override is not None:
@@ -207,6 +211,7 @@ def repo_settings_view(project: Project) -> RepoSettingsView:
         overrides=repo, effective=load_settings(project, apply_env=False),
         manager=effective_manager(load_global_settings(project.home), repo),
         merge_tests_default=default.value, merge_tests_reason=default.reason,
+        tests_in_default=default.value, tests_in_reason=default.reason,
     )
 
 

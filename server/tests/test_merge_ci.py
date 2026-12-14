@@ -473,6 +473,26 @@ def test_merge_tests_ci_sends_red_ci_after_a_rebase_back_to_the_coder_with_the_r
     assert next(s for s in rec["steps"] if s["name"] == "Tests")["status"] == "skipped"
 
 
+def test_tests_in_ci_sends_a_red_head_to_the_coder_at_the_start_of_the_turn_and_the_place_is_kept(
+        live, waits, feedback_calls):
+    """#838: the tests ran only in CI, so a red CI on the current head (no rebase) goes straight to a Fix round, whatever the test."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = pr_touching_feature(live, 105, 1050, DOUBLE_FAIL)  # a failing test the PR does not touch
+    start(live, 105)
+    red(live, pr)
+    wait_for_stages(live)
+
+    rec = stage_of(live, 105)
+    assert rec["status"] == "failed" and rec["category"] == "checks_feedback"
+    assert [(n, p) for n, p, _ in feedback_calls] == [(105, pr)]
+    text = feedback_calls[0][2]
+    assert BAD in text and "rebased" not in text  # no rebase paragraph: the branch was up to date
+    assert fake(live).comment_bodies(105) == []
+
+
 # ---- quarantine --------------------------------------------------------------------------------------------------
 
 
