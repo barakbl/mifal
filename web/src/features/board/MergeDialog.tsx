@@ -40,10 +40,10 @@ const METHODS: { id: MergeMethod; label: string }[] = [
 
 /** A small segmented control: one button per option, exactly one pressed. */
 function Segmented<T extends string>({
-  label, value, options, onChange, testId,
-}: { label: string; value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; testId: string }) {
+  label, value, options, onChange, testId, describedBy,
+}: { label: string; value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; testId: string; describedBy?: string }) {
   return (
-    <div role="group" aria-label={label} data-testid={testId} className="inline-flex rounded-lg bg-muted p-0.5 max-sm:w-full">
+    <div role="group" aria-label={label} aria-describedby={describedBy} data-testid={testId} className="inline-flex rounded-lg bg-muted p-0.5 max-sm:w-full">
       {options.map((o) => (
         <button
           key={o.id}
@@ -346,12 +346,15 @@ export function MergeDialog({
               <Segmented
                 label="Merge only a branch that contains the current base"
                 testId="rule-up-to-date"
+                describedBy="rule-up-to-date-hint"
                 value={current.require_up_to_date === false ? 'off' : 'on'}
                 options={ON_OFF}
                 onChange={(v) => change({ require_up_to_date: v === 'on' })}
               />
             </div>
-            <p className="text-xs text-muted-foreground">On: a branch that is behind is rebased and tested again before it merges, even when GitHub says it is clean.</p>
+            <p id="rule-up-to-date-hint" className="text-xs text-muted-foreground">
+              On: a branch that is behind is rebased and tested again before it merges, even when GitHub says it is clean. Off: a branch that is behind merges as GitHub reports it, with no rebase or retest.
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
               <label htmlFor="rule-max-wait" className="text-sm">Longest wait for checks (minutes)</label>
               <Input
@@ -424,14 +427,15 @@ export function MergeDialog({
             <p className="text-xs text-muted-foreground" data-testid="test-budget-note">
               A PR that adds more than this to the suite's test time, or a new test over 5 s, gets one comment per commit and “Adds N s of tests” on its card. A warning only: the merge is never blocked.
             </p>
-            <RequiredChecks
-              checks={current.required_checks ?? ['test']}
-              suggestions={checkNames.data?.names ?? []}
-              onChange={(required_checks) => change({ required_checks })}
-            />
             <p className="text-xs text-muted-foreground" data-testid="ci-recovery-note">
               On: when the required checks fail and no test failed, the failed jobs run once more; when a test the PR touches fails even after its retry, the Coder gets one try per commit. Off: the stage just fails.
             </p>
+            <RequiredChecks
+              checks={current.required_checks ?? ['test']}
+              suggestions={checkNames.data?.names ?? []}
+              suggestionsState={checkNames.isPending ? 'loading' : checkNames.isError ? 'error' : 'ready'}
+              onChange={(required_checks) => change({ required_checks })}
+            />
             <p className="text-xs text-muted-foreground" data-testid="merge-stage-note">
               Merges go through a queue, one PR at a time: the first in line has its turn and each card shows its step, its place in line and an estimate. In its turn a PR rebases a conflicting branch, runs only the tests of the changed files, then waits for the required GitHub checks before merging: as long as one is still running, up to {maxWait} minutes, then it shows Waiting for CI and merges when they pass. Needs the server to stay running.
             </p>

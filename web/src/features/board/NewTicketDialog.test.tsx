@@ -103,10 +103,28 @@ describe('NewTicketDialog', () => {
     expect(screen.getByTestId('ticket-save-start')).toBeDisabled()
     expect(screen.getByTestId('ticket-save-backlog')).toBeDisabled()
     expect(screen.getByTestId('ticket-save-untriaged')).toBeEnabled()
+    expect(screen.getByTestId('ticket-board-hint')).toHaveTextContent('Pick a board to save, or save untriaged')
+    expect(screen.getByTestId('ticket-save-backlog')).toHaveAccessibleDescription('Pick a board to save, or save untriaged')
     await user.click(screen.getAllByTestId('triage-board-option')[1])
+    expect(screen.queryByTestId('ticket-board-hint')).toBeNull()
     await user.click(screen.getByTestId('ticket-save-backlog'))
     await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
     expect(m.createIssue.mock.calls[0][1]).toMatchObject({ start: false, workflow: 'other' })
+  })
+
+  it('Cmd+Enter does not start a ticket on a board nobody picked, only on one the person clicked', async () => {
+    m.createIssue.mockResolvedValue({ number: 16, url: '', started: true, workflow: 'default' })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Habit')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await chooseBoard(user)
+    expect(screen.getByTestId('triage-suggested')).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
+    expect(m.createIssue).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('triage-suggested'))
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
   })
 
   it('"Save untriaged" creates it with no board and no start', async () => {

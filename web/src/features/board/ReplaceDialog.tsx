@@ -38,15 +38,19 @@ export function ReplaceDialog({
   // Keep the last facts so the title does not read "PR #undefined" while the dialog fades out.
   const [kept, setKept] = useState<ReplaceFacts | null>(facts)
   if (facts && facts !== kept) setKept(facts)
+  const [keptIssue, setKeptIssue] = useState(issue)
+  if (facts && issue !== undefined && issue !== keptIssue) setKeptIssue(issue)
   const f = facts ?? kept
+  const number = issue ?? keptIssue
   const line = f ? factsLine(f) : ''
   const seq = f?.run?.seq
+  const stopped = f?.run?.status !== undefined && f.run.status !== 'succeeded'
   const cost = f?.estimate
   const costText = cost ? [cost.duration_ms ? duration(cost.duration_ms) : null, cost.cost_usd ? `~$${cost.cost_usd.toFixed(2)}` : null].filter(Boolean).join(', ') : ''
   const why = (which: 'continue' | 'start_over') => f?.recommend === which && f.recommend_why
   const badge = (which: 'continue' | 'start_over', tone: string) =>
     f?.recommend === which && (
-      <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 align-middle text-xs font-medium ${tone}`} data-testid={`replace-recommended-${which}`}>
+      <span aria-hidden className={`ml-2 shrink-0 rounded-full px-2 py-0.5 align-middle text-xs font-medium ${tone}`} data-testid={`replace-recommended-${which}`}>
         Recommended
       </span>
     )
@@ -55,29 +59,29 @@ export function ReplaceDialog({
       <AlertDialogContent data-testid="replace-dialog" initialFocus={continueRef} className="data-[size=default]:sm:max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {issue ? `Retry #${issue}: ` : ''}PR #{f?.pr} already has this ticket's work
+            {number ? `Retry #${number}: ` : ''}PR #{f?.pr} already has this ticket's work
           </AlertDialogTitle>
           <AlertDialogDescription data-testid="replace-facts">{line || 'Choose how to go on.'}</AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Button ref={continueRef} className={WRAP} data-testid="replace-continue" onClick={onContinue}>
+            <Button ref={continueRef} className={WRAP} data-testid="replace-continue" aria-describedby="replace-help-continue" onClick={onContinue}>
               Continue on PR #{f?.pr}
               {badge('continue', 'bg-primary-foreground/20 text-primary-foreground')}
             </Button>
-            <p className="text-sm text-muted-foreground">
-              {seq ? `Picks up where run ${seq} stopped` : 'Picks up where the last run stopped'}, on the same branch. Nothing is thrown away.
-              {why('continue') && <> <span data-testid="replace-why">{why('continue')}</span></>}
+            <p id="replace-help-continue" className="text-sm text-muted-foreground">
+              Same branch, keeps the PR. Nothing is thrown away.{stopped && seq ? ` Picks up where run ${seq} stopped.` : ''}
+              {why('continue') && <> <span data-testid="replace-why-continue">{why('continue')}</span></>}
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Button variant="destructive" className={WRAP} data-testid="replace-confirm" onClick={onStartOver}>
+            <Button variant="destructive" className={WRAP} data-testid="replace-confirm" aria-describedby="replace-help-start_over" onClick={onStartOver}>
               Start over and replace PR #{f?.pr}
               {badge('start_over', 'bg-destructive/20 text-destructive')}
             </Button>
-            <p className="text-sm text-muted-foreground">
+            <p id="replace-help-start_over" className="text-sm text-muted-foreground">
               Rebuilds from the base branch with a new plan and Coder{costText ? ` (${costText})` : ''}. The current head is saved as a ref and the PR gets a comment. Use this when the code on the PR is wrong.
-              {why('start_over') && <> <span data-testid="replace-why">{why('start_over')}</span></>}
+              {why('start_over') && <> <span data-testid="replace-why-start_over">{why('start_over')}</span></>}
             </p>
           </div>
         </div>

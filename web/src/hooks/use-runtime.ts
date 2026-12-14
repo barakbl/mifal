@@ -28,7 +28,8 @@ export function useSyncNow() {
 }
 
 /** "New ticket": opens the GitHub issue (optionally starting it) and refreshes every board. */
-export function useCreateIssue() {
+/** `inlineNotPlaced`: the caller shows a created-but-not-placed answer itself, so no warning toast. */
+export function useCreateIssue(opts?: { inlineNotPlaced?: boolean }) {
   const qc = useQueryClient()
   const repo = useRepoId()
   return useMutation({
@@ -48,6 +49,7 @@ export function useCreateIssue() {
       // the ticket exists: say so and refresh the lists it is (or will be) on
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
       void qc.invalidateQueries({ queryKey: ['triage'] })
+      if (opts?.inlineNotPlaced) return
       toast.warning(`Ticket #${placed.number} created, but couldn't assign it`, { description: e.message })
     },
   })

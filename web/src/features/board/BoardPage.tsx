@@ -205,8 +205,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
   // the board says the workflow is inactive/unknown (409/404) before the list does
   const gone = isError && error instanceof HttpError && (error.status === 409 || error.status === 404)
   const unavailable = inactive || gone
-  const [replace, setReplace] = useState<{ facts: ReplaceFacts; choice: ReplaceChoice } | null>(null)
-  const askReplace = useCallback((facts: ReplaceFacts, choice: ReplaceChoice) => setReplace({ facts, choice }), [])
+  const [replace, setReplace] = useState<{ facts: ReplaceFacts; choice: ReplaceChoice; number: number } | null>(null)
+  const askReplace = useCallback((facts: ReplaceFacts, choice: ReplaceChoice, number: number) => setReplace({ facts, choice, number }), [])
   const actions = useBoardActions(workflow, askReplace)
   const { notes: managerNotes, undo: managerUndo, undoing: managerUndoing } = useManagerNotes(repo)
   const isMobile = useIsMobile()
@@ -533,6 +533,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
 
             <ReplaceDialog
               facts={replace?.facts ?? null}
+              issue={replace?.number}
               onCancel={() => setReplace(null)}
               onContinue={() => { replace?.choice.onContinue(); setReplace(null) }}
               onStartOver={() => { replace?.choice.onStartOver(); setReplace(null) }}

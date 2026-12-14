@@ -8,8 +8,8 @@ const NAME_MAX = 100
 
 /** The checks a merge waits for: removable chips, an input to add one and suggestions (names seen on the base branch). */
 export function RequiredChecks({
-  checks, suggestions, onChange,
-}: { checks: string[]; suggestions: string[]; onChange: (checks: string[]) => void }) {
+  checks, suggestions, suggestionsState = 'ready', onChange,
+}: { checks: string[]; suggestions: string[]; suggestionsState?: 'loading' | 'error' | 'ready'; onChange: (checks: string[]) => void }) {
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const full = checks.length >= MAX_REQUIRED_CHECKS
@@ -73,6 +73,14 @@ export function RequiredChecks({
         </Button>
       </div>
       {error && <p id="required-check-error" role="alert" className="text-xs text-status-fail-text">{error}</p>}
+      {offered.length === 0 && (
+        <p data-testid="required-check-no-suggestions" className="text-xs text-muted-foreground">
+          {suggestionsState === 'loading' ? 'Looking for check names on the base branch…'
+            : suggestionsState === 'error' ? 'Could not ask GitHub for check names; type one.'
+              : suggestions.length === 0 ? 'No check names found on the base branch; type one.'
+                : 'All the check names seen on the base branch are added.'}
+        </p>
+      )}
       {offered.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="required-check-suggestions">
           <span className="text-xs text-muted-foreground">Seen on the base branch:</span>

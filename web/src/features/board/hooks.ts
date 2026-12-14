@@ -41,7 +41,7 @@ export interface BoardActions {
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
-export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFacts, choice: ReplaceChoice) => void): BoardActions {
+export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFacts, choice: ReplaceChoice, number: number) => void): BoardActions {
   const qc = useQueryClient()
   const repo = useRepoId()
   const navigate = useNavigate()
@@ -77,7 +77,7 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
           askReplace(replaces, {
             onContinue: keep,
             onStartOver: () => void optimistic(n, patch, call, failTitle, okMessage, true, keep),
-          })
+          }, n)
         } else if (reason === 'claimed') {
           // owned by another workflow: say which, and link to its board
           const owner = claimOwner(e)

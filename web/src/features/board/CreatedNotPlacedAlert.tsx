@@ -23,7 +23,7 @@ export function CreatedNotPlacedAlert({ placed, triageTo, onLeave, onRetry, retr
       <p className="break-words font-medium">
         Created #{placed.number}, but couldn&apos;t assign it{placed.board ? ` to ${placed.board}` : ''}.
       </p>
-      <p className="break-words">{placed.message} It exists already: do not create it again.</p>
+      <p className="break-words">{placed.reason} It exists already: do not create it again.</p>
       {retryError && <p className="break-words">{retryError}</p>}
       <div className="flex flex-wrap items-center gap-3">
         {placed.url && (
