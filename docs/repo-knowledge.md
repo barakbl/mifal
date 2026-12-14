@@ -401,6 +401,8 @@ pytest needs nothing from you: mifal loads its own progress plugin through `PYTH
 can join by writing one JSON object to that file, atomically (temp file, then `mv`/rename):
 `{"phase": "web tests", "total": 359, "done": 120, "failed": 0, "current": "name", "failures": [], "updated_at": "..."}`
 (`total` may be null). It is optional and only a display: a missing or broken file changes nothing about the result.
+A repo script that runs vitest or jest through `npm test` (or pnpm, yarn, bun) is covered too: mifal reads
+`package.json` `scripts.test` and adds its reporter (the seed `run-tests.sh` honours `MIFAL_REPORTER_ARGS` for this).
 See docs/phase2.md §7 for the caps, the vitest/jest reporters and the events.
 
 **Test by test (issue #242, always on since #383).** For a check of kind `test`, the

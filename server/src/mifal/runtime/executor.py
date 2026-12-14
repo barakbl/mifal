@@ -2171,7 +2171,8 @@ class RunExecutor:
         if not base_command:
             return mapped
         js = [t for t in near.tests if not t.endswith(".py")] if near.mode == "narrowed" else []
-        cmds = targeted_tests.build_commands(base_command, [*mapped.tests, *js], quarantined, progress=True)
+        cmds = targeted_tests.build_commands(base_command, [*mapped.tests, *js], quarantined, progress=True,
+                                            root=self.worktree)
         if not cmds:
             return mapped
         cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
@@ -2212,7 +2213,8 @@ class RunExecutor:
                 new = replace(plan, tests=rest, note=note)
             else:
                 base_command = self._local_inputs.get(step.id, ("", []))[0]
-                cmds = targeted_tests.build_commands(base_command, rest, quarantined, progress=True) if base_command else []
+                cmds = targeted_tests.build_commands(base_command, rest, quarantined, progress=True,
+                                                root=self.worktree) if base_command else []
                 if not cmds:
                     return plan
                 cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
@@ -3522,6 +3524,10 @@ class RunExecutor:
             progress_file = step_dir / progress.PROGRESS_FILE
             tracker = progress.begin(env.project.root, r.ticket, r.seq, step.id, env.bus, self.redactor)
             check_env.update(progress.plugin_env(check_env, progress_file, self.worktree))
+            if "MIFAL_TEST_CMD" not in check_env:  # #801: the seed run-tests.sh adds the reporter to `npm test`
+                reporter = await asyncio.to_thread(targeted_tests.script_reporter_args, self.worktree)
+                if reporter:
+                    check_env["MIFAL_REPORTER_ARGS"] = reporter
             request.progress_file, request.on_progress, request.on_queue = (
                 progress_file, tracker.on_progress, tracker.on_queue)
         if kind == "test":  # #606: where a design ticket's state tests save the screenshots the Spec review compares

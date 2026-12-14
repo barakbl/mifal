@@ -46,7 +46,8 @@ DEFAULT_SETUP_GLOBS: tuple[str, ...] = (
 #: sha256 of every previously shipped seed `run-tests.sh` / `lint.sh` (migration replaces unmodified copies)
 OLD_SEED_HASHES: dict[str, set[str]] = {
     # the seeds shipped through phase 5 (before runner detection and the `environment` category)
-    "run-tests.sh": {"feb81637c867e2645380012895de1f28b48c10ccba7427a88baa56721a47b471"},
+    "run-tests.sh": {"feb81637c867e2645380012895de1f28b48c10ccba7427a88baa56721a47b471",
+                      "bc88d93deacdfc4c3aaff4af0b9e0f2d86843b46723ed4a5f3232a6101ecae86"},
     "lint.sh": {"baecc26c7f311e351360018aaa847af5dcca726829b72d9d4af40acc75d51a40"},
 }
 KINDS: tuple[str, ...] = ("test", "lint", "typecheck", "build")

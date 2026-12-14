@@ -920,7 +920,8 @@ class MergeStage:
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
-        commands = targeted_tests.build_commands(command.command, tests, quarantined, progress=True) if command is not None else []
+        commands = targeted_tests.build_commands(command.command, tests, quarantined, progress=True,
+                                                   root=wt) if command is not None else []
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         if not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"

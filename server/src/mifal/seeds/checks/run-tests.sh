@@ -46,6 +46,10 @@ if [ -n "${MIFAL_TEST_CMD:-}" ]; then
   cmd="$MIFAL_TEST_CMD"
 elif [ -f package.json ] && grep -q '"test"' package.json; then
   if [ "$pm" = npm ]; then cmd="npm test --silent"; else cmd="$pm test"; fi
+  # MIFAL_REPORTER_ARGS: mifal's vitest/jest reporter flags, set when package.json's test script runs one of them
+  if [ -n "${MIFAL_REPORTER_ARGS:-}" ]; then
+    if [ "$pm" = yarn ]; then cmd="$cmd $MIFAL_REPORTER_ARGS"; else cmd="$cmd -- $MIFAL_REPORTER_ARGS"; fi
+  fi
 elif [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.cfg ]; then
   if [ -n "$py" ]; then cmd="${py}pytest -q"; else cmd="python3 -m pytest -q"; fi
   if [ -n "${MIFAL_SELECTED_TESTS:-}" ] && [ -s "$MIFAL_SELECTED_TESTS" ]; then

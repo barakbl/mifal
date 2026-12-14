@@ -16,6 +16,7 @@ The mapping is by path and import graph, with no dependencies:
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shlex
@@ -347,22 +348,71 @@ def quarantined_in(quarantined: list[str], tests: list[str]) -> list[str]:
                                                               for t in tests))
 
 
-def _with_reporter(cmd: str) -> str:
-    """#303: a vitest or jest command named in the command text also writes live progress (`MIFAL_PROGRESS_FILE`) through
-    mifal's reporter. Unchanged when the command picks its own reporter or the runner is hidden behind a script."""
+_PM_TEST = re.compile(r"^\s*(npm|pnpm|yarn|bun)\s+(run\s+)?test\b")
+_RUNNER_WRAPPERS = {"cross-env", "env", "npx", "dotenv", "exec", "dlx"}
+
+
+def _script_runner(root: Path, cwd: str) -> str | None:
+    """#801: `"vitest"` or `"jest"` when `<root>/<cwd>/package.json` has a `scripts.test` whose last command is that runner
+    (behind simple wrappers such as `cross-env X=1`) and picks no reporter of its own; None for anything else (a shell
+    script, `turbo`, `nx`, a missing or broken file)."""
+    try:
+        data = json.loads((root / cwd / "package.json").read_text(encoding="utf-8"))
+        script = data["scripts"]["test"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(script, str) or re.search(r"--reporters?\b", script):
+        return None
+    last = [p for p in re.split(r"&&|;", script) if p.strip()]
+    if not last:
+        return None
+    try:
+        tokens = shlex.split(last[-1])
+    except ValueError:
+        return None
+    for tok in tokens:
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok) or tok in _RUNNER_WRAPPERS:
+            continue
+        name = tok.rsplit("/", 1)[-1]
+        return name if name in ("vitest", "jest") else None
+    return None
+
+
+def reporter_args(runner: str) -> str:
+    """The flags that add mifal's progress reporter to a vitest or jest command, keeping the default reporter."""
     from .progress import JEST_REPORTER, VITEST_REPORTER
 
+    if runner == "jest":
+        return f"--reporters=default --reporters={shlex.quote(str(JEST_REPORTER))}"
+    return f"--reporter=default --reporter={shlex.quote(str(VITEST_REPORTER))}"
+
+
+def script_reporter_args(root: Path, cwd: str = "") -> str | None:
+    """`reporter_args` for the test script of `<root>/<cwd>/package.json`, None when it is not a plain vitest/jest call."""
+    runner = _script_runner(root, cwd)
+    return reporter_args(runner) if runner else None
+
+
+def _with_reporter(cmd: str, root: Path | None = None, cwd: str = "") -> str:
+    """#303: a vitest or jest command named in the command text also writes live progress (`MIFAL_PROGRESS_FILE`) through
+    mifal's reporter. #801: so does `npm test` (or pnpm, yarn, bun) when `root` is given and the folder's `scripts.test`
+    runs vitest or jest. Unchanged when the command picks its own reporter or the runner is hidden behind another script."""
     if re.search(r"--reporters?\b", cmd):
         return cmd
     if re.search(r"\bvitest\b", cmd):
-        return f"{cmd} --reporter=default --reporter={shlex.quote(str(VITEST_REPORTER))}"
+        return f"{cmd} {reporter_args('vitest')}"
     if re.search(r"\bjest\b", cmd):
-        return f"{cmd} --reporters=default --reporters={shlex.quote(str(JEST_REPORTER))}"
+        return f"{cmd} {reporter_args('jest')}"
+    if root is not None and _PM_TEST.match(cmd):
+        args = script_reporter_args(root, cwd)
+        if args:
+            return f"{cmd} {args}"
     return cmd
 
 
 def build_commands(
     base_command: str, tests: list[str], quarantined: list[str] | None = None, *, progress: bool = False,
+    root: Path | None = None,
 ) -> list[ShellCommand]:
     """The repo's test command narrowed to `tests`: one command per part of it whose runner is known (pytest, vitest,
     jest, `npm test`) and that has tests under its directory. [] when nothing can be narrowed. A quarantined pytest test
@@ -397,7 +447,7 @@ def build_commands(
         else:
             cmd = f"{cmd} {quoted}"
         if progress and kind == "js":
-            cmd = _with_reporter(cmd)
+            cmd = _with_reporter(cmd, root, cwd)
         out.append(ShellCommand(cwd=cwd, command=cmd))
     return out
 
