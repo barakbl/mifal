@@ -468,7 +468,7 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
 }
 
 const TESTS_IN_HELP =
-  'Where a ticket\'s tests run. GitHub CI: the run skips its Tests and CI steps and the merge turn waits for the one CI on the rebased head; a red CI goes back to the Coder. On this Mac: the Tests step runs here as before.'
+  'Where a ticket\'s tests run. GitHub CI: the run skips the local Tests step (guard tests only) but waits for GitHub CI alongside the reviewers, and only a green, approved PR joins the merge line; a behind PR is rebased and re-checked in its turn. A red CI goes back to the Coder. On this Mac: the Tests step runs here as before.'
 
 const TESTS_IN_LABELS = { ci: 'GitHub CI only', local: 'On this Mac' } as const
 const TESTS_IN_EFFECTIVE = { ci: 'GitHub CI only', local: 'On this Mac' } as const
