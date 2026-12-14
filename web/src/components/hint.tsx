@@ -65,29 +65,67 @@ function useLongPress(onLong: () => void) {
  * parent. Keyboard reachable (the wrapper takes focus) and the text is always given to assistive
  * technology through `aria-describedby`.
  */
+/** One hint open at a time: opening a hint closes the one that is open (hover, focus, tap and long-press alike). */
+let activeClose: (() => void) | null = null
+function claimOpen(close: () => void) {
+  if (activeClose && activeClose !== close) activeClose()
+  activeClose = close
+}
+function releaseOpen(close: () => void) {
+  if (activeClose === close) activeClose = null
+}
+
+/** Closes `close` when the page or any scroller (the board) scrolls, while `active`. */
+function useCloseOnScroll(active: boolean, close: () => void) {
+  useEffect(() => {
+    if (!active) return
+    window.addEventListener('scroll', close, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', close, true)
+  }, [active, close])
+}
+
 /**
- * Keyboard route for a hint that sits in a link or button (`focusable={false}`): focus (keyboard focus only) on the
- * wrapper, or on the link/button around it, opens the tooltip; blur or Escape closes it.
+ * Keyboard route for a hint that sits in a link or button (`focusable={false}`): keyboard focus (`:focus-visible`)
+ * on the wrapper, or on an interactive element inside it, opens the tooltip; blur or Escape closes it. Focus on
+ * anything around the wrapper (the card, the board) never opens it.
  */
-function useParentFocusOpen(wrapper: HTMLElement | null, enabled: boolean) {
+function useOwnFocusOpen(wrapper: HTMLElement | null, enabled: boolean, claim: () => void) {
   const [open, setOpen] = useState(false)
+  const claimRef = useRef(claim)
+  useEffect(() => { claimRef.current = claim })
   useEffect(() => {
     if (!wrapper || !enabled) return
-    const host = wrapper.parentElement?.closest<HTMLElement>('a[href], button, [role="button"], [tabindex]') ?? null
     // a click or tap also focuses the control: only focus that did not come from a pointer is keyboard focus
     let pointer = false
     const onPointerDown = () => { pointer = true }
-    const onFocusIn = () => { if (!pointer) setOpen(true) }
+    const own = (t: EventTarget | null) =>
+      t instanceof HTMLElement && (t === wrapper || (wrapper.contains(t) && t.matches('a[href], button, [role="button"], [tabindex]')))
+    const keyboard = (t: HTMLElement) => {
+      if (pointer) return false
+      // jsdom does not match :focus-visible for focus() calls: trust the pointer flag there (base-ui does the same)
+      if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return true
+      try { return t.matches(':focus-visible') } catch { return true }
+    }
+    const onFocusIn = (e: FocusEvent) => {
+      if (!own(e.target) || !keyboard(e.target as HTMLElement)) return
+      claimRef.current()
+      setOpen(true)
+    }
     const onFocusOut = () => { pointer = false; setOpen(false) }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    const targets = host ? [wrapper, host] : [wrapper]
-    for (const t of targets) { t.addEventListener('pointerdown', onPointerDown, true); t.addEventListener('focusin', onFocusIn); t.addEventListener('focusout', onFocusOut); t.addEventListener('keydown', onKey) }
+    wrapper.addEventListener('pointerdown', onPointerDown, true)
+    wrapper.addEventListener('focusin', onFocusIn)
+    wrapper.addEventListener('focusout', onFocusOut)
+    wrapper.addEventListener('keydown', onKey)
     return () => {
-      for (const t of targets) { t.removeEventListener('pointerdown', onPointerDown, true); t.removeEventListener('focusin', onFocusIn); t.removeEventListener('focusout', onFocusOut); t.removeEventListener('keydown', onKey) }
+      wrapper.removeEventListener('pointerdown', onPointerDown, true)
+      wrapper.removeEventListener('focusin', onFocusIn)
+      wrapper.removeEventListener('focusout', onFocusOut)
+      wrapper.removeEventListener('keydown', onKey)
       setOpen(false)
     }
   }, [wrapper, enabled])
-  return open
+  return [open, setOpen] as const
 }
 
 export function Hint({
@@ -107,10 +145,15 @@ export function Hint({
   const coarse = useCoarsePointer()
   const id = useId()
   const [open, setOpen] = useState(false)
-  const press = useLongPress(() => setOpen(true))
   const [wrapper, setWrapper] = useState<HTMLElement | null>(null)
-  const focusOpen = useParentFocusOpen(wrapper, !focusable && !coarse)
   const [hoverOpen, setHoverOpen] = useState(false)
+  const claim = () => claimOpen(closeAll)
+  const press = useLongPress(() => { claim(); setOpen(true) })
+  const [focusOpen, setFocusOpen] = useOwnFocusOpen(wrapper, !focusable && !coarse, claim)
+  const closeAll = useCallback(() => { setOpen(false); setHoverOpen(false); setFocusOpen(false) }, [setFocusOpen])
+  const anyOpen = open || hoverOpen || focusOpen
+  useCloseOnScroll(anyOpen, closeAll)
+  useEffect(() => () => releaseOpen(closeAll), [closeAll])
   if (text == null || text === false || text === '') return <>{children}</>
   const common = {
     'aria-describedby': id,
@@ -140,7 +183,7 @@ export function Hint({
   }
   if (coarse) {
     return (
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={(o) => { if (o) claim(); setOpen(o) }}>
         <PopoverTrigger
           nativeButton={false}
           render={<span role="button" {...common} />}
@@ -157,7 +200,12 @@ export function Hint({
   }
   return (
     <>
-      <Tooltip open={hoverOpen || focusOpen} onOpenChange={setHoverOpen}>
+      <Tooltip open={hoverOpen || focusOpen} onOpenChange={(o, details) => {
+        // inside a card or link, only the hint's own control opens it on focus (useOwnFocusOpen), not base-ui's focus on the wrapper
+        if (o && !focusable && details?.reason === 'trigger-focus') return
+        if (o) claim()
+        setHoverOpen(o)
+      }}>
         <TooltipTrigger render={<span {...common} ref={setWrapper} />}>{children}</TooltipTrigger>
         <TooltipContent side={side}>{text}</TooltipContent>
       </Tooltip>
