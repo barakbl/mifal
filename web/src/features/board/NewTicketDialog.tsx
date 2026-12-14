@@ -83,7 +83,9 @@ export function NewTicketDialog({
   // the "Create task" tabs: one task by default; `draft` below is the active one so the form, chat and grill work on it
   const [tasks, setTasks] = useState<TicketTask[]>(() => [newTask()])
   const [activeId, setActiveId] = useState(() => tasks[0].id)
-  const [saveReport, setSaveReport] = useState<{ created: number[]; errors: string[] } | null>(null)
+  const [saveReport, setSaveReport] = useState<{ created: number[]; errors: string[]; umbrellaError?: string } | null>(null)
+  // issue numbers an earlier partial save made, per remaining task: a retry sends them as blockers
+  const [externalBlockers, setExternalBlockers] = useState<Record<string, number[]>>({})
   const [chatOpen, setChatOpen] = useState(false)
   const [pane, setPane] = useState<'form' | 'chat' | 'board'>('form') // below lg only one pane shows
   const [boardOpen, setBoardOpen] = useState(false)
@@ -144,6 +146,7 @@ export function NewTicketDialog({
       setTasks([first])
       setActiveId(first.id)
       setSaveReport(null)
+      setExternalBlockers({})
       setPlaced(null)
       savingRef.current = false
       triageSave.reset()
@@ -170,7 +173,7 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => ((changed || hasBoard) && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard) && !busy ? setConfirmClose(true) : close())
 
   const selectTask = (id: string) => {
     setActiveId(id)
@@ -233,7 +236,8 @@ export function NewTicketDialog({
   const save = (start: boolean, workflow: string | null) => {
     if (!titleOk || busy || placed || savingRef.current) return
     savingRef.current = true
-    if (tasks.length === 1) {
+    // a lone retried task that still has links to tasks already created goes through the batch path, which can carry them
+    if (tasks.length === 1 && !externalBlockers[tasks[0].id]?.length) {
       create.mutate(
         { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle, ...(autonomy ? { autonomy } : {}) },
         {
@@ -246,23 +250,37 @@ export function NewTicketDialog({
     }
     createMany.mutate(
       {
-        tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy })),
+        tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy, blocked_by_issues: externalBlockers[t.id] ?? [] })),
         start, workflow, toggle, ...(autonomy ? { autonomy } : {}),
       },
       {
         onSettled: () => { savingRef.current = false },
         onSuccess: (res) => {
           const failed = res.items.filter((i) => i.number === null)
-          if (failed.length === 0) return close()
+          const made = res.items.flatMap((i) => (i.number === null ? [] : [i.number]))
+          if (failed.length === 0 && !res.umbrella_error) return close()
+          if (failed.length === 0) {
+            // every task exists, only the umbrella failed: saving again would duplicate them, so stay and say so
+            setStep('form')
+            setPane('form')
+            setSaveReport({ created: made, errors: [], umbrellaError: res.umbrella_error ?? '' })
+            return
+          }
           // keep the tabs that were not created so they can be fixed and saved again
-          const gone = new Set(res.items.filter((i) => i.number !== null).map((i) => i.key))
+          const number = new Map(res.items.flatMap((i) => (i.number === null ? [] : [[i.key, i.number] as const])))
+          const gone = new Set(number.keys())
           const rest = tasks.filter((t) => !gone.has(t.id)).map((t) => ({ ...t, blockedBy: t.blockedBy.filter((b) => !gone.has(b)) }))
+          // a retry keeps the links to the tasks that were made: they go as issue numbers
+          setExternalBlockers((cur) => Object.fromEntries(tasks.filter((t) => !gone.has(t.id)).map((t) => [
+            t.id,
+            [...new Set([...(cur[t.id] ?? []), ...t.blockedBy.flatMap((b) => (number.has(b) ? [number.get(b)!] : []))])],
+          ])))
           setTasks(rest)
           setActiveId(rest[0].id)
           setStep('form')
           setPane('form') // the report sits in the form pane, which the chat pane hides below lg
           setSaveReport({
-            created: res.items.flatMap((i) => (i.number === null ? [] : [i.number])),
+            created: made,
             errors: failed.map((i) => `${taskLabel(tasks.find((t) => t.id === i.key) ?? tasks[0], tasks.findIndex((t) => t.id === i.key))}: ${i.error ?? 'could not be created'}`),
           })
         },
@@ -524,10 +542,21 @@ export function NewTicketDialog({
                   className="mb-4 flex flex-col gap-1 rounded-md border border-status-fail/40 bg-status-fail/5 p-3 text-sm text-status-fail-text"
                 >
                   <p className="break-words">
-                    {saveReport.created.length > 0
-                      ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again. Saving again does not link them to the tasks already created or to their umbrella: add those links by hand.`
-                      : 'These tasks were not created:'}
+                    {saveReport.umbrellaError !== undefined
+                      ? `All tasks were created (${saveReport.created.map((n) => `#${n}`).join(', ')}). The umbrella issue has a problem: ${saveReport.umbrellaError}`
+                      : saveReport.created.length > 0
+                        ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again. ${
+                          tasks.length > 1 || externalBlockers[tasks[0]?.id]?.length
+                            ? 'Saving again keeps the links to the tasks already created; its umbrella lists only the tasks saved this time.'
+                            : 'A single task is saved on its own, with no links to the tasks already created or to their umbrella: add those links by hand.'
+                        }`
+                        : 'These tasks were not created:'}
                   </p>
+                  {saveReport.umbrellaError !== undefined && (
+                    <Button type="button" size="sm" variant="outline" className="self-start" onClick={close} data-testid="ticket-save-report-close">
+                      Close
+                    </Button>
+                  )}
                   <ul className="list-disc pl-5">
                     {saveReport.errors.map((e, i) => (
                       <li key={i} className="break-words">{e}</li>
@@ -639,7 +668,7 @@ export function NewTicketDialog({
               <Button
                 type="button"
                 onClick={chooseBoard}
-                disabled={!titleOk || busy}
+                disabled={!titleOk || busy || saveReport?.umbrellaError !== undefined}
                 data-testid="ticket-choose-board"
                 className="max-sm:h-11"
               >

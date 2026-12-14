@@ -349,6 +349,26 @@ def test_a_failed_create_keeps_the_draft_and_the_session_buttons(live, chat, mon
     assert chat.tap("zy").text.startswith("Created #")
 
 
+def test_an_http_failure_on_create_keeps_the_draft_and_the_session_buttons(live, chat, monkeypatch):
+    from fastapi import HTTPException
+
+    from mifal.api import workflow_routes
+
+    _setup(live)
+    _begin(chat)
+    chat("we should add a dark mode")
+    chat.tap("zt")
+
+    async def off(*a, **k):
+        raise HTTPException(503, "the runtime is off")
+
+    monkeypatch.setattr(workflow_routes, "create_ticket", off)
+    failed = chat.tap("zy")
+    assert "the runtime is off" in failed.text and "Tap Create ticket to retry" in failed.text
+    assert _data(failed) == ["zt", "ze"]
+    assert live.portal.call(lambda: skill_session.get(_home(live), "telegram", ALLOWED)).draft["title"]
+
+
 def test_an_expired_session_is_announced_once(live, chat):
     _setup(live)
     _begin(chat)

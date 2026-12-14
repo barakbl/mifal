@@ -207,6 +207,30 @@ def test_workflow_chat_skill_turn(live):
     assert live.post(f"{R}/workflows/default/chat", json={"graph": graph, "skill": {"id": "zzz"}}).status_code == 409
 
 
+def test_run_chat_turn_whose_first_run_raises_records_an_error_row(live):
+    _failed_run(live)
+    _add_skill(live)
+
+    class Boom:
+        async def run(self, req, on_trace):
+            raise RuntimeError("first run exploded")
+
+    ctx_of(live).runtime.ports.agents = Boom()
+    try:
+        live.post(f"{R}/runs/3/1/chat", json={"messages": [{"role": "user", "content": "hi"}], "skill": {"id": "tidy"}})
+    except RuntimeError:
+        pass  # the test client re-raises server errors; the usage row is what matters here
+    assert [(r.skill_id, r.chat_type, r.status) for r in _usage(live)] == [("tidy", "run", "error")]
+
+
+def test_an_unapproved_skill_with_an_on_rule_is_not_active(live):
+    _add_skill(live, approved=False)
+    assert next(s for s in skills_mod.list_skills(_home(live)) if s.id == "tidy").active is False
+    assert skills_mod.get_skill(_home(live), "tidy").active is False
+    _add_skill(live, sid="ok")
+    assert next(s for s in skills_mod.list_skills(_home(live)) if s.id == "ok").active is True
+
+
 def test_run_chat_skill_turn_keeps_read_only_tools(live):
     _failed_run(live)
     _add_skill(live)

@@ -719,7 +719,7 @@ def list_skills(home: Home) -> list[SkillView]:
         pins = {(v.skill_id, v.version): v.pin for v in _version_rows(s)}
         on_somewhere = set(s.exec(select(SkillRuleRow.skill_id).where(SkillRuleRow.state == "on")).all())
     rows.sort(key=lambda r: (not r.builtin, -r.priority, r.label.lower(), r.id))
-    return [_view(r, pins.get((r.id, r.current_version)), r.id in on_somewhere) for r in rows]
+    return [_view(r, pins.get((r.id, r.current_version)), r.id in on_somewhere and is_runnable(r)) for r in rows]
 
 
 def _get_row(s: Session, skill_id: str) -> SkillRow:
@@ -744,7 +744,7 @@ def get_skill(home: Home, skill_id: str) -> SkillDetail:
         is_on = s.exec(select(SkillRuleRow).where(SkillRuleRow.skill_id == skill_id, SkillRuleRow.state == "on")).first() is not None
         s.expunge_all()
     current = next((v for v in versions if v.version == row.current_version), None)
-    view = _view(row, current.pin if current else None, is_on)
+    view = _view(row, current.pin if current else None, is_on and is_runnable(row))
     files: list[SkillFile] = []
     skill_md = ""
     snap = _snapshot_dir(home, row, current)
@@ -790,7 +790,7 @@ def update_skill(home: Home, skill_id: str, body: UpdateSkillRequest) -> SkillVi
         s.commit()
         s.refresh(row)
         pin = next((v.pin for v in _version_rows(s, skill_id) if v.version == row.current_version), None)
-        return _view(row, pin, _is_on_somewhere(s, skill_id))
+        return _view(row, pin, _is_on_somewhere(s, skill_id) and is_runnable(row))
 
 
 def delete_skill(home: Home, skill_id: str) -> None:
@@ -920,7 +920,7 @@ def approve_skill(home: Home, skill_id: str, body: ApproveSkillRequest) -> Skill
         s.commit()
         s.refresh(row)
         pin = next((v.pin for v in _version_rows(s, skill_id) if v.version == row.current_version), None)
-        return _view(row, pin, _is_on_somewhere(s, skill_id))
+        return _view(row, pin, _is_on_somewhere(s, skill_id) and is_runnable(row))
 
 
 def active_for(home: Home, repo: str, chat_type: str) -> list[ActiveSkill]:
@@ -1338,7 +1338,7 @@ async def rollback_skill(home: Home, skill_id: str, version: int) -> SkillView:
         s.add(row)
         s.commit()
         s.refresh(row)
-        return _view(row, target.pin, _is_on_somewhere(s, skill_id))
+        return _view(row, target.pin, _is_on_somewhere(s, skill_id) and is_runnable(row))
 
 
 def usage_report(home: Home, days: int, now: datetime | None = None) -> SkillUsageReport:

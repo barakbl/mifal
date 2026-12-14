@@ -555,6 +555,9 @@ class ChatController:
         except GitHubError as exc:  # the draft stays: Create ticket again retries
             return self._session_reply(f"Could not create the ticket: GitHub: {exc}. Your draft is kept. "
                                        "Tap Create ticket to retry.")
+        except HTTPException as exc:  # runtime off, no GitHub: same, the buttons stay
+            return self._session_reply(f"Could not create the ticket: {exc.detail}. Your draft is kept. "
+                                       "Tap Create ticket to retry.")
         session.draft = None
         skill_session.save(self.hub.home, session)
         return self._session_reply(f"Created #{created.number} in {ctx.id} (in the backlog, not started).\n{created.url}".strip())

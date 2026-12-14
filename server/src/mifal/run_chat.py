@@ -375,7 +375,7 @@ async def run_run_chat(
                 )
                 answers.append(f"## {call.agent}: {call.question}\n\n{answer}")
     finally:
-        if skill is not None and skill_results:
+        if skill is not None:
             skill_runner.record_usage(home, skill, repo_id, "run", skill_results)
         try:
             _prune(root)
