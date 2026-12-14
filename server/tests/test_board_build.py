@@ -419,7 +419,7 @@ def test_a_card_at_planner_questions_says_why_net_first_failed(project, engine, 
     assert card.run.review.net_first is None
 
 
-# --- #852: tests_in: ci -> one "CI & merge" column, no GitHub CI / Tests node columns -------------------------------
+# --- #852: tests_in: ci -> no Tests node column, GitHub CI and "Merge" stay -------------------------------
 
 
 def _ci_graph(project, engine):
@@ -441,7 +441,7 @@ def _set_tests_in(project, value):
     save_repo_settings(project, RepoSettings(tests_in=value))
 
 
-def test_tests_in_ci_hides_the_ci_and_tests_columns_and_titles_merge(project, engine, runtime):
+def test_tests_in_ci_hides_only_the_tests_column(project, engine, runtime):
     graph = _ci_graph(project, engine)
     save_workflow(project, engine, "cigraph", graph=graph, activate=True)
     _set_tests_in(project, "local")
@@ -453,10 +453,10 @@ def test_tests_in_ci_hides_the_ci_and_tests_columns_and_titles_merge(project, en
     _set_tests_in(project, "ci")
     board = build_board(project, engine, runtime, "cigraph")
     ids = {c.id for c in board.columns}
-    assert "node:n_ci" not in ids and "node:n_tests" not in ids
+    assert "node:n_ci" in ids and "node:n_tests" not in ids
     assert board.tests_in == "ci"
     done = [c for c in board.columns if c.kind == "done"]
-    assert [c.title for c in done] == ["CI & merge"]
+    assert [c.title for c in done] == ["Merge"]
     assert board.columns[-2] is done[0] and board.columns[-1].kind == "failed"
     # agents and groups stay
     assert "node:n_code" in ids and any(c.kind == "group" for c in board.columns)
@@ -472,6 +472,5 @@ def test_a_card_in_a_hidden_column_brings_the_column_back(project, engine, runti
               steps=[step(1, "n_start", "Start", "start"), step(2, "n_tests", "Run tests", "check", status="running", started_at=iso_ago(5))])
     board = build_board(project, engine, runtime, "cigraph")
     assert "node:n_tests" in {c.id for c in board.columns}
-    assert "node:n_ci" not in {c.id for c in board.columns}
     assert cards_by_number(board)[31].column == "node:n_tests"
     assert next(c for c in board.columns if c.id == "node:n_tests").count == 1

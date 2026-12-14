@@ -196,17 +196,13 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
 
 
 def hidden_check_columns(graph: WorkflowGraph) -> set[str]:
-    """Column ids of the check nodes that are skipped at runtime when `tests_in: ci` (GitHub CI, Tests): the board hides
-    them while no card sits there (docs/merge-stage.md, "State for the board")."""
-    return {
-        f"node:{n.id}" for n in graph.nodes if n.type == "check" and getattr(n, "check_kind", None) in ("ci", "test")
-    }
+    """Column ids of the Tests check nodes, which only run the guard tests when `tests_in: ci`: the board hides them
+    while no card sits there (docs/merge-stage.md, "State for the board"). The GitHub CI column stays (#854)."""
+    return {f"node:{n.id}" for n in graph.nodes if n.type == "check" and getattr(n, "check_kind", None) == "test"}
 
 
-def board_columns(
-    flow: list[BoardColumn], prod_verify: bool = False, sandbox: bool = False, ci_merge: bool = False
-) -> list[BoardColumn]:
-    """The column before Failed is always Merge (docs/merge-stage.md), titled "CI & merge" when `ci_merge` (`tests_in: ci`). `prod_verify`: the workflow has a Prod verify
+def board_columns(flow: list[BoardColumn], prod_verify: bool = False, sandbox: bool = False) -> list[BoardColumn]:
+    """The column before Failed is always Merge (docs/merge-stage.md). `prod_verify`: the workflow has a Prod verify
     node, so a verified task is Done after Deploying and Verifying (docs/prod.md). `sandbox`: the repo has a sandbox,
     so the merged commit waits in Sandbox first (docs/sandbox.md)."""
     after_merge = [
@@ -219,7 +215,7 @@ def board_columns(
         BoardColumn(id="backlog", kind="backlog", title="Backlog"),
         BoardColumn(id="ready", kind="ready", title="Ready"),
         *flow,
-        BoardColumn(id="done", kind="done", title="CI & merge" if ci_merge else "Merge"),
+        BoardColumn(id="done", kind="done", title="Merge"),
         *after_merge,
         BoardColumn(id="failed", kind="failed", title="Failed"),
     ]
@@ -646,8 +642,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     # a verify run from before it was switched off
     has_sandbox = bool(sandbox_mod.names(project))
     tests_in = load_settings(project).tests_in
-    ci_merge = tests_in == "ci"
-    columns = board_columns(flow_columns(graph), prod_verify=mode != "off", sandbox=has_sandbox, ci_merge=ci_merge)
+    columns = board_columns(flow_columns(graph), prod_verify=mode != "off", sandbox=has_sandbox)
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
     trigger = trigger_label(graph)
@@ -859,7 +854,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     counts: dict[str, int] = {}
     for c in cards:
         counts[c.column] = counts.get(c.column, 0) + 1
-    if ci_merge:  # the skipped GitHub CI / Tests columns show only for a card that still sits there
+    if tests_in == "ci":  # the Tests column (guard tests only) shows only for a card that still sits there
         hidden = hidden_check_columns(graph)
         columns[:] = [c for c in columns if not (c.id in hidden and counts.get(c.id, 0) == 0)]
     for column in columns:

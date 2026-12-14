@@ -305,9 +305,9 @@ It is read at runtime: **the stored workflow versions are not edited**, so a `lo
   CI is already green on this head; behind → rebase → push → CI on the new head → merge) is in docs/merge-stage.md. A PR that
   goes red after the run gets a Fix round with the failing tests and their text (#825), and keeps its place.
   `tests_in: ci` also makes `merge_tests` `ci` unless the repo sets that itself.
-- **Board (#852).** With `tests_in: ci` the board hides the GitHub CI and Tests node columns (no card sits there while
-  they are skipped; a column that holds a card is shown anyway) and titles the Merge column "CI & merge": in line →
-  rebase → CI → merge. See docs/merge-stage.md, "State for the board".
+- **Board (#852).** With `tests_in: ci` the board hides the Tests node column (only the guard tests run there; a column
+  that holds a card is shown anyway). The GitHub CI column stays and Merge keeps its name; the card's stage line reads
+  in line → rebase → CI → merge. See docs/merge-stage.md, "State for the board".
 
 ## The Net first and Safety net check nodes (`check_kind: net_first` / `net`, issue #693)
 

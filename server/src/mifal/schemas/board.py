@@ -190,7 +190,7 @@ class Board(BaseModel):
     columns: list[BoardColumn]
     cards: list[BoardCard]
     runtime: RuntimeStatus
-    #: where the tests run (#852): "ci" = the board shows one "CI & merge" column and no GitHub CI / Tests columns
+    #: where the tests run (#852): "ci" = no Tests node column (guard tests only), and the card shows the CI-merge stage line
     tests_in: Literal["local", "ci"] = "local"
     #: only in the answer to a move: what it did besides moving the card ("Queued 3 of 5 sub-tickets")
     notice: str | None = None
