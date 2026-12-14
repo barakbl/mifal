@@ -102,7 +102,8 @@ export function wouldCycle(tasks: TicketTask[], id: string, blockerId: string): 
   return false
 }
 
-/** The tab's name: its title, or "Task N" while it has none. */
+/** The tab's name: "N. Title", or "Task N" while it has no title. The index keeps two similar titles apart. */
 export function taskLabel(t: TicketTask, index: number): string {
-  return t.draft.title.trim() || `Task ${index + 1}`
+  const title = t.draft.title.trim()
+  return title ? `${index + 1}. ${title}` : `Task ${index + 1}`
 }

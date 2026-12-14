@@ -96,6 +96,7 @@ export function NewTicketDialog({
   const [grill, setGrill] = useState<{ text: string; base: TicketDraft } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const coarse = useCoarsePointer()
+  const [boardPicked, setBoardPicked] = useState(false) // a board the person clicked, not only Haiku's suggestion
   const [confirmStart, setConfirmStart] = useState(false) // touch: "Save & start" asks first
   const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
@@ -107,7 +108,7 @@ export function NewTicketDialog({
   // the issue exists on GitHub but placing it failed: this draft is never created again (Save is gone)
   const [placed, setPlaced] = useState<CreatedNotPlaced | null>(null)
   const savingRef = useRef(false) // set at once on a click: `busy` only follows after the next render
-  const create = useCreateIssue()
+  const create = useCreateIssue({ inlineNotPlaced: true })
   const createMany = useCreateIssues()
   const update = useUpdateIssue()
   const chat = useDraftChat()
@@ -220,6 +221,7 @@ export function NewTicketDialog({
     setSaveReport(null)
     setStep('board')
     setBoard(null)
+    setBoardPicked(false)
     setAutonomy(null)
     suggest.mutate(suggestionText(tasks), {
       onSuccess: (res) => { setBoard(res.suggestion?.board ?? null); setAutonomy(res.suggestion?.autonomy ?? null) },
@@ -421,7 +423,7 @@ export function NewTicketDialog({
               e.preventDefault()
               if (editing) saveChanges()
               else if (step === 'form') chooseBoard()
-              else if (!placed) requestStart()
+              else if (!placed && boardPicked) requestStart() // a suggestion alone is not a choice
             }
           }}
         >
@@ -487,7 +489,7 @@ export function NewTicketDialog({
                 boards={boards.data ?? []}
                 boardsPending={boards.isPending}
                 board={board}
-                onPick={setBoard}
+                onPick={(b) => { setBoard(b); setBoardPicked(true) }}
                 count={tasks.length}
               />
               {!suggest.isPending && !boards.isPending && (
@@ -660,6 +662,7 @@ export function NewTicketDialog({
                   variant="outline"
                   onClick={() => board && save(false, board)}
                   disabled={!board || busy}
+                  aria-describedby={!board && !busy ? 'ticket-board-hint' : undefined}
                   data-testid="ticket-save-backlog"
                   className="max-sm:h-11"
                 >
@@ -670,6 +673,7 @@ export function NewTicketDialog({
                   type="button"
                   onClick={requestStart}
                   disabled={!board || busy}
+                  aria-describedby={!board && !busy ? 'ticket-board-hint' : undefined}
                   data-testid="ticket-save-start"
                   className="max-sm:h-11"
                 >
@@ -678,9 +682,14 @@ export function NewTicketDialog({
                 </Button>
               </>
             )}
+            {step === 'board' && !placed && !editing && !board && !busy ? (
+              <p id="ticket-board-hint" data-testid="ticket-board-hint" className="w-full text-right text-xs text-muted-foreground">
+                Pick a board to save, or save untriaged
+              </p>
+            ) : null}
             {step === 'board' && !placed && !editing && !coarse ? (
               <p data-testid="ticket-start-note" className="w-full text-right text-xs text-muted-foreground">
-                Save &amp; start begins a run now and can’t be undone from here. <kbd className="rounded border px-1 font-sans">{MOD_LABEL}+Enter</kbd>
+                Save &amp; start begins a run now and can’t be undone from here. Pick a board first, then <kbd className="rounded border px-1 font-sans">{MOD_LABEL}+Enter</kbd> saves and starts.
               </p>
             ) : null}
           </div>
@@ -915,7 +924,7 @@ function TicketForm({
                 checked={b.checked}
                 disabled={disabled || b.blocked}
                 onChange={() => onToggleBlocker(b.id)}
-                className="size-4 shrink-0 accent-primary"
+                className="size-4 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
               />
               <span className="break-words">{b.label}</span>
               {b.blocked && <span className="text-xs">(would wait for each other)</span>}
@@ -1097,7 +1106,7 @@ function TaskTabs({
   }
   return (
     <div className="flex items-center gap-1 border-b px-4 py-2 sm:px-5" data-testid="task-tabs">
-      <div ref={strip} role="tablist" aria-label="Tasks" onKeyDown={onKeyDown} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+      <div ref={strip} role="tablist" aria-label="Tasks" onKeyDown={onKeyDown} className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tasks.map((t, i) => {
           const selected = t.id === activeId
           return (
@@ -1169,11 +1178,17 @@ function SplitCard({ split, applied, tooMany, onApply }: { split: SplitTask[]; a
           </li>
         ))}
       </ol>
+      {!applied && !tooMany && (
+        <p data-testid="ticket-split-replaces" id="ticket-split-replaces" className="text-xs text-muted-foreground">
+          Replaces the current tab: the first task takes its place and the others become new tabs.
+        </p>
+      )}
       <Button
         type="button"
         size="sm"
         variant={applied ? 'secondary' : 'default'}
         disabled={applied || tooMany}
+        aria-describedby={!applied && !tooMany ? 'ticket-split-replaces' : undefined}
         onClick={onApply}
         data-testid="ticket-split-apply"
         className="mt-3 max-sm:h-10"

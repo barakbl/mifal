@@ -39,7 +39,25 @@ describe('ReplaceDialog', () => {
     await screen.findByTestId('replace-dialog')
     expect(screen.getByTestId('replace-recommended-continue')).toBeInTheDocument()
     expect(screen.queryByTestId('replace-recommended-start_over')).not.toBeInTheDocument()
-    expect(screen.getByTestId('replace-why')).toHaveTextContent('got past the Coder')
+    expect(screen.getByTestId('replace-why-continue')).toHaveTextContent('got past the Coder')
+  })
+
+  it('hides the badge from the button name and links each help text to its button', async () => {
+    show(full)
+    const cont = await screen.findByTestId('replace-continue')
+    expect(screen.getByTestId('replace-recommended-continue')).toHaveAttribute('aria-hidden', 'true')
+    expect(cont).toHaveAccessibleName('Continue on PR #463')
+    expect(cont).toHaveAccessibleDescription(/got past the Coder/)
+    expect(screen.getByTestId('replace-confirm')).toHaveAccessibleDescription(/Rebuilds from the base branch/)
+  })
+
+  it('words Continue by how the last run ended', async () => {
+    const { unmount } = render(<ReplaceDialog facts={{ pr: 5, run: { seq: 3, status: 'succeeded' } }} issue={1} onContinue={vi.fn()} onStartOver={vi.fn()} onCancel={vi.fn()} />)
+    const help = await screen.findByText(/Same branch, keeps the PR/)
+    expect(help).not.toHaveTextContent('Picks up where run')
+    unmount()
+    show(full)
+    expect(await screen.findByText(/Picks up where run 4 stopped/)).toBeInTheDocument()
   })
 
   it('recommends Start over when the server does', async () => {

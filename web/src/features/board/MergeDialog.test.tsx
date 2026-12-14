@@ -22,13 +22,13 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const RULES: MergeRules = { method: 'squash', levels: { low: 'auto', medium: 'review', high: 'review' }, auto_authors: ['barakbl'] }
 
-function setup(cards?: BoardCard[]) {
+function setup(cards?: BoardCard[], extra: { onSendBack?: (n: number) => void; onOpenChange?: (o: boolean) => void } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/r/test/w/default']}>
         <Routes>
-          <Route path="/r/:repo/w/:workflow" element={<MergeDialog open onOpenChange={vi.fn()} workflow="default" cards={cards} />} />
+          <Route path="/r/:repo/w/:workflow" element={<MergeDialog open onOpenChange={extra.onOpenChange ?? vi.fn()} workflow="default" cards={cards} onSendBack={extra.onSendBack} />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -59,6 +59,36 @@ describe('MergeDialog', () => {
     expect(screen.getByTestId('queue-item-331')).toHaveTextContent('Queued · 2nd (after #330)')
     expect(screen.getByTestId('cant-merge-340')).toHaveTextContent('Required check lint is failing')
     expect(screen.queryByText(/to merge first|the train/)).toBeNull()
+  })
+
+  it('closes the dialog and sends a task that cannot merge back to the Coder', async () => {
+    const onSendBack = vi.fn()
+    const onOpenChange = vi.fn()
+    setup([card(340, 'done', { title: 'Red one', merge_state: 'merge_failed', merge_detail: 'Merge failed' })], { onSendBack, onOpenChange })
+    await userEvent.click(await screen.findByTestId('cant-merge-send-back-340'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onSendBack).toHaveBeenCalledWith(340)
+  })
+
+  it('describes both states of the up-to-date switch and links the hint to it', async () => {
+    setup()
+    const group = await screen.findByTestId('rule-up-to-date')
+    expect(group).toHaveAccessibleDescription(/On: .*Off: a branch that is behind merges as GitHub reports it/)
+  })
+
+  it('keeps the required checks after the CI recovery note, away from the test budget note', async () => {
+    setup()
+    const checks = await screen.findByTestId('required-checks')
+    const budget = screen.getByTestId('test-budget-note')
+    const recovery = screen.getByTestId('ci-recovery-note')
+    expect(recovery.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(budget.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(budget.nextElementSibling).toBe(recovery)
+  })
+
+  it('says when GitHub knows no check names, and when it could not be asked', async () => {
+    setup()
+    expect(await screen.findByTestId('required-check-no-suggestions')).toHaveTextContent('No check names found on the base branch; type one.')
   })
 
   it('shows a merging outcome and says the merges started', async () => {
