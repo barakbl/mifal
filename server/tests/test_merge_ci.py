@@ -715,3 +715,48 @@ def test_a_mapped_failing_test_that_is_not_known_flaky_still_goes_to_the_coder(l
     wait_for_stages(live)
     assert len(feedback_calls) == 1 and fake(live)._state.reruns == []
     assert stage_of(live, 122)["category"] == "checks_feedback"
+
+
+def test_tests_in_ci_picks_up_a_red_head_before_the_turn_and_sends_it_to_the_coder_keeping_the_place(
+        live, waits, feedback_calls):
+    """#838: CI is red before the merge manager first looks at the PR: it joins the line anyway, the stage sends the
+    failing tests to the Coder, and the PR keeps its place."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = pr_touching_feature(live, 106, 1060, DOUBLE_FAIL)
+    red(live, pr)  # red before anyone looks at the PR
+    first = live.post(f"{R}/workflows/default/merge", json={})  # the minute loop's pass, no card named
+    assert first.status_code == 200, first.text
+    assert [o["outcome"] for o in first.json()["outcomes"] if o["number"] == 106] == ["merging"]
+    wait_for_stages(live)
+    rec = stage_of(live, 106)
+    assert rec["status"] == "failed" and rec["category"] == "checks_feedback"
+    assert [(n, p) for n, p, _ in feedback_calls] == [(106, pr)]
+    assert BAD in feedback_calls[0][2]
+    assert merge_manager.keeps_place(engine(live), 106)
+    # the same head is not picked again once it went to the Coder
+    again = live.post(f"{R}/workflows/default/merge", json={})
+    assert again.status_code == 200, again.text
+    assert [o["outcome"] for o in again.json()["outcomes"] if o["number"] == 106] == ["checks"]
+    wait_for_stages(live)
+    assert len(feedback_calls) == 1
+
+
+def test_merge_tests_ci_reruns_a_rebased_failure_of_only_known_flaky_tests_once(live, waits, feedback_calls):
+    """#838: after a rebase every failure is the PR's, but when all failing tests are known flaky the jobs rerun once."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci", merge_tests="ci"))
+    pr = pr_touching_feature(live, 124, 1240, MAPPED_FAIL)
+    _known_flaky(live, "tests/test_feature.py::test_it")
+    start(live, 124)
+    red(live, pr)
+    assert eventually(lambda: fake(live)._state.reruns == [1240], seen=lambda: stage_of(live, 124))
+    passing = MAPPED_FAIL.replace("<failure", "<skipped").replace("</failure>", "</skipped>")
+    fake(live).set_run_report(1240, merge_ci.TEST_REPORT, passing)
+    green(live, pr)
+    wait_for_stages(live)
+    assert fake(live).get_pr(pr).state == "merged" and feedback_calls == []

@@ -407,7 +407,7 @@ class CiRecovery:
             mapped = [t for t in scan.failed if is_mapped(t, selected)]
         known = await asyncio.to_thread(flaky.known_flaky, self.engine, scan.failed)
         real = [t for t in mapped if t not in known]
-        if rebased is None and not real and auto and scan.run_id is not None and st["rerun"] < RERUN_LIMIT:
+        if not real and auto and scan.run_id is not None and st["rerun"] < RERUN_LIMIT and (not ci_only or mapped):
             # every failing test is known flaky (or, outside `tests_in: ci`, outside the PR): the Coder cannot fix it, a rerun may pass
             why = "Every failing test is known flaky or outside this PR"
             return await self._rerun_jobs(head, scan, st, detail, why, triage="known flaky or outside the PR: ")

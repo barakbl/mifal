@@ -45,7 +45,7 @@ from .runtime.paths import RuntimePaths
 from .runtime.runindex import RunIndex, append_event, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
 from .schemas import DiffFile, DiffRisk, MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr, Risk, RiskRules
-from .settings import get_setting, set_setting
+from .settings import get_setting, load_settings, set_setting
 
 if TYPE_CHECKING:
     from .runtime.paths import RuntimePaths
@@ -988,8 +988,10 @@ def run(
                                          card.author, project, bus, stage=True, seen=seen, own_succeeded=True)
                     if outcome is not None and outcome.outcome == "checks":
                         outcome = _rerunning_after_ci(hub, project, engine, card.number, card_run.pr.number, card_run.seq, outcome)
-                    if only is not None and outcome is not None and outcome.outcome == "checks":
-                        outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome, seen.get("head"))
+                    if outcome is not None and outcome.outcome == "checks" and (only is not None or _tests_in_ci(project)):
+                        # `tests_in: ci`: the run did not wait for CI, so a red head reaches the line here (#838)
+                        outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome, seen.get("head"),
+                                                once_per_head=only is None)
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
@@ -1098,9 +1100,10 @@ def _label_line(engine: Engine, runtime: Any, cands: dict[int, _Candidate], outc
 
 def _retry_red_ci(
     hub: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, outcome: MergeOutcome,
-    head: str | None = None,
+    head: str | None = None, once_per_head: bool = False,
 ) -> MergeOutcome:
-    """Retry merge on a card whose CI is red: offer what CI recovery does (rerun the failed jobs) when a rerun is left,
+    """`once_per_head`: the minute loop, `tests_in: ci`: a head whose failed jobs were rerun or that went to the Coder is
+    not picked again (a person's Retry merge is). Retry merge on a card whose CI is red: offer what CI recovery does (rerun the failed jobs) when a rerun is left,
     by turning the outcome into `merging` (the caller queues the stage); otherwise keep the `checks` outcome and say
     why nothing was offered."""
     from . import merge_ci
@@ -1108,11 +1111,18 @@ def _retry_red_ci(
     if not rules.auto_ci_recovery:
         return outcome
     head = head or hub.get_pr(pr_number).head_sha  # the head `_decide` read, else read it
+    st = merge_store.ci_state(engine, number, head) if once_per_head else None
+    if st is not None and (st["rerun"] or st["feedback"]):
+        return outcome.model_copy(update={"detail": f"{outcome.detail} This commit was already rerun or sent to the Coder."})
     if not merge_ci.rerun_available(engine, number, head):
         return outcome.model_copy(update={"detail": f"{outcome.detail} The failed jobs were already rerun on this commit."})
     return MergeOutcome(number=number, pr=pr_number, outcome="merging",
                         detail="CI failed: the failed jobs are rerun when no test failed or every failing test is known flaky "
                                "or outside this PR, then it merges when they pass; the Coder gets the other failing tests.")
+
+
+def _tests_in_ci(project: Project) -> bool:
+    return load_settings(project).tests_in == "ci"
 
 
 def _waiting_went_red(engine: Engine, number: int, outcome: MergeOutcome) -> bool:
