@@ -219,6 +219,15 @@ describe('BoardPage', () => {
     await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 60, { to: 'backlog', workflow: 'default', hold_sub_tickets: true }))
   })
 
+  it('the hold dialog warns that an active run is cancelled', async () => {
+    const b = makeBoard()
+    b.cards.push(card(60, 'backlog', { umbrella: true, sub_total: 4, sub_done: 0, workflow_id: 'default', run: run({ ticket: '60' }) }))
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-60'))
+    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    expect(await screen.findByTestId('hold-dialog')).toHaveTextContent('This cancels run 1 of #60')
+  })
+
   it('"Only the umbrella" moves just the umbrella', async () => {
     m.moveIssue.mockResolvedValue(makeBoard())
     const b = makeBoard()

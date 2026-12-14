@@ -58,6 +58,8 @@ function FindingsBody({ issue, bugs, dead }: { issue: number; bugs: SuspectedBug
 
 function BugsSection({ issue, bugs }: { issue: number; bugs: SuspectedBug[] }) {
   const file = useFileBugTicket(issue)
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
+  const setBusy = (id: string, on: boolean) => setPending((p) => { const n = new Set(p); if (on) n.add(id); else n.delete(id); return n })
   const filed = useRef(new Map<string, HTMLElement>())
   const [focusId, setFocusId] = useState<string | null>(null)
   useEffect(() => {
@@ -81,8 +83,8 @@ function BugsSection({ issue, bugs }: { issue: number; bugs: SuspectedBug[] }) {
                   className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8"
                 ><CheckIcon className="size-4 text-status-ok-text" aria-hidden />Ticket #{b.ticket} filed</span>
               ) : (
-                <Button className="min-h-11 md:min-h-8" data-testid={`bug-ticket-${b.id}`} onClick={() => file.mutate(b.id, { onSuccess: () => setFocusId(b.id) })} disabled={file.isPending && file.variables === b.id}>
-                  {file.isPending && file.variables === b.id ? 'Filing…' : 'File ticket'}
+                <Button className="min-h-11 md:min-h-8" data-testid={`bug-ticket-${b.id}`} onClick={() => { setBusy(b.id, true); file.mutate(b.id, { onSuccess: () => setFocusId(b.id), onSettled: () => setBusy(b.id, false) }) }} disabled={pending.has(b.id)}>
+                  {pending.has(b.id) ? 'Filing…' : 'File ticket'}
                 </Button>
               )}
             </div>
@@ -105,7 +107,9 @@ function Field({ label, value }: { label: string; value: string }) {
 
 function DeadSection({ issue, items }: { issue: number; items: DeadCode[] }) {
   const decide = useDecideDeadCode(issue)
-  const busy = (id: string) => decide.isPending && decide.variables?.id === id
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
+  const busy = (id: string) => pending.has(id)
+  const setBusy = (id: string, on: boolean) => setPending((p) => { const n = new Set(p); if (on) n.add(id); else n.delete(id); return n })
   const [asking, setAsking] = useState<{ id: string; action: 'confirm' | 'reject' } | null>(null)
   const badges = useRef(new Map<string, HTMLElement>())
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -117,7 +121,8 @@ function DeadSection({ issue, items }: { issue: number; items: DeadCode[] }) {
     if (!asking) return
     const { id, action } = asking
     setAsking(null)
-    decide.mutate({ id, action }, { onSuccess: () => setFocusId(id) })
+    setBusy(id, true)
+    decide.mutate({ id, action }, { onSuccess: () => setFocusId(id), onSettled: () => setBusy(id, false) })
   }
   return (
     <section data-testid="findings-dead" aria-labelledby="dead-h">

@@ -102,10 +102,10 @@ export function SandboxHoldPanel({
             <WrenchIcon /> Fix run
           </Button>
         )}
-        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-deploy`} disabled={decide.isPending} onClick={() => setTyping(anyway)}>
+        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-deploy`} disabled={decide.isPending} onClick={() => { decide.reset(); setTyping(anyway) }}>
           <RocketIcon /> {hold.hold === 'smoke_failed' ? 'Deploy anyway' : 'Deploy without the sandbox'}
         </Button>
-        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-stop`} disabled={decide.isPending} onClick={() => setStopping(true)}>
+        <Button size="sm" variant="outline" className={btn} data-testid={`${testPrefix}-sandbox-stop`} disabled={decide.isPending} onClick={() => { decide.reset(); setStopping(true) }}>
           <SquareIcon /> Stop
         </Button>
       </div>
@@ -118,8 +118,10 @@ export function SandboxHoldPanel({
         tone="destructive"
         pending={decide.isPending}
         onConfirm={() => send('stop')}
-        onCancel={() => setStopping(false)}
-      />
+        onCancel={() => { decide.reset(); setStopping(false) }}
+      >
+        {decide.isError && <p role="alert" className="text-sm text-status-fail-text">{decide.error.message}</p>}
+      </ConfirmSheet>
       {typing && (
         <TypedYesConfirm
           open
@@ -137,7 +139,7 @@ export function SandboxHoldPanel({
           pending={decide.isPending}
           error={decide.isError ? decide.error.message : null}
           onConfirm={() => send(typing, 'yes')}
-          onCancel={() => setTyping(null)}
+          onCancel={() => { decide.reset(); setTyping(null) }}
         />
       )}
     </div>

@@ -436,7 +436,7 @@ export function optimisticMerge(board: Board, number: number, before: number | n
   const next = new Map(order.map((c, i) => [c.number, { pos: places[i], after: i ? order[i - 1].number : null }]))
   const cards = board.cards.map((c) => {
     const n = next.get(c.number)
-    return n ? { ...c, merge_line_pos: n.pos, merge_line_after: n.after ?? c.merge_line_after } : c
+    return n ? { ...c, merge_line_pos: n.pos, merge_line_after: n.after } : c
   })
   return { ...board, cards }
 }

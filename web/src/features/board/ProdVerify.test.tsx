@@ -128,6 +128,20 @@ describe('Sandbox column', () => {
     expect(isDraggable(sandboxBoard().columns.find((c) => c.kind === 'sandbox'))).toBe(false)
   })
 
+  it('a failed Stop shows an inline alert, and reopening Deploy shows no old error', async () => {
+    m.sandboxDecision.mockRejectedValue(new Error('stop failed on the server'))
+    setup(sandboxBoard())
+    const c = within(await screen.findByTestId('verify-82'))
+    await userEvent.click(c.getByTestId('card-82-sandbox-stop'))
+    await userEvent.click(await screen.findByTestId('card-82-sandbox-stop-yes'))
+    expect(await within(screen.getByTestId('card-82-sandbox-stop-confirm')).findByRole('alert')).toHaveTextContent('stop failed on the server')
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    await waitFor(() => expect(screen.queryByTestId('card-82-sandbox-stop-confirm')).toBeNull())
+    await userEvent.click(c.getByTestId('card-82-sandbox-deploy'))
+    await screen.findByTestId('card-82-sandbox-yes')
+    expect(screen.queryByText('stop failed on the server')).toBeNull()
+  })
+
   it('a failed smoke offers Deploy anyway (typed yes), Fix run and Stop', async () => {
     m.sandboxDecision.mockResolvedValue({})
     setup(sandboxBoard())

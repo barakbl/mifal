@@ -273,6 +273,11 @@ describe('the Merge column', () => {
     expect(lineMoveStates(b, 13)).toEqual({ up: true, down: false, top: true })
     expect(lineMoveStates(b, 11)).toEqual({ up: false, down: false, top: false }) // 12 is stacked on it
   })
+  it('moving to the top gives merge_line_after null, not the old value', () => {
+    expect(at(13).merge_line_after).not.toBeNull()
+    const next = optimisticMerge(b, 13, 10)
+    expect(next.cards.find((c) => c.number === 13)!.merge_line_after).toBeNull()
+  })
   it('offers the moves for a card in line that is not in turn, with the merge manager on', () => {
     expect(availableActions(at(13), done, { merge: true })).toEqual(expect.arrayContaining(['move_up', 'move_down', 'move_top']))
     expect(availableActions(at(10), done, { merge: true })).not.toContain('move_up')

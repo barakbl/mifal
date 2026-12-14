@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ReactFlowProvider } from '@xyflow/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -84,6 +84,17 @@ describe('GitHub CI node in the editor', () => {
     await user.tab()
     expect(wait).toHaveValue(240)
     expect(node()).toMatchObject({ wait_max_min: 240 })
+  })
+
+  it('shows an outside change of the wait (undo/redo) while the field is not focused', async () => {
+    const store = withCi()
+    store.getState().selectNode('n_ci')
+    renderWith(store, <InspectorBody />)
+    const wait = await screen.findByTestId('inspector-ci-wait')
+    act(() => store.getState().updateNode('n_ci', { wait_max_min: 30 } as never))
+    expect(wait).toHaveValue(30)
+    act(() => store.getState().updateNode('n_ci', { wait_max_min: null } as never))
+    expect(wait).toHaveValue(null)
   })
 
   it('has a palette entry that adds a check node of kind ci', async () => {

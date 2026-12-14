@@ -306,7 +306,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
     () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, ciMerge: board?.tests_in === 'ci', mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot, nets: netMap, managerNotes, managerUndo, managerUndoing }),
-    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot, netMap, managerNotes, managerUndo, managerUndoing],
+    [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.tests_in, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot, netMap, managerNotes, managerUndo, managerUndoing],
   )
 
   // ---- drag & drop ------------------------------------------------------------------------------------------------
@@ -407,6 +407,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const reviewRun = reviewCard?.run?.review ? reviewCard.run : null
 
   const confirmCard = confirm ? cardsByNumber.get(confirm.number) : undefined
+  const holdCard = holdAsk ? cardsByNumber.get(holdAsk.number) : undefined
   const needsWorkflow = board?.runtime.needs_setup.includes('no_active_workflow') ?? false
 
   // remember the board for `/r/:repo` (browser-local)
@@ -546,6 +547,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
                   <AlertDialogTitle>Move #{holdAsk?.number} to Backlog?</AlertDialogTitle>
                   <AlertDialogDescription>
                     The umbrella has {holdAsk?.open} open sub-ticket{holdAsk?.open === 1 ? '' : 's'}. Holding them moves each one to this Backlog and cancels what is queued. Moving the umbrella to Ready queues them again.
+                    {holdCard && returnToBacklogConfirm(holdCard, columnsById.get(holdCard.column)) ? ` ${returnToBacklogConfirm(holdCard, columnsById.get(holdCard.column))}` : ''}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

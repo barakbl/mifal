@@ -56,19 +56,23 @@ export function useNotifyPref(): boolean {
 // --- one notification per item id, across tabs and reloads ---
 type Notified = Record<string, number>
 
-function prune(m: Notified, now: number): Notified {
-  const live = Object.entries(m).filter(([, t]) => now - t < KEEP_MS).sort((a, b) => b[1] - a[1]).slice(0, KEEP_MAX)
-  return Object.fromEntries(live)
+/** Drops stale and surplus entries, but never an id that is still listed (those are touched, so a long wait is not announced twice). */
+function prune(m: Notified, now: number, listed: Set<string>): Notified {
+  const kept = Object.entries(m).filter(([id, t]) => listed.has(id) || now - t < KEEP_MS)
+  const keep = kept.filter(([id]) => listed.has(id))
+  const room = Math.max(0, KEEP_MAX - keep.length)
+  const rest = kept.filter(([id]) => !listed.has(id)).sort((a, b) => b[1] - a[1]).slice(0, room)
+  return Object.fromEntries([...keep, ...rest])
 }
 
 function claimSync(ids: string[]): string[] {
   const now = Date.now()
-  const m = prune(read<Notified>(NOTIFIED_KEY, {}), now)
+  const raw = read<Notified>(NOTIFIED_KEY, {})
+  const listed = new Set(ids)
+  const m = prune(raw, now, listed)
   const won = ids.filter((id) => !(id in m))
-  if (won.length) {
-    for (const id of won) m[id] = now
-    write(NOTIFIED_KEY, m)
-  }
+  for (const id of listed) m[id] = now
+  write(NOTIFIED_KEY, m)
   return won
 }
 
