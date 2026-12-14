@@ -109,3 +109,24 @@ def test_a_lint_baseline_does_not_wait_behind_a_locked_test_baseline(brepo):
             return await asyncio.wait_for(svc.get(good, "bad.sh", h, env={}, timeout_s=30, use_slot=False), 30)
 
     assert asyncio.run(go()).status == "pass" and len(checks.calls) == 2 and checks.calls[1].use_slot is False
+
+
+def test_a_setup_at_another_sha_waits_for_a_running_lint_baseline(brepo):
+    project, git, bad, good = brepo
+    svc, _, _ = service(project, git, Scripted(passed()))
+    h = profile.script_hash(project.checks_dir / "bad.sh")
+
+    async def go():
+        assert await svc.get(good, "bad.sh", h, env={}, timeout_s=30)
+        svc._unlocked += 1  # a lint run is in the worktree without the lock
+        svc._unlocked_done.clear()
+        setup = asyncio.create_task(svc.get(bad, "bad.sh", h, env={}, timeout_s=30))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert svc._ready_sha is None and not setup.done()  # the switch to `bad` has not happened yet
+        svc._unlocked -= 1
+        svc._unlocked_done.set()
+        await setup
+        return svc._ready_sha
+
+    assert asyncio.run(go()) == bad

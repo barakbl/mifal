@@ -65,6 +65,9 @@ class BaselineService:
         self.paths = paths
         self.redactor = redactor or Redactor()
         self._lock = asyncio.Lock()
+        self._unlocked = 0  # lint/typecheck runs in the worktree without `_lock`; a setup at another sha waits for them
+        self._unlocked_done = asyncio.Event()
+        self._unlocked_done.set()
         self._ready_sha: str | None = None  # the sha the worktree currently holds, installed
         self._install_failed: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -145,7 +148,14 @@ class BaselineService:
             if not use_slot and self._ready_sha == base_sha and self.worktree.is_dir():
                 # lint and typecheck take no slot: with the worktree already set up at this sha they do not queue behind
                 # a test baseline that waits for a slot (#780). A setup at another sha clears `_ready_sha` first.
-                return await self._compute(base_sha, check_path, script_hash, env, timeout_s, use_slot)
+                self._unlocked += 1  # no await since the check above: a setup cannot slip in between
+                self._unlocked_done.clear()
+                try:
+                    return await self._compute(base_sha, check_path, script_hash, env, timeout_s, use_slot)
+                finally:
+                    self._unlocked -= 1
+                    if not self._unlocked:
+                        self._unlocked_done.set()
             async with self._lock:
                 hit = self.cached(base_sha, check_path, script_hash)  # a prefetch may have finished meanwhile
                 if hit is not None:
@@ -172,6 +182,7 @@ class BaselineService:
             return None
         if self._ready_sha != base_sha or not self.worktree.is_dir():
             self._ready_sha = None  # stays None when anything below is cancelled or fails
+            await self._unlocked_done.wait()  # lint runs still reading the old sha's files end first
             await asyncio.to_thread(git.ensure_detached_worktree, self.worktree, base_sha)
             prof = profile_mod.load_profile(self.project)
             if prof is not None and prof.install is not None and prof.install.command.strip():

@@ -136,3 +136,21 @@ def test_a_feedback_run_that_failed_after_it_started_still_counts(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_queued_feedback_runs_on_one_pr_read_it_once_per_pass():
+    from types import SimpleNamespace
+
+    from mifal.runtime.sync import Syncer
+
+    def record(ticket: str, number: int):
+        return SimpleNamespace(
+            ticket=ticket, seq=2, status="queued", started_at=None, kind="issue",
+            issue=SimpleNamespace(number=number), feedback=SimpleNamespace(kind="review", pr_number=7))
+
+    calls: list[int] = []
+    gh = SimpleNamespace(get_pr=lambda n: calls.append(n) or SimpleNamespace(state="open"))
+    rt = SimpleNamespace(index=SimpleNamespace(active=lambda: [record("1", 1), record("2", 2), record("3", 3)]),
+                         sync_may_touch=lambda number, started: True)
+    asyncio.run(Syncer(rt)._cancel_closed_queued(gh, set()))
+    assert calls == [7]
