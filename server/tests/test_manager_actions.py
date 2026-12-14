@@ -3,6 +3,8 @@ engine and fake GitHub where an action moves a card; a stub runtime where only t
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 from datetime import datetime, timezone
 
 import pytest
@@ -171,6 +173,84 @@ def test_park_undo_of_a_card_with_a_failed_run_starts_no_run(tmp_path):
         with pytest.raises(apply.ApplyError) as exc:
             await apply.undo_event(c, events(h.engine, "owner_choice", key)[-1].id)
         assert exc.value.status == 409 and h.rt.index.latest_for_issue(n).seq == before
+
+    go(main())
+
+
+def test_park_of_a_card_with_no_active_run_offers_no_undo(tmp_path):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        key = waiting(c, key="kpn", ticket=n, options=option("park"))
+        await apply.apply_option(c, key, 0)
+        undo_data = store.data_of(events(h.engine, "owner_choice", key)[-1])["undo"]
+        assert undo_data["undoable"] is False and "put back" in undo_data["why"]
+
+    go(main())
+
+
+def gated_park(monkeypatch, calls: dict, started: asyncio.Event, gate: asyncio.Event) -> None:
+    """`park` replaced by an action that counts its runs and undos, and waits on `gate` inside both."""
+    async def run(ctx, row, params, label):
+        calls["run"] += 1
+        started.set()
+        await gate.wait()
+        return actions.Outcome("parked", {"kind": "fake"})
+
+    async def undo_fn(ctx, data):
+        calls["undo"] += 1
+        started.set()
+        await gate.wait()
+        return "unparked"
+
+    monkeypatch.setitem(actions.ACTIONS, "park", dataclasses.replace(actions.ACTIONS["park"], run=run, undo=undo_fn))
+
+
+def test_two_concurrent_option_clicks_run_the_action_once(ctx, monkeypatch):
+    async def main():
+        c = stub(ctx)
+        calls = {"run": 0, "undo": 0}
+        started, gate = asyncio.Event(), asyncio.Event()
+        gated_park(monkeypatch, calls, started, gate)
+        key = waiting(ctx, key="kdc", ticket=3, options=option("park"))
+        first = asyncio.create_task(apply.apply_option(c, key, 0))
+        await started.wait()
+        with pytest.raises(apply.ApplyError) as exc:
+            await apply.apply_option(c, key, 0)
+        assert exc.value.status == 409
+        gate.set()
+        assert await first == "parked"
+        assert calls["run"] == 1 and len(events(ctx.engine, "owner_choice", key)) == 1
+        with pytest.raises(apply.ApplyError):  # a late click: the problem no longer waits
+            await apply.apply_option(c, key, 0)
+        assert calls["run"] == 1
+
+    go(main())
+
+
+def test_two_concurrent_undo_clicks_undo_once(ctx, monkeypatch):
+    async def main():
+        c = stub(ctx)
+        calls = {"run": 0, "undo": 0}
+        started, gate = asyncio.Event(), asyncio.Event()
+        gate.set()
+        gated_park(monkeypatch, calls, started, gate)
+        key = waiting(ctx, key="kdu", ticket=3, options=option("park"))
+        await apply.apply_option(c, key, 0)
+        event_id = events(ctx.engine, "owner_choice", key)[-1].id
+        gate.clear()
+        started.clear()
+        first = asyncio.create_task(apply.undo_event(c, event_id))
+        await started.wait()
+        with pytest.raises(apply.ApplyError) as exc:
+            await apply.undo_event(c, event_id)
+        assert exc.value.status == 409
+        gate.set()
+        assert await first == "unparked"
+        assert calls["undo"] == 1 and len(events(ctx.engine, "undo", key)) == 1
+        with pytest.raises(apply.ApplyError) as late:
+            await apply.undo_event(c, event_id)
+        assert "undone already" in late.value.message and calls["undo"] == 1
 
     go(main())
 

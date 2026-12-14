@@ -7,7 +7,9 @@ An umbrella with open stubs does not close.
 
 A stub whose ticket can no longer merge (it does not exist, is the run's own ticket, or was closed without a merged PR)
 is `orphaned` (issue #651): it asks the owner (attention item `stub`) to turn it into a ticket, re-point it or drop it.
-Statuses: `open | resolved | orphaned | dropped`. An orphaned stub keeps the umbrella open too.
+Statuses: `open | resolving | resolved | orphaned | dropped`. An orphaned stub keeps the umbrella open too.
+`resolving` is the claim on a stub while its follow-up ticket is created: it is never retried, so a crash between the
+created ticket and the mark leaves a missing follow-up rather than a duplicate one.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from ..db import IssueRow, RunRow, StubRow, utcnow
@@ -195,22 +198,37 @@ async def _resolve(rt: Runtime, gh: GitHub, row: StubRow) -> bool:
             return False  # its workflow is not active: tried again on the next pass
         # open issue, but no open PR to send the work back on: a follow-up ticket below
     title = f"{row.what}, now that #{row.waits_on} merged"
-    await _follow_up(rt, gh, row, owner, workflow_id, title, _followup_body(row), f"waited on #{row.waits_on}, which merged")
-    return True
+    created = await _follow_up(
+        rt, gh, row, owner, workflow_id, title, _followup_body(row), f"waited on #{row.waits_on}, which merged")
+    return created is not None
 
 
 async def _follow_up(
     rt: Runtime, gh: GitHub, row: StubRow, owner: int, workflow_id: str | None, title: str, body: str, why: str,
-) -> int:
-    """A follow-up ticket for a stub (Backlog on the owner's board, triage skipped) and the stub marked resolved."""
+) -> int | None:
+    """A follow-up ticket for a stub (Backlog on the owner's board, triage skipped) and the stub marked resolved.
+    The stub is claimed first (`resolving`), so a second caller gets None and no second ticket. When creating the ticket
+    fails the claim is given back; when the mark fails after the ticket exists the stub stays `resolving`."""
+    prior = row.status
+    if not await asyncio.to_thread(_set_status, rt, row.id, prior, "resolving"):
+        return None
     wf = workflow_id or next((m.id for m in rt.active_workflows()), None)
     meta = next((m for m in rt.active_workflows() if m.id == wf), None)
     labels = [*(meta.filter_labels if meta is not None else []), *([claim_label(wf)] if wf else [])]
     from .. import triage as triage_mod
 
-    created = await asyncio.to_thread(gh.create_issue, title[:200], body, list(dict.fromkeys(labels)))
-    triage_mod.mark_mifal_created(rt.engine, created.number)
-    await _mark(rt, row, f"follow-up #{created.number}", created.number)
+    try:
+        created = await asyncio.to_thread(gh.create_issue, title[:200], body, list(dict.fromkeys(labels)))
+        triage_mod.mark_mifal_created(rt.engine, created.number)
+    except BaseException:
+        await asyncio.shield(asyncio.to_thread(_set_status, rt, row.id, "resolving", prior))
+        raise
+    try:
+        await _mark(rt, row, f"follow-up #{created.number}", created.number)
+    except Exception:
+        log.error("stub %s of #%s: follow-up #%s created but the stub could not be marked; it stays resolving",
+                  where(row), row.run_ticket, created.number, exc_info=True)
+        raise
     try:
         await asyncio.to_thread(
             gh.create_comment, owner,
@@ -219,6 +237,14 @@ async def _follow_up(
     except Exception as exc:  # noqa: BLE001 - the comment is best effort; the stub is linked on the row
         log.info("could not link the stub follow-up on #%s: %s", owner, exc)
     return created.number
+
+
+def _set_status(rt: Runtime, stub_id: int | None, old: str, new: str) -> bool:
+    """One atomic `status old -> new` update; False when the row is not in `old` (somebody else got there first)."""
+    with Session(rt.engine) as s:
+        result = s.execute(update(StubRow).where(col(StubRow.id) == stub_id, col(StubRow.status) == old).values(status=new))
+        s.commit()
+        return result.rowcount == 1
 
 
 async def _mark(rt: Runtime, row: StubRow, resolution: str, ticket: int | None) -> None:
@@ -371,7 +397,10 @@ async def act(
             f"It waited on #{row.waits_on}, which will not merge: {row.resolution}.\n"
             + (f"\nOwner's note: {note}\n" if note else "")
         )
-        await _follow_up(rt, gh, row, owner, workflow_id, row.what, body, f"waited on #{row.waits_on} ({row.resolution})")
+        created = await _follow_up(
+            rt, gh, row, owner, workflow_id, row.what, body, f"waited on #{row.waits_on} ({row.resolution})")
+        if created is None:
+            raise StubError(f"stub {stub_id} is already being resolved")
     elif action == "repoint":
         if ticket is None:
             raise StubError("choose the ticket to wait on")
@@ -382,25 +411,27 @@ async def act(
         if problem is not None:
             raise StubError(problem)
 
-        def repoint() -> None:
+        def repoint() -> bool:
             with Session(rt.engine) as s:
-                fresh = s.get(StubRow, stub_id)
-                if fresh is not None:
-                    fresh.waits_on, fresh.status, fresh.resolution = ticket, "open", ""
-                    s.add(fresh)
-                    s.commit()
+                result = s.execute(update(StubRow).where(
+                    col(StubRow.id) == stub_id, col(StubRow.status) == "orphaned",
+                ).values(waits_on=ticket, status="open", resolution=""))
+                s.commit()
+                return result.rowcount == 1
 
-        await asyncio.to_thread(repoint)
+        if not await asyncio.to_thread(repoint):
+            raise StubError(f"stub {stub_id} is no longer orphaned")
     else:
-        def drop() -> None:
+        def drop() -> bool:
             with Session(rt.engine) as s:
-                fresh = s.get(StubRow, stub_id)
-                if fresh is not None:
-                    fresh.status, fresh.resolution, fresh.resolved_at = "dropped", note or "dropped by the owner", utcnow()
-                    s.add(fresh)
-                    s.commit()
+                result = s.execute(update(StubRow).where(
+                    col(StubRow.id) == stub_id, col(StubRow.status) == "orphaned",
+                ).values(status="dropped", resolution=note or "dropped by the owner", resolved_at=utcnow()))
+                s.commit()
+                return result.rowcount == 1
 
-        await asyncio.to_thread(drop)
+        if not await asyncio.to_thread(drop):
+            raise StubError(f"stub {stub_id} is no longer orphaned")
     with Session(rt.engine) as s:
         out = s.get(StubRow, stub_id)
         assert out is not None

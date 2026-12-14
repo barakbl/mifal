@@ -404,7 +404,7 @@ async def _park(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: st
     latest = _runtime(ctx).index.latest_for_issue(n)
     had_run = latest is not None and latest.status in ACTIVE_STATUSES
     await _runtime(ctx).move_issue(n, MoveIssueRequest(to="backlog"))
-    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if workflow else None
+    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if workflow and had_run else None
     return Outcome(f"Moved #{n} to the Backlog.", undo)
 
 

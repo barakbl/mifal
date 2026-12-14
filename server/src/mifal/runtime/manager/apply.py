@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
@@ -20,10 +22,29 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.manager")
 
 
+#: clicks being applied right now: ("p", engine, problem key) or ("u", engine, event id). One event loop, so the check
+#: and the add (no `await` between them) cannot interleave; a second click while the first runs is refused with 409.
+_inflight: set[tuple[str, int, str | int]] = set()
+
+
+@contextmanager
+def _claim(kind: str, ctx: RepoContext, ident: str | int) -> Iterator[None]:
+    token = (kind, id(ctx.engine), ident)
+    if token in _inflight:
+        raise ApplyError(409, "Another click is already being applied. Wait for it to finish.")
+    _inflight.add(token)
+    try:
+        yield
+    finally:
+        _inflight.discard(token)
+
+
 def undo_data(action: ManagerAction, outcome: Outcome) -> dict[str, Any]:
     """What the `action` event stores about Undo: the data the undo needs, or why there is none."""
     if outcome.undo is not None and action.undo is not None:
         return {"undoable": True, **outcome.undo}
+    if action.undo is not None:  # the action can be undone in general, but this time there was nothing to put back
+        return {"undoable": False, "why": "there was nothing to put back this time"}
     return {"undoable": False, "why": action.no_undo or "it cannot be put back"}
 
 
@@ -61,24 +82,27 @@ async def apply_option(ctx: RepoContext, key: str, index: int, params: dict[str,
     problem `handling` (the next sweeps resolve it when its cause is gone). Returns a message for the owner.
     `params` is the owner's edit of the option's parameters (an answer they rewrote): it replaces them, and the edit is
     what the brain learns from."""
-    row, option = option_of(ctx, key, index)
-    offered = option.get("params") if isinstance(option.get("params"), dict) else {}
-    edited = params is not None and params != offered
-    return await _apply(
-        ctx, row, str(option.get("action")), params if params is not None else option.get("params"),
-        str(option.get("label") or option.get("action")), {"option": index, **({"edited_from": offered} if edited else {})},
-    )
+    with _claim("p", ctx, key):  # the state is read inside the claim, and set before it is given back
+        row, option = option_of(ctx, key, index)
+        offered = option.get("params") if isinstance(option.get("params"), dict) else {}
+        edited = params is not None and params != offered
+        return await _apply(
+            ctx, row, str(option.get("action")), params if params is not None else option.get("params"),
+            str(option.get("label") or option.get("action")),
+            {"option": index, **({"edited_from": offered} if edited else {})},
+        )
 
 
 async def apply_action(ctx: RepoContext, key: str, name: str, params: Any, label: str) -> str:
     """The owner confirms an action the chat proposed (Discuss): the same catalog, levels, Undo and log as a click on one
     of the options. 404 unknown problem; 409 when the problem is settled, the action is unknown or turned off."""
-    row = store.get_problem(ctx.engine, key)
-    if row is None:
-        raise ApplyError(404, "Unknown problem")
-    if row.state not in ("open", "waiting_owner", "handling"):
-        raise ApplyError(409, "This problem is settled")
-    return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"})
+    with _claim("p", ctx, key):
+        row = store.get_problem(ctx.engine, key)
+        if row is None:
+            raise ApplyError(404, "Unknown problem")
+        if row.state not in ("open", "waiting_owner", "handling"):
+            raise ApplyError(409, "This problem is settled")
+        return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"})
 
 
 def _run_state(ctx: RepoContext, row: ManagerProblemRow) -> str | None:
@@ -166,36 +190,37 @@ async def undo_event(ctx: RepoContext, event_id: int) -> str:
     """Take back an applied action (the manager's own, or the owner's click). 404 unknown event; 409 when it has no
     Undo, was undone already, or the state no longer allows it. Undo is logged; the cause goes back to `open` and from
     then on the manager only suggests for it (an Undo is the owner saying no), so Undo never buys more automatic tries."""
-    event = store.get_event(ctx.engine, event_id)
-    if event is None or event.kind not in ("action", "owner_choice"):
-        raise ApplyError(404, "Unknown action")
-    data = store.data_of(event)
-    undo = data.get("undo")
-    action = ACTIONS.get(str(data.get("action")))
-    if not isinstance(undo, dict) or not undo.get("undoable") or action is None or action.undo is None:
-        why = undo.get("why") if isinstance(undo, dict) else None
-        raise ApplyError(409, f"This cannot be undone{': ' + str(why) if why else ''}")
-    if data.get("undone"):
-        raise ApplyError(409, "This was undone already")
-    try:
-        message = await _undo(ctx, action, undo)
-    except ApplyError:
-        raise
-    now = _runtime(ctx).manager_clock()
-    undo_id = store.add_event(
-        ctx.engine, "undo", f"Undone: {data.get('label') or action.name}. {message}", at=now,
-        problem_key=event.problem_key, ticket=event.ticket, link=event.link,
-        data={"of": event_id, "action": action.name, "result": message},
-    )
-    store.mark_undone(ctx.engine, event_id, undo_id)
-    if event.problem_key:
-        row = store.get_problem(ctx.engine, event.problem_key)
-        if row is not None and row.state != "resolved":
-            store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, load_manager(ctx.project).max_auto_per_cause))
-            store.set_state(ctx.engine, row.key, "open")
-            learn.record_choice(ctx, row, "undone", choice=f"undid {data.get('action')}: {data.get('label') or ''}")
-    ctx.bus.attention()
-    return message
+    with _claim("u", ctx, event_id):  # the `undone` check below is read inside the claim, `mark_undone` runs in it
+        event = store.get_event(ctx.engine, event_id)
+        if event is None or event.kind not in ("action", "owner_choice"):
+            raise ApplyError(404, "Unknown action")
+        data = store.data_of(event)
+        undo = data.get("undo")
+        action = ACTIONS.get(str(data.get("action")))
+        if not isinstance(undo, dict) or not undo.get("undoable") or action is None or action.undo is None:
+            why = undo.get("why") if isinstance(undo, dict) else None
+            raise ApplyError(409, f"This cannot be undone{': ' + str(why) if why else ''}")
+        if data.get("undone"):
+            raise ApplyError(409, "This was undone already")
+        try:
+            message = await _undo(ctx, action, undo)
+        except ApplyError:
+            raise
+        now = _runtime(ctx).manager_clock()
+        undo_id = store.add_event(
+            ctx.engine, "undo", f"Undone: {data.get('label') or action.name}. {message}", at=now,
+            problem_key=event.problem_key, ticket=event.ticket, link=event.link,
+            data={"of": event_id, "action": action.name, "result": message},
+        )
+        store.mark_undone(ctx.engine, event_id, undo_id)
+        if event.problem_key:
+            row = store.get_problem(ctx.engine, event.problem_key)
+            if row is not None and row.state != "resolved":
+                store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, load_manager(ctx.project).max_auto_per_cause))
+                store.set_state(ctx.engine, row.key, "open")
+                learn.record_choice(ctx, row, "undone", choice=f"undid {data.get('action')}: {data.get('label') or ''}")
+        ctx.bus.attention()
+        return message
 
 
 async def _undo(ctx: RepoContext, action: ManagerAction, undo: dict[str, Any]) -> str:
