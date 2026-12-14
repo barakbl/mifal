@@ -3,6 +3,7 @@ import { FlaskConicalIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { Hint } from '@/components/hint'
+import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { api, qk } from '@/lib/api/client'
 import type { FlakyState, FlakyTest } from '@/lib/api/types'
@@ -16,7 +17,7 @@ const STATE_CLS: Record<FlakyState, string> = {
   fixed: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
 }
 
-const STATE_LABEL: Record<FlakyState, string> = { active: 'flaky', quarantined: 'quarantined', dormant: 'dormant', fixed: 'fixed' }
+const STATE_LABEL: Record<FlakyState, string> = { active: 'active', quarantined: 'quarantined', dormant: 'dormant', fixed: 'fixed' }
 
 const TABS: { state: FlakyState; label: string }[] = [
   { state: 'active', label: 'Active' },
@@ -50,6 +51,11 @@ function lastSource(t: FlakyTest): string {
   return o ? (SOURCE_LABEL[o.source] ?? 'CI') : '—'
 }
 
+/** True when the occurrences came from more than one place, so the newest one is worth naming. */
+function hasManySources(t: FlakyTest): boolean {
+  return new Set(t.occurrences.map((o) => SOURCE_LABEL[o.source] ?? 'CI')).size > 1
+}
+
 /** "Last seen" of a row; a dormant one says since when it has been quiet. */
 function lastSeen(t: FlakyTest): string {
   return t.state === 'dormant' ? `not seen since ${day(t.last_seen)}` : day(t.last_seen)
@@ -61,15 +67,17 @@ function FailureText({ t }: { t: FlakyTest }) {
   if (!occ) return null
   return (
     <details data-testid="flaky-excerpt" className="mt-1 font-sans">
-      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Failure text</summary>
+      <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Failure text · {SOURCE_LABEL[occ.source] ?? 'CI'} · {day(occ.date)}</summary>
       <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 text-xs break-words whitespace-pre-wrap">{occ.excerpt}</pre>
     </details>
   )
 }
 
-/** "Seen in 2 runs (1 under load)": one run counts once, whatever the sources. */
-function seenRuns(t: FlakyTest): string {
-  const base = `Seen in ${t.runs} ${t.runs === 1 ? 'run' : 'runs'}`
+/** "Seen in 2 runs (1 under load)": one run counts once, whatever the sources. The card (`long`) says the window out loud,
+ * because a tooltip is out of reach on touch. */
+function seenRuns(t: FlakyTest, long = false): string {
+  const base = long && t.runs === 0 ? 'Not seen in a run in the last 7 days'
+    : `Seen in ${t.runs} ${t.runs === 1 ? 'run' : 'runs'}${long ? ' in the last 7 days' : ''}`
   return t.load_runs > 0 ? `${base} (${t.load_runs} under load)` : base
 }
 
@@ -132,6 +140,14 @@ export function FlakyTestsPanel() {
       </div>
     )
   }
+  if (query.isPending) {
+    return (
+      <section data-testid="flaky-skeleton" aria-busy="true" aria-label="Loading the flaky tests" className="mb-8">
+        <Skeleton className="mb-3 h-6 w-40" />
+        <Skeleton className="h-24 w-full" />
+      </section>
+    )
+  }
   const every = query.data ?? []
   if (every.length === 0) return null
   const counts = Object.fromEntries(TABS.map((t) => [t.state, every.filter((r) => r.state === t.state).length])) as Record<FlakyState, number>
@@ -157,7 +173,7 @@ export function FlakyTestsPanel() {
         ))}
       </div>
       {shown.length === 0 && (
-        <p data-testid="flaky-empty" className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">No {state} flaky tests</p>
+        <p data-testid="flaky-empty" role="status" className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">No {state} flaky tests</p>
       )}
       {shown.length > 0 && <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
         <table className="w-full text-sm">
@@ -167,7 +183,6 @@ export function FlakyTestsPanel() {
               <th scope="col" className="px-3 py-2 font-medium">State</th>
               <th scope="col" className="px-3 py-2 font-medium"><Hint text="Runs in the last 7 days">Seen in runs</Hint></th>
               <th scope="col" className="px-3 py-2 font-medium">Source</th>
-              <th scope="col" className="px-3 py-2 font-medium">Last source</th>
               <th scope="col" className="px-3 py-2 font-medium">Last seen</th>
               <th scope="col" className="px-3 py-2 font-medium">In quarantine</th>
               <th scope="col" className="px-4 py-2 font-medium">Fix ticket</th>
@@ -179,8 +194,9 @@ export function FlakyTestsPanel() {
                 <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /><Occurrences t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
                 <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs"><Hint text="Runs in the last 7 days">{seenRuns(t)}</Hint></td>
-                <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-source">{seenIn(t)}</td>
-                <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-last-source">{lastSource(t)}</td>
+                <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-source">{seenIn(t)}
+                  {hasManySources(t) && <span className="block text-xs text-muted-foreground" data-testid="flaky-last-source">latest: {lastSource(t)}</span>}
+                </td>
                 <td className="px-3 py-2 whitespace-nowrap">{lastSeen(t)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{quarantine(t)}</td>
                 <td className="px-4 py-2"><Ticket t={t} repo={repo} /></td>
@@ -197,7 +213,7 @@ export function FlakyTestsPanel() {
             <FailureText t={t} />
             <Occurrences t={t} />
             <span className="text-xs text-muted-foreground">
-              {seenRuns(t)} · seen in {seenIn(t)} · last source {lastSource(t)} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
+              {seenRuns(t, true)} · seen in {seenIn(t)}{hasManySources(t) ? ` (latest: ${lastSource(t)})` : ''} · {t.state === 'dormant' ? lastSeen(t) : `last seen ${day(t.last_seen)}`} · in quarantine {quarantine(t)} · fix ticket <Ticket t={t} repo={repo} />
             </span>
           </li>
         ))}

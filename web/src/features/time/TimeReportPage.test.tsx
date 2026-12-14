@@ -1,10 +1,12 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import type { PhaseStat, TimeReport } from '@/lib/api/types'
-import TimeReportPage, { fmtMs } from './TimeReportPage'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import TimeReportPage, { PHASE_COLORS, fmtMs } from './TimeReportPage'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -103,5 +105,42 @@ describe('TimeReportPage', () => {
     expect(await screen.findByTestId('time-error')).toHaveTextContent('boom')
     await user.click(screen.getByRole('button', { name: /retry/i }))
     expect(await screen.findByTestId('time-summary')).toBeInTheDocument()
+  })
+
+  it('keeps the old report on screen while a new Last N loads', async () => {
+    m.getTimeReport.mockResolvedValueOnce(report()).mockReturnValue(new Promise(() => {}))
+    const user = userEvent.setup()
+    open()
+    await screen.findByTestId('time-summary')
+    await user.selectOptions(screen.getByLabelText('How many tickets'), '10')
+    await waitFor(() => expect(m.getTimeReport).toHaveBeenLastCalledWith({ repo: [], last: 10 }))
+    expect(screen.getByTestId('time-summary')).toBeInTheDocument()
+    expect(screen.queryByTestId('time-skeleton')).toBeNull()
+    expect(screen.getByTestId('time-summary').closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('tells when a refresh failed and keeps the last report, with a retry', async () => {
+    m.getTimeReport.mockResolvedValueOnce(report()).mockRejectedValueOnce(new Error('boom')).mockResolvedValue(report())
+    const user = userEvent.setup()
+    const { qc } = open()
+    await screen.findByTestId('time-summary')
+    void act(() => qc.invalidateQueries({ queryKey: ['time-report'] }))
+    const notice = await screen.findByTestId('time-refresh-error')
+    expect(notice).toHaveTextContent('Couldn’t refresh the time report')
+    expect(screen.getByTestId('time-summary')).toBeInTheDocument()
+    await user.click(within(notice).getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(screen.queryByTestId('time-refresh-error')).toBeNull())
+  })
+
+  it('takes its phase colours from CSS variables that exist in light and dark', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8')
+    const light = css.slice(css.indexOf(':root {'), css.indexOf('.dark {'))
+    const dark = css.slice(css.indexOf('.dark {'))
+    for (const [id, v] of Object.entries(PHASE_COLORS)) {
+      expect(v).toBe(`var(--phase-${id})`)
+      expect(light).toContain(`--phase-${id}:`)
+      expect(dark).toContain(`--phase-${id}:`)
+    }
+    expect(light).toContain('--phase-other:')
   })
 })

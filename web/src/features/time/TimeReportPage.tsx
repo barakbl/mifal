@@ -1,5 +1,5 @@
 import { Hint } from '@/components/hint'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowLeftIcon, RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
@@ -15,26 +15,19 @@ import { cn } from '@/lib/utils'
 const LASTS = [10, 20, 50, 100]
 const DEFAULT_LAST = 20
 
-/** One colour per phase (the same order as the server); the legend and the bars share it. */
-export const PHASE_COLORS: Record<string, string> = {
-  run_wait: '#94a3b8',
-  planning: '#38bdf8',
-  coding: '#0ea5e9',
-  lint: '#a3e635',
-  typecheck: '#84cc16',
-  test_wait: '#fbbf24',
-  tests: '#f97316',
-  baseline: '#fb923c',
-  review: '#a78bfa',
-  needs_input: '#cbd5e1',
-  feedback: '#2563eb',
-  merge_wait: '#fda4af',
-  rebase: '#34d399',
-  conflict_fix: '#10b981',
-  merge_tests: '#ea580c',
-  ci: '#14b8a6',
-  merge: '#059669',
-}
+/** One colour per phase (the same order as the server); the legend and the bars share it. The values are CSS variables
+ * (`--phase-<id>` in index.css) with a light and a dark value, grouped by hue. */
+export const PHASE_COLORS: Record<string, string> = Object.fromEntries(
+  ['run_wait', 'planning', 'coding', 'lint', 'typecheck', 'test_wait', 'tests', 'baseline', 'review', 'needs_input', 'feedback', 'merge_wait', 'rebase', 'conflict_fix', 'merge_tests', 'ci', 'merge']
+    .map((id) => [id, `var(--phase-${id})`]),
+)
+
+const OTHER_COLOR = 'var(--phase-other)'
+const phaseColor = (id: string) => PHASE_COLORS[id] ?? OTHER_COLOR
+
+/** Pale phases get an inset ring so they stay visible against the muted bar in light mode. */
+const PALE = new Set(['run_wait', 'test_wait', 'needs_input', 'merge_wait', 'planning', 'lint'])
+const ringFor = (id: string) => (PALE.has(id) ? 'ring-1 ring-inset ring-foreground/20' : '')
 
 export function fmtMs(ms: number): string {
   const s = Math.round(ms / 1000)
@@ -70,7 +63,7 @@ function Legend({ phases }: { phases: PhaseStat[] }) {
     <ul data-testid="time-legend" className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
       {phases.map((p) => (
         <li key={p.id} className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2.5 rounded-sm" style={{ background: PHASE_COLORS[p.id] ?? '#94a3b8' }} />
+          <span aria-hidden className={cn('size-2.5 rounded-sm', ringFor(p.id))} style={{ background: phaseColor(p.id) }} />
           {p.label}
         </li>
       ))}
@@ -95,8 +88,8 @@ function TicketBar({ t, max, labels }: { t: TicketTime; max: number; labels: Map
       {ids.map((id) => (
         <Hint key={id} text={`${labels.get(id) ?? id}: ${fmtMs(t.phases[id])}${t.high_load.includes(id) ? ' (the load was above the core count)' : ''}`}><span
           data-testid={`seg-${id}`}
-          className={cn('h-full', t.high_load.includes(id) && 'bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgb(0_0_0/0.18)_3px_5px)]')}
-          style={{ width: `${(t.phases[id] / t.total_ms) * 100}%`, backgroundColor: PHASE_COLORS[id] ?? '#94a3b8' }}
+          className={cn('h-full', ringFor(id), t.high_load.includes(id) && 'bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgb(0_0_0/0.18)_3px_5px)]')}
+          style={{ width: `${(t.phases[id] / t.total_ms) * 100}%`, backgroundColor: phaseColor(id) }}
         >
           {t.phases[id] / t.total_ms >= 0.3 && (
             <span aria-hidden className="block truncate px-1.5 text-[10px] leading-5 font-medium text-white [text-shadow:0_0_2px_rgb(0_0_0/0.6)]">
@@ -141,7 +134,7 @@ function PhaseTable({ phases, total }: { phases: PhaseStat[]; total: number }) {
           {phases.map((p) => (
             <tr key={p.id} className="border-b last:border-b-0">
               <td className="px-3 py-2">
-                <span aria-hidden className="mr-2 inline-block size-2.5 rounded-sm align-middle" style={{ background: PHASE_COLORS[p.id] ?? '#94a3b8' }} />
+                <span aria-hidden className={cn('mr-2 inline-block size-2.5 rounded-sm align-middle', ringFor(p.id))} style={{ background: phaseColor(p.id) }} />
                 {p.label}
                 {p.high_load_tickets > 0 && <> <LoadFlag label={`Ran above the core count in ${p.high_load_tickets} ticket${p.high_load_tickets === 1 ? '' : 's'}`} /></>}
               </td>
@@ -229,6 +222,7 @@ export default function TimeReportPage() {
   const q = useQuery({
     queryKey: qk.timeReport(repo, last),
     queryFn: () => api.getTimeReport({ repo: repo ? [repo] : [], last }),
+    placeholderData: keepPreviousData,
   })
   const repos = useRepos().data?.repos ?? []
   const setRepo = (id: string) => {
@@ -291,7 +285,17 @@ export default function TimeReportPage() {
         ) : !q.data ? (
           <Loading />
         ) : (
-          <Report data={q.data} showRepo={!repo && q.data.repos.length > 1} />
+          <div aria-busy={q.isPlaceholderData} className={cn('flex flex-col gap-4 transition-opacity', q.isPlaceholderData && 'opacity-60')}>
+            {q.isError && (
+              <div role="alert" data-testid="time-refresh-error" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
+                <span className="flex items-center gap-2"><TriangleAlertIcon className="size-4 shrink-0 text-destructive" aria-hidden /> Couldn’t refresh the time report. Showing the last result.</span>
+                <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void q.refetch()} disabled={q.isFetching}>
+                  <RotateCwIcon className={q.isFetching ? 'animate-spin' : ''} /> Retry
+                </Button>
+              </div>
+            )}
+            <Report data={q.data} showRepo={!repo && q.data.repos.length > 1} />
+          </div>
         )}
       </main>
     </div>
