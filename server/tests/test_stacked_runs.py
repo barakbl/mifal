@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 from engine_stubs import Harness, sh, wait_for
 from sqlmodel import Session
 
@@ -1021,6 +1022,7 @@ def test_the_step_record_is_cleared_when_a_step_succeeds_or_fails(tmp_path, monk
             asyncio.run(main(kind, fail))
 
 
+@pytest.mark.quarantine  # hangs on the check-slot wait, and its --reruns retry has no timeout (Tests steps stuck up to 100 min); fix and unmark in #836
 def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path, monkeypatch):
     """#383: one retry of a failed command, as the merge turn does; a failure after that is reported with both tries."""
     from types import SimpleNamespace
