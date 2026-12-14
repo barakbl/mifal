@@ -120,8 +120,10 @@ def test_placement_per_run_state(project, engine, runtime):
     add_issue(engine, 13)  # failed
     write_run(project, engine, "13", 1, status="failed", workflow=factory, workflow_id="default", workflow_version=1,
               error=RunError(reason="retries_exhausted", message="Run tests failed 4 times"))
-    add_issue(engine, 14)  # cancelled
-    write_run(project, engine, "14", 1, status="cancelled", workflow=factory, workflow_id="default", workflow_version=1)
+    add_issue(engine, 14)  # cancelled after it started
+    write_run(project, engine, "14", 1, status="cancelled", workflow=factory, workflow_id="default", workflow_version=1, started_at=iso_ago(60))
+    add_issue(engine, 17)  # cancelled before it started (held in Backlog): the run does not decide the column
+    write_run(project, engine, "17", 1, status="cancelled", workflow=factory, workflow_id="default", workflow_version=1)
     add_issue(engine, 15, labels=["mifal:ready"])  # failed before, re-queued by label
     write_run(project, engine, "15", 1, status="failed", workflow=factory, workflow_id="default", workflow_version=1)
     add_issue(engine, 16, state="closed")  # closed with a finished run
@@ -134,6 +136,7 @@ def test_placement_per_run_state(project, engine, runtime):
     assert by[13].column == "failed" and by[13].run.error.reason == "retries_exhausted"
     assert by[13].run.error.message == "Run tests failed 4 times"
     assert by[14].column == "failed"
+    assert by[17].column == "backlog" and by[17].run is None
     assert by[15].column == "ready"
     assert by[16].column == "done" and by[16].state == "closed"
 

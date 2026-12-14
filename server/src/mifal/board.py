@@ -27,7 +27,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
 from .risk_diff import effective_risk, row_diff_risk
 from .runtime import progress as progress_mod
 from .runtime.labels import trigger_label
-from .runtime.runindex import is_review_run, is_withdrawn_feedback, run_duration_ms
+from .runtime.runindex import is_cancelled_unstarted, is_review_run, is_withdrawn_feedback, run_duration_ms
 from .runtime.status_comment import review_comment_url
 from .settings import load_settings
 from .schemas import (
@@ -660,6 +660,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             continue  # a rerun of the reviews changes nothing about the card
         if is_withdrawn_feedback(r.kind, r.status, r.started_at):
             continue  # a feedback run cancelled before it started: the card is as it was
+        if is_cancelled_unstarted(r.kind, r.status, r.started_at):
+            continue  # a queued run held in Backlog: the card shows as if it did not exist
         if r.workflow_id not in (None, workflow_id):
             continue  # a run of another workflow (the issue was moved here since): not this board's history
         if n not in latest or r.seq > latest[n].seq:

@@ -157,7 +157,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 // ---- actions ----------------------------------------------------------------------------
 
 export type CardAction =
-  | 'send_ready' | 'move_backlog' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
+  | 'send_ready' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back'
   | 'move_up' | 'move_down' | 'move_top'
 
@@ -195,22 +195,22 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (kind === 'backlog') {
     out.push('send_ready')
     // a claimed issue (e.g. just moved here) can be handed back to every backlog
-    if (card.workflow_id) out.push('move_backlog')
+    if (card.workflow_id) out.push('move_backlog', 'back_to_triage')
   }
-  if (kind === 'ready') out.push('move_backlog')
+  if (kind === 'ready') out.push('move_backlog', 'back_to_triage')
   if (isFlowColumn(column)) {
     if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
-    out.push('move_backlog')
+    out.push('move_backlog', 'back_to_triage')
   }
   if (kind === 'review') {
     // runtime-driven column: answer it, or hand it back (the waiting run is cancelled)
     if (card.run?.review && !card.run.review.answered) out.push('answer')
-    out.push('move_backlog')
+    out.push('move_backlog', 'back_to_triage')
   }
   if (kind === 'failed') {
     out.push('retry_scratch')
     if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
-    out.push('move_backlog')
+    out.push('move_backlog', 'back_to_triage')
     out.push('close_failed')
   }
   // an open PR can have its reviews redone without a new plan or code (not while a run is going, nor for failed work)
@@ -246,6 +246,7 @@ export type DropPlan =
   | { type: 'ready'; before: number | null; reorder: boolean }
   | { type: 'retry' }
   | { type: 'merge'; before: number | null }
+  | { type: 'backlog' }
 
 export type LineMove = 'up' | 'down' | 'top'
 
@@ -332,7 +333,8 @@ export function planDrop(
     const move = lineMovePlan(board, card, { over: overCard })
     return 'before' in move ? { type: 'merge', before: move.before } : null
   }
-  return null // Backlog is never a drop target: "Return to backlog" is a card action
+  if (target.kind === 'backlog') return from.kind === 'ready' || from.kind === 'failed' || isFlowColumn(from) ? { type: 'backlog' } : null
+  return null
 }
 
 /** Cards of the Review column are runtime-driven: they can't be dragged out (answer them or use the menu). */
@@ -343,12 +345,13 @@ export function isDraggable(column: Pick<BoardColumn, 'kind'> | undefined, card?
 }
 
 /** Can the card be dropped onto the `target` column at all? (drives the drop affordance). Ready is a target: start
- * (from Backlog), reorder (inside Ready) and retry (from Failed). Merge is one for a reorder of the line. Backlog never is. */
+ * (from Backlog), reorder (inside Ready) and retry (from Failed). Merge is one for a reorder of the line. Backlog is one from Ready, Failed and the flow columns (the card keeps its board). */
 export function canDropOn(board: Board, card: BoardCard, target: BoardColumn): boolean {
   const from = board.columns.find((c) => c.id === card.column)
   if (!from) return false
   if (target.kind === 'ready') return from.kind === 'backlog' || from.kind === 'ready' || from.kind === 'failed'
   if (target.kind === 'done') return from.kind === 'done' && inMergeLine(card) && !inTurn(card)
+  if (target.kind === 'backlog') return from.kind === 'ready' || from.kind === 'failed' || isFlowColumn(from)
   return false
 }
 
@@ -361,10 +364,9 @@ export function hasActiveRun(card: BoardCard): boolean {
 
 const STATUS_WORD: Record<string, string> = { queued: 'Queued', running: 'Running', waiting: 'Waiting', interrupted: 'Interrupted' }
 
-/** Why the `target` column refuses the dragged card, for the hover hint (null = it accepts it). Backlog has no hint:
- * it is not a drop target at all. */
+/** Why the `target` column refuses the dragged card, for the hover hint (null = it accepts it). */
 export function dropRefusal(board: Board, card: BoardCard, target: BoardColumn): string | null {
-  if (target.kind === 'backlog' || canDropOn(board, card, target)) return null
+  if (canDropOn(board, card, target)) return null
   const from = board.columns.find((c) => c.id === card.column)
   if (target.kind === 'done' && target.id === card.column) {
     return inTurn(card) ? 'In turn: it can’t move' : 'Only the cards in line can be reordered'
@@ -433,9 +435,20 @@ export function optimisticMerge(board: Board, number: number, before: number | n
   return { ...board, cards }
 }
 
+/** Move to this board's Backlog (the server keeps the claim, cancels the runs, queues none). */
 export function optimisticBacklog(board: Board, number: number): Board {
-  const cards = board.cards.map((c) => (c.number === number ? { ...c, column: BACKLOG, run: null, queue_pos: null, workflow_id: null } : c))
+  const cards = board.cards.map((c) => (c.number === number ? { ...c, column: BACKLOG, run: null, queue_pos: null, tracking: false } : c))
   return { ...board, cards, columns: recount(board.columns, cards) }
+}
+
+/** "Back to Triage": no board now, so the card leaves this board. */
+export function optimisticTriage(board: Board, number: number): Board {
+  return optimisticRemove(board, number)
+}
+
+/** Open sub-tickets of an umbrella card (0 for anything else): what "Hold the N sub-tickets too" would hold. */
+export function openSubTickets(card: Pick<BoardCard, 'umbrella' | 'sub_total' | 'sub_done'>): number {
+  return card.umbrella ? Math.max(0, (card.sub_total ?? 0) - (card.sub_done ?? 0)) : 0
 }
 
 /** The card leaves this board (it was handed to another workflow). */

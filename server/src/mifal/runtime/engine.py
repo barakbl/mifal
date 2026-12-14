@@ -2508,8 +2508,10 @@ class Runtime:
     # ---- moving issues (docs/workflows.md §4) ----------------------------------------------
 
     async def move_issue(self, number: int, req: MoveIssueRequest) -> str | None:
-        """`to: ready` claims the issue for `req.workflow` and queues a run on its active version; `to: backlog`
-        returns it (cancels the active run, removes trigger/failed/claim labels, clears the claim).
+        """`to: ready` claims the issue for `req.workflow` and queues a run on its active version; `to: backlog` with a
+        workflow keeps it on that board's Backlog (cancels the active or queued run, queues none; an umbrella with
+        `hold_sub_tickets` holds its open sub-tickets the same way); `to: triage` (or backlog without a workflow)
+        returns it to the Triage page (cancels the active run, removes trigger/failed/claim labels, clears the claim).
 
         Returns the workflow whose board shows the result: the target workflow, or the previous owner after a return
         (None when it had none). Raises `GitHubNotConfigured`, `WorkflowNotFound`, `WorkflowInactive`,
@@ -2518,8 +2520,16 @@ class Runtime:
         if gh is None:
             raise GitHubNotConfigured()
         async with self.issue_guard(number):  # a sync pass in flight must not re-derive a claim from stale labels
-            if req.to == "backlog":
+            if req.to == "triage" or (req.to == "backlog" and not req.workflow):
                 return await self._return_to_backlog(gh, number)
+            if req.to == "backlog":  # Backlog keeps the board: the claim_issue semantics
+                assert req.workflow is not None
+                self.load_active(req.workflow)  # WorkflowNotFound / WorkflowInactive
+                if req.hold_sub_tickets and umbrella_mod.is_umbrella_issue(self, number):
+                    await self._hold_sub_tickets(gh, number, req.workflow)
+                await self._claim_locked(gh, number, req.workflow)
+                self.bus.board()
+                return req.workflow
             if req.to == "merge":
                 return await self._move_in_merge_line(number, req)
             if not req.workflow:
@@ -2670,23 +2680,46 @@ class Runtime:
             raise GitHubNotConfigured()
         self.load_active(workflow_id)
         async with self.issue_guard(number):
-            owner = self._owner_of(number)
-            if self._active_run(number) is not None:
-                await self.cancel_issue(number)
-            detail = await asyncio.to_thread(gh.get_issue, number)
-            old = [x for x in detail.labels if x.startswith("mifal:wf:") and x != claim_label(workflow_id)]
-            remove = list(dict.fromkeys([DEFAULT_TRIGGER, FAILED, *self._known_triggers(owner), *old]))
-            await asyncio.to_thread(gh.remove_labels, number, remove)
-            await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
-            with Session(self.engine) as s:
-                if s.get(IssueRow, number) is None:
-                    row = IssueRow(number=number)
-                    apply_issue(row, detail)
-                    s.add(row)
-                    s.commit()
-            self._set_claim(number, workflow_id, remove=remove, add=[claim_label(workflow_id)], ready=False)
-            self._settle_triage(number, workflow_id, "board")
+            await self._claim_locked(gh, number, workflow_id)
         self.bus.board()
+
+    async def _hold_sub_tickets(self, gh: Any, number: int, workflow_id: str) -> None:
+        """Umbrella to Backlog: move each open sub-ticket (not claimed by another workflow) to the board's Backlog.
+        One failing sub-ticket does not stop the others."""
+        subs = await asyncio.to_thread(gh.list_sub_issues, number)
+        for sub in subs:
+            if sub.state != "open":
+                continue
+            owner = self._owner_of(sub.number)
+            if owner is not None and owner != workflow_id:
+                continue  # claimed by another workflow
+            try:
+                async with self.issue_guard(sub.number):
+                    await self._claim_locked(gh, sub.number, workflow_id)
+            except Exception as exc:  # noqa: BLE001 - one sub-ticket must not stop the others
+                log.warning("could not hold #%s of umbrella #%s: %s", sub.number, number, exc)
+
+    async def _claim_locked(self, gh: Any, number: int, workflow_id: str) -> None:
+        """The body of `claim_issue`; the caller holds the issue guard."""
+        owner = self._owner_of(number)
+        if self._active_run(number) is not None:
+            await self.cancel_issue(number)
+        detail = await asyncio.to_thread(gh.get_issue, number)
+        old = [x for x in detail.labels if x.startswith("mifal:wf:") and x != claim_label(workflow_id)]
+        remove = list(dict.fromkeys([DEFAULT_TRIGGER, FAILED, *self._known_triggers(owner), *old]))
+        await asyncio.to_thread(gh.remove_labels, number, remove)
+        await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
+        with Session(self.engine) as s:
+            row = s.get(IssueRow, number)
+            if row is None:
+                row = IssueRow(number=number)
+                apply_issue(row, detail)
+            if row.tracking:  # a held umbrella is no longer Tracking
+                row.tracking = False
+            s.add(row)
+            s.commit()
+        self._set_claim(number, workflow_id, remove=remove, add=[claim_label(workflow_id)], ready=False)
+        self._settle_triage(number, workflow_id, "board")
 
     def _place_in_ready(
         self, detail: GhIssueDetail, trigger: str, before: int | None, workflow_id: str | None = None

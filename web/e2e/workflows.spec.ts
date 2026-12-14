@@ -70,10 +70,10 @@ test.describe('workflows (boards, claims, drain)', () => {
     await slow(card(page, 101)).toHaveAttribute('data-column', 'backlog')
     await slow(page.getByTestId('claimed-101')).toBeVisible()
 
-    // Return to backlog clears the claim: it shows unclaimed in both boards again
+    // Back to Triage clears the claim: it shows unclaimed in both boards again
     await card(page, 101).hover()
     await page.getByTestId('card-menu-101').click()
-    await page.getByTestId('action-move_backlog').click()
+    await page.getByTestId('action-back_to_triage').click()
     await slow(page.getByTestId('claimed-101')).toHaveCount(0)
     await slow(card(page, 101)).toBeVisible()
     await page.getByTestId('workflow-tab-default').click()

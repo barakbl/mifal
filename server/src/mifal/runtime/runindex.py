@@ -80,6 +80,12 @@ def is_withdrawn_feedback(kind: str, status: str, started_at: object) -> bool:
     return kind == "feedback" and is_failed_or_cancelled(status) and not started_at
 
 
+def is_cancelled_unstarted(kind: str, status: str, started_at: object) -> bool:
+    """An issue run cancelled before it started (a queued ticket held in Backlog): it never did anything, so it does
+    not decide the card's column. The record stays for history."""
+    return kind == "issue" and status == "cancelled" and not started_at
+
+
 def _iso_dt(ts: str | None) -> datetime | None:
     if not ts:
         return None
@@ -329,6 +335,10 @@ class RunIndex:
             RunRow.kind != "feedback", col(RunRow.status).not_in(FAILED_OR_CANCELLED),
             col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
         ))
+        q = q.where(or_(
+            RunRow.kind != "issue", RunRow.status != "cancelled",
+            col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
+        ))  # an issue run cancelled before it started is not the issue's latest run (`is_cancelled_unstarted`)
         q = q.order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()

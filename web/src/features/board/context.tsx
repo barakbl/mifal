@@ -5,7 +5,7 @@ import type { ManagerNoteData } from './noteFor'
 import type { CardAction } from './lib'
 
 export interface PendingConfirm {
-  kind: 'cancel' | 'backlog' | 'rerun'
+  kind: 'cancel' | 'backlog' | 'triage' | 'rerun'
   number: number
 }
 

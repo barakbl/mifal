@@ -22,7 +22,7 @@ from . import merge_manager as mm
 from . import risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
-from .runtime.runindex import RunIndex, is_review_run, is_withdrawn_feedback
+from .runtime.runindex import RunIndex, is_cancelled_unstarted, is_review_run, is_withdrawn_feedback
 from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules
 from .settings import get_setting
 
@@ -155,7 +155,7 @@ def _latest_runs(ctx: RepoContext) -> tuple[dict[int, tuple[RunRow, str | None]]
         issue = issues.get(number) if number is not None else None
         if number is None or issue is None:
             continue
-        if is_withdrawn_feedback(r.kind, r.status, r.started_at):
+        if is_withdrawn_feedback(r.kind, r.status, r.started_at) or is_cancelled_unstarted(r.kind, r.status, r.started_at):
             continue
         if issue.workflow_id is not None and r.workflow_id not in (None, issue.workflow_id):
             continue  # a run from before the issue was moved to this workflow

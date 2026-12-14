@@ -97,8 +97,12 @@ line in the summary.
 - **Ready on W** (`POST …/issues/{n}/move {to: "ready", workflow: W, before?}`): claims for W (fails 409 `claimed` if
   another workflow owns it — use "Move to workflow…" first), adds W's trigger label, queues a run on W's **active
   version** (snapshotted at queue time, as today). Inactive W → 409 `workflow_inactive`.
-- **Return to backlog** (`{to: "backlog"}`): cancels an active run, removes the trigger/failed/claim labels, clears
-  the claim. The issue is on no board then (it shows in a Backlog only on a `backlog: all` board).
+- **Move to Backlog** (`{to: "backlog", workflow}`): keeps the board. Cancels an active or queued run, queues none,
+  removes the trigger/failed labels and keeps (or sets) the claim. A run cancelled before it started does not decide
+  the card's column. On an umbrella, `hold_sub_tickets: true` does the same for its open sub-tickets.
+- **Back to Triage** (`{to: "triage"}`, or `{to: "backlog"}` without a workflow): cancels an active run, removes the
+  trigger/failed/claim labels, clears the claim. The issue is on no board then (it shows in a Backlog only on a
+  `backlog: all` board) and is back on the Triage page.
 - **Moving cards** (issue #199). The server decides every move from the issue's latest run in the run index, never from
   labels or the client. A refused move changes no labels, creates no run and does not move the card.
 
@@ -108,7 +112,7 @@ line in the summary.
   | Ready → Ready (reorder, `before`) | the issue is queued in Ready on that board | `409 not_in_ready` |
   | Failed → Ready (retry) | the latest run is failed or cancelled | `409 run_active` / `409 not_failed` |
   | Merge → Merge (reorder the line, `{to: "merge", workflow, before?}`) | the card is in the line (`merge_group: "line"`), is not in turn, and `before` (null = the end) is a card of the same line below the one in turn | `409 stale` (the card or `before` left the line), `409 in_turn`, `409 above_turn`, `409 above_base` (a sub-ticket above its base PR), `409 below_stacked` (a base PR below its sub-ticket), `409 merge_off` |
-  | → Backlog | only the "Return to backlog" action (`{to: "backlog"}`); the web has no drag to Backlog | |
+  | → Backlog | the card menu, the preview sheet or a drag (`{to: "backlog", workflow}`); "Back to Triage" is `{to: "triage"}` | |
 
   A reorder of the merge line renumbers `merge_pos` of that line (docs/merge-stage.md, "Where it shows"). With `expect`, a card
   that left the line since the board was drawn is `409 stale`, as for Ready.

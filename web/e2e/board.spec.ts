@@ -103,7 +103,7 @@ test.describe('board (desktop)', () => {
     expect(moves[0]).toEqual({ to: 'ready', workflow: 'default', before: 2 })
   })
 
-  test('Return to backlog of an in-flow card asks first, and dragging to Backlog does nothing', async ({ page }) => {
+  test('Cancel run of an in-flow card asks first, and dragging it to Backlog asks too', async ({ page }) => {
     let nodeCol = ''
     await mockBoard(page, (b) => {
       nodeCol = b.columns.find((c) => c.kind === 'node')!.id
@@ -134,15 +134,10 @@ test.describe('board (desktop)', () => {
     await expect.poll(() => calls.length).toBe(1)
     await expect(page.getByTestId('cancel-dialog')).toBeHidden()
 
-    // there is no drag to Backlog: nothing is asked and nothing is sent
-    await page.route('**/api/repos/alpha/issues/2/move', async (route) => {
-      calls.push('move')
-      await route.abort()
-    })
+    // dragging a running card to Backlog asks first (it cancels the run, the card keeps its board)
     await dragTo(page, c, page.getByTestId('column-backlog'))
-    await page.waitForTimeout(300)
-    await expect(page.getByTestId('cancel-dialog')).toBeHidden()
-    expect(calls).not.toContain('move')
+    await expect(page.getByTestId('cancel-dialog')).toContainText('Move #2 to Backlog?')
+    await page.getByRole('button', { name: 'Keep running' }).click()
     await expect(c).toHaveAttribute('data-column', /node:/)
   })
 

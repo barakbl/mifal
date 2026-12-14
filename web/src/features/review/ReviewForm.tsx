@@ -27,7 +27,7 @@ export interface ReviewFormProps {
   layout?: 'sheet' | 'inline'
   /** called once the answer was sent / the issue closed / returned to the backlog (or was already answered) */
   onDone?: (result: ReviewResult) => void
-  /** board: reuse the board's optimistic move-to-backlog */
+  /** board: reuse the board's optimistic move back to Triage */
   onReturnToBacklog?: () => Promise<void> | void
 }
 
@@ -493,7 +493,7 @@ function ReviewFormBody({
           </div>
         </>
       ) : (
-        <p className="text-sm"><span className="font-medium">Return #{number} to the backlog?</span> <span className="text-muted-foreground">The waiting run is cancelled. Your unsent answers stay as a draft.</span></p>
+        <p className="text-sm"><span className="font-medium">Send #{number} back to Triage?</span> <span className="text-muted-foreground">Removes the board; the ticket goes to the Triage page. The waiting run is cancelled. Your unsent answers stay as a draft.</span></p>
       )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="ghost" className="max-md:h-11" onClick={() => setConfirm(null)} disabled={busy} data-testid="confirm-back">Back</Button>
@@ -503,7 +503,7 @@ function ReviewFormBody({
           </Button>
         ) : (
           <Button variant="destructive" className="max-md:h-11" autoFocus={autoFocusOk} onClick={() => void returnToBacklog()} disabled={busy} data-testid="confirm-backlog">
-            <InboxIcon /> {backlog.isPending ? 'Returning…' : 'Return to backlog'}
+            <InboxIcon /> {backlog.isPending ? 'Sending…' : 'Back to Triage'}
           </Button>
         )}
       </div>
@@ -521,8 +521,9 @@ function ReviewFormBody({
           <XIcon /> Close: nothing to do
         </Button>
         <Button variant="outline" className="max-md:h-11 max-sm:px-2 sm:border-transparent sm:bg-transparent sm:shadow-none" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
-          <InboxIcon /> Return to backlog
+          <InboxIcon /> Back to Triage
         </Button>
+        <p className="col-span-2 text-xs text-muted-foreground sm:order-last sm:w-full" data-testid="review-backlog-hint">Back to Triage removes the board; the ticket goes to the Triage page.</p>
         {githubUrl && (
           <a href={githubUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'col-span-2 h-10 justify-center text-muted-foreground sm:ml-auto sm:h-9 sm:justify-start')}>
             Reply on GitHub instead <ExternalLinkIcon className="size-3" />

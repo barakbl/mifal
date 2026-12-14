@@ -397,7 +397,9 @@ class CreatedIssues(BaseModel):
 class MoveIssueRequest(BaseModel):
     """`POST /issues/{n}/move` body (docs/workflows.md §4)."""
 
-    to: Literal["backlog", "ready", "merge"]
+    #: "backlog" with a `workflow` keeps the board (the claim): the runs are cancelled, none is queued; "backlog"
+    #: without one, and "triage", remove the claim and put the ticket back on the Triage page
+    to: Literal["backlog", "ready", "merge", "triage"]
     #: required for "ready" (the workflow that claims it) and "merge" (a reorder in the merge line, `before` = the card
     #: it goes ahead of, None = the end of the line); ignored for "backlog"
     workflow: WorkflowId | None = None
@@ -408,3 +410,5 @@ class MoveIssueRequest(BaseModel):
     confirm_replace: bool = False
     #: "Continue on PR #N": start the run on the existing branch, no reset and no 409 `replaces_pr`
     keep_pr: bool = False
+    #: "backlog" of an umbrella: also move its open sub-tickets to the board's Backlog
+    hold_sub_tickets: bool = False

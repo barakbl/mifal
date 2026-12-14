@@ -81,7 +81,7 @@ export interface TracePage { entries: TraceEntry[]; next_offset: number; done: b
 /** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
 /** the card as the board showed it: the server refuses the move with 409 `stale` when it differs */
 export interface ExpectedCard { column: string; run_seq: number | null }
-export interface MoveIssueRequest { to: 'backlog' | 'ready' | 'merge'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean; keep_pr?: boolean }
+export interface MoveIssueRequest { to: 'backlog' | 'ready' | 'merge' | 'triage'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean; keep_pr?: boolean; hold_sub_tickets?: boolean }
 
 /** What the 409 `replaces_pr` says about the PR and the last run. Only the facts the server knows are present. */
 export interface ReplaceFacts {

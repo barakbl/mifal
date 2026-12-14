@@ -60,11 +60,11 @@ export function useReviewActions(number: number, ticket: string, seq: number) {
   const backlog = useMutation({
     mutationFn: async (): Promise<ReviewResult> => {
       try {
-        await api.moveIssue(repo, number, { to: 'backlog' })
-        toast.success(`#${number} is back in the backlog`)
+        await api.moveIssue(repo, number, { to: 'triage' })
+        toast.success(`#${number} is back in Triage`)
         invalidate()
         return 'closed'
-      } catch (e) { return fail(e, 'Could not return the issue to the backlog') }
+      } catch (e) { return fail(e, 'Could not send the issue back to Triage') }
     },
   })
   return { answer, close, backlog, busy: answer.isPending || close.isPending || backlog.isPending }
