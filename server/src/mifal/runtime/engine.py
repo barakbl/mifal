@@ -113,6 +113,7 @@ from .nodes import claim_issue as claim_node_issue
 from .nodes import release_issue
 from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths, issue_branch
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
+from .umbrella_run import UmbrellaExecutor
 from .verify import VerifyExecutor
 from .verify_recovery import RecoveryRefused, VerifyRecovery
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
@@ -145,6 +146,7 @@ from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import leftovers, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
+from . import inspector as inspector_mod
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
@@ -867,6 +869,8 @@ class Runtime:
                 raise ValueError("a verify run needs a workflow and its VerifyInfo")
             _, wv = self.load_active(workflow_id)
             version = wv.version
+        elif kind == "umbrella":  # the inspector run of an umbrella: no graph, its own steps (`umbrella_run.py`)
+            pass
         elif kind != "explore":
             if resume is not None:
                 snapshot = self.paths.run_snapshot(resume.ticket, resume.seq)
@@ -1262,7 +1266,7 @@ class Runtime:
             rows = s.exec(select(RunRow).where(RunRow.error_reason == "disk_full")).all()
             for number in sorted({int(r.ticket) for r in rows if r.ticket.isdigit()}):
                 runs = s.exec(select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc())).all()
-                runs = [r for r in runs if r.kind not in ("review", "verify")]
+                runs = [r for r in runs if r.kind not in ("review", "verify", "umbrella")]
                 if not runs or runs[0].error_reason != "disk_full" or not is_failed_or_cancelled(runs[0].status):
                     continue
                 if len(runs) > 1 and runs[1].error_reason == "disk_full":
@@ -1663,7 +1667,7 @@ class Runtime:
         candidates = [
             r for r in active
             if (r.ticket, r.seq) not in self._run_tasks and not gated(r)
-            and not (limited and r.kind != "verify" and not r.started_at)
+            and not (limited and r.kind != "verify" and (not r.started_at or r.kind == "umbrella"))
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]
@@ -1907,6 +1911,33 @@ class Runtime:
         self._wake.set()
         return summarize(record)
 
+    # ---- the umbrella run, the flight inspector (#828) ----------------------------------------
+
+    def create_umbrella_run(self, number: int, workflow_id: str, subs: list[int] = ()) -> RunRecord:  # type: ignore[assignment]
+        """The umbrella's inspector run: the open one when there is one (a second Ready never starts another)."""
+        record = inspector_mod.run_of(self, number, open_only=True) or self.create_run("umbrella", str(number), workflow_id=workflow_id)
+        inspector_mod.remember_subs(self.paths, record, list(subs))
+        return record
+
+    async def finish_umbrella_run(self, number: int) -> None:
+        """The umbrella closed: its inspector run ends. A wake-up that is running finishes first (it parks into the end)."""
+        record = inspector_mod.run_of(self, number, open_only=True)
+        if record is None:
+            return
+        executor = self._executors.get((record.ticket, record.seq))
+        if executor is not None:
+            executor.ended = True
+            return
+        end_wait(record)
+        record.status, record.frontier, record.active = "succeeded", [], []
+        record.finished_at = now_iso()
+        record.duration_ms = run_duration_ms(record)
+        save_record(self.paths, record)
+        append_event(self.paths, record.ticket, record.seq, "run.finished", f"Run {record.seq} succeeded: the umbrella closed")
+        self.index.upsert(record)
+        self.bus.run(record.ticket, record.seq)
+        self.bus.board()
+
     async def cancel_verify(self, number: int, seq: int) -> RunSummary:
         record = next((r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(number) and r.seq == seq), None)
         if record is None:
@@ -1921,8 +1952,8 @@ class Runtime:
         """Start the run's executor; False when it could not start (the caller returns the slot)."""
         key = (record.ticket, record.seq)
         graph: WorkflowGraph | None = None
-        if record.kind == "verify":
-            executor: Any = VerifyExecutor(self._exec_env(), record)
+        if record.kind in ("verify", "umbrella"):
+            executor: Any = VerifyExecutor(self._exec_env(), record) if record.kind == "verify" else UmbrellaExecutor(self, record)
             task = asyncio.create_task(self._supervise(executor), name=f"run-{record.ticket}-{record.seq}")
             self._executors[key] = executor
             self._run_tasks[key] = task
@@ -1954,6 +1985,7 @@ class Runtime:
         if self._run_tasks.pop(key, None) is not None:
             self.slots.release(self.repo_key)
         self._executors.pop(key, None)
+        umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
         self._wake.set()
         self._run_finished.set()
         self.bus.runtime()

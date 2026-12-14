@@ -130,7 +130,7 @@ def test_the_no_stack_label_is_stored(tmp_path):
     asyncio.run(main())
 
 
-def test_an_umbrella_never_runs_and_ready_queues_its_open_sub_tickets_in_order(tmp_path):
+def test_an_umbrella_runs_no_workflow_and_ready_queues_its_open_sub_tickets_in_order(tmp_path):
     async def main():
         h = make(tmp_path)
         a, b, c, done = (h.issue(t, labels=()) for t in ("a", "b", "c", "done"))
@@ -144,7 +144,8 @@ def test_an_umbrella_never_runs_and_ready_queues_its_open_sub_tickets_in_order(t
         h.gh.add_labels(u, ["mifal:ready"])  # Ready on the umbrella
         await h.run_to_idle()
         await h.run_to_idle()
-        assert h.paths.list_seqs(str(u)) == []  # it never ran
+        # no workflow run: only its inspector run (#828)
+        assert [x.kind for x in h.rt.index.list(ticket=str(u))] == ["umbrella"]
         assert "mifal:ready" not in h.gh.labels_of(u)
         assert row(h, u).tracking
         assert len(h.paths.list_seqs(str(done))) == 1  # not queued again

@@ -356,7 +356,7 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
         lines += [""] + _question_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
     settings = load_manager(rt.project)
-    offered = [n for n in actions.ACTIONS if levels.level_of(settings, n) != "off"]
+    offered = [n for n in actions.ACTIONS if n != "note_sibling" and levels.level_of(settings, n) != "off"]
     heading = ["", "## Actions you may offer", ""]
     if row.ticket is not None:
         state = _state_of(rt, row.ticket)

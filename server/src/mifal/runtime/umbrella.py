@@ -1,7 +1,8 @@
 """Umbrellas (docs/workflows.md, "Umbrellas"): an issue with sub-issues, or a mifal checklist umbrella.
 
-An umbrella never runs. "Ready" on it queues its open sub-tickets and shows it as Tracking; sub-ticket closes tick its
-checklist; once every sub-ticket is closed it closes with a summary comment. Behind the toggle `mifal-167-umbrellas`
+An umbrella runs no workflow. "Ready" on it queues its open sub-tickets, shows it as Tracking and starts its inspector run
+(`umbrella_run.py`, #828); sub-ticket closes tick its checklist; once every sub-ticket is closed it closes with a summary
+comment, which also ends the inspector run. Behind the toggle `mifal-167-umbrellas`
 (`RuntimeSettings.umbrellas`). The Syncer calls `sync_pass`; the engine calls `start` for an umbrella moved to Ready.
 """
 
@@ -21,6 +22,7 @@ from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
 from .labels import NO_STACK
 from .ports import GhSubIssue, GitHub
+from . import inspector
 from . import stubs as stubs_mod
 from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
 
@@ -98,7 +100,7 @@ class Started(list):
 async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str) -> Started:
     """"Ready" on an umbrella: claim it, drop the trigger label, mark it Tracking, and queue its open sub-tickets in
     sub-issue order (skipping the running, done and other workflows' ones). Returns the queued numbers. The umbrella
-    itself never gets a run."""
+    itself gets only the inspector run (`umbrella_run.py`)."""
     await asyncio.to_thread(gh.add_labels, number, [claim_label(workflow_id)])
     await asyncio.to_thread(gh.remove_labels, number, [trigger])
     with Session(rt.engine) as s:
@@ -127,7 +129,22 @@ async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger:
         except Exception as exc:  # noqa: BLE001 - one sub-ticket must not stop the others
             failed.append(sub.number)
             log.warning("could not queue #%s of umbrella #%s: %s", sub.number, number, exc)
+    await _start_inspector(rt, number, workflow_id, [sub.number for sub in subs])
     return Started(queued, open_total, failed)
+
+
+async def _start_inspector(rt: Runtime, number: int, workflow_id: str, subs: list[int]) -> None:
+    """The umbrella's own run, the flight inspector (#828). Not for the safety net (it has its own parked run); a
+    failure here never stops the sub-tickets."""
+    from . import net_intake
+
+    try:
+        meta, _ = rt.load_active(workflow_id)
+        if meta.type == net_intake.NET_WORKFLOW_TYPE:
+            return
+        rt.create_umbrella_run(number, workflow_id, subs)
+    except Exception:  # noqa: BLE001 - the inspector is on top of Ready
+        log.warning("could not start the inspector run of umbrella #%s", number, exc_info=True)
 
 
 def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
@@ -157,6 +174,7 @@ async def sync_pass(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[
         return
     try:
         children = await _detect(rt, gh, issues, may_touch)
+        inspector.watch(rt)
         for issue in issues:
             if issue.number in children and may_touch(issue.number):
                 subs = children[issue.number]
@@ -283,6 +301,7 @@ async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]
             row.tracking = False
             s.add(row)
         s.commit()
+    await rt.finish_umbrella_run(umbrella.number)
 
 
 def build_summary(rt: Runtime, gh: GitHub, number: int, subs: list[GhSubIssue]) -> str:
