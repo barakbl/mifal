@@ -85,7 +85,7 @@ export default function DailyLivePage() {
           />
         </>
       )}
-      {joinFailed && (
+      {joinFailed && !over && (
         <div role="status" className="flex flex-wrap items-center gap-2 border-t bg-muted px-4 py-2 text-sm text-muted-foreground" data-testid="daily-join-error">
           Could not join the daily. You can read it, but your messages may not arrive.
           <Button variant="outline" size="sm" className="max-md:h-11" disabled={join.isPending} onClick={() => join.mutate()}>Retry</Button>

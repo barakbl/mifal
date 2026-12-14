@@ -6,6 +6,7 @@ waits run on a manual clock, so nothing sleeps and no test depends on timing."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from datetime import datetime, timedelta, timezone
@@ -704,3 +705,37 @@ def test_the_fake_scrum_master_answers_the_recap():
         prompt="# The daily starts\n\n## Since last daily\nCounts: 2 merged, 0 failed or cancelled.\n",
     )
     assert "Since last daily: 2 merged" in _daily_default(req).structured["say"]  # type: ignore[arg-type]
+
+
+# ---- live state: waiting_for per participant, end reason precedence (#887) ---------------------------
+
+
+def _twins(daily_id: int):
+    base = dict(agent_file="coder.md", agent_name="Coder", node_name="Coder", role="coder", run_seq=1, run_status="running")
+    a = daily_mod.DailyParticipant(key="coder#1", ticket=1, **base)
+    b = daily_mod.DailyParticipant(key="coder#2", ticket=2, **base)
+    return daily_mod._Live(id=daily_id, participants=[a, b], started=0.0), a, b  # noqa: SLF001
+
+
+def test_two_participants_with_one_node_name_wait_separately(d):
+    daily_id = start(d)
+    wait_idle(d, daily_id)
+    live, a, b = _twins(daily_id)
+    live.waiting_for = [a.key, b.key]
+    assert d.rt.daily._waiting_names(live) == ["Coder", "Coder"]  # noqa: SLF001
+    asyncio.run(d.rt.daily._agent_turn(live, a, "What did you do?"))  # noqa: SLF001
+    assert live.waiting_for == [b.key]  # answering one leaves the other waiting
+    assert d.rt.daily._waiting_names(live) == ["Coder"]  # noqa: SLF001
+
+
+def test_a_usage_limit_after_a_user_end_keeps_the_reason_user(d):
+    def script(req):
+        return AgentResult(status="usage_limited", error="limit", limit_until=datetime.now(timezone.utc) + timedelta(hours=1))
+
+    daily_id = start(d)
+    wait_idle(d, daily_id)
+    live, a, _b = _twins(daily_id)
+    live.end_requested = "user"
+    d.agents.script = script
+    asyncio.run(d.rt.daily._agent_turn(live, a, "What did you do?"))  # noqa: SLF001
+    assert live.end_requested == "user"
