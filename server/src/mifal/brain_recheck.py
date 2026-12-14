@@ -11,6 +11,7 @@ and restore. It never runs an agent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -93,6 +94,8 @@ _KINDS = (  # first match wins
     ("install", re.compile(r"\buv sync\b|\bnpm ci\b|\bnpm install\b|\bpip install\b")),
     ("test", re.compile(r"\bpytest\b|\bnpm (run )?test\b|\bvitest\b")),
 )
+_FP_PREFIX = "fp:"
+_SPLIT_RE = re.compile(r"&&|\|\||;")
 _PATHISH_RE = re.compile(r"::|\.(py|tsx?|md)\b|\btests?/|\bsrc/|\be2e/")
 
 
@@ -116,10 +119,12 @@ def stated_commands(text: str) -> list[tuple[str, str]]:
     that names one file or test (a narrowed run) is not a statement about the repo's command."""
     out: list[tuple[str, str]] = []
     for m in _SPAN_RE.finditer(text):
-        cmd = _norm(m.group(1).split(" -- ", 1)[0])
-        kind = command_kind(cmd)
-        if kind and not _PATHISH_RE.search(cmd):
-            out.append((kind, cmd))
+        # `cd web && npm ci && npm run lint` states three commands: each part is classified and compared alone
+        for part in _SPLIT_RE.split(m.group(1).split(" -- ", 1)[0]):
+            cmd = _norm(part)
+            kind = command_kind(cmd)
+            if kind and not _PATHISH_RE.search(cmd):
+                out.append((kind, cmd))
     return out
 
 
@@ -139,6 +144,18 @@ def command_mismatch(text: str, profile: RepoProfile | None) -> list[str]:
         if theirs is not None and cmd not in theirs:
             out.append(cmd)
     return out
+
+
+def command_fingerprint(text: str, profile: RepoProfile | None) -> str | None:
+    """A hash of the mismatching commands of `text` and the profile's commands they differ from; None when none differ.
+    The same note and profile give the same fingerprint, so a confirmed answer stays valid until one of them changes."""
+    if profile is None:
+        return None
+    bad = {c for c in command_mismatch(text, profile)}
+    if not bad:
+        return None
+    parts = sorted((k, c, profile_command(profile, k) or "") for k, c in stated_commands(text) if c in bad)
+    return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
 
 
 # ---- the queue ---------------------------------------------------------------------------------------------
@@ -205,10 +222,14 @@ def queue_commands(
     with Session(engine) as s:
         for nid, meta, body in repo_notes(vault, repo, hubs=True):
             text = body.split(brain.GENERATED_MARKER, 1)[0]
-            if not command_mismatch(text, profile):
+            fp = command_fingerprint(text, profile)
+            if fp is None:
                 continue
+            rows = s.exec(select(BrainRecheck).where(BrainRecheck.note_id == nid, BrainRecheck.reason == "command")).all()
+            if any(r.answer == "confirmed" and f"{_FP_PREFIX}{fp}" in json.loads(r.files or "[]") for r in rows):
+                continue  # confirmed for this very wording and profile: asking again would give the same answer
             recent = [
-                r for r in s.exec(select(BrainRecheck).where(BrainRecheck.note_id == nid, BrainRecheck.reason == "command")).all()
+                r for r in rows
                 if r.done_at is not None and (_aware(r.done_at) or horizon) > horizon
             ]
             if recent:
@@ -258,10 +279,15 @@ def due(engine: Engine, limit: int = 10) -> list[Due]:
     return list(out.values())
 
 
-def mark_done(engine: Engine, note_id: str, answer: str, now: datetime | None = None) -> None:
+def mark_done(
+    engine: Engine, note_id: str, answer: str, now: datetime | None = None, fingerprint: str | None = None,
+) -> None:
+    """Close the open rows with `answer`. With a `fingerprint` (command_fingerprint) the closed command rows remember it."""
     with Session(engine) as s:
         for r in s.exec(select(BrainRecheck).where(BrainRecheck.note_id == note_id, BrainRecheck.done_at == None)).all():  # noqa: E711
             r.done_at, r.answer = now or utcnow(), answer
+            if fingerprint and r.reason == "command":
+                r.files = json.dumps([f"{_FP_PREFIX}{fingerprint}"])
             s.add(r)
         s.commit()
 

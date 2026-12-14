@@ -433,3 +433,26 @@ def test_on_merged_queues_from_the_prs_files_and_never_raises(vault: Vault, engi
     assert rows(engine)[0].pr == 12
     boom = SimpleNamespace(list_pr_files=lambda number: 1 / 0, repo=lambda: 1 / 0)
     assert brain_recheck.on_merged(project, engine, boom, pr) == []  # a failing GitHub never fails the merge
+
+
+def test_a_compound_command_is_split_into_its_parts() -> None:
+    text = "Run `cd web && npm ci && npm run lint` before you push."
+    assert brain_recheck.stated_commands(text) == [("install", "npm ci"), ("lint", "npm run lint")]
+    p = RepoProfile(
+        status="verified", install=VerifiedCommand(kind="install", command="npm ci"),
+        commands={"lint": VerifiedCommand(kind="lint", command="npm run lint")},
+    )
+    assert brain_recheck.command_mismatch(text, p) == []
+    assert brain_recheck.command_mismatch("`cd web && npm ci && npx eslint .`", p) == ["npx eslint ."]
+
+
+def test_a_confirmed_command_is_not_queued_again_until_something_changes(vault: Vault, engine) -> None:
+    nid = put(vault, "wrong", "Run `pytest -q -n 4` for the server tests.")
+    p = profile()
+    assert brain_recheck.queue_commands(engine, vault, REPO, p, NOW) == [nid]
+    text = "Run `pytest -q -n 4` for the server tests."
+    brain_recheck.mark_done(engine, nid, "confirmed", NOW, fingerprint=brain_recheck.command_fingerprint(text, p))
+    later = NOW + timedelta(days=8)
+    assert brain_recheck.queue_commands(engine, vault, REPO, p, later) == []  # same wording, same profile
+    other = profile(test="uv run pytest -q")
+    assert brain_recheck.queue_commands(engine, vault, REPO, other, later) == [nid]  # the profile changed

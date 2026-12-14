@@ -430,7 +430,10 @@ def _gate(
     r = executor.record
     try:
         vault.ensure()
-        gated = learning_gate.gate(vault, repo, learnings, learning_gate.run_evidence(executor.paths, r))
+        gated = learning_gate.gate(
+            vault, repo, learnings, learning_gate.run_evidence(executor.paths, r),
+            redactor=getattr(executor, "redactor", None) or default_redactor(),
+        )
         for title in split_learnings(structured)[1]:
             learning_gate.log_event(vault, "proposed", repo, title)
             learning_gate.log_event(vault, "dropped", repo, title, reasons=["no_evidence"])

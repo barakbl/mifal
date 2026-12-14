@@ -513,10 +513,17 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
             continue  # no usable answer (or a rewrite that wrote nothing valid): it stays queued for the next pass
         final[d.note_id] = answer
     committed = await asyncio.to_thread(vault.commit_pending, f"Re-check {len(final)} note(s) of {repo}")
+    profile = repo_profile.load_profile(env.project)
     for nid, answer in final.items():
+        fp = None
         if answer == "confirmed":
             await asyncio.to_thread(brain_recheck.mark_confirmed, vault, wt, f"{nid}.md", sha, today)
-        brain_recheck.mark_done(env.engine, nid, answer)
+            try:
+                note = (wt / f"{nid}.md").read_text(encoding="utf-8", errors="replace")
+                fp = brain_recheck.command_fingerprint(brain.split_frontmatter(note)[1].split(brain.GENERATED_MARKER, 1)[0], profile)
+            except OSError:
+                fp = None  # no fingerprint: the weekly re-check stays
+        brain_recheck.mark_done(env.engine, nid, answer, fingerprint=fp)
     committed = await asyncio.to_thread(vault.commit_pending, "Mark re-checked notes") or committed  # a confirmed note with a pending change
     if committed:
         if env.settings.brain_approval == "decisions":
