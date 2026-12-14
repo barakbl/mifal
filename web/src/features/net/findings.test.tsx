@@ -57,6 +57,19 @@ describe('FindingsPage', () => {
     expect(screen.getByTestId('bug-ticket-b2')).toBeDisabled()
   })
 
+  it('re-enables the first row when it fails after a second click', async () => {
+    m.getNetLoop.mockResolvedValue(state({ bugs: [bug('b1'), bug('b2')] }))
+    let fail: (e: Error) => void = () => {}
+    m.fileNetBugTicket.mockReturnValueOnce(new Promise((_, rej) => { fail = rej })).mockReturnValue(new Promise(() => {}))
+    render()
+    await userEvent.click(await screen.findByTestId('bug-ticket-b1'))
+    await userEvent.click(screen.getByTestId('bug-ticket-b2'))
+    await waitFor(() => expect(m.fileNetBugTicket).toHaveBeenCalledTimes(2))
+    fail(new Error('boom'))
+    await waitFor(() => expect(screen.getByTestId('bug-ticket-b1')).toBeEnabled())
+    expect(screen.getByTestId('bug-ticket-b2')).toBeDisabled()
+  })
+
   it('confirms dead code (R19)', async () => {
     m.getNetLoop.mockResolvedValue(state({ dead_code: [dead('d1'), dead('d2')] }))
     m.decideNetDeadCode.mockResolvedValue(state({ dead_code: [dead('d1', 'confirmed'), dead('d2')] }))
