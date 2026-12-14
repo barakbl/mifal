@@ -885,6 +885,8 @@ class Fixer:
         self.requests: list = []
 
     async def run(self, req, on_trace) -> AgentResult:
+        if req.role != "coder":  # the background triage of the seeded issue shares the runtime's agent runner (#790)
+            return AgentResult(status="error", text="", error="not a fix round", cost_usd=0.0)
         self.requests.append(req)
         (req.cwd / f"fix{len(self.requests)}.txt").write_text("adapted\n")
         return AgentResult(status="ok", text="fixed", cost_usd=0.02)
