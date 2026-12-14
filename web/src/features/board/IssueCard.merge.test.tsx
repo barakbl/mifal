@@ -78,6 +78,76 @@ describe('merge states on the card', () => {
     expect(availableActions(c, column('done', 'Done', 'done'), { merge: true })).toContain('mark_ready')
   })
 
+  it('disables Mark PR ready for review while the request is pending', async () => {
+    const markReady = vi.fn(() => new Promise<void>(() => {})) // never resolves
+    const c = card(7, 'done', { run: finished(), merge_state: 'draft', merge_detail: 'The PR is a draft; mark it ready for review.' })
+    renderCard(c, { actions: { setReviewed: vi.fn(), markReady } as unknown as BoardCtxValue['actions'] })
+    const button = screen.getByTestId('mark-ready-7')
+    expect(button).toHaveTextContent('Mark PR ready for review')
+    await userEvent.click(button)
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(markReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the button while the menu (or the board) already has the request in flight', () => {
+    const c = card(7, 'done', { run: finished(), merge_state: 'draft', merge_detail: 'draft' })
+    renderCard(c, { actions: { setReviewed: vi.fn(), markReady: vi.fn(), markingReady: new Set([7]) } as unknown as BoardCtxValue['actions'] })
+    expect(screen.getByTestId('mark-ready-7')).toBeDisabled()
+  })
+
+  it('shows a muted Low priority badge on a low-priority card', () => {
+    renderCard(card(7, 'ready', { low_priority: true }))
+    expect(screen.getByTestId('low-priority-7')).toHaveTextContent('Low priority')
+    expect(screen.queryByTestId('low-priority-8')).toBeNull()
+  })
+
+  it('shows no badge on a normal card', () => {
+    renderCard(card(7, 'ready'))
+    expect(screen.queryByTestId('low-priority-7')).toBeNull()
+  })
+
+  it('names the queued position for assistive technology with text, not an aria-label on a plain span', () => {
+    renderCard(card(7, 'done', { run: finished(), merge_state: 'merging', merge_step: 'queued', merge_line_pos: 2 }))
+    const badge = screen.getByTestId('merge-state-7')
+    expect(badge).not.toHaveAttribute('aria-label')
+    expect(badge.querySelector('.sr-only')).toHaveTextContent('Queued, number 2 in line')
+    expect(badge.querySelector('span[aria-hidden="true"]')).toHaveTextContent('Queued · #2')
+  })
+
+  it('the CI line is a status region with a hidden spinner', () => {
+    renderCard(card(7, 'in-progress', { run: run({ ticket: '7', seq: 1, status: 'running', ci: 'CI: 3 of 8 checks' }) }))
+    const line = screen.getByTestId('ci-line-7')
+    expect(line).toHaveAttribute('role', 'status')
+    expect(line).toHaveTextContent('CI: 3 of 8 checks')
+    expect(line.querySelector('[aria-hidden="true"]')).not.toBeNull()
+  })
+
+  it('does not clamp the merge wait text, so the whole reason can be read', () => {
+    const detail = 'Waiting for #3 and #4 to merge first, then the base branch is rebased and the tests run again'
+    renderCard(card(7, 'done', { run: finished(), merge_state: 'merging', merge_detail: detail }))
+    const el = screen.getByTestId('merge-wait-7')
+    expect(el).toHaveTextContent(detail)
+    expect(el.className).not.toContain('line-clamp')
+    expect(el.className).toContain('break-words')
+  })
+
+  it('links each overlapping ticket and names the badge for assistive technology', () => {
+    renderCard(card(7, 'ready', { overlaps: [2, 5] }))
+    const badge = screen.getByTestId('overlap-7')
+    expect(badge).toHaveAccessibleName('Overlaps with tickets #2, #5')
+    expect(screen.getByTestId('overlap-link-7-2')).toHaveAttribute('href', expect.stringMatching(/\/2$/))
+    expect(screen.getByTestId('overlap-link-7-5')).toHaveTextContent('#5')
+  })
+
+  it('lists every reason in the hint of a not-done card and wraps the clamped one', () => {
+    const review = { kind: 'not_done', node_name: 'Check', questions: [], reasons: ['first long reason', 'second reason'], answered: false, since: null } as unknown as NonNullable<BoardCard['run']>['review']
+    renderCard(card(7, 'review', { run: run({ ticket: '7', seq: 1, status: 'running', review }) }))
+    const p = screen.getByTestId('review-reason-7')
+    expect(p.className).toContain('break-words')
+    expect(p).toHaveTextContent('(+1 more)')
+  })
+
   it('offers no Mark ready on other gates', () => {
     const c = card(7, 'done', { run: finished(), merge_state: 'needs_review' })
     renderCard(c)
@@ -155,7 +225,7 @@ describe('merge badge on the card', () => {
     renderCard(card(8, 'done', { ...base, merge_state: 'merging', merge_step: 'queued', merge_line_pos: 2 }))
     expect(badge(8)).toHaveTextContent('Queued · #2')
     expect(badge(8).querySelector('.animate-spin')).toBeNull()
-    expect(screen.getByLabelText('Queued, number 2 in line')).toBe(badge(8))
+    expect(badge(8)).toHaveTextContent('Queued, number 2 in line')
   })
 
   it('a stacked card says Queued · after #N with no spinner', () => {

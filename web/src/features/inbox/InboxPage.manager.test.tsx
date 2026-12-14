@@ -64,7 +64,7 @@ describe('InboxPage manager suggestions', () => {
     open()
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss for #7' }))
     expect(m.dismissManagerProblem).toHaveBeenCalledWith('widgets', 'k1')
-    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Dismissed')
+    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Dismissed The item itself stays in the list.')
   })
 
   it('a refused option shows the server message and keeps the buttons', async () => {

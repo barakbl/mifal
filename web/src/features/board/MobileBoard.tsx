@@ -102,10 +102,10 @@ export function MobileBoard({
               onClick={() => go(i)}
               className={cn(
                 'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium whitespace-nowrap ring-1 ring-inset transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                on ? cn(look.tile, 'ring-current/30') : cn('text-muted-foreground ring-border active:bg-muted', c.count === 0 && 'opacity-55'),
+                on ? cn(look.tile, 'ring-current/30') : cn('text-muted-foreground ring-border active:bg-muted', c.count === 0 && 'text-muted-foreground/90'),
               )}
             >
-              <Icon className="size-4" aria-hidden />
+              <Icon className={cn('size-4', !on && c.count === 0 && 'opacity-60')} aria-hidden />
               {c.title}
               <span className={cn('rounded-full px-1.5 text-xs tabular-nums', on ? 'bg-background/70' : 'bg-muted')}>{c.count}</span>
             </button>

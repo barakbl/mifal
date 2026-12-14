@@ -96,7 +96,7 @@ describe('ManagerControl', () => {
     await userEvent.click(button)
     expect(m.setManagerPaused).toHaveBeenCalledWith('widgets', true)
     await waitFor(() => expect(screen.getByTestId('manager-pause')).toHaveAttribute('aria-pressed', 'true'))
-    expect(screen.getByTestId('manager-pause')).toHaveAccessibleName('Resume the manager')
+    expect(screen.getByTestId('manager-pause')).toHaveAccessibleName('Pause manager')
   })
 
   it('offers Undo for the managers last automatic action', async () => {

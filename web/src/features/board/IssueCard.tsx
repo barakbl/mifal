@@ -157,6 +157,48 @@ const NEEDS_WORKFLOW_TITLE = 'It carries a trigger label, but no workflow could 
 const UMBRELLA_TITLE = 'An umbrella never runs. Move it to Ready to queue its sub-tickets.'
 const UMBRELLA_TRACKING_TITLE = 'An umbrella never runs. Its sub-tickets are queued; it closes with a summary when all are closed.'
 
+/** #303: the running test step of a card, one line (counts, or the wait for a check slot). Nothing without a live test step. */
+function CardProgress({ run }: { run: NonNullable<BoardCard['run']> }) {
+  const progress = useRunProgress(run.ticket, run.seq, run.progress)
+  const now = useNow(true, 5000)
+  if (!progress) return null
+  return <StepProgress compact label="Tests" startedAt={run.started_at} now={now} estimateMs={null} progress={progress} />
+}
+
+/** Tickets that change the same code: each #N links to the other ticket; the explanation is a hint (tap on a phone). Outside the card button: a link must not sit in a button. */
+function Overlaps({ card }: { card: BoardCard }) {
+  const overlaps = card.overlaps ?? []
+  if (overlaps.length === 0) return null
+  return (
+    <div className="px-3 pb-3">
+      <Hint text="Another open ticket changes the same code. See the plan for details.">
+        <span
+          data-testid={`overlap-${card.number}`}
+          aria-label={`Overlaps with tickets ${overlaps.map((n) => `#${n}`).join(', ')}`}
+          role="group"
+          className="inline-flex w-fit items-center gap-1 rounded-full bg-status-warn/8 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
+        >
+          <span aria-hidden>overlaps </span>
+          {overlaps.map((n, i) => (
+            <span key={n}>
+              {i > 0 && ', '}
+              <a
+                href={card.url.replace(/\/\d+$/, `/${n}`)}
+                target="_blank"
+                rel="noreferrer noopener"
+                data-testid={`overlap-link-${card.number}-${n}`}
+                className="underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              >
+                #{n}
+              </a>
+            </span>
+          ))}
+        </span>
+      </Hint>
+    </div>
+  )
+}
+
 interface IssueCardViewProps {
   card: BoardCard
   column: BoardColumn | undefined
@@ -169,18 +211,12 @@ interface IssueCardViewProps {
 }
 
 /** Presentational card (used in columns and in the drag overlay). */
-/** #303: the running test step of a card, one line (counts, or the wait for a check slot). Nothing without a live test step. */
-function CardProgress({ run }: { run: NonNullable<BoardCard['run']> }) {
-  const progress = useRunProgress(run.ticket, run.seq, run.progress)
-  const now = useNow(true, 5000)
-  if (!progress) return null
-  return <StepProgress compact label="Tests" startedAt={run.started_at} now={now} estimateMs={null} progress={progress} />
-}
-
 export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
   const ctx = useBoardCtx()
   const repo = useOptionalRepoId()
-  const [markingReady, setMarkingReady] = useState(false)
+  const [pendingReady, setPendingReady] = useState(false)
+  // the card button and the card menu share one in-flight guard (hooks.ts)
+  const markingReady = pendingReady || (ctx.actions?.markingReady?.has(card.number) ?? false)
   const run = card.run
   const running = run?.status === 'running'
   const isFailed = column?.kind === 'failed'
@@ -257,11 +293,12 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
                   ? 'The Coder is merging the base branch in; queued tasks wait until this PR is merged'
                   : card.merge_detail
                     ? card.merge_detail
-                    : card.merge_state === 'merging'
-                      ? 'Merge in progress: rebase, targeted tests, then the GitHub checks'
-                      : 'From the last merge run'}><span
+                    : badge.label.startsWith('Queued')
+                      ? 'Waiting in the merge line: it merges when the tickets ahead are done'
+                      : card.merge_state === 'merging'
+                        ? 'Merge in progress: rebase, targeted tests, then the GitHub checks'
+                        : 'From the last merge run'}><span
               data-testid={`merge-state-${card.number}`}
-              aria-label={badge.aria}
               data-state={card.merge_state}
               className={cn(
                 'inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium whitespace-nowrap ring-1 ring-inset',
@@ -269,7 +306,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               )}
             >
               {badge.busy ? <PendingSpinner /> : <GitMergeIcon className="size-3 shrink-0" aria-hidden />}
-              <span className="truncate">{badge.label}</span>
+              <span className="truncate" aria-hidden>{badge.label}</span>
+              <span className="sr-only">{badge.aria}</span>
             </span></Hint>
             )
           })()}
@@ -279,11 +317,19 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
               {run.attempt_label}
             </span>
           )}
+          {card.low_priority && (
+            <Hint focusable={false} text="Low priority: it waits behind the other tickets in Ready"><span
+              data-testid={`low-priority-${card.number}`}
+              className="inline-flex items-center rounded-full bg-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground ring-1 ring-border ring-inset"
+            >
+              Low priority
+            </span></Hint>
+          )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
         {run?.ci && (
-          <span data-testid={`ci-line-${card.number}`} className="flex items-center gap-1.5 text-[12px] leading-[1.35] break-words text-muted-foreground">
-            <PendingSpinner /> {run.ci}
+          <span data-testid={`ci-line-${card.number}`} role="status" className="flex items-center gap-1.5 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            <span aria-hidden className="inline-flex"><PendingSpinner /></span> {run.ci}
           </span>
         )}
         {(card.merge_state === 'base_red' || (card.merge_state === 'merging' && card.merge_detail?.includes('Paused: main is red'))) && (
@@ -305,7 +351,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {card.merge_step == null && card.merge_state === 'merging' && card.merge_detail && !card.merge_detail.includes('Paused: main is red') && (
-          <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">
+          <span data-testid={`merge-wait-${card.number}`} className="text-[12px] leading-[1.35] break-words text-muted-foreground">
             {card.merge_detail}
           </span>
         )}
@@ -333,7 +379,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {card.merge_state === 'pending' && card.merge_detail && (
-          <span data-testid={`merge-wait-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-status-warn">
+          <span data-testid={`merge-wait-${card.number}`} className="text-[12px] leading-[1.35] break-words text-status-warn">
             {card.merge_detail}
           </span>
         )}
@@ -372,12 +418,14 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {run && review?.kind === 'not_done' && review.reasons?.[0] && !review.answered && (
-          <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`review-reason-${card.number}`}>
-            {review.nothing_fixed ? 'It looks like nothing was fixed: ' : 'Some of the ask may be missing: '}{review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
-          </p>
+          <Hint focusable={false} text={review.reasons.length > 1 ? <ul className="list-disc space-y-1 pl-4">{review.reasons.map((r, i) => <li key={i} className="break-words">{r}</li>)}</ul> : review.reasons[0]}>
+            <p className="line-clamp-2 text-xs break-words text-muted-foreground" data-testid={`review-reason-${card.number}`}>
+              {review.nothing_fixed ? 'It looks like nothing was fixed: ' : 'Some of the ask may be missing: '}{review.reasons[0]}{review.reasons.length > 1 ? ` (+${review.reasons.length - 1} more)` : ''}
+            </p>
+          </Hint>
         )}
         {run && review?.kind === 'questions' && review.net_first && !review.answered && (
-          <p className="line-clamp-2 text-xs text-muted-foreground" data-testid={`net-first-${card.number}`}>Net first: {review.net_first}</p>
+          <Hint focusable={false} text={review.net_first}><p className="line-clamp-2 text-xs break-words text-muted-foreground" data-testid={`net-first-${card.number}`}>Net first: {review.net_first}</p></Hint>
         )}
         {run && run.status === 'queued' && !review?.answered && (
           card.blocked_waiting ? (
@@ -405,14 +453,6 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             className="inline-flex w-fit items-center gap-1 rounded-full bg-status-fail/8 px-1.5 py-px text-[11px] font-medium text-status-fail-text ring-1 ring-status-fail/25 ring-inset"
           >
             <RepeatIcon className="size-3" aria-hidden /> dependency loop
-          </span></Hint>
-        )}
-        {(card.overlaps?.length ?? 0) > 0 && (
-          <Hint focusable={false} text={"Another open ticket changes the same code. See the plan for details."}><span
-            data-testid={`overlap-${card.number}`}
-            className="inline-flex w-fit items-center gap-1 rounded-full bg-status-warn/8 px-1.5 py-px text-[11px] font-medium text-status-warn-text ring-1 ring-status-warn/25 ring-inset"
-          >
-            overlaps {card.overlaps?.map((n) => `#${n}`).join(', ')}
           </span></Hint>
         )}
         {column?.kind === 'group' && run && <Branches branches={run.branches} />}
@@ -464,6 +504,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
 
+      {!overlay && <Overlaps card={card} />}
+
       {!overlay && <CardMenu card={card} column={column} className="absolute top-1.5 right-1.5" />}
 
       {!overlay && (isDone && run?.pr || isFailed || (isReview && review && !review.answered) || (ctx.merge && canSendBackFromMerge(card))) && (
@@ -487,9 +529,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           {ctx.merge && run?.pr && card.merge_state === 'draft' && (
             <Button
               variant="outline" size="sm" className="max-md:h-11" data-testid={`mark-ready-${card.number}`}
-              disabled={markingReady} onClick={() => { setMarkingReady(true); void ctx.actions.markReady(card.number).finally(() => setMarkingReady(false)) }}
+              disabled={markingReady} onClick={() => { setPendingReady(true); void ctx.actions.markReady(card.number).finally(() => setPendingReady(false)) }}
             >
-              {markingReady ? <Loader2Icon className="animate-spin" /> : <GitPullRequestIcon />} Mark ready
+              {markingReady ? <Loader2Icon className="animate-spin" /> : <GitPullRequestIcon />} Mark PR ready for review
             </Button>
           )}
           {isReview && review && !review.answered && review.kind === 'studio' && repo && (

@@ -45,6 +45,8 @@ describe('RunVerify sandbox hold', () => {
     }
     setup(record({ verify: info({ phase: 'sandbox', sandbox } as Partial<VerifyInfo>) }))
     expect(screen.getByTestId('run-sandbox-log')).toHaveTextContent('ValueError: boom')
+    // a scrolling region must be reachable by keyboard and have a name
+    expect(screen.getByRole('region', { name: 'Sandbox log tail' })).toHaveAttribute('tabindex', '0')
     await userEvent.click(screen.getByTestId('run-sandbox-fix'))
     expect(m.sandboxDecision).toHaveBeenCalledWith('widgets', '12', 3, 'fix', undefined)
   })

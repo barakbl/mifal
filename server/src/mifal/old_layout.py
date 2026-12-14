@@ -27,6 +27,8 @@ def old_layout_problem(project_root: Path | str) -> str | None:
         what = "items in the old Knowledge inbox"
     else:
         return None
+    # The web matches "can no longer migrate it" to show the old-layout page (OLD_LAYOUT_MARKER in
+    # web/src/app/RepoLayout.tsx, pinned by RepoLayout.test.tsx): keep that phrase when rewording.
     return (
         f"This repo still has {what}, and this mifal can no longer migrate it: in your mifal clone, run "
         f"`git checkout {LAST_MIGRATING_COMMIT}`, start mifal once so it migrates this repo, then check out your "

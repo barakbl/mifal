@@ -71,6 +71,9 @@ describe('MoreMenu', () => {
     const withBadge = [headerNav('widgets', 4).primary[5], ...headerNav('widgets').more]
     mount('/r/widgets', withBadge)
     expect(await screen.findByTestId('more-dot')).toBeInTheDocument()
+    // the dot is decoration: the news is in the trigger's name
+    expect(screen.getByTestId('more-dot')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByTestId('nav-more')).toHaveAccessibleName('More, has new items')
     await userEvent.click(screen.getByTestId('nav-more'))
     expect(await screen.findByTestId('nav-badge')).toHaveTextContent('4')
   })

@@ -195,10 +195,10 @@ export default function BoardPage() {
 
 function BoardScreen({ workflow }: { workflow: string }) {
   const repo = useRepoId()
-  usePageTitle(['Board', repo])
   const wfs = useWorkflows()
   const types = useTypeMap()
   const summary = wfs.data?.find((w) => w.meta.id === workflow)
+  usePageTitle(['Board', repo, summary?.meta.name])
   const activeList = (wfs.data ?? []).filter(isActive)
   const inactive = wfs.isSuccess && (!summary || !isActive(summary))
   const { data: board, isPending, isError, error, refetch, isFetching } = useBoard(workflow, !inactive)

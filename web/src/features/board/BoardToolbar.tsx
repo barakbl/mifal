@@ -1,5 +1,5 @@
 import { Hint } from '@/components/hint'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EllipsisIcon, GitBranchIcon, GitMergeIcon, ListChecksIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -36,6 +36,31 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
   const [mergeOpen, setMergeOpen] = useState(false)
   // phones: the secondary controls sit behind one "More" button instead of wrapping into several rows (#729)
   const [more, setMore] = useState(false)
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const moreRow = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!more) return
+    // focus moves into the opened row; Escape or a tap outside closes it (Escape returns focus to the button)
+    moreRow.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], [tabindex="0"]')?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      setMore(false)
+      moreButton.current?.focus()
+    }
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element | null
+      if (!t || moreRow.current?.contains(t) || moreButton.current?.contains(t)) return
+      // a select list or a dialog opened from the row lives in a portal: it is not "outside"
+      if (t.closest('[role="listbox"], [role="dialog"], [role="menu"], [data-slot$="-content"], [data-slot$="-popup"]')) return
+      setMore(false)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onDown)
+    }
+  }, [more])
   const repo = useRepoId()
   const now = useNow(true, 15_000)
   const untriaged = useTriageCount(repo)
@@ -76,11 +101,13 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         to={`/triage?repo=${encodeURIComponent(repo)}`}
         data-testid="board-triage"
         aria-label={untriaged > 0 ? `${untriaged} to triage` : 'Triage'}
-        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:px-0')}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:h-11 max-md:px-2.5')}
       >
         <ListChecksIcon aria-hidden />
         {/* the tickets with no board wait on the Triage page, not in a Backlog (#522): the chip says how many */}
         <span data-testid={untriaged > 0 ? 'board-triage-chip' : undefined} className="max-md:sr-only">{untriaged > 0 ? `${untriaged > 99 ? '99+' : untriaged} to triage` : 'Triage'}</span>
+        {/* phones: the short word beside the icon, so the chip says what it is; the count sits on its corner */}
+        <span aria-hidden className="md:hidden">Triage</span>
         {untriaged > 0 && (
           <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground max-md:absolute max-md:-top-1.5 max-md:-right-1.5 md:hidden">
             {untriaged > 99 ? '99+' : untriaged}
@@ -88,7 +115,10 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         )}
       </Link>
       </Hint>
+      {/* the manager's Pause and Undo stay in the row on phones: they are the primary actions, not "More" */}
+      <ManagerControl />
       <Button
+        ref={moreButton}
         variant="outline"
         size="sm"
         data-testid="board-more"
@@ -103,13 +133,18 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
       {/* desktop: the controls sit in the row (display: contents); phone: a row of their own, opened by "More".
           Always mounted, so the manager's undo toast still fires while it is closed. */}
       <div
+        ref={moreRow}
         id="board-toolbar-more"
         data-testid="board-toolbar-more"
-        className={cn('md:contents', more ? 'max-md:flex max-md:basis-full max-md:flex-wrap max-md:items-center max-md:gap-2' : 'max-md:hidden')}
+        className={cn('md:contents', more ? 'max-md:flex max-md:basis-full max-md:flex-wrap max-md:items-center max-md:gap-2 max-md:border-t max-md:pt-2' : 'max-md:hidden')}
       >
-      {workflow && <AutonomyDefaultControl workflow={workflow} />}
+      {workflow && (
+        <>
+          <span className="text-xs text-muted-foreground md:hidden" data-testid="more-label-autonomy">Autonomy</span>
+          <AutonomyDefaultControl workflow={workflow} />
+        </>
+      )}
       {workflow && board.prod_verify && <ProdVerifyControl workflow={workflow} mode={board.prod_verify_mode ?? 'off'} />}
-      <ManagerControl />
       {workflow && board.merge_enabled && (
         <Button
           variant="outline"
@@ -117,10 +152,10 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           data-testid="board-merge"
           aria-label="Merge manager"
           onClick={() => setMergeOpen(true)}
-          className="h-8 max-md:px-0"
+          className="h-8 max-md:h-11"
         >
           <GitMergeIcon />
-          <span className="max-md:sr-only">Merge</span>
+          <span>Merge</span>
         </Button>
       )}
       <Button
@@ -130,10 +165,10 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         aria-label="Sync with GitHub"
         disabled={sync.isPending}
         onClick={() => sync.mutate()}
-        className="h-8 max-md:px-0"
+        className="h-8 max-md:h-11"
       >
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
-        <span className="max-md:sr-only">Sync</span>
+        <span>Sync</span>
       </Button>
       </div>
       {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} />}

@@ -80,7 +80,7 @@ export function SandboxHoldPanel({
         </ul>
       )}
       {!compact && hold.log_tail && (
-        <pre className="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap" data-testid={`${testPrefix}-sandbox-log`}>{hold.log_tail}</pre>
+        <pre tabIndex={0} role="region" aria-label="Sandbox log tail" className="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap" data-testid={`${testPrefix}-sandbox-log`}>{hold.log_tail}</pre>
       )}
       <div className="flex flex-wrap gap-2">
         {hold.hold !== 'smoke_failed' && (

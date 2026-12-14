@@ -64,6 +64,17 @@ describe('the stack tree', () => {
     expect(['11', '12', '13'].map((n) => screen.getByTestId(`sub-ticket-${n}`).dataset.depth)).toEqual(['0', '1', '2'])
     expect(screen.getByTestId('sub-ticket-13').closest('li')).toHaveStyle({ paddingLeft: '24px' })
   })
+
+  it('says who each nested row is stacked on, on a phone and on a desktop, and nothing for a root', () => {
+    for (const mobile of [true, false]) {
+      stubMedia(mobile)
+      const { unmount } = renderWithProviders(<StackTree subTickets={chain} onOpen={vi.fn()} />)
+      expect(screen.getByTestId('sub-ticket-11')).not.toHaveTextContent('stacked on')
+      expect(screen.getByTestId('sub-ticket-12')).toHaveTextContent('stacked on #11')
+      expect(screen.getByTestId('sub-ticket-13')).toHaveTextContent('stacked on #12')
+      unmount()
+    }
+  })
 })
 
 describe('progress and the slot hint', () => {

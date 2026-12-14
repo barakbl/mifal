@@ -78,11 +78,11 @@ export function buildStackTree(subs: SubTicket[]): TreeNode[] {
   return roots
 }
 
-function flatten(nodes: TreeNode[], depth = 0): { ticket: SubTicket; depth: number }[] {
-  return nodes.flatMap((n) => [{ ticket: n.ticket, depth }, ...flatten(n.children, depth + 1)])
+function flatten(nodes: TreeNode[], depth = 0, parent?: number): { ticket: SubTicket; depth: number; parent?: number }[] {
+  return nodes.flatMap((n) => [{ ticket: n.ticket, depth, parent }, ...flatten(n.children, depth + 1, n.ticket.number)])
 }
 
-function SubRow({ t, depth, onOpen }: { t: SubTicket; depth: number; onOpen: (n: number) => void }) {
+function SubRow({ t, depth, parent, onOpen }: { t: SubTicket; depth: number; parent?: number; onOpen: (n: number) => void }) {
   return (
     <button
       type="button"
@@ -92,20 +92,22 @@ function SubRow({ t, depth, onOpen }: { t: SubTicket; depth: number; onOpen: (n:
       className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       <span className="font-mono text-muted-foreground">#{t.number}</span>
+      {/* the nesting is only padding or a border: say it to a screen reader */}
+      {parent != null && <span className="sr-only">stacked on #{parent}</span>}
       <Hint focusable={false} text={t.title} className="min-w-0 flex-1"><span className="min-w-0 flex-1 truncate">{t.title}</span></Hint>
       <StackChip state={t.stack_state} />
     </button>
   )
 }
 
-function TreeList({ nodes, onOpen }: { nodes: TreeNode[]; onOpen: (n: number) => void }) {
+function TreeList({ nodes, parent, onOpen }: { nodes: TreeNode[]; parent?: number; onOpen: (n: number) => void }) {
   return (
     <ul className="flex flex-col gap-0.5">
       {nodes.map((n) => (
         <li key={n.ticket.number}>
-          <SubRow t={n.ticket} depth={0} onOpen={onOpen} />
+          <SubRow t={n.ticket} depth={0} parent={parent} onOpen={onOpen} />
           {n.children.length > 0 && (
-            <div className="ml-3 border-l border-border pl-2"><TreeList nodes={n.children} onOpen={onOpen} /></div>
+            <div className="ml-3 border-l border-border pl-2"><TreeList nodes={n.children} parent={n.ticket.number} onOpen={onOpen} /></div>
           )}
         </li>
       ))}
@@ -120,9 +122,9 @@ export function StackTree({ subTickets, onOpen }: { subTickets: SubTicket[]; onO
   if (subTickets.length === 0) return null
   return mobile ? (
     <ul data-testid="stack-tree" data-layout="list" aria-label="Sub-tickets in stack order" className="flex flex-col gap-0.5">
-      {flatten(roots).map(({ ticket, depth }) => (
+      {flatten(roots).map(({ ticket, depth, parent }) => (
         <li key={ticket.number} style={{ paddingLeft: Math.min(depth, 4) * 12 }}>
-          <SubRow t={ticket} depth={depth} onOpen={onOpen} />
+          <SubRow t={ticket} depth={depth} parent={parent} onOpen={onOpen} />
         </li>
       ))}
     </ul>

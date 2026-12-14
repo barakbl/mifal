@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -38,6 +38,8 @@ export interface BoardActions {
   setReviewed: (n: number, reviewed: boolean) => Promise<void>
   /** take the task's draft PR out of draft (the server retries a GitHub error for about 20 s) */
   markReady: (n: number) => Promise<void>
+  /** tickets whose Mark ready request is in flight: the card button and the card menu share it */
+  markingReady?: ReadonlySet<number>
 }
 
 /** Board mutations with optimistic cache updates, rollback and a toast on failure. */
@@ -46,6 +48,9 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
   const repo = useRepoId()
   const navigate = useNavigate()
   const key = qk.workflowBoard(repo, workflow)
+  // one in-flight Mark ready per ticket (the server retries a GitHub error for up to ~20 s): the card button and the menu share it
+  const markingRef = useRef(new Set<number>())
+  const [markingReady, setMarkingReady] = useState<ReadonlySet<number>>(() => new Set())
 
   const optimistic = useCallback(
     async (
@@ -88,8 +93,11 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
         } else if (reason === 'stale') {
           // the board was behind: show what the card is now and refetch
           const card = errorBody(e).card as BoardCard | null | undefined
-          const col = card ? prev?.columns.find((c) => c.id === card.column)?.title : undefined
-          toast.error(`#${n} changed${col ? ` (now ${col})` : ''}. Nothing was moved.`)
+          const col = card ? prev?.columns.find((c) => c.id === card.column) : undefined
+          const was = prev?.cards.find((c) => c.number === n)?.column
+          // the card is still in the column the board showed: it left the line (or changed in place), so "now <same column>" explains nothing
+          if (col && was === col.id) toast.error(`#${n} is no longer in the line. Nothing was moved.`)
+          else toast.error(`#${n} changed${col ? ` (now ${col.title})` : ''}. Nothing was moved.`)
           void qc.invalidateQueries({ queryKey: key })
         } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed' || reason === 'in_turn' || reason === 'above_turn' || reason === 'above_base' || reason === 'below_stacked') {
           toast.error(e instanceof Error ? e.message : failTitle)
@@ -159,8 +167,17 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
         optimistic(n, (b) => optimisticRemove(b, n), () => api.closeFailed(repo, n, reason), `Could not close #${n}`, `Closed #${n}`),
       rerunReviews: (n) =>
         optimistic(n, null, () => api.rerunReviews(repo, n), `Could not rerun the reviews of #${n}`, `Rerunning the reviews of #${n}`),
-      markReady: (n) =>
-        optimistic(n, null, () => api.markReady(repo, n), `Could not mark the PR of #${n} ready`, `The PR of #${n} is ready for review`),
+      markReady: async (n) => {
+        if (markingRef.current.has(n)) return
+        markingRef.current.add(n)
+        setMarkingReady(new Set(markingRef.current))
+        try {
+          await optimistic(n, null, () => api.markReady(repo, n), `Could not mark the PR of #${n} ready`, `The PR of #${n} is ready for review`)
+        } finally {
+          markingRef.current.delete(n)
+          setMarkingReady(new Set(markingRef.current))
+        }
+      },
       setReviewed: (n, reviewed) =>
         optimistic(
           n,
@@ -171,7 +188,8 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
             ? { title: `#${n} marked as reviewed`, description: 'It is not merged yet: the next merge run merges it (Merge in the toolbar).' }
             : `#${n} is no longer marked as reviewed`,
         ),
+      markingReady,
     }),
-    [optimistic, qc, key, repo, workflow],
+    [optimistic, qc, key, repo, workflow, markingReady],
   )
 }
