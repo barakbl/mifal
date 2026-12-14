@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
 import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -7,8 +7,13 @@ import { LoadError } from '@/features/settings/layout'
 import { useRepoId } from '@/lib/repo'
 import type { BrainMap as BrainMapData, HealthKey } from '@/lib/api/types'
 import { useBrainMap, useSaveMapPositions } from '../hooks'
+import { MapDecor, type NoteDecor } from './decor'
+import { derivedEdges, type EdgeKind } from './edges'
 import { buildGraph, type MapNode } from './graph'
 import { HealthStrip } from './HealthStrip'
+import { NO_FILTERS, filtersOn, healthMap, passes, type Filters } from './health'
+import { MapToolbar } from './MapToolbar'
+import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode } from './NoteNode'
 import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf } from './style'
@@ -31,12 +36,16 @@ function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolea
   )
 }
 
-function Canvas({ map, filters }: { map: BrainMapData; filters: ReadonlySet<HealthKey> }) {
-  const graph = useMemo(() => buildGraph(map, filters), [map, filters])
+function Canvas({ map, kinds }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind> }) {
+  const derived = useMemo(() => derivedEdges(map, kinds), [map, kinds])
+  const graph = useMemo(() => buildGraph(map, derived), [map, derived])
   const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
   const rf = useReactFlow()
   const save = useSaveMapPositions()
-  useEffect(() => { setNodes(graph.nodes) }, [graph.nodes, setNodes])
+  // edge toggles only change the edges: the boxes (and where they were dragged to) stay
+  const latest = useRef(graph.nodes)
+  latest.current = graph.nodes
+  useEffect(() => { setNodes(latest.current) }, [map, setNodes])
 
   const onDragStop = useCallback((_e: unknown, _n: Node, dragged: Node[]) => {
     const positions: Record<string, { x: number; y: number }> = {}
@@ -73,6 +82,70 @@ function Canvas({ map, filters }: { map: BrainMapData; filters: ReadonlySet<Heal
   )
 }
 
+/** The map once it has notes: search, filters and edge toggles over the canvas. */
+function MapLoaded({ map }: { map: BrainMapData }) {
+  const rf = useReactFlow()
+  const [search, setSearch] = useState('')
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const [kinds, setKinds] = useState<ReadonlySet<EdgeKind>>(() => new Set<EdgeKind>(['link']))
+  const [active, setActive] = useState<string | null>(null)
+  const health = useMemo(() => healthMap(map), [map])
+  const visible = useCallback(
+    (n: (typeof map.notes)[number]) => passes(n, health.get(n.id), n.is_hub ? { ...filters, types: NO_FILTERS.types, repos: NO_FILTERS.repos } : filters),
+    [filters, health, map],
+  )
+  const matches = useMemo(() => searchNotes(map.notes.filter((n) => !n.is_hub), search, visible), [map, search, visible])
+  const decor = useMemo(() => {
+    const hits = new Set(matches.map((n) => n.id))
+    const searching = search.trim() !== '' && hits.size > 0
+    const out = new Map<string, NoteDecor>()
+    for (const n of map.notes) {
+      const hit = hits.has(n.id)
+      out.set(n.id, { hit, active: n.id === active, dim: !visible(n) || (searching && !hit && n.id !== active), health: health.get(n.id)! })
+    }
+    return out
+  }, [map, matches, search, visible, health, active])
+  const body = map.notes.filter((n) => !n.is_hub)
+  const shown = body.filter(visible).length
+  const fly = (id: string) => {
+    setActive(id)
+    void rf.fitView({ nodes: [{ id }], maxZoom: 1.2, duration: 300 })
+  }
+  const toggle = (k: EdgeKind) => setKinds((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); n.add('link'); return n })
+  const hidden = filtersOn(filters) && shown === 0
+  return (
+    <>
+      <HealthStrip
+        repo={map.repo} notes={map.notes} filters={filters.health}
+        onToggle={(k: HealthKey) => setFilters({ ...filters, health: flipSet(filters.health, k) })}
+        onClear={() => setFilters({ ...filters, health: new Set() })}
+      />
+      <Legend map={map} />
+      <MapToolbar
+        notes={body} search={search} onSearch={(q) => { setSearch(q); setActive(null) }} matches={matches} onFly={fly}
+        filters={filters} onFilters={setFilters} edges={kinds} onEdge={toggle} shown={shown} total={body.length}
+      />
+      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+        <ArrowDefs />
+        <MapDecor.Provider value={decor}>
+          <Canvas map={map} kinds={kinds} />
+        </MapDecor.Provider>
+        {hidden && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center p-4">
+            <div role="status" data-testid="map-no-match" className="pointer-events-auto max-w-sm rounded-2xl border bg-card px-6 py-6 text-center shadow-md">
+              <h2 className="text-base font-semibold">No notes match these filters</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Filters are on: they hide every note.</p>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
+
+const flipSet = <T,>(set: ReadonlySet<T>, v: T): Set<T> => { const n = new Set(set); if (!n.delete(v)) n.add(v); return n }
+
 function Legend({ map }: { map: BrainMapData }) {
   const counts = new Map<string, number>()
   for (const n of map.notes) counts.set(clusterOf(n), (counts.get(clusterOf(n)) ?? 0) + 1)
@@ -107,42 +180,33 @@ export function BrainMapView() {
   const repo = useRepoId()
   const q = useBrainMap()
   const map = q.data
-  const [filter, setFilter] = useState<{ repo: string; keys: ReadonlySet<HealthKey> }>({ repo: '', keys: new Set() })
-  // the filter belongs to the repo it was chosen in
-  const filters = useMemo(() => (filter.repo === map?.repo ? filter.keys : new Set<HealthKey>()), [filter, map?.repo])
-  const toggle = (k: HealthKey) => {
-    const next = new Set(filters)
-    if (!next.delete(k)) next.add(k)
-    setFilter({ repo: map?.repo ?? '', keys: next })
-  }
   const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
   return (
     <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
-      {map && !empty && <HealthStrip repo={map.repo} notes={map.notes} filters={filters} onToggle={toggle} onClear={() => setFilter({ repo: map.repo, keys: new Set() })} />}
-      {map && !empty && <Legend map={map} />}
-      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
-        {q.isPending ? <MapSkeleton repo={repo} />
-          : q.isError ? (
-            <div className="grid h-full place-items-center p-4">
-              <LoadError title="Could not load the brain map" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} testId="map-error" />
-            </div>
-          ) : !map || empty ? (
-            <div className="grid h-full place-items-center p-4">
-              <div role="status" data-testid="map-empty" className="max-w-md rounded-2xl border bg-card px-6 py-10 text-center">
-                <h2 className="text-base font-semibold">No notes yet</h2>
-                <p className="mt-1 font-mono text-xs text-muted-foreground">{map?.repo || repo}</p>
-                <p className="mt-3 text-sm text-muted-foreground">
-                  The librarian writes notes after runs on this repo finish, and they show up here once you approve the pending diff. The hub was created when the repo was added.
-                </p>
+      {map && !empty && !q.isError ? (
+        <ReactFlowProvider>
+          <MapLoaded key={map.repo} map={map} />
+        </ReactFlowProvider>
+      ) : (
+        <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+          {q.isPending ? <MapSkeleton repo={repo} />
+            : q.isError ? (
+              <div className="grid h-full place-items-center p-4">
+                <LoadError title="Could not load the brain map" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} testId="map-error" />
               </div>
-            </div>
-          ) : (
-            <ReactFlowProvider>
-              <ArrowDefs />
-              <Canvas map={map} filters={filters} />
-            </ReactFlowProvider>
-          )}
-      </div>
+            ) : (
+              <div className="grid h-full place-items-center p-4">
+                <div role="status" data-testid="map-empty" className="max-w-md rounded-2xl border bg-card px-6 py-10 text-center">
+                  <h2 className="text-base font-semibold">No notes yet</h2>
+                  <p className="mt-1 font-mono text-xs text-muted-foreground">{map?.repo || repo}</p>
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    The librarian writes notes after runs on this repo finish, and they show up here once you approve the pending diff. The hub was created when the repo was added.
+                  </p>
+                </div>
+              </div>
+            )}
+        </div>
+      )}
     </section>
   )
 }

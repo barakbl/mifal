@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, brain_map, brain_recheck
+from .. import brain, brain_index, brain_map, brain_map_edges, brain_recheck
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
@@ -18,6 +18,7 @@ from ..schemas import (
     BrainMap,
     BrainMapPosition,
     BrainMapPositionsRequest,
+    BrainMapTogether,
     BrainNote,
     BrainPending,
     BrainRemoveRequest,
@@ -140,8 +141,25 @@ async def get_map(request: Request) -> BrainMap:
     vault, repo = vault_of(ctx), repo_name(ctx)
     if not repo or not (vault.path / ".git").exists():
         return BrainMap(repo=repo or "")
+
+    def together(ids: set[str]) -> list[BrainMapTogether]:
+        try:
+            return brain_map_edges.together_pairs(RuntimePaths(ctx.project).root, ids)
+        except Exception as exc:  # noqa: BLE001 - the map works without the used-together lines
+            log.warning("could not read which notes are used together: %s", exc)
+            return []
+
+    def pending_ids() -> set[str]:
+        try:
+            return {n.id for n in vault.pending(repo).notes}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not read the pending notes: %s", exc)
+            return set()
+
     return await asyncio.to_thread(
-        lambda: brain_map.build(vault, repo, lambda ns: _with_use(ctx, ns), brain_map.load_positions(ctx.project, repo)),
+        lambda: brain_map.build(
+            vault, repo, lambda ns: _with_use(ctx, ns), brain_map.load_positions(ctx.project, repo), pending_ids(), together,
+        ),
     )
 
 

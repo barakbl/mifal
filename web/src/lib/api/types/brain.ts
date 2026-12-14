@@ -104,7 +104,12 @@ export interface BrainMapNote extends BrainNote {
   is_topic: boolean
   /** stale | pending | broken | never | new; empty when healthy and for the hub */
   health: HealthKey[]
+  /** the code files the evidence cites; notes sharing one are "same code paths" */
+  paths?: string[]
+  /** a change to the note waits in the pending diff */
+  pending?: boolean
 }
+export interface BrainMapTogether { a: string; b: string; weight: number }
 export interface BrainMapLink { src: string; dst: string; broken: boolean }
 export interface BrainMapPosition { x: number; y: number }
 export interface BrainMap {
@@ -112,4 +117,6 @@ export interface BrainMap {
   notes: BrainMapNote[]
   links: BrainMapLink[]
   positions: Record<string, BrainMapPosition>
+  /** pairs of notes opened in the same step, `weight` steps */
+  together?: BrainMapTogether[]
 }

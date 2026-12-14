@@ -347,6 +347,12 @@ It is read-only; editing and retiring stay in the pending-diff flow.
 - 300 notes stay readable by level of detail from the zoom: full box (≥ 0.6), title only (≥ 0.3), colour chip with a large
   cluster label (below), links thinned and, with more than 600 of them, hidden when zoomed far out. Only boxes on screen are
   in the page (`onlyRenderVisibleElements`).
+- Search, filters and edges (issue #872): the search box matches title, summary and id; the matches get a ring, the other
+  boxes dim, and Enter or a click on a result flies to the note. Filters (type, health any-of: stale, pending, broken,
+  never opened, new, repo) dim the notes they leave out and show as removable chips with "Showing X of Y notes". Edge chips:
+  links (always on), same run (shared `sources`, dashed), same code paths (shared evidence files, dotted) and used together
+  (notes opened in the same step, solid, thicker with more steps). `GET /brain/map` adds `paths` and `pending` to each note
+  and `together` (`{a, b, weight}`, the 2000 heaviest pairs, read from the step folders' `brain.json`).
 
 ## 10. Migration
 

@@ -4,11 +4,13 @@
   --map-hub: #3f3f46; --map-how-to-run: #0f766e; --map-gotcha: #7c3aed; --map-convention: #0369a1;
   --map-decision: #4d7c0f; --map-topic: #be185d; --map-note: #71717a;
   --map-warn: #d97706; --map-bad: #dc2626; --map-ok: #15803d; --map-ok-bg: #dcfce7;
+  --map-edge-source: #0369a1; --map-edge-paths: #b45309; --map-edge-together: #7c3aed;
 }
 .dark .brain-map {
   --map-hub: #d4d4d8; --map-how-to-run: #2dd4bf; --map-gotcha: #a78bfa; --map-convention: #38bdf8;
   --map-decision: #a3e635; --map-topic: #f472b6; --map-note: #a1a1aa;
   --map-warn: #fbbf24; --map-bad: #f87171; --map-ok: #4ade80; --map-ok-bg: #14532d66;
+  --map-edge-source: #38bdf8; --map-edge-paths: #fbbf24; --map-edge-together: #a78bfa;
 }
 .brain-map .react-flow {
   --xy-background-color: transparent;
