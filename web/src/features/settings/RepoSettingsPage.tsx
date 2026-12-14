@@ -354,7 +354,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
 
           <MergeSection repo={repo}>
             <TestsInRow values={values} set={set} defaultValue={view.tests_in_default} reason={view.tests_in_reason} />
-            <MergeTestsRow values={values} set={set} defaultValue={view.merge_tests_default} reason={view.merge_tests_reason} />
+            <MergeTestsRow values={values} set={set} defaultValue={view.merge_tests_default} reason={view.merge_tests_reason} testsIn={(values.tests_in && values.tests_in !== '__inherit' ? values.tests_in : view.tests_in_default) as 'local' | 'ci'} />
           </MergeSection>
           <SandboxesSection repo={repo} />
 

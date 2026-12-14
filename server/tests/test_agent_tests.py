@@ -174,7 +174,7 @@ def test_a_repo_without_ci_and_the_setting_off_ignore_the_sessions(tmp_path, mon
         assert "MIFAL_TEST_CMD" not in check_calls(h)[0].env
         assert steps(rec, "Run tests")[0].reused_tests == []
         off = make(tmp_path / "off", EDITS)
-        save_repo_settings(off.project, RepoSettings(local_tests="near_change", reuse_agent_tests=False))
+        save_repo_settings(off.project, RepoSettings(local_tests="near_change", reuse_agent_tests=False, tests_in="local"))
         off.rt = off.make_runtime()
         off.rt._baseline = StubBaseline()
         rec = await run(off)

@@ -429,7 +429,7 @@ const MERGE_TESTS_LABELS = { ci: 'In GitHub CI only', local: 'On this Mac (targe
 const MERGE_TESTS_EFFECTIVE = { ci: 'In GitHub CI only', local: 'On this Mac, targeted tests' } as const
 
 /** Per-repo "Tests after a rebase": Default (computed from the repo's CI, with its reason) / On this Mac / In GitHub CI only. */
-export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string }) {
+export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '', testsIn = 'local' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string; testsIn?: 'local' | 'ci' }) {
   const f = useFieldIds()
   const value = values.merge_tests ?? INHERIT
   const items = [
@@ -438,7 +438,8 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
     { value: 'ci', label: MERGE_TESTS_LABELS.ci },
   ]
   const overridden = value !== INHERIT
-  const effective = overridden ? (value as 'local' | 'ci') : defaultValue
+  const followsTestsIn = !overridden && testsIn === 'ci' && defaultValue !== 'ci' // "Tests run in: GitHub CI" makes this CI too, unless set here
+  const effective = overridden ? (value as 'local' | 'ci') : followsTestsIn ? 'ci' : defaultValue
   return (
     <SettingRow label="Tests after a rebase" htmlFor={f.id} descId={f.descId} testId="row-merge-tests" badge={<OverrideBadge overridden={overridden} />} help={MERGE_TESTS_HELP}>
       <div className="flex items-center gap-1.5">
@@ -457,7 +458,9 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
       <p id={`${f.descId}-effective`} data-testid="merge-tests-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
         {overridden
           ? `${MERGE_TESTS_EFFECTIVE[effective]} (set for this repo)`
-          : `${MERGE_TESTS_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
+          : followsTestsIn
+            ? `${MERGE_TESTS_EFFECTIVE[effective]} (follows Tests run in)`
+            : `${MERGE_TESTS_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
       </p>
       <p data-testid="merge-tests-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
     </SettingRow>

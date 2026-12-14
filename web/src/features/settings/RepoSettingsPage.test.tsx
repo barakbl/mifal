@@ -196,6 +196,13 @@ describe('RepoSettingsPage', () => {
     expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
   })
 
+  it('shows the Merge tests row following Tests run in when the repo has no CI of its own', async () => {
+    m.getRepoSettings.mockResolvedValue({ ...view(overrides), merge_tests_default: 'local', merge_tests_reason: 'this repo has no CI', tests_in_default: 'ci' })
+    renderPage()
+    const row = await screen.findByTestId('row-merge-tests')
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (follows Tests run in)')
+  })
+
   it('shows the Tests run in default with its reason and saves an override', async () => {
     m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
     renderPage()

@@ -694,6 +694,20 @@ def test_a_known_flaky_test_that_fails_again_after_the_rerun_does_not_reach_the_
     assert stage_of(live, 121)["category"] == "checks_unmapped"
 
 
+def test_tests_in_ci_reruns_a_failure_of_only_known_flaky_tests_once_before_anything_else(live, waits, feedback_calls):
+    """#838: in `ci` mode every failure counts as the PR's, but a known flaky test still gets the one rerun."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = pr_touching_feature(live, 123, 1230, MAPPED_FAIL)
+    _known_flaky(live, "tests/test_feature.py::test_it")
+    start(live, 123)
+    red(live, pr)
+    wait_for_stages(live)
+    assert fake(live)._state.reruns == [1230] and feedback_calls == []
+
+
 def test_a_mapped_failing_test_that_is_not_known_flaky_still_goes_to_the_coder(live, waits, feedback_calls):
     pr = pr_touching_feature(live, 122, 1220, MAPPED_FAIL)
     start(live, 122)
