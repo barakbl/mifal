@@ -696,8 +696,8 @@ def test_a_branch_upload_that_failed_on_the_network_is_tried_again_but_a_rejecte
     assert down.uploads == 3
 
 
-def test_a_ci_repo_skips_the_tests_and_the_ci_wait_and_the_pr_is_ready_after_the_reviews(tmp_path):
-    """#838: `tests_in: ci` skips the Tests node and does not wait for CI in the run (the merge turn's CI counts)."""
+def test_a_ci_repo_skips_the_tests_but_waits_for_ci_and_the_pr_is_ready_after_green_ci_and_the_reviews(tmp_path):
+    """#854: `tests_in: ci` skips the Tests node (guard tests only) but the run waits for CI, as in a local repo."""
     from mifal.schemas import RepoSettings
     from mifal.settings import save_repo_settings
 
@@ -706,16 +706,61 @@ def test_a_ci_repo_skips_the_tests_and_the_ci_wait_and_the_pr_is_ready_after_the
         save_repo_settings(h.project, RepoSettings(tests_in="ci"))
         await h.rt.start()
         n = h.issue()
-        await h.run_to_idle(60)
+
+        async def driver():
+            pr = await pr_of(h)
+            assert pr.draft  # still a draft while CI runs
+            checks(h, pr.head_sha, server="success", lint="success")
+
+        await finish(h, n, driver())
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         tests = next(s for s in rec.steps if s.check_kind == "test")
         assert (tests.outcome, tests.summary) == ("pass", "Tests run in CI")
         (ci,) = ci_steps(h, n)
-        assert ci.outcome == "pass" and ci.summary == "CI runs in the merge turn" and not ci.ci_heads
+        assert ci.outcome == "pass" and ci.summary.startswith("CI passed on ") and ci.ci_heads
         assert any(s.node_name == "Lint" or s.check_kind == "lint" for s in rec.steps)
         pr = h.gh.state.prs[0]
-        assert not pr.draft and "## Steps" in pr.body  # opened as a draft, ready after the reviews
+        # the merge turn of an up-to-date PR sees CI green on this exact head, so it merges with no new CI wait
+        assert mm.ci_passed_on(h.project, h.engine, n, rec.seq, pr.head_sha)
+        assert not pr.draft and "## Steps" in pr.body  # ready after green CI and the reviews
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ci_repo_waits_for_every_job_then_sends_all_failing_tests_to_the_coder_in_one_round(tmp_path):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    async def main():
+        h = ci_harness(tmp_path)
+        save_repo_settings(h.project, RepoSettings(tests_in="ci"))
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            sha = pr.head_sha
+            checks(h, sha, server="failure", web="pending")  # one job failed early, another still runs
+            h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_x", "assert 1 == 2")))
+            await wait_for(lambda: (s := ci_steps(h, n)) and s[0].ci_checks == [1, 2] and s[0])
+            assert [s for s in h.record(n).steps if s.role == "coder"][1:] == []  # no Coder round until all settle
+            assert not any(s.outcome == "fail" for s in ci_steps(h, n))
+            h.gh.set_check_state(sha, "web", "failure")
+            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            checks(h, "fixed0001", server="success", web="success")
+            h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_x", None)))
+            h.gh.set_head_sha(pr.number, "fixed0001")
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        first = ci_steps(h, n)[0]
+        assert first.outcome == "fail" and "tests/test_a.py::test_x" in first.summary
+        coders = [s for s in rec.steps if s.role == "coder"]
+        assert len(coders) == 2  # one fix round for the whole red CI
+        assert not h.gh.state.prs[0].draft
         await h.rt.stop()
 
     run(main())

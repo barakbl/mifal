@@ -286,14 +286,14 @@ commits that came in (docs/merge-stage.md, "Red CI"). Use it when CI runs the wh
 
 ## Tests only in CI: `tests_in` (#838)
 
-With `tests_in: ci` (the default for a repo with a `pull_request` workflow) the run skips the local Tests node and does not wait
-for CI: the GitHub CI node pushes, opens the draft PR and is skipped. GitHub still runs CI on every push; the merge turn uses
-that run when it is already there (up to date and green: merge; red: Fix round) and otherwise rebases, pushes and waits for the
-one CI on the exact code that merges. `tests_in: local` keeps the old flow. Details: docs/workflows.md, docs/merge-stage.md.
+With `tests_in: ci` (the default for a repo with a `pull_request` workflow) the run skips the local Tests node (guard tests only) but
+waits for CI (#854): the GitHub CI node pushes, opens the draft PR and waits, in parallel with the reviewers; a red CI goes to
+the Coder inside the run. Only a green, approved PR joins the merge line. The merge turn merges at once when the PR is up to
+date (CI is green on this head) and otherwise rebases, pushes and waits for the CI on the new head. `tests_in: local` keeps the old flow. Details: docs/workflows.md, docs/merge-stage.md.
 
 ### Guard tests before the PR (#849)
 
-With `tests_in: ci` the Run tests step is not empty: it runs the repo-wide guard tests, the test files that walk a source
+With `tests_in: ci` the Run tests step is not empty (it is the only local test gate; CI follows in the same run): it runs the repo-wide guard tests, the test files that walk a source
 tree for a rule (`runtime/targeted_tests.is_scan_test`: `rglob`, `os.walk`, `readdirSync`, `import.meta.glob`), python and web,
 after lint and typecheck and before the reviewers. They read files and start no server (a file that uses `TestClient`,
 `subprocess` and the like is left out; at most 40 files), so a clean run takes seconds. The list is cached per base commit; the

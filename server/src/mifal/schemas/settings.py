@@ -57,8 +57,8 @@ class RuntimeSettings(BaseModel):
     #: the merge stage's Tests step after a rebase (docs/merge-stage.md): targeted tests on this Mac, or only GitHub CI
     #: "Tests after a rebase" in the merge stage; the repo's computed default when it sets none (merge_tests_default.py)
     merge_tests: Literal["local", "ci"] = "local"
-    #: where a ticket's tests run (#838): "ci" = only in GitHub CI (the run skips the Tests and CI nodes, the merge turn
-    #: waits for the one CI); "local" = on this Mac as before. The repo's computed default when it sets none
+    #: where a ticket's tests run (#838): "ci" = only in GitHub CI (the run skips the local Tests node but waits for CI in
+    #: parallel with the reviewers, #854); "local" = on this Mac as before. The repo's computed default when it sets none
     tests_in: Literal["local", "ci"] = "local"
     #: the Run tests check skips the test files the Coder already ran cleanly on exactly this code (#395,
     #: docs/repo-knowledge.md); only in effect when CI runs the full suite

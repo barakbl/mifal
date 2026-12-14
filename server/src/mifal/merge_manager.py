@@ -1017,7 +1017,7 @@ def run(
                     if outcome is not None and outcome.outcome == "checks":
                         outcome = _rerunning_after_ci(hub, project, engine, card.number, card_run.pr.number, card_run.seq, outcome)
                     if outcome is not None and outcome.outcome == "checks" and (only is not None or _tests_in_ci(project)):
-                        # `tests_in: ci`: the run did not wait for CI, so a red head reaches the line here (#838)
+                        # `tests_in: ci`: a head that went red after the run (a rerun, a new push) reaches the line here (#838, #854)
                         outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome, seen.get("head"),
                                                 once_per_head=only is None)
             except GitHubError as exc:
