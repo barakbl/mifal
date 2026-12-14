@@ -129,16 +129,13 @@ def test_an_approved_screen_is_frozen_for_apply_and_for_approving_a_change(tmp_p
         _approve(rv, n, "Main screen")
         with pytest.raises(db.ScreenFrozen, match="reopen the screen first"):
             rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
-        # an item that was approved first is refused by Apply
+        # an item that was approved first blocks approving the screen (Apply would fail on screen_frozen)
         rv.reopen_screen(n, "a", ScreenRequest(screen="Main screen"))
         rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
-        _approve(rv, n, "Main screen")
-        with pytest.raises(db.ScreenFrozen):
-            b.apply(n, "a", ApplyRequest(version="v1"))
+        with pytest.raises(dr.BadPin, match="apply or reject the approved changes"):
+            _approve(rv, n, "Main screen")
         # the Apply prompt names the approved screens: do not change
-        rv.reopen_screen(n, "a", ScreenRequest(screen="Main screen"))
         _approve(rv, n, "Detail")
-        rv.decide(n, "a", "v1", on_main.id, DecisionRequest(action="approve"))
         job = b.apply(n, "a", ApplyRequest(version="v1"))
         prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
         assert "## Do not change" in prompt and "- Detail" in prompt and "- Main screen" not in prompt
