@@ -138,7 +138,7 @@ line in the summary.
   it cancels a run: "This cancels run S of #N (step X). Its branch and PR stay."; a card with no active run, or one
   queued in Ready, returns without a confirm. The web sends `expect` for Backlog → Ready, and for Failed → Ready, which goes through
   `POST …/issues/{n}/retry` (`RetryRequest` takes the same `workflow` + `expect`, and answers `409 stale`, `run_active`
-  or `not_failed` the same way). Umbrella issues are not checked: an umbrella never runs, a move queues its sub-tickets.
+  or `not_failed` the same way). Umbrella issues are not checked: an umbrella runs no workflow, a move queues its sub-tickets (and starts its inspector run).
 - **Move to workflow…** (`POST …/issues/{n}/claim {workflow: W2}`): cancels an active run, moves the claim (labels)
   to W2; the issue lands in W2's Backlog (claimed). Not allowed to an inactive workflow.
 - Issue actions (Ready / Return / Move to workflow) and deactivation never wait for a sync pass in flight (on a real
@@ -555,11 +555,11 @@ It is **advice only**: stored in `planner.json` and `run.json` (`coder_tip`), sh
 
 ## Umbrellas (issue #167)
 
-An umbrella is an issue that groups other issues. mifal never runs an umbrella: its sub-tickets run. The feature sits behind the global toggle `mifal-167-umbrellas` (one of mifal's own toggles, on the Toggles page under "mifal (this server)"; off by default). Off, an umbrella is a plain issue.
+An umbrella is an issue that groups other issues. mifal runs no workflow on an umbrella: its sub-tickets run. It gets one long-lived **inspector run** (see "The umbrella run"). The feature sits behind the global toggle `mifal-167-umbrellas` (one of mifal's own toggles, on the Toggles page under "mifal (this server)"; off by default). Off, an umbrella is a plain issue.
 
 - **Detection.** Sync marks an issue as an umbrella when it has GitHub **sub-issues**, or when its body is a mifal checklist umbrella (the `<!-- mifal:umbrella -->` marker that "Create task" writes, followed by `- [ ] #n` lines). A checklist umbrella without sub-issue links gets them once (best effort: a failure is logged and the next sync retries). Each sub-ticket stores its umbrella as `parent`. The issues table has the columns `umbrella`, `parent`, `no_stack`, `tracking`, `sub_done` and `sub_total` (added by `ensure_columns`; nothing is dropped).
 - **"Create task".** `POST /issues/batch` links each new task as a sub-issue of the umbrella it creates, in order. A failed link is only a warning (`umbrella_error`); sync links it later from the checklist.
-- **Ready on an umbrella.** Moving an umbrella to Ready (or labelling it with the trigger label) queues every open sub-ticket in the umbrella's workflow that is not running or done, in sub-issue order, and removes the trigger label from the umbrella. The umbrella is then **Tracking**: it shows in the first in-progress column with a `Tracking done/total` badge. Moving a single sub-ticket to Ready works as before. The engine refuses to create a run for an umbrella.
+- **Ready on an umbrella.** Moving an umbrella to Ready (or labelling it with the trigger label) queues every open sub-ticket in the umbrella's workflow that is not running or done, in sub-issue order, and removes the trigger label from the umbrella. The umbrella is then **Tracking**: it shows in the first in-progress column with a `Tracking done/total` badge. Moving a single sub-ticket to Ready works as before. The engine refuses to create a workflow run for an umbrella; the only run it gets is its inspector run (kind `umbrella`).
 - **Ticks.** When a sub-ticket closes as completed, mifal ticks its box in the umbrella body (a short, retried `PATCH`; a body without a checklist is left alone). It posts no comment. A sub-ticket closed as not planned stays unticked.
 - **Auto-close.** When every sub-ticket is closed (completed or not planned), sync closes the umbrella as completed and posts one summary comment (marker `<!-- mifal:umbrella-summary -->`): each sub-ticket with its PR and state (merged, or closed not planned), the cost and tokens of their runs, and the open follow-ups with a pointer to the Follow-ups page. The marker stops a second comment. A reopened umbrella stays open until a sub-ticket changes (the closed set is remembered in the `settings` table under `umbrella_closed:<n>`).
 - **Phone audit in the UI and UX reviewers' brief (#750).** When the diff touches a feature folder of `web/e2e/phone-routes.json`, the brief of the UI and UX reviewers has a `## Phone audit` section: the before/after screenshots of those pages at 360 and 390 px, light and dark (made by the engine before the brief is built, limited by `phone_audit_max_routes` and `phone_audit_timeout_s`), the audit's violations on them and the routes not shot. See `docs/phone-audit.md`, "Reviewers".
@@ -570,6 +570,20 @@ An umbrella is an issue that groups other issues. mifal never runs an umbrella: 
 |---|---|---|
 | `<!-- mifal:umbrella -->` | first line of an umbrella body written by "Create task" | the body is a mifal checklist umbrella |
 | `<!-- mifal:umbrella-summary -->` | the closing comment | the umbrella was closed with its summary; no second one is posted |
+
+| `<!-- mifal:inspector -->` | a note of the umbrella inspector on a sub-ticket | the comment is mifal's; sync and issue watching ignore it like the other markers |
+
+### The umbrella run (the flight inspector, #828)
+
+Ready on a batch-created or Design Studio umbrella (not the safety-net umbrella, which has its own parked run) also creates **one umbrella run** (`kind: umbrella`, code: `runtime/umbrella_run.py`, `runtime/inspector.py`). A second Ready reuses it. It always thinks with Opus (`claude-opus-5-5`, role `inspector`, no tools) and sits behind the umbrellas toggle.
+
+- **Map.** Its first step reads every sub-ticket (body, blockers, order) and writes `map.md` in the run folder: shared files and folders, shared contracts and APIs, order and coupling. `journal.md` is kept beside it: one entry per wake-up (what it saw, what it did and why).
+- **Parked.** After the map the run is `waiting`: no executor, no slot, no cost. It wakes only on **sibling events**, found by polling facts of the sub-tickets on each sync pass and each run end (`inspector/cursor.json` remembers what was seen, `inspector/events.json` what is not read yet, so a restart loses nothing): a sub-ticket's plan is done (its `planner.json`: files, decisions, contracts); a Coder handoff with `deviations`, `deviation_affects` or `decision_changes`; files changed outside the plan (`where_to_look.outside_plan`) that a sibling's planned files cover; a sub-ticket that failed or merged.
+- **Coalesced.** Events that arrive together make one wake-up: one Opus call with the map, the journal and the events. While Claude's usage limit is on, the wake-up waits.
+- **Notes.** When the evidence names a sibling, the inspector writes a note: what changed, in which ticket, how it affects this one, what to do. It goes out as the manager action `note_sibling` (default level `auto`; `suggest` leaves the note on the run page for a click; `off` sends none): a comment on the sibling issue starting with `<!-- mifal:inspector -->`; the next step's prompt of a live sibling run (`RunExecutor.inject_note`, through `_node_change`, kept in `inspector_pending.json` until a step reads it); the `## From the umbrella inspector` section of the Planner brief of a sibling that has not started; and an `inspector.note` event on the sibling's run with the reason and the evidence. The action is logged in `manager_events` with its `why`. **Undo** hides the note, edits the comment to say so, and drops an injection no step has read yet.
+- **Gentleness.** The code, not the model, enforces: no note without evidence that names the sibling's planned files, a contract or decision of its plan (or a file its issue names); only for a sub-ticket of this umbrella and never for the ticket the change came from; at most one note per (sibling, cause). Every note it did not send, and everything else it chose not to act on, is written with the reason (`inspector/skipped.json`) and shown on the run page under "Chose not to act on".
+- **Run page.** The umbrella run page shows the map, the journal, the notes with their state (Sent / Suggested / Undone) and Undo, and what it chose not to act on. `GET /api/r/{repo}/umbrella/{n}/inspector` returns the same; `POST .../inspector/notes/{id}/send` sends a suggested note.
+- **End.** The run ends (`succeeded`) when `_maybe_close` closes the umbrella. A sub-ticket that fails or is cancelled is an event, not an end.
 
 Rollback: turn the toggle off. The new columns stay unused; the umbrella marker and sub-issue links on GitHub are harmless.
 

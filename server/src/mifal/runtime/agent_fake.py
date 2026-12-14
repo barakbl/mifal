@@ -31,6 +31,9 @@ prompt contains `[fake:learn]` (otherwise none); the explorer's output also carr
 Issue #25: the default reviewer reads nothing but the diff stat on `[fake:shallow]` (`[fake:shallow-once]`: only
 until the retry note asks for more) and reads files outside the diff on `[fake:deep]`.
 
+Issue #828: the default planner sets `files` on `[fake:files=a.py,b.py]`; the `inspector` role (the umbrella inspector)
+answers a note per `[fake:inspector-note=<sibling>]` or `[fake:inspector-note=<sibling>:<path>]` marker in its prompt.
+
 Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
 
 Issue #503: the `triager` role picks the board of a `[fake:board=<id>]` marker (else the first one listed).
@@ -662,6 +665,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text="", structured=_orchestrator_default(req))
     if req.role == "triager":
         return _Base(text="", structured=_triager_default(req))
+    if req.role == "inspector":
+        return _Base(text="", structured=_inspector_default(req))
     if req.role == "manager":
         return _Base(text="", structured={
             "analysis": "Fake analysis: the run stopped on an error that looks transient.",
@@ -674,6 +679,33 @@ def _role_default(req: AgentRequest) -> _Base:
         })
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _inspector_default(req: AgentRequest) -> dict[str, Any]:
+    """Issue #828, the umbrella inspector. The map call writes a map of the `### #N title` lines of its prompt. A wake-up
+    answers no note, except for each `[fake:inspector-note=<sibling>]` (or `=<sibling>:<path>`) marker in the evidence: one
+    note naming that path, or the first file the sibling's plan lists in the prompt."""
+    prompt = req.prompt
+    out: dict[str, Any] = {"analysis": "Fake analysis.", "journal": "Fake: looked at the events.", "map_md": "", "notes": [], "not_acted": []}
+    if prompt.startswith("Write the cross-ticket map"):
+        subs = re.findall(r"^### #(\d+) (.*)$", prompt, re.MULTILINE)
+        out["map_md"] = "# Map\n\n" + "\n".join(f"- #{n} {t}" for n, t in subs) + "\n"
+        out["journal"] = f"Fake: read {len(subs)} sub-tickets."
+        return out
+    for m in re.finditer(r"\[fake:inspector-note=(\d+)(?::([^\]\s]+))?\]", prompt):
+        sibling, path = int(m.group(1)), m.group(2)
+        if path is None:
+            line = re.search(rf"^- #{sibling} planned files: (.+)$", prompt, re.MULTILINE)
+            path = line.group(1).split(",")[0].strip() if line else ""
+        src = re.findall(r"^### Event \d+: #(\d+) ", prompt[: m.start()], re.MULTILINE)  # the event the marker is in
+        out["notes"].append({
+            "sibling": sibling, "cause": f"fake change touches {path}", "source": int(src[-1]) if src else None,
+            "what_changed": "Fake: a sibling changed a shared file.", "how_it_affects": f"It touches {path}, which this ticket plans to change.",
+            "what_to_do": "Fake: rebase your plan on it.", "evidence": {"files": [path] if path else []},
+        })
+    if not out["notes"]:
+        out["not_acted"] = [{"what": "the events", "why": "Fake: no evidence names a sibling."}]
+    return out
 
 
 def _triager_default(req: AgentRequest) -> dict[str, Any]:
@@ -1249,6 +1281,9 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
             next="ask", plan=plan.replace("None.", "Needs answers."),
             questions=[f"Fake question {n} about {title}?" for n in (1, 2)],
         )
+    files = re.search(r"\[fake:files=([^\]]+)\]", req.prompt)  # issue #828: the paths the plan expects to change
+    if files:
+        out["files"] = [f.strip() for f in files.group(1).split(",") if f.strip()]
     plan = out.pop("plan", plan)
     if old_style:
         out["plan_md"] = plan

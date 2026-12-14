@@ -488,7 +488,7 @@ class RunEvent(BaseModel):
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "warning", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "usage_limit.hit", "usage_limit.paused",
-        "usage_limit.resumed", "label.request", "label.reverted",
+        "usage_limit.resumed", "label.request", "label.reverted", "inspector.note", "inspector.note_hidden",
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)

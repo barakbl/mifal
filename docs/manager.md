@@ -143,6 +143,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 * Board: `wait(minutes, for)`: "nothing is wrong, it waits for X". It changes nothing; the manager leaves the problem alone
   for `minutes` (at most 180) before it looks again. Use it for a progressing baseline or slot wait or a loaded machine, so
   a stuck alarm does not end in cancel or retry. The detector does not raise a progressing wait in the first place.
+* Board: `note_sibling` is the umbrella inspector's own action (#828, `runtime/inspector.py`, see "The umbrella run" in `workflows.md`): it sends a stored note to a sibling sub-ticket (an issue comment with `<!-- mifal:inspector -->`, the next prompt of its live run, the `## From the umbrella inspector` section of its Planner brief). It is not problem-driven: the inspector calls it, and it is never offered to the manager agent. Level `auto` by default; every send is an `action` event with `why`, the evidence and the Undo data.
 * Board: `cancel_run`, `park` (to the Backlog), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
 * Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
   (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
@@ -156,7 +157,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
   `action` event has the option's reason (`why`).
 
 **Levels:** `runtime.manager.levels.<action>` is `off`, `suggest` or `auto`. Defaults: `resume`, `send_back`,
-`answer_environment_retry`, `rerun_failed_jobs`, `retry_merge` and `stop_processes` are `auto`; everything else (including `rebase_onto_base` and `wait`) is `suggest`. An `off`
+`answer_environment_retry`, `rerun_failed_jobs`, `retry_merge`, `stop_processes` and `note_sibling` are `auto`; everything else (including `rebase_onto_base` and `wait`) is `suggest`. An `off`
 action is never offered: it is left out of the brief, taken out of the stored decision even when the agent returns it,
 and refused when applied (if the recommended option goes, nothing else is applied for the owner). A `suggest` action is a
 button. When the recommendation is `auto` the manager applies it, logs an `action` event ("Manager did X", with the data
@@ -174,7 +175,7 @@ page warns when one is. A failed automatic action writes an `error` event and le
 the original gets `data.undone`. `resume`, `retry_scratch` and `send_back` cancel the new run if it has not started
 (409 once it has); `park` and `reorder_ready` move the card back to its workflow and place; `reorder_merge_line` puts it
 back before the card that followed it; `change_setting` restores the old value; `close_issue` reopens the issue (its
-local run records were deleted when it closed); `open_ticket` closes the new issue. The rest cannot be undone, and their
+local run records were deleted when it closed); `open_ticket` closes the new issue; `note_sibling` hides the note, edits its comment and drops it from the sibling run's next prompt. The rest cannot be undone, and their
 event says so ("It cannot be undone: ..."). An Undo is the owner saying no: the problem goes back to `open` and from then
 on the manager only suggests for that cause, so Undo never buys more automatic tries. The board toolbar shows **Undo**
 for the newest automatic action of the last 24 hours.

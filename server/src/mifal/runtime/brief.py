@@ -121,6 +121,8 @@ class BriefContext:
     test_after_coder: bool = False
     #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
     in_flight: list[InFlight] = field(default_factory=list)
+    #: #828 (planner steps): the notes the umbrella inspector wrote for this sub-ticket
+    inspector_notes: list[str] = field(default_factory=list)
     #: issue #621: the plan's decisions (`Decision`s): fixed for the Coder, checked by reviewers, kept by a re-plan
     decisions: list[Any] = field(default_factory=list)
     #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
@@ -490,6 +492,18 @@ HANDOFF_REQUEST = (
     "\"new_choice\": \"what you did instead\", \"why\": \"one line\"}]` to the same block.\n\n"
     "Keep each entry to one short sentence. Either list may be empty."
 )
+
+
+def _inspector_section(ctx: BriefContext) -> str:
+    """#828: what the umbrella inspector told this sub-ticket before its Planner ran (a change in a sibling)."""
+    if not ctx.inspector_notes:
+        return ""
+    return "\n\n".join([
+        "## From the umbrella inspector",
+        "The umbrella's inspector watches the sibling tickets. Take these notes into the plan; they come from other "
+        "tickets' work, so check the code before you rely on them.",
+        *ctx.inspector_notes,
+    ])
 
 
 def _overlap_planning(ctx: BriefContext) -> str:
@@ -1435,6 +1449,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),
             ("diff", "Diff under review", "git diff", change),
             ("in_flight", "Work in flight", "runtime", render_in_flight(ctx.in_flight)),
+            ("inspector", "From the umbrella inspector", "runtime", _inspector_section(ctx)),
             ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),

@@ -175,6 +175,7 @@ def review_comment_url(issue_url: str | None, comment_id: int | None) -> str | N
 
 #: first line of an umbrella issue's body written by mifal (the checklist of its tasks)
 UMBRELLA_MARKER = "<!-- mifal:umbrella -->"
+INSPECTOR_MARKER = "<!-- mifal:inspector -->"  # a note from the umbrella inspector on a sub-ticket (#828)
 #: the comment mifal posts when it closes an umbrella whose sub-tickets are all closed
 UMBRELLA_SUMMARY_MARKER = "<!-- mifal:umbrella-summary -->"
 

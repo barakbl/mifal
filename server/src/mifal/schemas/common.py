@@ -39,7 +39,7 @@ RunStatus = Literal["queued", "running", "waiting", "succeeded", "failed", "canc
 StepStatus = Literal["pending", "running", "waiting", "succeeded", "failed", "cancelled", "interrupted", "skipped"]
 
 
-RunKind = Literal["issue", "feedback", "explore", "review", "verify"]
+RunKind = Literal["issue", "feedback", "explore", "review", "verify", "umbrella"]
 
 
 #: per-board autonomy of Prod verify: off = no deploy, ask = a person approves each deploy, auto = deploy at once
@@ -52,7 +52,7 @@ Verdict = Literal["approve", "request_changes"]
 FindingSeverity = Literal["blocking", "should_fix", "nice_to_have"]
 
 
-AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator", "checker", "manager", "triager", "scrum_master"]
+AgentRole = Literal["planner", "coder", "reviewer", "explorer", "researcher", "repairer", "retro", "librarian", "orchestrator", "checker", "manager", "triager", "scrum_master", "inspector"]
 
 
 RuntimeState = Literal["running", "paused", "external", "stopped"]

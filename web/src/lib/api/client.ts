@@ -1,7 +1,7 @@
 // SHARED CONTRACT — thin typed fetch client. Query keys: see `qk` below. Phase 3: repo-scoped calls take `repo` first.
 import type {
   DesignAcceptance,
-  AddRepoRequest, AddRepoResult, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
+  AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
   PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
@@ -288,6 +288,9 @@ export const api = {
     return req<ManagerEvent[]>('GET', r(repo, `/manager/events?${q}`))
   },
   getManagerSummary: (repo: string, days = 14) => req<ManagerDaySummary[]>('GET', r(repo, `/manager/summary?days=${days}`)),
+  getInspector: (repo: string, number: number) => req<InspectorView>('GET', r(repo, `/umbrella/${number}/inspector`)),
+  sendInspectorNote: (repo: string, number: number, id: string) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/umbrella/${number}/inspector/notes/${id}/send`)),
   undoManagerEvent: (repo: string, id: number) => req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/events/${id}/undo`)),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),
@@ -707,6 +710,7 @@ export const qk = {
   runsAll: (repo: string) => ['repo', repo, 'runs'] as const,
   runs: (repo: string, ticket?: string) => ['repo', repo, 'runs', ticket ?? '*'] as const,
   run: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq] as const,
+  inspector: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'inspector'] as const,
   runEvents: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'events'] as const,
   step: (repo: string, ticket: string, seq: number, step: string) =>
     ['repo', repo, 'run', ticket, seq, 'step', step] as const,
