@@ -1,0 +1,704 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Map, one repo: default view",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "default view",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Map, one repo: zoomed out, all clusters",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "zoomed out, all clusters",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Map, one repo: zoomed in, readable boxes",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "zoomed in, readable boxes",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Map, one repo: empty brain (a new repo)",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "empty brain (a new repo)",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Map, one repo: a repo with 300 notes",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "a repo with 300 notes",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Map, one repo: loading",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "loading",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Map, one repo: error",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "error",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Map, one repo: all healthy (no health counts)",
+      "kind": "state",
+      "screen": "Map, one repo",
+      "state": "all healthy (no health counts)",
+      "source": "brief: Screens (Map, one repo)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Health summary strip: counts shown",
+      "kind": "state",
+      "screen": "Health summary strip",
+      "state": "counts shown",
+      "source": "brief: Screens (Health summary strip)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Health summary strip: filter active (removable chip)",
+      "kind": "state",
+      "screen": "Health summary strip",
+      "state": "filter active (removable chip)",
+      "source": "brief: Screens (Health summary strip)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Health summary strip: all healthy",
+      "kind": "state",
+      "screen": "Health summary strip",
+      "state": "all healthy",
+      "source": "brief: Screens (Health summary strip)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Health summary strip: phone: scrollable chip row under the top bar",
+      "kind": "state",
+      "screen": "Health summary strip",
+      "state": "phone: scrollable chip row under the top bar",
+      "source": "brief: Screens (Health summary strip)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Whole brain: several repos",
+      "kind": "state",
+      "screen": "Whole brain",
+      "state": "several repos",
+      "source": "brief: Screens (Whole brain)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Whole brain: a repo with few notes",
+      "kind": "state",
+      "screen": "Whole brain",
+      "state": "a repo with few notes",
+      "source": "brief: Screens (Whole brain)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Whole brain: a repo with 300 notes",
+      "kind": "state",
+      "screen": "Whole brain",
+      "state": "a repo with 300 notes",
+      "source": "brief: Screens (Whole brain)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Search and filters: matches highlighted",
+      "kind": "state",
+      "screen": "Search and filters",
+      "state": "matches highlighted",
+      "source": "brief: Screens (Search and filters)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "Search and filters: no matches",
+      "kind": "state",
+      "screen": "Search and filters",
+      "state": "no matches",
+      "source": "brief: Screens (Search and filters)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "Search and filters: filters applied (e.g. never opened)",
+      "kind": "state",
+      "screen": "Search and filters",
+      "state": "filters applied (e.g. never opened)",
+      "source": "brief: Screens (Search and filters)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "Focus mode: 1 hop",
+      "kind": "state",
+      "screen": "Focus mode",
+      "state": "1 hop",
+      "source": "brief: Screens (Focus mode)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "Focus mode: 2 hops",
+      "kind": "state",
+      "screen": "Focus mode",
+      "state": "2 hops",
+      "source": "brief: Screens (Focus mode)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "Edge toggles: links only",
+      "kind": "state",
+      "screen": "Edge toggles",
+      "state": "links only",
+      "source": "brief: Screens (Edge toggles)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Edge toggles: links + used together",
+      "kind": "state",
+      "screen": "Edge toggles",
+      "state": "links + used together",
+      "source": "brief: Screens (Edge toggles)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "Edge toggles: all on",
+      "kind": "state",
+      "screen": "Edge toggles",
+      "state": "all on",
+      "source": "brief: Screens (Edge toggles)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "Side panel: Overview",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "Overview",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "Side panel: Usage",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "Usage",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R26",
+      "text": "Side panel: History",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "History",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R27",
+      "text": "Side panel: Links",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "Links",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R28",
+      "text": "Side panel: full note text",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "full note text",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R29",
+      "text": "Side panel: loading",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "loading",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R30",
+      "text": "Side panel: re-check queued",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "re-check queued",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R31",
+      "text": "Side panel: note not found",
+      "kind": "state",
+      "screen": "Side panel",
+      "state": "note not found",
+      "source": "brief: Screens (Side panel)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R32",
+      "text": "Ask about this note: empty",
+      "kind": "state",
+      "screen": "Ask about this note",
+      "state": "empty",
+      "source": "brief: Screens (Ask about this note)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R33",
+      "text": "Ask about this note: asking",
+      "kind": "state",
+      "screen": "Ask about this note",
+      "state": "asking",
+      "source": "brief: Screens (Ask about this note)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R34",
+      "text": "Ask about this note: answered",
+      "kind": "state",
+      "screen": "Ask about this note",
+      "state": "answered",
+      "source": "brief: Screens (Ask about this note)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R35",
+      "text": "Ask about this note: Propose fix offered",
+      "kind": "state",
+      "screen": "Ask about this note",
+      "state": "Propose fix offered",
+      "source": "brief: Screens (Ask about this note)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R36",
+      "text": "Ask about this note: error",
+      "kind": "state",
+      "screen": "Ask about this note",
+      "state": "error",
+      "source": "brief: Screens (Ask about this note)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R37",
+      "text": "Note health on boxes: stale",
+      "kind": "state",
+      "screen": "Note health on boxes",
+      "state": "stale",
+      "source": "brief: Screens (Note health on boxes)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R38",
+      "text": "Note health on boxes: pending",
+      "kind": "state",
+      "screen": "Note health on boxes",
+      "state": "pending",
+      "source": "brief: Screens (Note health on boxes)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R39",
+      "text": "Note health on boxes: broken link",
+      "kind": "state",
+      "screen": "Note health on boxes",
+      "state": "broken link",
+      "source": "brief: Screens (Note health on boxes)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R40",
+      "text": "Note health on boxes: never opened",
+      "kind": "state",
+      "screen": "Note health on boxes",
+      "state": "never opened",
+      "source": "brief: Screens (Note health on boxes)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R41",
+      "text": "Note health on boxes: new",
+      "kind": "state",
+      "screen": "Note health on boxes",
+      "state": "new",
+      "source": "brief: Screens (Note health on boxes)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R42",
+      "text": "Phone: map",
+      "kind": "state",
+      "screen": "Phone",
+      "state": "map",
+      "source": "brief: Screens (Phone)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R43",
+      "text": "Phone: bottom sheet",
+      "kind": "state",
+      "screen": "Phone",
+      "state": "bottom sheet",
+      "source": "brief: Screens (Phone)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R44",
+      "text": "Phone: top bar with search and filters",
+      "kind": "state",
+      "screen": "Phone",
+      "state": "top bar with search and filters",
+      "source": "brief: Screens (Phone)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R45",
+      "text": "Phone: edges menu",
+      "kind": "state",
+      "screen": "Phone",
+      "state": "edges menu",
+      "source": "brief: Screens (Phone)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R46",
+      "text": "Note type, kind and title",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R47",
+      "text": "Repo and cluster",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R48",
+      "text": "Usage counts per note (shown, opened, cited, inlined) and last_used",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R49",
+      "text": "Which ticket, run, step and agent role used the note (from brain.json)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R50",
+      "text": "why and solves",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R51",
+      "text": "Added and updated dates, verified and last_confirmed",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R52",
+      "text": "Sources (raw run ids) and evidence (step, command, path:line)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R53",
+      "text": "Code paths cited by the note",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #8",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R54",
+      "text": "Links: in, out, broken or ambiguous, plus same-source, same-paths and used-together relations",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #9",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R55",
+      "text": "Health: stale (verified older than 90 days), never opened, broken links, queued for re-check, pending in the diff",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #10",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R56",
+      "text": "History: git versions with dates and diffs, log.md lines, re-check results (confirmed / rewrite / retire)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #11",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R57",
+      "text": "Health summary counts for the current scope",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #12",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R58",
+      "text": "Ask chat messages and cost per answer",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #13",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R59",
+      "text": "Place: a new Map tab on the Knowledge page, next to the note list",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R60",
+      "text": "Read-only with light actions. Editing and retiring stay in the pending-diff flow",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R61",
+      "text": "Scope: one repo's brain (its notes plus the topics they link to), with a 'Whole brain' toggle that shows every repo as a cluster",
+      "kind": "constraint",
+      "screen": "Whole brain",
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T6",
+      "verify": "e2e"
+    },
+    {
+      "id": "R62",
+      "text": "Layout: _hub in the middle, clusters by type around it, auto layout, draggable boxes with remembered positions, zoom, pan and fit to screen",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R63",
+      "text": "Box look: color = type, size = how much agents use it (opened and cited)",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R64",
+      "text": "Edges: [[links]] always drawn as arrows from the linking note. Three toggleable kinds, each with its own line style. In focus mode all kinds show for the focused note",
+      "kind": "constraint",
+      "screen": "Focus mode",
+      "state": null,
+      "source": "brief: Constraints #6",
+      "ticket": "T6",
+      "verify": "e2e"
+    },
+    {
+      "id": "R65",
+      "text": "Opening view: plain map plus a small health summary strip whose counts apply a filter on click",
+      "kind": "constraint",
+      "screen": "Health summary strip",
+      "state": null,
+      "source": "brief: Constraints #7",
+      "ticket": "T2",
+      "verify": "e2e"
+    },
+    {
+      "id": "R66",
+      "text": "The side panel is a right-hand slide-in on desktop and a bottom sheet on a phone",
+      "kind": "constraint",
+      "screen": "Side panel",
+      "state": null,
+      "source": "brief: Constraints #8",
+      "ticket": "T4",
+      "verify": "e2e"
+    },
+    {
+      "id": "R67",
+      "text": "Ask chat: read-only, cost shown per answer, chats kept per note, Propose fix goes to the pending diff for approval",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #9",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R68",
+      "text": "Design for 10 to 300 notes per repo",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #10",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R69",
+      "text": "Must work in light and dark, on mobile and desktop, at production polish",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #11",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R70",
+      "text": "Deliverable is demos with realistic fake data. At Finish, split into build tickets that each ship something usable",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #12",
+      "ticket": "T1",
+      "verify": "e2e"
+    }
+  ]
+}
