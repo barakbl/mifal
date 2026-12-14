@@ -20,6 +20,15 @@ describe('ModelTipsTable', () => {
     expect(screen.getByTestId('model-tips-group-matched')).toHaveTextContent('1 run')
   })
 
+  it('lists the runs where the owner chose, and says if the tip was followed', () => {
+    const base = makeTipGroups()[0].runs[0]
+    const group = { key: 'owner_chose' as const, label: 'owner chose', count: 1, avg_coder_rounds: 1, avg_ci_failures: 0, avg_review_rounds: 1, avg_cost_usd: 2, runs: [{ ...base, owner_change: 'opus · high', followed_tip: false }] }
+    renderWithProviders(<ModelTipsTable groups={[group]} />)
+    const row = within(screen.getByTestId('model-tips-group-owner_chose')).getByTestId('model-tips-row')
+    expect(row).toHaveTextContent('You chose opus · high')
+    expect(within(row).getByTestId('model-tips-followed')).toHaveTextContent('Not the tip')
+  })
+
   it('scrolls sideways on a phone', () => {
     renderWithProviders(<ModelTipsTable groups={makeTipGroups()} />)
     expect(screen.getAllByTestId('model-tips-scroll')[0].className).toContain('overflow-x-auto')

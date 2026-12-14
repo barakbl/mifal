@@ -89,6 +89,9 @@ class IssueRow(SQLModel, table=True):
     label_revert_sig: str | None = None
     #: issue #622: the autonomy level of this ticket (1, 2 or 3); None = the board default. Added with `ensure_columns`
     autonomy: int | None = None
+    #: issue #832: the owner's Coder model family (sonnet | opus) and effort for this ticket; None = Default
+    model_override: str | None = None
+    effort_override: str | None = None
 
 
 class RunRow(SQLModel, table=True):

@@ -1,0 +1,189 @@
+"""A ticket's Coder model and effort (issue #832, docs/workflows.md).
+
+Precedence, for the model and the effort separately: the ticket's override > the workflow node > the agent file > the
+repo default. It applies to the Coder and all its fix rounds, from the next Coder step on (a running step has already
+resolved its model). Changes wait in a pending list (a repo setting) until the next Coder step starts: the executor
+moves them into `run.json` (`model_changes`) with that step as `first_step`, so the API never writes a live record."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from .agents import AgentMeta, load_agent_meta
+from .config import Project
+from .db import IssueRow
+from .runtime.coder_tip import family
+from .runtime.paths import RuntimePaths
+from .runtime.roles import resolve_effort, resolve_role
+from .schemas import AgentNode, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings
+from .settings import get_setting, set_setting
+from .util import iso
+
+log = logging.getLogger(__name__)
+
+#: the family the owner picks -> the model id the Coder runs with
+FAMILY_IDS: dict[str, str] = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+#: the published price ratio between the families (Opus costs about 5x Sonnet per token); the fallback of the estimate
+PRICE_RATIO: dict[str, float] = {"sonnet": 1.0, "opus": 5.0}
+MIN_SAMPLES = 5  # fewer samples of a combination: the estimate falls back to the price ratio
+WINDOW = 30  # the average is of the last 30 Coder steps of a combination
+PENDING_PREFIX = "model_change_pending:"
+EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+
+
+def model_id(fam: str | None) -> str | None:
+    return FAMILY_IDS.get(fam) if fam else None
+
+
+def get_ticket(engine: Engine, number: int) -> tuple[str | None, str | None]:
+    """The ticket's own (model family, effort); (None, None) = Default for both."""
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+    if row is None:
+        return None, None
+    fam = row.model_override if row.model_override in FAMILY_IDS else None
+    return fam, row.effort_override if row.effort_override in EFFORTS else None
+
+
+def set_ticket(engine: Engine, number: int, fam: str | None, effort: str | None) -> bool:
+    """False when the issue is not in the cache."""
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+        if row is None:
+            return False
+        row.model_override, row.effort_override = fam, effort
+        s.add(row)
+        s.commit()
+    return True
+
+
+def resolve_coder(
+    node_model: str | None, node_effort: str | None, meta: AgentMeta | None, settings: RuntimeSettings,
+    override_model: str | None = None, override_effort: str | None = None,
+) -> tuple[str, str | None]:
+    """The Coder's (model id, effort): override > workflow node > agent file > repo default, each on its own."""
+    model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
+    effort = override_effort or resolve_effort(node_effort, meta, settings.default_effort)
+    return model, effort
+
+
+def resolve_for_ticket(
+    engine: Engine, number: int, node_model: str | None, node_effort: str | None, meta: AgentMeta | None,
+    settings: RuntimeSettings,
+) -> tuple[str, str | None]:
+    fam, effort = get_ticket(engine, number)
+    return resolve_coder(node_model, node_effort, meta, settings, fam, effort)
+
+
+def default_for(project: Project, workflow_id: str | None, workflows: Any, settings: RuntimeSettings) -> tuple[str, str | None]:
+    """What Default resolves to: the workflow's first Coder node, then its agent file, then the repo default."""
+    node, meta = None, None
+    try:
+        version = workflows.active(workflow_id) if workflow_id else None
+    except Exception:  # noqa: BLE001 - a missing or unreadable workflow just means "repo default"
+        version = None
+    if version is not None:
+        for n in version.graph.nodes:
+            if not isinstance(n, AgentNode):
+                continue
+            m = load_agent_meta(project, n.agent) if n.agent else None
+            if resolve_role(n, version.graph, m) == "coder":
+                node, meta = n, m
+                break
+    return resolve_coder(node.model if node else None, node.effort if node else None, meta, settings)
+
+
+# ---- the pending changes (recorded in run.json at the next Coder step) --------------------------------------------
+
+
+def _pending_key(number: int) -> str:
+    return f"{PENDING_PREFIX}{number}"
+
+
+def add_pending(engine: Engine, number: int, before: ModelEffort, after: ModelEffort, by: str = "owner") -> ModelChange:
+    change = ModelChange(at=iso(datetime.now(timezone.utc)), by=by, from_=before, to=after)
+    items = get_setting(engine, _pending_key(number), []) or []
+    items.append(change.model_dump(mode="json"))
+    set_setting(engine, _pending_key(number), items)
+    return change
+
+
+def take_pending(engine: Engine, number: int) -> list[ModelChange]:
+    items = get_setting(engine, _pending_key(number), []) or []
+    if not items:
+        return []
+    set_setting(engine, _pending_key(number), [])
+    out: list[ModelChange] = []
+    for raw in items:
+        try:
+            out.append(ModelChange.model_validate(raw))
+        except ValueError:
+            log.warning("model change of #%s dropped: unreadable", number)
+    return out
+
+
+def followed_tip(to: ModelEffort, tip: Any) -> bool | None:
+    """Did the owner pick the Planner's tip (None: there is no tip)."""
+    if tip is None:
+        return None
+    return family(to.model) == tip.model and to.effort == tip.effort
+
+
+# ---- the price estimate -------------------------------------------------------------------------------------------
+
+
+def _samples(paths: RuntimePaths) -> list[tuple[str, str, str | None, float]]:
+    """(started_at, family, effort, cost) of every priced Coder step of this repo's runs."""
+    out: list[tuple[str, str, str | None, float]] = []
+    for path in paths.root.glob("*/runs/*/run.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for s in data.get("steps") or []:
+            if not isinstance(s, dict) or s.get("role") != "coder":
+                continue
+            fam = family(s.get("model"))
+            cost = s.get("cost_usd")
+            if fam not in PRICE_RATIO or not isinstance(cost, (int, float)) or cost <= 0:
+                continue
+            out.append((str(s.get("started_at") or ""), fam, s.get("effort"), float(cost)))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _avg(values: list[float]) -> float:
+    return round(sum(values) / len(values), 2)
+
+
+def estimate(paths: RuntimePaths, before: tuple[str, str | None], after: tuple[str, str | None]) -> ModelEstimate:
+    """Coder cost per round for two (model, effort) settings: the average of the last 30 Coder steps of each; with fewer
+    than 5 samples for one, the repo's Coder cost normalised to Sonnet and scaled by the published price ratio."""
+    rows = _samples(paths)
+    fb, fa = family(before[0]) or "", family(after[0]) or ""
+    base = [c / PRICE_RATIO[f] for _, f, _, c in rows[-WINDOW:]]
+
+    def one(fam: str, effort: str | None) -> tuple[float | None, int, bool]:
+        mine = [c for _, f, e, c in rows if f == fam and e == effort][-WINDOW:]
+        if len(mine) >= MIN_SAMPLES:
+            return _avg(mine), len(mine), True
+        if base and fam in PRICE_RATIO:
+            return round(_avg(base) * PRICE_RATIO[fam], 2), len(mine), False
+        return None, len(mine), False
+
+    a, na, ha = one(fb, before[1])
+    b, nb, hb = one(fa, after[1])
+    return ModelEstimate(
+        from_usd=a, to_usd=b, basis="history" if ha and hb else "price_ratio", from_samples=na, to_samples=nb,
+        cheaper=_cost_rank(fa, after[1]) < _cost_rank(fb, before[1]) if a is None or b is None else b < a,
+    )
+
+
+def _cost_rank(fam: str, effort: str | None) -> float:
+    return PRICE_RATIO.get(fam, 1.0) * 10 + (EFFORTS.index(effort) if effort in EFFORTS else 1)

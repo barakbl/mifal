@@ -123,6 +123,7 @@ from .runs import (
 )
 from .runtime import RuntimeStatus
 from .decisions import Decision, DecisionChange, MAX_OPTIONS, MIN_OPTIONS, PlannerQuestion, QuestionOption
+from .model_override import IssueModel, IssueModelBody, ModelChange, ModelEffort, ModelEstimate, ModelFamily
 from .autonomy import Autonomy, AutonomySettings, ChangeDecisionRequest, DecisionHold, IssueAutonomy, IssueAutonomyBody, DEFAULT_AUTONOMY
 from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
@@ -207,7 +208,7 @@ __all__ = [
     "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
-    "CoderTip", "DashTipGroup", "DashTipRun", "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
+    "CoderTip", "IssueModel", "IssueModelBody", "ModelChange", "ModelEffort", "ModelEstimate", "ModelFamily", "DashTipGroup", "DashTipRun", "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",
     "CheckSkillUpdatesRequest", "CheckSource", "CheckSummary", "ClaimIssueRequest",
     "AcceptDesignRequest", "CloseFailedRequest", "CloseReviewRequest", "FinishDesignRequest", "CommandStatus", "CreateFollowUpTicketRequest",
     "CreateIssueRequest", "CreateIssuesRequest", "CreateWorkflowContent", "CreateWorkflowCopy",

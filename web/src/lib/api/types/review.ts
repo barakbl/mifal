@@ -48,6 +48,28 @@ export interface PlannerOutput {
   /** #827: the Planner's advice for the Coder's model and effort (advice only) */
   coder_tip?: CoderTip | null
 }
+/** #832: the Coder model families an owner can pick (null = Default) */
+export type ModelFamily = 'sonnet' | 'opus'
+export interface ModelEffort { model: string | null; effort: string | null }
+/** #832: one owner change in `run.json`; `first_step` is the Coder step it first applied to */
+export interface ModelChange { at: string; by: string; from: ModelEffort; to: ModelEffort; first_step: string | null; followed_tip: boolean | null }
+export interface IssueModel {
+  model: ModelFamily | null
+  effort: Effort | null
+  effective_model: string
+  effective_effort: string | null
+  default_model: string
+  default_effort: string | null
+}
+export interface IssueModelBody { model: ModelFamily | null; effort: Effort | null }
+export interface ModelEstimate {
+  from_usd: number | null
+  to_usd: number | null
+  basis: 'history' | 'price_ratio'
+  from_samples: number
+  to_samples: number
+  cheaper: boolean
+}
 export interface CoderTip { model: 'sonnet' | 'opus'; effort: Effort; why: string }
 export interface ResearchSource { title: string; url: string }
 export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
