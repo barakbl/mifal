@@ -440,7 +440,29 @@ def _merge_line_fields(
     elif stage is not None and stage.get("stepped_aside"):
         step, since = "stepped_aside", stage.get("finished_at")
     return {"merge_step": step, "merge_step_started_at": since, "merge_line_pos": entry["pos"],
-            "merge_line_after": entry["after"]}
+            "merge_line_after": entry["after"], "merge_steps": _merge_steps(stage)}
+
+
+#: the steps row of the card (Rebase, Tests, CI, Merge) a stage record step belongs to, by name prefix
+_ROW_OF_STEP: tuple[tuple[str, str], ...] = (
+    ("Rebase", "rebase"), ("Resolve", "rebase"), ("Tests", "tests"), ("Fix", "tests"), ("Push", "ci"), ("Checks", "ci"),
+    ("Rerunning", "ci"), ("Merge", "merge"), ("Verify", "verify"),
+)
+_STEP_STATUS = {"succeeded": "done", "failed": "failed", "skipped": "skipped"}
+
+
+def _merge_steps(stage: dict[str, Any] | None) -> dict[str, str] | None:
+    """How each finished step of the stage's record ended (`done`, `skipped`, `failed`), by steps-row id; the latest
+    step of a row wins. None when there is no stage record."""
+    if not stage or not isinstance(stage.get("steps"), list):
+        return None
+    out: dict[str, str] = {}
+    for s in stage["steps"]:
+        name, status = str(s.get("name", "")), _STEP_STATUS.get(str(s.get("status")))
+        row = next((r for prefix, r in _ROW_OF_STEP if name.startswith(prefix)), None)
+        if row is not None and status is not None:
+            out[row] = status
+    return out or None
 
 
 #: the short reason a PR is in "Can't merge yet" (the gate that stopped it); falls back to the stage summary
@@ -475,7 +497,7 @@ def _merge_group(column_id: str, state: str | None, in_line: bool) -> str | None
 
 def _merge_order(card: BoardCard) -> tuple[int, float, float, int]:
     """The Merge column's order: the line by place (in turn first), then Can't merge yet, then Merged by date."""
-    rank = _MERGE_GROUP_RANK.get(card.merge_group or "", 2)
+    rank = _MERGE_GROUP_RANK.get(card.merge_group or "blocked", 1)
     return (rank, float(card.merge_line_pos or 10**6), -_ts(card.updated_at), card.number)
 
 
@@ -534,7 +556,7 @@ def _merge_detail(
     if state in ("merging", "pending"):
         aside = "Stepped aside: "
         if str(detail).startswith(aside):  # the turn was given up: the wait text follows the reason
-            return aside + wait_text(str(detail)[len(aside):])
+            return f"{aside}{wait_text(str(detail)[len(aside):]).rstrip('. ')}. Retries at its next turn."
         return wait_text(str(detail))
     return str(detail)
 
@@ -726,6 +748,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if _stale_merge(card_stage, card_state, row):  # a newer run exists: the PR of the old run is not this card's
             card_state, card_stage = None, None
         group = _merge_group(column_id, card_state, issue.number in line) if mine and merge_on else None
+        hold_text = _decision_hold(project, engine, issue.number, row) if card_state == "needs_review" else None
 
         tracking = umbrellas_on and mine and issue.umbrella and issue.tracking and issue.state == "open"
         if tracking:
@@ -781,7 +804,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_group=group,  # type: ignore[arg-type]
                 merge_gate=(MERGE_GATE_REASON.get(card_state or "") or _merge_summary(card_stage, card_state))
                 if group == "blocked" else None,
-                merge_detail=_merge_detail(
+                merge_held=hold_text is not None,
+                merge_detail=hold_text or _merge_detail(
                     card_stage, card_state,
                     _line_text(line.get(issue.number), run_stack, _stack_base_merged(run_stack, latest)),
                     _retarget_note(retargets.get(issue.number), run_stack)),
@@ -860,6 +884,14 @@ def _flag_overlaps(cards: list[BoardCard], overlap_of: dict[int, set[int]]) -> N
                 found.setdefault(b, set()).add(a)
     for c in cards:
         c.overlaps = sorted(found.get(c.number, ()))
+
+
+def _decision_hold(project: Project, engine: Engine, number: int, row: RunRow | None) -> str | None:
+    """The text of the autonomy hold (issue #622) on a card whose merge waits for the owner's approval, else None."""
+    if row is None:
+        return None
+    from . import autonomy
+    return autonomy.merge_hold(project, engine, number, row.seq)
 
 
 def _pr_and_seq(row: RunRow | None) -> tuple[int | None, int | None]:

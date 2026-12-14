@@ -978,12 +978,13 @@ def get_merge_resolve_trace(
     ticket: TicketParam,
     seq: SeqParam,
     n: Annotated[int, PathParam(ge=1, le=100000)],
-    k: Annotated[int, PathParam(ge=1, le=100)],
+    k: Annotated[str, PathParam(pattern=r"^[1-9]\d{0,2}(-[1-9]\d{0,2})?$")],
     request: Request,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
 ) -> TracePage:
-    """The trace of the Coder's round `k` on the conflicts of merge stage `n` (it must be a stage of this run's PR)."""
+    """The trace of the Coder's round `k` on the conflicts of merge stage `n` (it must be a stage of this run's PR). `k`
+    is the round, or `<rebase>-<round>` for the rounds of a re-rebase (`merge/resolve-2-1`)."""
     return _merge_round_trace(request, ticket, seq, n, f"merge/resolve-{k}", "conflict", k, offset, limit)
 
 
@@ -992,7 +993,7 @@ def get_merge_fix_trace(
     ticket: TicketParam,
     seq: SeqParam,
     n: Annotated[int, PathParam(ge=1, le=100000)],
-    k: Annotated[int, PathParam(ge=1, le=100)],
+    k: Annotated[str, PathParam(pattern=r"^[1-9]\d{0,2}(-[1-9]\d{0,2})?$")],
     request: Request,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_TRACE_LIMIT)] = 500,
@@ -1001,7 +1002,7 @@ def get_merge_fix_trace(
     return _merge_round_trace(request, ticket, seq, n, f"merge/fix-{k}", "fix", k, offset, limit)
 
 
-def _merge_round_trace(request: Request, ticket: str, seq: int, n: int, rel: str, what: str, k: int, offset: int,
+def _merge_round_trace(request: Request, ticket: str, seq: int, n: int, rel: str, what: str, k: str, offset: int,
                        limit: int) -> TracePage:
     record = _load_record(request, ticket, seq)
     paths = _paths(request)

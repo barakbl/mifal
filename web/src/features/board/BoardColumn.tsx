@@ -94,18 +94,21 @@ export const DraggableCard = memo(function DraggableCard({ card, column }: { car
   )
 })
 
-/** The Merge column titles its groups once it has more than the line: "In line", "Can't merge yet", "Merged". */
+/** A card with no group yet (its PR was not checked) waits like one that can't merge. */
+const groupOf = (c: BoardCard): NonNullable<BoardCard['merge_group']> => c.merge_group ?? 'blocked'
+
+/** The Merge column titles its groups once it has more than the line: "Queued", "Can't merge yet", "Merged". */
 function showGroupHeader(cards: BoardCard[], i: number): boolean {
-  const group = cards[i].merge_group
-  if (!group) return false
-  return i === 0 ? cards.some((c) => c.merge_group !== group) : cards[i - 1].merge_group !== group
+  const group = groupOf(cards[i])
+  return i === 0 ? cards.some((c) => groupOf(c) !== group) : groupOf(cards[i - 1]) !== group
 }
 
-function GroupHeader({ group }: { group: NonNullable<BoardCard['merge_group']> }) {
+/** A real heading, so a screen reader can jump between the groups; the cards after it belong to it. */
+function GroupHeader({ group, first }: { group: NonNullable<BoardCard['merge_group']>; first: boolean }) {
   return (
-    <div role="presentation" data-testid={`merge-group-${group}`} className="px-1 pt-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase first:pt-0">
+    <h3 data-testid={`merge-group-${group}`} className={cn('px-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase', !first && 'pt-1')}>
       {MERGE_GROUP_TITLE[group]}
-    </div>
+    </h3>
   )
 }
 
@@ -253,7 +256,7 @@ export const BoardColumnView = memo(function BoardColumnView({
             {cards.map((c, i) => (
               <li key={c.number} className="contents">
                 {column.kind === 'done' && showGroupHeader(cards, i) && (
-                  <GroupHeader group={c.merge_group!} />
+                  <GroupHeader group={groupOf(c)} first={i === 0} />
                 )}
                 {drag.hint?.column === column.id && drag.hint.before === c.number && <DropLine />}
                 <DraggableCard card={c} column={columnsById.get(c.column)} />

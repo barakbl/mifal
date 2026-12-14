@@ -299,6 +299,25 @@ def _remember(engine: Engine, outcomes: list[MergeOutcome]) -> None:
     merge_store.remember_outcomes(engine, outcomes)
 
 
+def retarget_note_holds(note: dict[str, Any], head_sha: str | None) -> bool:
+    """The stored retarget text still describes the PR: it was made on the head commit the PR has now (a note without
+    a head, from before this was kept, holds)."""
+    seen = str(note.get("head") or "")
+    return not seen or not head_sha or seen == head_sha
+
+
+def _retarget_holds(hub: Any, note: dict[str, Any], pr_number: int) -> bool:
+    """`retarget_note_holds` for the PR as GitHub has it now (one read, only for a card with a stored note). A read that
+    fails keeps the note."""
+    if not note.get("head"):
+        return True
+    try:
+        return retarget_note_holds(note, hub.get_pr(pr_number).head_sha)
+    except (GitHubError, OSError) as exc:
+        log.info("merge: could not read PR #%s to check its retarget note: %s", pr_number, exc)
+        return True
+
+
 def retarget_conflicts(engine: Engine) -> dict[int, dict[str, Any]]:
     raw = get_setting(engine, RETARGET_KEY, {})
     if not isinstance(raw, dict):
@@ -306,12 +325,13 @@ def retarget_conflicts(engine: Engine) -> dict[int, dict[str, Any]]:
     return {int(k): v for k, v in raw.items() if str(k).isdigit() and isinstance(v, dict)}
 
 
-def remember_retarget_conflict(engine: Engine, number: int, run_seq: int, detail: str) -> None:
+def remember_retarget_conflict(engine: Engine, number: int, run_seq: int, detail: str, head: str = "") -> None:
     """The stacker could not move the card onto main and no Fix could start: the card is Can't merge with this text
-    until a new run starts for the task (`clear_merge_state`)."""
+    until a new run starts for the task (`clear_merge_state`) or the PR's head commit changes (`head` is the one it
+    saw): a hand-made rebase is a new try."""
     with _store_lock:
         data: dict[str, Any] = {str(k): v for k, v in retarget_conflicts(engine).items()}
-        data[str(number)] = {"run": run_seq, "detail": detail}
+        data[str(number)] = {"run": run_seq, "detail": detail, "head": head}
         set_setting(engine, RETARGET_KEY, data)
 
 
@@ -338,8 +358,8 @@ def stage_records(engine: Engine) -> dict[int, dict[str, Any]]:
     return merge_store.stage_records(engine)
 
 
-def write_stage(engine: Engine, number: int, record: dict[str, Any] | None) -> None:
-    merge_store.write_stage(engine, number, record)
+def write_stage(engine: Engine, number: int, record: dict[str, Any] | None, shown: bool = True) -> None:
+    merge_store.write_stage(engine, number, record, shown)
 
 
 def next_stage_number(paths: RuntimePaths, ticket: str, engine: Engine | None = None) -> int:
@@ -384,14 +404,14 @@ def interrupt_stages(engine: Engine, paths: RuntimePaths | None = None) -> list[
     """A stage that was running when the server stopped is over: mark it failed so the card offers a retry. With
     `paths` the stage's file under the ticket is closed the same way."""
     changed: list[int] = []
-    for number, rec in merge_store.running_stages(engine):
+    for number, rec, shown in merge_store.running_stage_rows(engine):
         detail = "The merge was interrupted by a restart; merge again."
         closed_at = now_iso()
         steps = [({**s, "status": "failed", "finished_at": closed_at} if s.get("status") == "running" else s)
                  for s in rec.get("steps") or []]
         closed = {**rec, "status": "failed", "category": "error", "cause": "restart",
                   "detail": detail, "summary": merge_summary.RESTART, "steps": steps, "finished_at": closed_at}
-        write_stage(engine, number, closed)
+        write_stage(engine, number, closed, shown=shown)
         if paths is not None and isinstance(rec.get("n"), int):
             write_stage_file(paths, str(number), rec["n"], closed)
         remember_outcomes(engine, [MergeOutcome(number=number, pr=int(rec.get("pr") or 0), outcome="merge_failed",
@@ -947,7 +967,7 @@ def run(
                     outcome: MergeOutcome | None = MergeOutcome(
                         number=card.number, pr=card_run.pr.number, outcome="merging", detail="A merge is in progress.")
                 elif (stuck := retarget_conflicts(engine).get(card.number)) is not None and stuck.get("run") == card_run.seq \
-                        and card_run.stack_on is None:
+                        and card_run.stack_on is None and _retarget_holds(hub, stuck, card_run.pr.number):
                     outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="conflict",
                                            detail=str(stuck.get("detail") or "Can't merge: moving onto main conflicts."))
                 elif card_run.stack_hold is not None or (card_run.stack_on is not None):

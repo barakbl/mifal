@@ -102,7 +102,11 @@ describe('merge states on the card', () => {
     renderCard(turn({ merge_detail: 'Waiting for CI: test · 4m' }), { turnSeconds: [540, 540, 540] })
     const text = screen.getByTestId('merge-step-text-7')
     expect(text).toHaveTextContent('CI: test · 4m of ~9m')
-    expect(text).toHaveAttribute('aria-live', 'polite')
+    expect(text).not.toHaveAttribute('aria-live')
+    // the live region holds the step label only: the minutes do not make it announce again every minute
+    expect(screen.getByTestId('merge-step-live-7')).toHaveAttribute('aria-live', 'polite')
+    expect(screen.getByTestId('merge-step-live-7')).toHaveTextContent(/^CI: test\./)
+    expect(screen.getByTestId('merge-step-live-7')).not.toHaveTextContent('4m')
     expect(screen.getByTestId('merge-step-7').querySelector('[aria-label="Waiting for CI"]')).not.toBeNull()
     expect(screen.queryByTestId('merge-wait-7')).not.toBeInTheDocument()
   })

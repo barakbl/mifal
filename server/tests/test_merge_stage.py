@@ -928,6 +928,20 @@ def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_ru
     assert "merged code wins" in prompt and "Do not push" in prompt
 
 
+def test_a_failed_fix_round_keeps_the_agents_error_in_the_step(live, moving, stage_env, monkeypatch):
+    shell_exits(monkeypatch, [1, 1])
+    landed_pr(live, 415)
+
+    class Broken:
+        async def run(self, req, on_trace) -> AgentResult:
+            return AgentResult(status="error", text="", error="the model refused", cost_usd=0.0)
+
+    set_resolver(live, Broken())
+    assert merge(live, 415) == {415: "merge_failed"}
+    step = next(s for s in stage(live, 415)["steps"] if s["name"] == "Fix after rebase (Coder)")
+    assert step["status"] == "failed" and "Round 1:" in step["detail"] and "the model refused" in step["detail"]
+
+
 def test_two_failed_fix_rounds_fail_the_stage_and_name_the_merged_pr(live, moving, stage_env, monkeypatch):
     _, _, pushes = stage_env
     ran = shell_exits(monkeypatch, [1, 1, 1, 1])
@@ -1445,6 +1459,42 @@ def test_a_stage_waiting_for_the_git_lock_names_the_holder(live, stage_env, monk
     wait_for_stages(live)
     assert merge_manager.merge_states(ctx_of(live).engine)[321] == "merged"
     assert rt.git_holder is None and not rt.git_lock.locked()
+
+
+def test_a_stage_says_at_once_that_the_git_lock_is_taken(live, stage_env, monkeypatch):
+    monkeypatch.setattr(merge_stage, "GIT_LOCK_NOTICE_S", 60)  # the first timed notice is far away: the step must not wait for it
+    monkeypatch.setattr(merge_stage, "_GIT_LOCK_REFRESH_S", 60)
+    rt = ctx_of(live).runtime
+    loop = rt._loop
+    assert loop is not None
+    state: dict = {}
+
+    async def hold() -> None:
+        async with rt.git("restack of #333"):
+            state["held"].set()
+            await state["release"].wait()
+
+    async def start_holding() -> None:
+        state["held"], state["release"] = asyncio.Event(), asyncio.Event()
+        asyncio.ensure_future(hold())
+        await state["held"].wait()
+
+    asyncio.run_coroutine_threadsafe(start_holding(), loop).result(10)
+    conflicting_pr(live, 322)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+    try:
+        assert merge_started(live, 322) == {322: "merging"}
+        deadline = time.monotonic() + 15
+        while True:
+            steps = [s for s in stage(live, 322)["steps"] if s["name"] == "Rebase"]
+            if steps and steps[0]["detail"] == "Waiting for the git lock (restack of #333).":
+                break
+            assert time.monotonic() < deadline, "the Rebase step never said the lock was taken"
+            time.sleep(0.05)
+    finally:
+        loop.call_soon_threadsafe(state["release"].set)
+    wait_for_stages(live)
+    assert merge_manager.merge_states(ctx_of(live).engine)[322] == "merged"
 
 
 def test_a_repo_with_ci_and_no_merge_tests_value_skips_the_tests_after_a_rebase(live, stage_env):

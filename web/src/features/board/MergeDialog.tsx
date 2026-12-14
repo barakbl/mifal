@@ -150,7 +150,7 @@ function QueueList({ cards, onSendBack }: { cards: BoardCard[]; onSendBack?: (n:
                 <span className="font-mono font-medium">#{c.number}</span>
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 <span className="text-muted-foreground tabular-nums">
-                  {inTurn(c) ? stepText(c, undefined, now) : (waitingText(c, undefined, now) ?? 'In line')}
+                  {inTurn(c) ? stepText(c, undefined, now) : (waitingText(c, undefined, now) ?? 'Queued')}
                 </span>
               </li>
             ))}

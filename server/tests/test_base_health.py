@@ -316,6 +316,18 @@ def test_red_after_the_reruns_with_only_known_flaky_tests_lifts_the_pause_and_sa
     assert stored(live, sha)["lifted"] is True
 
 
+def test_the_lift_note_is_gone_once_the_same_commit_is_green(live):
+    engine, hub = ctx_of(live).engine, fake(live)
+    with_report(live)
+    flaky.record_flake(engine, TEST_ID, pr=3, head="old", run_url="u", source="retry")
+    sha = set_base(live, "failure")
+    rules = MergeRules(base_rerun_limit=0)
+    assert "known flaky" in base_health.evaluate(hub, engine, rules).note
+    set_base(live, "success", sha=sha)  # a person re-ran it: the same commit is green
+    h = base_health.evaluate(hub, engine, rules)
+    assert h.state == "green" and h.note == ""
+
+
 def test_auto_ci_recovery_off_never_reruns_but_the_owner_is_told(live):
     engine, hub = ctx_of(live).engine, fake(live)
     with_report(live)

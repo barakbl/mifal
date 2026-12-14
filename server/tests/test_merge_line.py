@@ -203,6 +203,22 @@ def test_a_retarget_conflict_with_no_fix_is_cant_merge_and_the_card_behind_moves
     assert positions(live) == [655]  # it left the line: the card behind is first
 
 
+def test_a_retarget_conflict_is_dropped_when_the_pr_head_changes(live):
+    occupy(live)
+    pr = seed(live, 656, "low")
+    with Session(ctx_of(live).engine) as s:
+        run = s.exec(select(RunRow).where(RunRow.ticket == "656")).one()
+        run.stack_on = None
+        s.add(run)
+        s.commit()
+        seq = run.seq
+    merge_manager.remember_retarget_conflict(
+        ctx_of(live).engine, 656, seq, "Can't merge: moving onto main conflicts in f.txt", head="0ldhead")  # a hand-made rebase since
+    assert merge_started(live)[656] != "conflict"
+    assert board_card(live, 656)["merge_detail"] != "Can't merge: moving onto main conflicts in f.txt"
+    assert pr
+
+
 def test_a_hand_made_pr_is_never_in_a_line(live):
     seed(live, 660, "low")
     hand = fake(live).create_pr("someone/branch", "main", "By hand", "").number
@@ -334,3 +350,13 @@ def test_a_card_that_leaves_the_line_moves_the_ones_behind_it_up(live):
     free(live)  # the holder is gone: 711 is next
     assert board_card(live, 711)["merge_line_pos"] == 1 and board_card(live, 711)["merge_line_after"] is None
     assert board_card(live, 712)["merge_line_pos"] == 2 and board_card(live, 712)["merge_line_after"] == 711
+
+
+def test_the_card_gets_how_each_finished_step_ended():
+    from mifal import board
+
+    stage_rec = {"steps": [
+        {"name": "Rebase", "status": "skipped"}, {"name": "Tests", "status": "failed"},
+        {"name": "Fix after rebase (Coder)", "status": "succeeded"}, {"name": "Checks", "status": "running"}]}
+    assert board._merge_steps(stage_rec) == {"rebase": "skipped", "tests": "done"}
+    assert board._merge_steps(None) is None and board._merge_steps({"steps": []}) is None

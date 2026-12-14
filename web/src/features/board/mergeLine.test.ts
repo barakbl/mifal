@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { card } from './fixtures'
-import { cardEta, etaSeconds, formatEta, lineCards, medianTurn, stepText, stepsRow, waitingText } from './mergeLine'
+import { cardEta, etaSeconds, formatEta, isStackedDetail, lineCards, medianTurn, stepLabel, stepText, stepsRow, waitingText } from './mergeLine'
 
 const NOW = Date.parse('2026-12-03T12:00:00Z')
 const ago = (m: number) => new Date(NOW - m * 60_000).toISOString()
@@ -50,6 +50,24 @@ describe('texts', () => {
     expect(waitingText(c({ merge_step: 'stepped_aside', merge_line_pos: 1, merge_detail: 'Stepped aside: CI is flaky' }), undefined, NOW))
       .toBe('Stepped aside: CI is flaky; tries again at its turn')
   })
+  it('a card whose base merged is queued like a stacked one', () => {
+    expect(isStackedDetail('#5 merged: moving onto main')).toBe(true)
+    expect(isStackedDetail('after #5, stacked')).toBe(true)
+    expect(isStackedDetail('Waiting for CI')).toBe(false)
+    expect(waitingText(c({ merge_state: 'train', merge_detail: '#5 merged: moving onto main' }), undefined, NOW)).toBe('Queued · #5 merged: moving onto main')
+  })
+  it('the card next in line whose turn has not started says so', () => {
+    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 1 }), undefined, NOW)).toBe('Next in line')
+  })
+  it('the stepped-aside text drops the server\'s retry sentence', () => {
+    expect(waitingText(c({ merge_step: 'stepped_aside', merge_line_pos: 1, merge_detail: 'Stepped aside: CI is flaky. Retries at its next turn.' }), undefined, NOW))
+      .toBe('Stepped aside: CI is flaky; tries again at its turn')
+  })
+  it('the live label has no elapsed minutes', () => {
+    const ci = c({ merge_step: 'rebase', merge_step_started_at: ago(4) })
+    expect(stepText(ci, undefined, NOW)).toBe('Rebasing on main · 4m')
+    expect(stepLabel(ci)).toBe('Rebasing on main')
+  })
   it('cardEta subtracts the elapsed time for the card in turn', () => {
     expect(cardEta(c({ merge_line_pos: 1, merge_step_started_at: ago(4) }), [600, 600, 600], NOW)).toBe('~6m')
   })
@@ -62,5 +80,9 @@ describe('steps row', () => {
   it('marks done, current, later and skipped steps', () => {
     const row = stepsRow({ merge_step: 'ci', merge_state: 'merging' }, false, ['tests'])
     expect(row.map((s) => s.status)).toEqual(['done', 'skipped', 'current', 'todo'])
+  })
+  it('shows what the stage recorded: a skipped step dimmed, a failed earlier step after the turn moved on', () => {
+    const row = stepsRow({ merge_step: 'ci', merge_state: 'merging', merge_steps: { rebase: 'skipped', tests: 'failed' } }, false)
+    expect(row.map((s) => s.status)).toEqual(['skipped', 'failed', 'current', 'todo'])
   })
 })

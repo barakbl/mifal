@@ -147,6 +147,10 @@ export interface BoardCard {
   /** merge line: 1 = in turn; `merge_line_after` is the issue just ahead of it */
   merge_line_pos?: number | null
   merge_line_after?: number | null
+  /** how each finished step of the merge stage ended (done, skipped, failed), by steps-row id */
+  merge_steps?: Record<string, 'done' | 'skipped' | 'failed'> | null
+  /** the merge waits for the owner's approval of high-risk decisions (autonomy 3) */
+  merge_held?: boolean
   /** the Merge column's group: the line, Can't merge yet (`merge_gate` = why) or Merged; null outside the column */
   merge_group?: 'line' | 'blocked' | 'merged' | null
   merge_gate?: string | null

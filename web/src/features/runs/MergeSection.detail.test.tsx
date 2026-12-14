@@ -37,6 +37,18 @@ describe('MergeSection failure text', () => {
     expect(screen.queryByTestId('merge-test-time')).toBeNull()
   })
 
+  it('says a new slow test alone triggered the warning when the added time is within the budget', () => {
+    const stage = {
+      n: 1, status: 'succeeded', pr: 5, head: 'abcdef012', category: null, cost_usd: 0, started_at: null, finished_at: null,
+      run_seq: 1, steps: [], resolve_dirs: [], tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, detail: '',
+      test_time: { added_s: 3, budget_s: 20, slow: ['tests/test_a.py::test_heavy'] },
+    } as unknown as MergeStageRecord
+    render(<QueryClientProvider client={new QueryClient()}><MergeSection ticket="7" seq={1} stages={[stage]} /></QueryClientProvider>)
+    const line = screen.getByTestId('merge-test-time')
+    expect(line).toHaveTextContent('A new test is over 5 s')
+    expect(line).not.toHaveTextContent('Adds 3 s')
+  })
+
   it('names the changed tests that failed the stability job', () => {
     const base = {
       n: 1, status: 'succeeded', pr: 5, head: 'abcdef012', category: null, cost_usd: 0, started_at: null, finished_at: null,
