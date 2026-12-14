@@ -470,8 +470,8 @@ def _final_text(result: AgentResult, parsed: Any) -> str:
     """The text saved as the step's output.md: the rendered verdict or plan for a structured step, else the agent's text."""
     if isinstance(parsed, VerdictOutput):
         return render_verdict_md(parsed)
-    for field in ("plan_md", "answer_md", "summary_md", "diagnosis_md"):
-        value = getattr(parsed, field, None)
+    for attr in ("plan_md", "answer_md", "summary_md", "diagnosis_md"):
+        value = getattr(parsed, attr, None)
         if isinstance(value, str) and value:
             return value
     return result.text
@@ -2229,7 +2229,7 @@ class RunExecutor:
     async def _rerun_command(self, node_id: str) -> str | None:
         """`MIFAL_TEST_CMD` that reruns only the known flaky tests of `node_id`; None runs the whole check (the repo sets
         its own command, or its test command is not a pytest one)."""
-        from .. import flaky, flaky_guard
+        from .. import flaky
 
         profile = self._profile()
         command = profile.commands.get("test") if profile is not None else None

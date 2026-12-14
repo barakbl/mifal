@@ -12,7 +12,6 @@ import json
 import os
 import signal
 import subprocess
-from pathlib import Path
 
 from .config import Project
 from .net_harness import MANIFEST, harness_dir

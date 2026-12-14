@@ -140,7 +140,7 @@ from .runindex import (
     summarize,
 )
 from .slots import RunSlots
-from .usage_limit import UsageLimit, clock_text
+from .usage_limit import UsageLimit
 from .stack import Stacker, stackable_blocker
 from .status_comment import StatusComment
 from . import leftovers, net_intake, replace_facts, web_requests as web_req

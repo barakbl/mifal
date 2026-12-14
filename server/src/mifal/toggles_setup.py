@@ -25,7 +25,6 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from . import envvars
-from . import settings as settings_mod
 from .config import Project
 from .db import IssueRow
 from .prod import CONFIG, ProdError, ProdService, prod_dir

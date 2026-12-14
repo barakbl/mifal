@@ -380,7 +380,6 @@ def explorer_brief(
 
     `mode="verify"` re-checks the commands of `previous` (the existing profile) instead of exploring from scratch.
     `ci_full` (re-verify of a repo whose CI runs the full suite on pull requests): `test` is verified on a sample."""
-    from .brain import Vault
     from .runtime.brief import Brief
 
     _, body = _split_frontmatter(_agent_text(project, EXPLORER_AGENT))

@@ -50,6 +50,7 @@ from ..schemas import (
     CreateIssueRequest,
     SuggestBoardRequest,
     SuggestBoardResponse,
+    CreateBatchOptions,
     CreateIssuesRequest,
     NewTask,
     ToggleMode,

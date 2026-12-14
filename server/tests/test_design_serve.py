@@ -79,7 +79,7 @@ def test_every_demo_file_type_has_the_csp(parked):
 
 
 @pytest.mark.parametrize("rel", [
-    "notes.txt", "missing.html", f"{UP}/v1/index.html", f"..%2fv1%2findex.html", "sub/../index.html.bak",
+    "notes.txt", "missing.html", f"{UP}/v1/index.html", "..%2fv1%2findex.html", "sub/../index.html.bak",
     f"{UP}%2f{UP}%2fpins.json", "index.html/", ".",
 ])
 def test_unknown_types_and_traversal_are_404(parked, rel):

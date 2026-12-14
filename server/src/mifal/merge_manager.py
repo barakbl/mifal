@@ -35,7 +35,6 @@ from . import board as board_mod
 from . import merge_store
 from . import merge_summary
 from . import net_gate
-from . import prod_verify
 from .config import Project
 from .db import RunRow
 from .home import load_global_settings

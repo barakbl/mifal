@@ -66,7 +66,6 @@ from ..schemas import (
     EnvVarNote,
     ExplorerOutput,
     Finding,
-    LearningDraft,
     RepairOutput,
     ResearchFinding,
     RetroLearning,

@@ -14,7 +14,7 @@ from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
 from .risk import DiffRisk, EffectiveRisk
-from .stubs import Handoff, RoundNotes, Stub
+from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
 from .web import WebRunState, WebReviewState
 from .settings import RuntimeLimits

@@ -28,7 +28,7 @@ from typing import Any
 
 from . import design_approvals as da
 from . import design_changes as dc
-from .design_brief import CARRY_HEADING, answers, clip, parse_brief_markdown, section_items, unanswered
+from .design_brief import CARRY_HEADING, clip, parse_brief_markdown, section_items, unanswered
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview

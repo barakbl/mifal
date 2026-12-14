@@ -9,7 +9,6 @@ import logging
 import re
 import subprocess
 import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -29,7 +28,6 @@ from ..runtime.ports import (
     GhTreeEntry,
     GitHubError,
     GitHubGraphQLError,
-    GitHubRateLimited,
     LabelSpec,
     RepoInfo,
 )
