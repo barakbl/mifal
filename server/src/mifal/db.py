@@ -275,7 +275,7 @@ class StubRow(SQLModel, table=True):
     line: int | None = None
     waits_on: int = Field(index=True)
     what: str = ""
-    status: str = "open"  # open | resolved | orphaned | dropped
+    status: str = "open"  # open | resolving | resolved | orphaned | dropped
     #: why it is orphaned, then how it was resolved: "feedback run <ticket>/<seq>" or "follow-up #N", and the issue number of a follow-up
     resolution: str = ""
     resolved_ticket: int | None = None

@@ -3,6 +3,7 @@ Fake GitHub and agents only."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -129,6 +130,90 @@ def test_turn_into_a_ticket_creates_the_follow_up_with_the_reason(tmp_path):
         assert attention_mod._stub_items(SimpleNamespace(engine=h.engine, id="repo"), "Repo") == []
         with pytest.raises(StubError):  # decided once
             await stubs_mod.act(h.rt, h.gh, r.id, "drop")
+        await h.rt.stop()
+
+    run(main())
+
+
+def gate_create_issue(h, monkeypatch):
+    """`create_issue` counted, and held on a gate until the test opens it."""
+    created = []
+    started, gate = asyncio.Event(), asyncio.Event()
+    real = h.gh.create_issue
+    loop = asyncio.get_running_loop()
+
+    def create_issue(*args, **kwargs):
+        created.append(args)
+        loop.call_soon_threadsafe(started.set)
+        asyncio.run_coroutine_threadsafe(gate.wait(), loop).result()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(h.gh, "create_issue", create_issue)
+    return created, started, gate
+
+
+def test_two_concurrent_ticket_clicks_create_one_follow_up(tmp_path, monkeypatch):
+    async def main():
+        h, spy, n = await orphaned_after_sync(tmp_path)
+        [r] = rows(h)
+        created, started, gate = gate_create_issue(h, monkeypatch)
+        first = asyncio.create_task(stubs_mod.act(h.rt, h.gh, r.id, "ticket"))
+        await started.wait()
+        with pytest.raises(StubError):
+            await stubs_mod.act(h.rt, h.gh, r.id, "ticket")
+        with pytest.raises(StubError):  # drop and repoint cannot overwrite a stub that is being resolved
+            await stubs_mod.act(h.rt, h.gh, r.id, "drop")
+        gate.set()
+        out = await first
+        assert len(created) == 1 and out.status == "resolved" and out.resolved_ticket is not None
+        with pytest.raises(StubError):
+            await stubs_mod.act(h.rt, h.gh, r.id, "drop")
+        assert rows(h)[0].status == "resolved"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_mark_failure_after_create_issue_does_not_create_a_second_ticket(tmp_path, monkeypatch):
+    async def main():
+        h, spy, n = await orphaned_after_sync(tmp_path)
+        [r] = rows(h)
+        made = []
+        real = h.gh.create_issue
+        monkeypatch.setattr(h.gh, "create_issue", lambda *a, **k: made.append(a) or real(*a, **k))
+
+        async def broken(*args, **kwargs):
+            raise RuntimeError("db is gone")
+
+        monkeypatch.setattr(stubs_mod, "_mark", broken)
+        with pytest.raises(RuntimeError):
+            await stubs_mod.act(h.rt, h.gh, r.id, "ticket")
+        assert len(made) == 1 and rows(h)[0].status == "resolving"
+        with pytest.raises(StubError):  # the owner clicks again
+            await stubs_mod.act(h.rt, h.gh, r.id, "ticket")
+        assert await stubs_mod.on_merged(h.rt, h.gh, r.waits_on) == 0  # and the next pass
+        assert len(made) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_create_issue_failure_gives_the_claim_back(tmp_path, monkeypatch):
+    async def main():
+        h, spy, n = await orphaned_after_sync(tmp_path)
+        [r] = rows(h)
+        real = h.gh.create_issue
+
+        def boom(*a, **k):
+            raise RuntimeError("GitHub is down")
+
+        monkeypatch.setattr(h.gh, "create_issue", boom)
+        with pytest.raises(RuntimeError):
+            await stubs_mod.act(h.rt, h.gh, r.id, "ticket")
+        assert rows(h)[0].status == "orphaned"
+        monkeypatch.setattr(h.gh, "create_issue", real)
+        out = await stubs_mod.act(h.rt, h.gh, r.id, "ticket")
+        assert out.status == "resolved"
         await h.rt.stop()
 
     run(main())
