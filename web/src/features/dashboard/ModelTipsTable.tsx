@@ -49,7 +49,7 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
                           {r.repo_name || r.repo} #{r.ticket}
                         </Link>
                       </th>
-                      <td className={cn(cell, 'max-w-64 whitespace-normal')} title={r.why}>
+                      <td className={cn(cell, 'max-w-64 whitespace-normal')}>
                         <div>{r.tip}</div>
                         {r.why && <div className="text-xs text-muted-foreground" data-testid="model-tips-why">{r.why}</div>}
                       </td>

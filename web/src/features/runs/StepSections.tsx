@@ -130,7 +130,7 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
 /** #827: the Planner's advice next to what ran; `why` is the reason. Advice only. */
 export function CoderTipLine({ tip, ran }: { tip: CoderTip; ran?: Pick<StepRecord, 'model' | 'effort'> | null }) {
   return (
-    <p className="text-xs text-muted-foreground" data-testid="coder-tip-line" title={tip.why}>
+    <p className="text-xs text-muted-foreground" data-testid="coder-tip-line">
       <span className="font-medium text-foreground/90">{formatCoderTip(tip, ran)}</span>
       {tip.why && <span> · {tip.why}</span>}
     </p>
