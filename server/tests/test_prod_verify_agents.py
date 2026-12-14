@@ -206,7 +206,9 @@ def test_toggle_yes_label_forces_a_toggle(tmp_path: Path):
 
 def test_no_toggle_until_the_service_is_connected(tmp_path: Path, monkeypatch):
     """Issue #180: a repo whose toggle service is not connected gets no toggle, even when the ticket asks for one."""
-    monkeypatch.setattr("mifal.toggles_setup.planner_block_reason", lambda src: "feature toggles are being set up in #7")
+    calls = []
+    monkeypatch.setattr("mifal.toggles_setup.planner_block_reason",
+                        lambda src: calls.append(1) or "feature toggles are being set up in #7")
 
     async def main():
         h = Harness(tmp_path, responses=[PLAIN])
@@ -217,6 +219,7 @@ def test_no_toggle_until_the_service_is_connected(tmp_path: Path, monkeypatch):
         planner = _prompts(h, n, "planner")[0]
         assert "feature toggles are being set up in #7" in planner
         assert any("feature toggles are being set up in #7" in str(e.get("message", "")) for e in h.events(n))
+        assert len(calls) == 1  # the brief read it; the end of the Planner step did not read it again (#780)
         await h.rt.stop()
 
     run(main())

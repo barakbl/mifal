@@ -63,13 +63,20 @@ def test_manifests_and_nested_config_run_security():
 
 def test_risky_code_is_found_in_any_site_file_and_quoted_paths():
     for name, line in (("public/page.htm", "+<script src=x>"), ("public/a.svg", "+<svg onload=run()>"),
-                       ("public/s.js", "+document.write(x)"), ("public/s.js", "+location.href = u")):
+                       ("public/s.js", "+document.write(x)"), ("public/s.js", "+window.location.href = u")):
         diff = f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{line}\n"
         assert runs([(name, 1, 0)], diff)["security"], name
     quoted = 'diff --git "a/public/x y.js" "b/public/x y.js"\n--- "a/public/x y.js"\n+++ "b/public/x y.js"\n+fetch(u)\n'
     assert runs([("public/x y.js", 1, 0)], quoted)["security"]
     test_diff = "diff --git a/tests/a.test.ts b/tests/a.test.ts\n+++ b/tests/a.test.ts\n+fetch(u)\n"
     assert not runs([("tests/a.test.ts", 1, 0)], test_diff)["security"]
+
+
+def test_prose_and_plain_variables_are_not_risky_code():
+    for name, line in (("public/s.js", "+const online = true"), ("public/s.js", "+onload = 1"),
+                       ("public/page.html", "+<p>Our location. Find us.</p>")):
+        diff = f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{line}\n"
+        assert not runs([(name, 1, 0)], diff)["security"], line
 
 
 def test_a_file_outside_the_non_runtime_set_runs_everyone():

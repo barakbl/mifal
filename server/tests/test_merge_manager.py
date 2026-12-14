@@ -1176,13 +1176,18 @@ def test_a_draft_pr_of_a_succeeded_run_is_undrafted_and_joins_the_line(live, no_
     assert "Marked PR #%d ready (the Done step could not)" % pr in run_events(live, 80)
 
 
-def test_the_undraft_is_retried_after_a_graphql_error(live, no_undraft_waits):
+def test_a_graphql_error_on_the_undraft_is_tried_again_on_the_next_pass_without_sleeping(live, monkeypatch):
+    from mifal.github import undraft as undraft_mod
     from mifal.runtime.ports import GitHubGraphQLError
 
     pr = seed(live, 81, "low")
     make_draft(live, pr)
+    slept = []
+    monkeypatch.setattr(undraft_mod, "_sleep", slept.append)
     fake(live).fail_next("mark_pr_ready", GitHubGraphQLError("GitHub refused to mark pull request ready: [{'message': 'x'}]"))
+    assert outcome_of(live, 81)["outcome"] == "draft" and is_draft(live, pr)
     assert merge(live, 81) == {81: "merged"}
+    assert slept == []  # the merge line never sleeps for a retry
 
 
 def test_when_the_undraft_always_fails_the_gate_is_draft_with_the_reason(live, no_undraft_waits):

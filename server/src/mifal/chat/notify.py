@@ -305,8 +305,10 @@ class Notifier:
             targets = [(n, c) for n in services for c in sorted(allowed(n))]
             changed = False
             for ctx in self.hub.contexts():
+                known = repos.get(ctx.id)
+                since = int(known.get("mark") or 0) if isinstance(known, dict) else 0
                 try:
-                    events = await self.hub._io(_auto_actions, ctx.engine)  # noqa: SLF001
+                    events = await self.hub._io(_auto_actions, ctx.engine, since)  # noqa: SLF001
                 except Exception:  # noqa: BLE001 - a repo without the manager's tables is skipped
                     log.exception("chat: could not read the manager's actions of repo %s", ctx.id)
                     continue
@@ -424,11 +426,12 @@ def _event_data(event: Any) -> dict[str, Any]:
     return store.data_of(event)
 
 
-def _auto_actions(engine: Any) -> list[Any]:
-    """Every `action` event the manager did by itself, oldest first. Blocking: call it off the event loop."""
+def _auto_actions(engine: Any, since_id: int = 0) -> list[Any]:
+    """The `action` events the manager did by itself after `since_id`, oldest first. Blocking: call it off the event
+    loop."""
     from ..runtime.manager import store
 
-    return [e for e in store.events_of(engine, kinds=["action"]) if store.data_of(e).get("auto") is True]
+    return [e for e in store.events_of(engine, kinds=["action"], since_id=since_id) if store.data_of(e).get("auto") is True]
 
 
 def _action_reply(repo: str, event: Any) -> Reply:

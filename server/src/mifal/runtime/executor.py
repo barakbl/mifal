@@ -266,6 +266,7 @@ VERIFY_PROGRESS_JSON = "verify-progress.json"  # the commands finished so far: a
 EXPLORE_CI_JSON = "ci.json"  # whether the re-verify runs `test` on a sample (CI runs the full suite)
 _TAIL_CHARS = 3000
 PROMPT_SEPARATOR = "\n\n---\n\n"
+_UNSET: Any = object()  # "not read yet" for a value that may itself be None
 _PLANNER_OUTCOMES: dict[str, Outcome] = {"code": "done", "research": "research", "ask": "ask", "deep": "deep"}
 PLAN_MD = "plan.md"
 RESEARCH_MIN = 100  # a one-line placeholder is not a research document
@@ -575,6 +576,8 @@ class RunExecutor:
         #: issue #206: the tickets the planner brief listed as in flight (its overlaps must name one of them), and the
         #: ticket the run ends waiting for ("wait" answer of an overlap review)
         self._in_flight: set[int] = set()
+        #: the toggle block reason the Planner brief read, kept for `_finish_planner` (one `compute_state` per step)
+        self._planner_block: str | None = _UNSET
         self._blocked_wait: int | None = None
         #: step id -> the "issue changed" markdown its brief carries
         self._step_change: dict[str, str] = {}
@@ -2898,7 +2901,7 @@ class RunExecutor:
         failure_notes = self._failed_check_notes(parent) if after_failed_check and parent is not None and not pack_on else []
         plan_ctx = self._plan_context(role)
         if planner:
-            plan_ctx["toggle_unavailable"] = await self._toggle_block_reason()
+            plan_ctx["toggle_unavailable"] = self._planner_block = await self._toggle_block_reason()
             flying = await in_flight.collect(self.env, r)
             self._in_flight = {i.ticket for i in flying}
             issue_text = f"{self._issue.title}\n{self._issue.body}" if self._issue is not None else ""
@@ -3013,7 +3016,9 @@ class RunExecutor:
                 plan, toggle_mode(self._issue_labels()), explorer.repo_name(self.env.project), self.record.ticket,
                 self._issue.title if self._issue is not None else "",
             )
-        blocked = await self._toggle_block_reason()
+        if self._planner_block is _UNSET:  # a planner step resumed without its brief: read it now
+            self._planner_block = await self._toggle_block_reason()
+        blocked, self._planner_block = self._planner_block, _UNSET  # the brief of this step read it: not again (#780)
         if blocked and plan.toggle is not None:  # no toggle until the service is connected (issue #180)
             plan = apply_override(plan, "no", explorer.repo_name(self.env.project), self.record.ticket, "")
             self._event("info", f"{step.node_name}: no feature toggle, {blocked}")

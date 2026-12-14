@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import functools
 import math
 import os
 import subprocess
@@ -108,6 +109,7 @@ async def check_slot(
         os.close(fd)
 
 
+@functools.cache
 def performance_cores() -> int:
     """CPUs a test run may count on: the performance cores on an Apple-silicon Mac (efficiency cores slow a run down
     more than they help), else the CPU count."""

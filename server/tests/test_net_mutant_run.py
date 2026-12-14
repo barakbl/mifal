@@ -99,3 +99,34 @@ def test_default_runner_kills_the_whole_group_on_timeout(tmp_path):
         time.sleep(0.05)
     os.kill(pid, signal.SIGKILL)
     pytest.fail("the grandchild outlived the timeout")
+
+
+def test_only_top_level_build_folders_are_left_out_of_the_copy(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    for rel in ("dist", ".venv", "coverage", "src/dist", "src/coverage", "node_modules/x", "src/node_modules/y"):
+        (root / rel).mkdir(parents=True)
+        (root / rel / "f.txt").write_text("1", encoding="utf-8")
+    dest = tmp_path / "copy"
+    net_mutant_run.prepare_copy(root, dest)
+    assert not (dest / "dist").exists() and not (dest / ".venv").exists() and not (dest / "coverage").exists()
+    assert (dest / "src" / "dist" / "f.txt").is_file() and (dest / "src" / "coverage" / "f.txt").is_file()
+    assert not (dest / "src" / "node_modules").exists()
+
+
+def test_one_copy_serves_every_mutant_and_each_is_put_back(tmp_path: Path) -> None:
+    root, cwds, texts = _repo(tmp_path), [], []
+
+    def run(argv, cwd, timeout):
+        cwds.append(cwd)
+        texts.append((cwd / "src" / "a.py").read_text(encoding="utf-8"))
+        return 0
+
+    second = Mutant(file="src/a.py", line=2, kind="change_constant", before="print(x)", after="print(y)")
+    out = net_mutant_run.judge(root, "h", [_mutant(), second], run=run)
+    assert [m.killed for m in out] == [False, False] and len(set(cwds)) == 1
+    assert texts == ["x = 1\nprint(x)\n", "x = 2\nprint(x)\n", "x = 1\nprint(y)\n"]  # baseline, then each alone
+
+
+def test_mutants_left_when_the_budget_runs_out_stay_unjudged(tmp_path: Path) -> None:
+    out = net_mutant_run.judge(_repo(tmp_path), "h", [_mutant(), _mutant()], run=lambda *a: 0, budget_s=0)
+    assert [m.killed for m in out] == [None, None]

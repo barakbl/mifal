@@ -361,3 +361,19 @@ def test_new_columns_round_trip_on_an_old_database(tmp_path):
     downgrade()
     ensure_columns(engine, [FollowUp.__table__])
     assert get(engine, i).seen == 1
+
+
+def test_rows_of_one_file_share_the_git_answers_of_a_pass(tmp_path, monkeypatch):
+    r = Repo(tmp_path)
+    for n in range(4):
+        add(r.engine, f"row {n}", file="src/a.py", line=20, pr_number=12)
+    calls = []
+    real = ft._git
+
+    def counting(root, *args):
+        calls.append(args[0])
+        return real(root, *args)
+
+    monkeypatch.setattr(ft, "_git", counting)
+    assert r.run() == {"closed_removed": 0, "closed_changed": 0}
+    assert calls.count("cat-file") == 1 and calls.count("blame") == 1

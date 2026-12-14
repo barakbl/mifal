@@ -165,6 +165,10 @@ def is_stale_result(engine: Engine, git: Any, sha: str, ids: list[str]) -> bool:
     return bool(ids) and n is not None and _closed(engine, n) and _stale(engine, git, sha, ids, n)
 
 
+#: failing-test key -> (ticket, sha) whose open ticket was confirmed; one GitHub list per sha, not one per run
+_CONFIRMED_OPEN: dict[str, tuple[int, str]] = {}
+
+
 async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str]) -> int | None:
     """Once per set of failing tests: open (or reuse) the ticket and put it on top of Ready. Idempotent; never raises."""
     import asyncio
@@ -177,8 +181,11 @@ async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str
         claimed = ticket_for(engine, ids)
         if claimed is None:
             return None  # another call is opening it right now
+        if _CONFIRMED_OPEN.get(key) == (claimed, sha):
+            return claimed  # this sha already confirmed the ticket is open: no second GitHub list per run
         try:
             if any(i.number == claimed for i in await asyncio.to_thread(hub.list_open_issues)):
+                _CONFIRMED_OPEN[key] = (claimed, sha)
                 return claimed
         except Exception as exc:  # noqa: BLE001 - cannot tell: keep the claim, open nothing
             log.warning("could not check the main-is-red ticket: %s", exc)

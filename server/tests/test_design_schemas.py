@@ -83,3 +83,18 @@ def test_env_files_databases_tests_and_dependencies_are_never_read(tmp_path):
     text = dsx.collect_schemas(tmp_path, "invoices").text
     for leaked in ("api_key", "secret", "leak", "fixture_only"):
         assert leaked not in text
+
+
+def test_the_repo_walk_is_done_once_per_ttl(tmp_path, monkeypatch):
+    now = [5.0]
+    monkeypatch.setattr(dsx, "_clock", lambda: now[0])
+    walks = []
+    real = dsx._scan_defs
+    monkeypatch.setattr(dsx, "_scan_defs", lambda root: walks.append(root) or real(root))
+    root = repo(tmp_path)
+    first = dsx.collect_schemas(root, "invoices with the customer name")
+    assert dsx.collect_schemas(root, "payments").files is not None and len(walks) == 1
+    assert first.text
+    now[0] += dsx._DEFS_TTL_S + 1
+    dsx.collect_schemas(root, "invoices")
+    assert len(walks) == 2

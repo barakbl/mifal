@@ -287,6 +287,7 @@ class Syncer:
         dropped, so it never changes code for a finished ticket. Labels stay as they are. `explore` and `verify` runs
         and the verify fix runs (they exist because the PR merged) are left alone."""
         unstarted = self._unstarted
+        prs: dict[int, Any] = {}  # one GitHub read per PR in this pass, however many queued runs name it (#780)
 
         for record in [r for r in self.rt.index.active() if unstarted(r)]:
             if record.issue is None:
@@ -302,7 +303,9 @@ class Syncer:
                 reason = f"issue #{number} was closed on GitHub before the run started"
             elif fb is not None:
                 try:
-                    pr = await asyncio.to_thread(gh.get_pr, fb.pr_number)
+                    if fb.pr_number not in prs:
+                        prs[fb.pr_number] = await asyncio.to_thread(gh.get_pr, fb.pr_number)
+                    pr = prs[fb.pr_number]
                 except Exception as exc:  # noqa: BLE001 - the next pass retries; the pass must not fail
                     log.info("could not read PR #%s for the queued run %s/%s: %s", fb.pr_number, record.ticket, record.seq, exc)
                     continue

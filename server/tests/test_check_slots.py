@@ -220,10 +220,15 @@ def test_performance_cores_reads_the_mac_perf_level_and_falls_back(monkeypatch):
 
     from mifal.runtime import check_slots
 
+    performance_cores.cache_clear()
     monkeypatch.setattr(check_slots.sys, "platform", "darwin")
     out = subprocess.CompletedProcess([], 0, stdout="4\n")
     monkeypatch.setattr(check_slots.subprocess, "run", lambda *a, **k: out)
     assert performance_cores() == 4
+    calls = []
+    monkeypatch.setattr(check_slots.subprocess, "run", lambda *a, **k: calls.append(1) or out)
+    assert performance_cores() == 4 and not calls  # cached: no second sysctl
+    performance_cores.cache_clear()
 
     def boom(*a, **k):
         raise FileNotFoundError("sysctl")
@@ -231,8 +236,10 @@ def test_performance_cores_reads_the_mac_perf_level_and_falls_back(monkeypatch):
     monkeypatch.setattr(check_slots.subprocess, "run", boom)
     monkeypatch.setattr(os, "cpu_count", lambda: 12)
     assert performance_cores() == 12
+    performance_cores.cache_clear()
     monkeypatch.setattr(check_slots.sys, "platform", "linux")
     assert performance_cores() == 12
+    performance_cores.cache_clear()
 
 
 def test_default_workers_use_the_performance_cores(monkeypatch):

@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -291,6 +292,11 @@ class Hub:
         self._profile_task: asyncio.Task[None] | None = None
         self._toggles_task: asyncio.Task[None] | None = None
         self._attention_task: asyncio.Task[None] | None = None
+        #: the chat push of the latest attention list runs here, so a slow chat never delays the refresh (#780)
+        self._chat_push_task: asyncio.Task[None] | None = None
+        self._chat_push_next: AttentionList | None = None
+        #: (when, per-repo counts) of the last list `summaries` built; the repos list is polled (#780)
+        self._counts_cache: tuple[float, dict[str, int]] | None = None
         self._attention_dirty = False  # set by `_on_bus_event` from any thread
         self._attention_silent = False
         self._attention_sig: str | None = None  # signature of the last list the `attention` event announced
@@ -579,7 +585,7 @@ class Hub:
             log.exception("could not build the attention list")
             return False
         if self.mode == "ui":  # every pass, not only a changed one: failed sends are retried and switches re-read
-            await self.chat.on_attention(lst)
+            self._push_to_chat(lst)
         sig = attention_mod.signature(lst)
         if sig == self._attention_sig:
             return False
@@ -589,11 +595,36 @@ class Hub:
             self.bus.attention()
         return not first
 
+    def _push_to_chat(self, lst: AttentionList) -> None:
+        """Send `lst` to the chats in a background task (a send can take 15 s). One push runs at a time; a list that
+        arrives meanwhile waits and replaces any older one waiting."""
+        self._chat_push_next = lst
+        if self._chat_push_task is not None and not self._chat_push_task.done():
+            return
+        self._chat_push_task = asyncio.create_task(self._chat_push_loop(), name="mifal-hub-chat-push")
+
+    async def flush_chat_push(self) -> None:
+        """Wait until the chat push in flight (and the list waiting behind it) is done."""
+        task = self._chat_push_task
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _chat_push_loop(self) -> None:
+        while self._chat_push_next is not None:
+            lst, self._chat_push_next = self._chat_push_next, None
+            try:
+                await self.chat.on_attention(lst)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("could not push the attention list to the chats")
+
     def _on_bus_event(self, event: dict[str, Any]) -> None:
         """Runs on whichever thread publishes: only marks the list as possibly changed (it wakes no loop)."""
         kind = event.get("type")
         if kind in ATTENTION_EVENTS and not event.get("light"):
             self._attention_dirty = True
+            self._counts_cache = None
             if kind == "repos":
                 self._attention_silent = True  # clients refetch on `repos` anyway: a new baseline
 
@@ -635,11 +666,13 @@ class Hub:
         self._started = False
         await self.updater.stop()
         await self.chat.stop()
-        for task in (self._health_task, self._profile_task, self._toggles_task, self._attention_task, self._kick):
+        for task in (self._health_task, self._profile_task, self._toggles_task, self._attention_task, self._kick,
+                     self._chat_push_task):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         self._health_task = self._profile_task = self._toggles_task = self._attention_task = self._kick = None
+        self._chat_push_task = self._chat_push_next = None
         async with self._lock:
             self._started = False
             for repo_id in list(self._contexts):
@@ -885,11 +918,24 @@ class Hub:
     def summary(self, repo_id: str) -> RepoSummary:
         return self._summary(self._row(repo_id))
 
+    COUNTS_TTL_S = 3.0
+
+    def _attention_counts(self) -> dict[str, int]:
+        """Per-repo attention counts for the repos list. A running server (background loops) reuses the last pass for a
+        few seconds, until an event that can change the list; the list is polled and reads `run.json` per question."""
+        hit = self._counts_cache
+        if self.background and hit is not None and time.monotonic() - hit[0] < self.COUNTS_TTL_S:
+            return hit[1]
+        counts = attention_mod.build(self).counts.by_repo
+        if self.background:
+            self._counts_cache = (time.monotonic(), counts)
+        return counts
+
     def summaries(self) -> RepoList:
         rows = self._rows()
         last = get_last_repo(self.home)
         try:  # one pass for every repo: the list stays cheap
-            by_repo = attention_mod.build(self).counts.by_repo
+            by_repo = self._attention_counts()
         except Exception:
             log.exception("could not build the attention list")
             by_repo = {}

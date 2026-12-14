@@ -650,6 +650,16 @@ def test_two_ready_prs_take_turns_and_the_second_rebases_once(live, moving, monk
     assert not [n for n in step_names(live, landed[0]) if n.startswith("Rebase (")]
 
 
+def test_a_board_read_of_the_turn_holder_releases_nothing(live):
+    rt = ctx_of(live).runtime
+    rt.line_holders["main"] = 5
+    rt.verify_turns[5] = (9, 0.0)  # merged, its Prod verify run is over (none is open)
+    assert rt.peek_line_holder("main") is None  # reads as free ...
+    assert rt.line_holders == {"main": 5} and 5 in rt.verify_turns  # ... and changed nothing
+    assert rt.line_holder("main") is None  # the merge manager's call releases it
+    assert rt.line_holders == {} and 5 not in rt.verify_turns
+
+
 def test_the_turn_is_per_base_branch_and_per_runtime(live):
     rt = ctx_of(live).runtime
     assert rt.line_holder("main") is None
@@ -1457,3 +1467,20 @@ def test_a_repo_with_ci_and_no_merge_tests_value_skips_the_tests_after_a_rebase(
     assert "Not run here" in merge_stage.TESTS_IN_CI
     assert pushes == [("mifal/issue-361", True)]
     assert state_of(live, pr) == "merged"
+
+
+def test_moved_by_reads_the_pr_named_by_the_tip_commit_without_listing_every_merged_pr():
+    import asyncio
+    from types import SimpleNamespace
+
+    from mifal.merge_stage import MergeStage
+
+    listed = []
+    hub = SimpleNamespace(
+        list_prs=lambda *a, **k: listed.append(1) or [],
+        get_pr=lambda n: SimpleNamespace(number=n, state="merged", base="main"),
+    )
+    git = SimpleNamespace(fetch=lambda b: None, commits_ahead=lambda base, head: [("abc1234", "Add the thing (#57)")])
+    stage = SimpleNamespace(hub=hub, git=git, req=SimpleNamespace(pr=9))
+    assert asyncio.run(MergeStage._moved_by(stage, SimpleNamespace(base="main"))) == "#57"
+    assert listed == []

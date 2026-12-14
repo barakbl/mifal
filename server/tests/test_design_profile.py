@@ -179,12 +179,15 @@ def test_the_profile_goes_stale_when_styling_or_screenshots_change(tmp_path):
         await dp.drain()
         assert not store.status()["stale"]
         (tmp_path / "web/src/index.css").write_text(INDEX_CSS.replace("#2563eb", "#ff0000"))
+        dp._FACTS.clear()  # `status` remembers the scan for a few seconds
         state = store.status()
         assert state["stale"] and state["changed_files"] == ["web/src/index.css"]
         store.refresh(Agents({"profile_md": "p", "css": ":root{--a:1}"}))
         await dp.drain()
+        dp._FACTS.clear()
         assert not store.status()["stale"]
         store.add_screenshot("home.png", PNG, "image/png")
+        dp._FACTS.clear()
         state = store.status()
         assert state["stale"] and "screenshots" in state["changed_files"]
 
@@ -276,3 +279,19 @@ def test_api_screenshot_errors(api):
     r = api.post(f"{R}/design/profile/screenshots", content=PNG, headers=h)
     assert r.status_code == 409 and r.json()["reason"] == "too_many_screenshots"
     assert api.get(f"{R}/design/profile/screenshots/..%2fprofile.json").status_code in (404, 400)
+
+
+def test_status_scans_the_styling_files_once_per_ttl(tmp_path, monkeypatch):
+    now = [1.0]
+    monkeypatch.setattr(dp, "_clock", lambda: now[0])
+    scans = []
+    real = dp.extract_styling
+    monkeypatch.setattr(dp, "extract_styling", lambda root: scans.append(root) or real(root))
+    styled_repo(tmp_path)
+    store = dp.DesignProfileStore(project_at(tmp_path))
+    store.status()
+    store.status()
+    assert len(scans) == 1
+    now[0] += dp._FACTS_TTL_S + 1
+    store.status()
+    assert len(scans) == 2

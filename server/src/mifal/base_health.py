@@ -60,16 +60,31 @@ def read(hub: GitHub) -> BaseHealth:
     return _read(hub)[0]
 
 
+#: run id -> event; a run's event never changes, so one GitHub call per run for the life of the process
+_RUN_EVENTS: dict[int, str] = {}
+_RUN_EVENTS_MAX = 512
+
+
+def _run_event(hub: GitHub, run_id: int) -> str:
+    """The event that started a workflow run, memoised by run id. Raises GitHubError (nothing is cached then)."""
+    hit = _RUN_EVENTS.get(run_id)
+    if hit is None:
+        hit = hub.run_event(run_id)
+        while len(_RUN_EVENTS) >= _RUN_EVENTS_MAX:  # insertion order: drop the oldest
+            del _RUN_EVENTS[next(iter(_RUN_EVENTS))]
+        _RUN_EVENTS[run_id] = hit
+    return hit
+
+
 def _base_checks(hub: GitHub, checks: list[GhCheck]) -> list[GhCheck]:
     """Drop the checks of runs started by `schedule` or `workflow_dispatch` (the nightly Flake hunt): they attach to the
     head commit but never gate it, so they must not make main red or running. Raises GitHubError."""
     from . import merge_ci
 
-    events: dict[int, str] = {}
     kept = []
     for c in checks:
         run_id = merge_ci.run_id_in(c.url)
-        if run_id is not None and events.setdefault(run_id, hub.run_event(run_id)) in BACKGROUND_EVENTS:
+        if run_id is not None and _run_event(hub, run_id) in BACKGROUND_EVENTS:
             continue
         kept.append(c)
     return kept

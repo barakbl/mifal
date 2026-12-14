@@ -189,9 +189,19 @@ class Stacker:
         self._again = False
         #: (ticket, sha) of restacks and retargets that failed on that head: not tried again until it moves (memory only:
         #: a restart tries once more)
-        self._failed: set[tuple[str, str]] = set()
+        self._failed: dict[tuple[str, str], None] = {}  # insertion order: the oldest go first
         #: tickets whose worktree a restack or retarget is using right now, with the git lock released for the tests
         self._working: set[str] = set()
+        #: executor tasks signalled to pause for a stack hold, not yet waited for (up to 30 s, never under `_lock`)
+        self._waits: list[asyncio.Task[Any]] = []
+
+    #: most failure memories kept; the oldest are dropped past it (#780)
+    MAX_FAILED = 500
+
+    def _fail(self, ticket: str, sha: str) -> None:
+        self._failed[(ticket, sha)] = None
+        while len(self._failed) > self.MAX_FAILED:
+            del self._failed[next(iter(self._failed))]
 
     # ---- the stacks --------------------------------------------------------------------------
 
@@ -276,6 +286,13 @@ class Stacker:
                 raise
             except Exception:
                 log.exception("stack tick failed")
+        await self._drain()
+
+    async def _drain(self) -> None:
+        """Wait (up to 30 s) for the executors that were signalled to pause; the tick's lock is not held."""
+        waits, self._waits = self._waits, []
+        if waits:
+            await asyncio.wait(waits, timeout=30)
 
     async def _tend(self, rec: RunRecord) -> None:
         rt = self.rt
@@ -395,8 +412,8 @@ class Stacker:
         return local
 
     def _slot(self, rec: RunRecord) -> Any:
-        """A check slot for the tests after a rebase (#272), taken before the git lock so that waiting for it blocks no
-        git work. Restack and retarget wait for it even when no test ends up running: that is the simple, cheap case."""
+        """A check slot for the tests after a rebase (#272), taken with no git lock held, and only when a test is
+        selected (#780): the slot wait blocks no git work and no rebase."""
         from .. import profile as repo_profile
 
         rt = self.rt
@@ -410,11 +427,8 @@ class Stacker:
 
     async def _targeted_failure(self, rec: RunRecord, base_ref: str) -> str | None:
         """Run the tests mapped to the changed files, like the merge stage after a rebase. None = passed or none."""
-        from .. import flaky
         from .. import profile as repo_profile
         from . import targeted_tests
-        from .checks_runner import run_shell
-        from .executor import load_allowed_env
 
         rt, git = self.rt, self.rt.ports.git
         assert git is not None
@@ -424,7 +438,17 @@ class Stacker:
         profile = repo_profile.load_profile(rt.project)
         command = profile.commands.get("test") if profile is not None else None
         if not tests or command is None:
-            return None
+            return None  # nothing selected: no slot is taken either
+        async with self._slot(rec):  # only the tests wait for a check slot, not the fetch, rebase and push (#780)
+            return await self._run_targeted(rec, wt, tests, command)
+
+    async def _run_targeted(self, rec: RunRecord, wt: Any, tests: Any, command: Any) -> str | None:
+        from .. import flaky
+        from . import targeted_tests
+        from .checks_runner import run_shell
+        from .executor import load_allowed_env
+
+        rt = self.rt
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, rt.engine))
         commands = targeted_tests.build_commands(command.command, tests, quarantined)
         skipped = targeted_tests.quarantined_in(quarantined, tests)
@@ -490,54 +514,53 @@ class Stacker:
                     return False
             mine = stepped = False
             try:
-                async with self._slot(rec):
-                    if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                    return False
+                self._working.add(rec.ticket)
+                mine = True
+                wt = rt.paths.worktree(rec.ticket)
+                async with rt.git(holder):  # lock A: fetch, worktree, rebase
+                    await asyncio.to_thread(git.fetch, blocker_branch)
+                    head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
+                    if head == old or (rec.ticket, head) in self._failed or not self._idle(rec, own=True):
+                        return False  # (the slot wait can take minutes: a run may have started meanwhile)
+                    local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True, kind="restack")
+                    stepped = local is not None
+                    if local is None:
+                        self._fail(rec.ticket, head)
+                        self._event(rec, "error", f"Not restacked: {rec.branch} differs from the PR on GitHub; resolve by hand")
                         return False
-                    self._working.add(rec.ticket)
-                    mine = True
-                    wt = rt.paths.worktree(rec.ticket)
-                    async with rt.git(holder):  # lock A: fetch, worktree, rebase
-                        await asyncio.to_thread(git.fetch, blocker_branch)
-                        head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
-                        if head == old or (rec.ticket, head) in self._failed or not self._idle(rec, own=True):
-                            return False  # (the slot wait can take minutes: a run may have started meanwhile)
-                        local = await self._prepare_worktree(rec, f"origin/{blocker_branch}", remote=True, kind="restack")
-                        stepped = local is not None
-                        if local is None:
-                            self._failed.add((rec.ticket, head))
-                            self._event(rec, "error", f"Not restacked: {rec.branch} differs from the PR on GitHub; resolve by hand")
-                            return False
-                        if await asyncio.to_thread(git.merge_base, head, "HEAD", wt) == head:
-                            conflicted: list[str] = []  # already on the new head: a restack that stopped before its record
-                        else:
-                            conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{blocker_branch}", old)
-                        if conflicted:
-                            await asyncio.to_thread(git.rebase_abort, wt)
-                            await asyncio.to_thread(git.reset_hard, wt, local)
-                            self._failed.add((rec.ticket, head))
-                            conflicts = conflicted
-                            raise _Conflict
-                        rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-                        if rebased != local:
-                            self._add_step_sha(rec.ticket, rebased)
-                    failure = await self._targeted_failure(rec, f"origin/{blocker_branch}")  # no git lock
-                    async with rt.git(holder):  # lock B: re-check, then reset or push
-                        if failure is not None:
-                            await asyncio.to_thread(git.reset_hard, wt, local)
-                            self._failed.add((rec.ticket, head))
-                            self._event(rec, "error", f"Not restacked on {head[:7]}: the tests failed after the rebase\n{failure}")
-                            return False
-                        await asyncio.to_thread(git.fetch, blocker_branch)
-                        now = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
-                        here = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-                        if now != head or here != rebased or not self._idle(rec, own=True):
-                            await asyncio.to_thread(git.reset_hard, wt, local)  # stale: the next poll redoes it
-                            log.info("stack: dropped the restack of #%s on %s: it moved while the tests ran", rec.ticket, head[:7])
-                            return False
-                        pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number)
-                        new_head = rebased
-                        if new_head != local:
-                            await asyncio.to_thread(git.push, wt, rec.branch, True)  # the lease: a push since the fetch wins
+                    if await asyncio.to_thread(git.merge_base, head, "HEAD", wt) == head:
+                        conflicted: list[str] = []  # already on the new head: a restack that stopped before its record
+                    else:
+                        conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{blocker_branch}", old)
+                    if conflicted:
+                        await asyncio.to_thread(git.rebase_abort, wt)
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        self._fail(rec.ticket, head)
+                        conflicts = conflicted
+                        raise _Conflict
+                    rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                    if rebased != local:
+                        self._add_step_sha(rec.ticket, rebased)
+                failure = await self._targeted_failure(rec, f"origin/{blocker_branch}")  # no git lock
+                async with rt.git(holder):  # lock B: re-check, then reset or push
+                    if failure is not None:
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        self._fail(rec.ticket, head)
+                        self._event(rec, "error", f"Not restacked on {head[:7]}: the tests failed after the rebase\n{failure}")
+                        return False
+                    await asyncio.to_thread(git.fetch, blocker_branch)
+                    now = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
+                    here = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                    if now != head or here != rebased or not self._idle(rec, own=True):
+                        await asyncio.to_thread(git.reset_hard, wt, local)  # stale: the next poll redoes it
+                        log.info("stack: dropped the restack of #%s on %s: it moved while the tests ran", rec.ticket, head[:7])
+                        return False
+                    pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number)
+                    new_head = rebased
+                    if new_head != local:
+                        await asyncio.to_thread(git.push, wt, rec.branch, True)  # the lease: a push since the fetch wins
             except asyncio.CancelledError:
                 stepped = False  # stopped in the middle (a restart): keep the record for the next start
                 raise
@@ -550,7 +573,7 @@ class Stacker:
             await self._conflict_run(rec, conflicts, blocker_branch)  # (the git lock is free again)
             return False
         except (GitError, GitHubError) as exc:
-            self._failed.add((rec.ticket, head))
+            self._fail(rec.ticket, head)
             log.warning("stack: could not restack #%s on #%s: %s", rec.ticket, rec.stack_on, exc)
             self._event(rec, "error", f"Not restacked: {exc}")
             return False
@@ -596,61 +619,60 @@ class Stacker:
         try:
             mine = stepped = False
             try:
-                async with self._slot(rec):
-                    if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                if rec.ticket in self._working:  # (no await before the guard is set: a slot wait is not "busy")
+                    return False
+                self._working.add(rec.ticket)
+                mine = True
+                tested = False
+                failure: str | None = None
+                async with rt.git(holder):  # lock A: fetch, worktree, rebase
+                    if not self._idle(rec, own=True):  # the slot wait can take minutes: a run may have started meanwhile
                         return False
-                    self._working.add(rec.ticket)
-                    mine = True
-                    tested = False
-                    failure: str | None = None
-                    async with rt.git(holder):  # lock A: fetch, worktree, rebase
-                        if not self._idle(rec, own=True):  # the slot wait can take minutes: a run may have started meanwhile
+                    await asyncio.to_thread(git.fetch, base)
+                    remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
+                    local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote, kind="retarget")
+                    if local is None:
+                        self._event(rec, "error", f"Not retargeted: {rec.branch} differs from the PR on GitHub; resolve by hand")
+                        return False
+                    stepped = remote
+                    main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                    if (rec.ticket, main_sha) in self._failed and not force:
+                        return False
+                    moved, conflicted = await move_onto_base(git, wt, base, rec.stack_base_sha, local)
+                    if moved == "conflict":
+                        self._fail(rec.ticket, main_sha)
+                        self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
+                                                  f"{', '.join(conflicted[:5])}; sent to Fix")
+                        if force:
                             return False
-                        await asyncio.to_thread(git.fetch, base)
-                        remote = await asyncio.to_thread(git.remote_branch_exists, rec.branch)
-                        local = await self._prepare_worktree(rec, f"origin/{base}", remote=remote, kind="retarget")
-                        if local is None:
-                            self._event(rec, "error", f"Not retargeted: {rec.branch} differs from the PR on GitHub; resolve by hand")
+                        raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
+                    tested = moved == "moved"
+                    rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                    if rebased != local:
+                        self._add_step_sha(rec.ticket, rebased)
+                if tested:
+                    failure = await self._targeted_failure(rec, f"origin/{base}")  # no git lock
+                async with rt.git(holder):  # lock B: re-check, then reset or push
+                    if failure is not None:
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        self._fail(rec.ticket, main_sha)
+                        self._event(rec, "error", f"Not retargeted: the tests failed after the rebase\n{failure}")
+                        if force:
                             return False
-                        stepped = remote
-                        main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
-                        if (rec.ticket, main_sha) in self._failed and not force:
-                            return False
-                        moved, conflicted = await move_onto_base(git, wt, base, rec.stack_base_sha, local)
-                        if moved == "conflict":
-                            self._failed.add((rec.ticket, main_sha))
-                            self._event(rec, "error", f"Not retargeted: rebasing onto {base} conflicts in "
-                                                      f"{', '.join(conflicted[:5])}; sent to Fix")
-                            if force:
-                                return False
-                            raise _RetargetFix("conflicts in " + ", ".join(conflicted[:10]), conflicted)
-                        tested = moved == "moved"
-                        rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-                        if rebased != local:
-                            self._add_step_sha(rec.ticket, rebased)
+                        raise _RetargetFix(f"tests fail after the rebase: {failure[:500]}", [])
                     if tested:
-                        failure = await self._targeted_failure(rec, f"origin/{base}")  # no git lock
-                    async with rt.git(holder):  # lock B: re-check, then reset or push
-                        if failure is not None:
-                            await asyncio.to_thread(git.reset_hard, wt, local)
-                            self._failed.add((rec.ticket, main_sha))
-                            self._event(rec, "error", f"Not retargeted: the tests failed after the rebase\n{failure}")
-                            if force:
-                                return False
-                            raise _RetargetFix(f"tests fail after the rebase: {failure[:500]}", [])
-                        if tested:
-                            await asyncio.to_thread(git.fetch, base)
-                            now = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
-                            here = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-                            if now != main_sha or here != rebased or not self._idle(rec, own=True):
-                                await asyncio.to_thread(git.reset_hard, wt, local)  # stale: the next poll redoes it
-                                log.info("stack: dropped the retarget of #%s onto %s: it moved while the tests ran", rec.ticket, main_sha[:7])
-                                return False
-                        new_head = rebased
-                        pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number) if rec.pr is not None else None
-                        if remote and new_head != local:
-                            await asyncio.to_thread(git.push, wt, rec.branch, True)
-                        new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
+                        await asyncio.to_thread(git.fetch, base)
+                        now = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                        here = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                        if now != main_sha or here != rebased or not self._idle(rec, own=True):
+                            await asyncio.to_thread(git.reset_hard, wt, local)  # stale: the next poll redoes it
+                            log.info("stack: dropped the retarget of #%s onto %s: it moved while the tests ran", rec.ticket, main_sha[:7])
+                            return False
+                    new_head = rebased
+                    pr_before = await asyncio.to_thread(gh.get_pr, rec.pr.number) if rec.pr is not None else None
+                    if remote and new_head != local:
+                        await asyncio.to_thread(git.push, wt, rec.branch, True)
+                    new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
             except asyncio.CancelledError:
                 stepped = False  # stopped in the middle (a restart): keep the record for the next start
                 raise
@@ -787,6 +809,8 @@ class Stacker:
                 continue
             await self._hold(rec, StackHold(blocker=blocker, reason=f"Blocker #{blocker} failed", since=now_iso()))
             paused += 1
+        if not self._lock.locked():  # called from the tick, `tick` drains after it released the lock
+            await self._drain()
         return paused
 
     async def _hold(self, rec: RunRecord, hold: StackHold) -> None:
@@ -795,7 +819,7 @@ class Stacker:
         task, executor = rt._run_tasks.get(key), rt._executors.get(key)
         if task is not None and executor is not None:
             executor.pause_for_stack(hold)  # the executor ends `waiting` itself (no failed label)
-            await asyncio.wait({task}, timeout=30)
+            self._waits.append(task)  # waited for by `_drain`, outside the tick's lock (#780)
             return
         fresh = rt.index.load(rec.ticket, rec.seq)
         if is_live(fresh.status):  # no executor: stop it on the files

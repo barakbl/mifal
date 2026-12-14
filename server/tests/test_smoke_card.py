@@ -371,3 +371,22 @@ def test_a_run_folder_without_a_report_is_an_interrupted_run(live: TestClient):
     (d / "state.json").write_text(json.dumps({"state": "running", "started_at": "2026-01-01T00:00:00+00:00"}))
     body = live.get(f"{URL}/runs/20260101T000000Z").json()
     assert body["state"] == "interrupted" and body["report"] is None
+
+
+def test_snapshot_caps_the_file_count_and_skips_big_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "MAX_FILES", 3)
+    monkeypatch.setattr(sc, "MAX_FILE_CHARS", 10)
+    blobs = {"smoke/a.ts": "x", "smoke/big.ts": "y" * 11, "smoke/b.ts": "z", "smoke/c.ts": "w"}
+    git = SimpleNamespace(list_files=lambda ref, prefix: sorted(blobs), show_file=lambda ref, name: blobs[name])
+    assert sc.snapshot(git, "main", tmp_path) == ["smoke/a.ts", "smoke/b.ts"]  # c.ts is past the cap, big.ts too big
+    assert sorted(p.name for p in (tmp_path / "smoke").iterdir()) == ["a.ts", "b.ts"]
+
+
+def test_prune_runs_keeps_the_newest_folders(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "runs_dir", lambda project: tmp_path)
+    ids = [f"20261201T0000{n:02d}Z" for n in range(5)]
+    for i in ids:
+        (tmp_path / i).mkdir()
+    (tmp_path / "notes").mkdir()
+    assert sorted(sc.prune_runs(None, 2)) == ids[:3]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [*ids[3:], "notes"]

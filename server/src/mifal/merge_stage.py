@@ -102,6 +102,9 @@ _CATEGORY_TITLE = {
 }
 
 
+_SQUASH_PR_RE = re.compile(r"\(#(\d+)\)\s*$")
+
+
 @dataclass(frozen=True)
 class StageRequest:
     number: int  # issue
@@ -386,7 +389,18 @@ class MergeStage:
         self.rt.release_turn(self.req.base, self.req.number)
 
     async def _moved_by(self, pr: GhPr) -> str:
-        """The PR that moved the base: the latest merged PR on it, else the new tip of the base. Never raises."""
+        """The PR that moved the base: the PR named by the tip commit of the base (a squash merge ends its subject with
+        `(#N)`), else the latest merged PR on it, else the new tip of the base. Never raises."""
+        try:
+            await asyncio.to_thread(self.git.fetch, pr.base)  # type: ignore[union-attr]
+            tip = await asyncio.to_thread(self.git.commits_ahead, f"origin/{pr.base}~1", f"origin/{pr.base}")  # type: ignore[union-attr]
+            m = _SQUASH_PR_RE.search(tip[-1][1]) if tip else None
+            if m and int(m.group(1)) != self.req.pr:
+                named = await asyncio.to_thread(self.hub.get_pr, int(m.group(1)))  # type: ignore[union-attr]
+                if named.state == "merged" and named.base == pr.base:  # the subject can name anything: check it
+                    return f"#{named.number}"
+        except Exception as exc:  # noqa: BLE001 - only a label for the message: look the merged PRs up instead
+            log.info("merge: could not read the tip commit of %s: %s", pr.base, exc)
         try:
             merged = await asyncio.to_thread(self.hub.list_prs, "", "merged")  # type: ignore[union-attr]
             merged = [p for p in merged if p.base == pr.base and p.number != self.req.pr]
@@ -1151,9 +1165,10 @@ class MergeStage:
                     await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
                 try:
+                    recovery.pending_names = None
                     verdict = await recovery.on_failed(current, expected, outcome.detail, rules.auto_ci_recovery)
                     if verdict == "wait":  # the run has not completed: GitHub would refuse the rerun
-                        await self._note_progress(wait, expected, "")
+                        await self._note_progress(wait, expected, "", recovery.pending_names)
                         self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
                                    + (f": {', '.join(wait.pending)}." if wait.pending else "."))
                         wait.idle_deadline = time.monotonic() + mm._CHECKS_IDLE_S  # the wait is progress
@@ -1224,11 +1239,13 @@ class MergeStage:
         self._step("Checks", "running", f"GitHub did not answer ({exc}); trying again in {int(delay)}s.")
         await asyncio.sleep(delay)
 
-    async def _note_progress(self, wait: _Wait, head: str, fallback: str) -> None:
-        """Read the checks of the expected head: while one is queued or running the wait makes progress (the idle deadline
-        moves) and the step names it."""
-        checks = mm.counted(await self._gh(self.hub.list_checks, head))  # type: ignore[union-attr]
-        names = [c.name for c in checks if c.state == "pending"]
+    async def _note_progress(self, wait: _Wait, head: str, fallback: str, pending: list[str] | None = None) -> None:
+        """Read the checks of the expected head (unless the caller just did and passes the `pending` names): while one is
+        queued or running the wait makes progress (the idle deadline moves) and the step names it."""
+        if pending is None:
+            checks = mm.counted(await self._gh(self.hub.list_checks, head))  # type: ignore[union-attr]
+            pending = [c.name for c in checks if c.state == "pending"]
+        names = pending
         now = time.monotonic()
         wait.pending = {n: wait.pending.get(n, now) for n in names}
         if names:

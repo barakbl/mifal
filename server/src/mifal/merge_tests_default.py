@@ -10,6 +10,7 @@ reads the cache on every merge and never scans files or calls GitHub there.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -63,6 +64,7 @@ def refresh(project: Project, engine: Engine | None = None) -> MergeTestsDefault
     from .settings import set_setting
 
     result = compute(project, engine)
+    _MEMO[str(project.db_path)] = (_clock(), result)  # the next settings read sees it
     own = engine is None
     db = make_engine(project.db_path) if own else engine
     try:
@@ -75,8 +77,26 @@ def refresh(project: Project, engine: Engine | None = None) -> MergeTestsDefault
     return result
 
 
+#: db path -> (when read, default); `load_settings` calls `cached` for every settings read (#780)
+_MEMO: dict[str, tuple[float, MergeTestsDefault]] = {}
+_MEMO_TTL_S = 30.0
+_clock = time.monotonic
+
+
 def cached(project: Project) -> MergeTestsDefault:
-    """The stored default; a file-only compute when none was stored yet (no GitHub call, no rule scan)."""
+    """The stored default, remembered for `_MEMO_TTL_S` seconds (a settings read no longer opens a DB engine each
+    time, and a stale value is at most that old); a file-only compute when none was stored yet (no GitHub call, no
+    rule scan)."""
+    key = str(project.db_path)
+    hit = _MEMO.get(key)
+    if hit is not None and _clock() - hit[0] < _MEMO_TTL_S:
+        return hit[1]
+    value = _read_cached(project)
+    _MEMO[key] = (_clock(), value)
+    return value
+
+
+def _read_cached(project: Project) -> MergeTestsDefault:
     from .db import make_engine
     from .settings import get_setting
 

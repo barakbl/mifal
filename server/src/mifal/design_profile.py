@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -329,6 +330,20 @@ _TASKS: set[asyncio.Task[Any]] = set()
 #: repo roots whose profile this process is making (a `running` flag in a file could outlive a restart)
 _ACTIVE: set[str] = set()
 
+#: repo root -> (when scanned, facts); `status` is polled (#780)
+_FACTS: dict[str, tuple[float, StylingFacts]] = {}
+_FACTS_TTL_S = 3.0
+_clock = time.monotonic
+
+
+def _recent_styling(root: Path) -> StylingFacts:
+    hit = _FACTS.get(str(root))
+    if hit is not None and _clock() - hit[0] < _FACTS_TTL_S:
+        return hit[1]
+    facts = extract_styling(root)
+    _FACTS[str(root)] = (_clock(), facts)
+    return facts
+
 
 async def drain() -> None:
     """Wait for the background profile runs of this process (tests; a clean shutdown)."""
@@ -395,10 +410,11 @@ class DesignProfileStore:
     # -- state ----------------------------------------------------------------------------------------------
 
     def status(self) -> dict[str, Any]:
-        """What the settings card shows. Cheap: one scan of the styling files, no agent."""
+        """What the settings card shows. One scan of the styling files (remembered for `_FACTS_TTL_S`: the card is polled
+        every 3 s), no agent."""
         meta = self._meta()
         exists = self.exists()
-        facts = extract_styling(self.project.root)
+        facts = _recent_styling(self.project.root)
         shots = self.screenshots()
         shot_ids = sorted(s["id"] for s in shots)
         changed = sorted(set(facts.files) ^ set(meta.get("files", {}))) if exists else []

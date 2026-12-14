@@ -630,11 +630,39 @@ def _with_test_command(h: Harness) -> None:
     save_profile(h.rt.project, RepoProfile(status="verified", commands={"test": VerifiedCommand(kind="test", command="true", status="pass")}))
 
 
+def _select_a_test(monkeypatch) -> None:
+    """The slot is only taken when a test is selected for the changed files (#780)."""
+    from mifal.runtime import targeted_tests
+
+    monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: ["tests/test_x.py"])
+
+
+def test_a_restack_with_no_selected_test_takes_no_slot_even_when_all_are_held(tmp_path, monkeypatch):
+    from mifal.runtime import targeted_tests
+
+    async def main():
+        monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: [])
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        _with_test_command(h)
+        new_head = Clone(h).push_commit(f"mifal/issue-{a}", "extra-a.txt", "a fix\n")
+        _, _, held = _hold_all_slots(h)
+        try:
+            assert await asyncio.wait_for(h.rt.stack.restack(h.record(b)), 60)
+        finally:
+            _release(held)
+        assert h.record(b).stack_base_sha == new_head
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_restack_waits_for_a_check_slot_without_the_git_lock_and_a_cancel_frees_it(tmp_path, monkeypatch):
     from mifal.runtime import check_slots
 
     async def main():
         monkeypatch.setattr(check_slots, "POLL_S", 0.02)
+        _select_a_test(monkeypatch)
         h = await stacked_pair(tmp_path)
         a, b = 2, 3
         _with_test_command(h)
@@ -665,6 +693,7 @@ def test_a_retarget_waits_for_a_check_slot_without_the_git_lock(tmp_path, monkey
 
     async def main():
         monkeypatch.setattr(check_slots, "POLL_S", 0.02)
+        _select_a_test(monkeypatch)
         h = await stacked_pair(tmp_path)
         a, b = 2, 3
         _with_test_command(h)

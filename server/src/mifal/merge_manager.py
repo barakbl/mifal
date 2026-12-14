@@ -558,6 +558,7 @@ def _decide(
     pr = _check_pr(gh, pr_number)
     if seen is not None:
         seen["base"] = pr.base  # the merge line the PR belongs to
+        seen["head"] = pr.head_sha  # `_retry_red_ci` reuses this read
     if project is not None and pr.state != "open":
         _record_pr(project, engine, number, pr, bus)
     if pr.state == "merged":
@@ -566,7 +567,7 @@ def _decide(
         return None, False
     if own_succeeded and pr.draft and pr.head == f"mifal/issue-{number}":
         try:
-            undraft(gh, pr_number)
+            undraft(gh, pr_number, retry=False)  # no sleeping retries under the merge line's lock: the next pass tries again
             pr = _check_pr(gh, pr_number)
         except GitHubError as exc:
             return out("draft", f"The PR is a draft; mark it ready for review. Marking it ready failed: {str(exc)[:200]}"), False
@@ -817,7 +818,8 @@ def line_view(engine: Engine, runtime: Any) -> dict[int, dict[str, Any]]:
         by_base.setdefault(row.merge_base, []).append(row.number)
     out: dict[int, dict[str, Any]] = {}
     for base, numbers in by_base.items():
-        holder = runtime.line_holder(base) if hasattr(runtime, "line_holder") else None
+        peek = getattr(runtime, "peek_line_holder", None) or getattr(runtime, "line_holder", None)  # a read never releases
+        holder = peek(base) if peek is not None else None
         if holder is not None:  # in turn: the stage runs, or the merged PR is still being verified
             numbers = [holder, *[n for n in numbers if n != holder]]
         for i, n in enumerate(numbers):
@@ -968,7 +970,7 @@ def run(
                     if outcome is not None and outcome.outcome == "checks":
                         outcome = _rerunning_after_ci(hub, project, engine, card.number, card_run.pr.number, card_run.seq, outcome)
                     if only is not None and outcome is not None and outcome.outcome == "checks":
-                        outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome)
+                        outcome = _retry_red_ci(hub, engine, rules, card.number, card_run.pr.number, outcome, seen.get("head"))
             except GitHubError as exc:
                 outcome = MergeOutcome(number=card.number, pr=card_run.pr.number, outcome="error",
                                        detail=str(exc)[:300])
@@ -1077,6 +1079,7 @@ def _label_line(engine: Engine, runtime: Any, cands: dict[int, _Candidate], outc
 
 def _retry_red_ci(
     hub: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, outcome: MergeOutcome,
+    head: str | None = None,
 ) -> MergeOutcome:
     """Retry merge on a card whose CI is red: offer what CI recovery does (rerun the failed jobs) when a rerun is left,
     by turning the outcome into `merging` (the caller queues the stage); otherwise keep the `checks` outcome and say
@@ -1085,7 +1088,7 @@ def _retry_red_ci(
 
     if not rules.auto_ci_recovery:
         return outcome
-    head = hub.get_pr(pr_number).head_sha
+    head = head or hub.get_pr(pr_number).head_sha  # the head `_decide` read, else read it
     if not merge_ci.rerun_available(engine, number, head):
         return outcome.model_copy(update={"detail": f"{outcome.detail} The failed jobs were already rerun on this commit."})
     return MergeOutcome(number=number, pr=pr_number, outcome="merging",

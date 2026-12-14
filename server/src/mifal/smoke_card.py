@@ -42,6 +42,11 @@ TITLE = "Create smoke tests"
 ALLOWED_FIXTURES = ("page", "context", "request", "baseURL", "toggle")
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z(?:-[0-9]{1,3})?$")
 STATE_JSON = "state.json"
+#: `snapshot` reads at most this many files, none over this many characters (the card is polled; #780)
+MAX_FILES = 300
+MAX_FILE_CHARS = 1_000_000
+#: manual run folders kept; older ones are removed when a run starts
+KEEP_RUNS = 20
 _TEST_PARAMS_RE = re.compile(r"async\s*\(\s*\{([^}]*)\}")
 _SPEC_RE = re.compile(r"^smoke/(flows|tickets)/[^/]+\.spec\.ts$")
 
@@ -68,14 +73,17 @@ def snapshot(git: GitCli, ref: str, dest: Path) -> list[str]:
         files = git.list_files(ref, "smoke")
     except GitError:
         return []
+    files = files[:MAX_FILES]
+    written: list[str] = []
     for name in files:
         text = git.show_file(ref, name)
-        if text is None:
+        if text is None or len(text) > MAX_FILE_CHARS:
             continue
+        written.append(name)
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    return files
+    return written
 
 
 def invalid_fixtures(files: dict[str, str]) -> str:
@@ -326,6 +334,18 @@ def _write_state(out_dir: Path, **state: Any) -> None:
     atomic_write(out_dir / STATE_JSON, json.dumps(state))
 
 
+def prune_runs(project: Project, keep: int = KEEP_RUNS) -> list[str]:
+    """Remove all but the newest `keep` manual run folders (the run ids sort by time). Returns the removed ids."""
+    base = runs_dir(project)
+    if not base.is_dir():
+        return []
+    names = sorted((p.name for p in base.iterdir() if p.is_dir() and RUN_ID_RE.match(p.name)), reverse=True)
+    gone = names[keep:]
+    for name in gone:
+        shutil.rmtree(base / name, ignore_errors=True)
+    return gone
+
+
 def _fetch(project: Project, base: str) -> None:
     """Best effort: the newest default branch (a failure keeps what is local)."""
     try:
@@ -381,6 +401,7 @@ def start_run(ctx: RepoContext) -> SmokeRunView:
         run_id, started = _new_id(project), _now()
         _running[str(project.root)] = SmokeRunning(id=run_id, started_at=started)
     try:
+        prune_runs(project, KEEP_RUNS - 1)  # room for the new folder
         (runs_dir(project) / run_id).mkdir(parents=True)
         _write_state(runs_dir(project) / run_id, state="running", started_at=started)
         _fetch(project, ref.removeprefix("origin/"))

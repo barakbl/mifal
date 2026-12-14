@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from sqlalchemy import Engine
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, delete, select
 
 from ...db import ManagerEventRow, ManagerProblemRow
 
@@ -81,6 +81,25 @@ def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Itera
     for key, ticket, summary, link in gone:
         add_event(engine, "resolved", f"Cause gone: {summary}", at=at, problem_key=key, ticket=ticket, link=link)
     return [g[0] for g in gone]
+
+
+#: how long the activity log and the settled problems are kept (#780)
+RETENTION_DAYS = 90
+
+
+def prune(engine: Engine, at: datetime, days: int = RETENTION_DAYS) -> tuple[int, int]:
+    """Delete the events older than `days` and the resolved or ignored problems not seen for `days`. Returns
+    (events, problems) deleted. Open, handling and waiting problems stay whatever their age."""
+    cutoff = stamp(at - timedelta(days=days))
+    with Session(engine) as s:
+        events = s.exec(delete(ManagerEventRow).where(col(ManagerEventRow.at) < cutoff))
+        problems = s.exec(
+            delete(ManagerProblemRow).where(
+                col(ManagerProblemRow.state).in_(("resolved", "ignored")), col(ManagerProblemRow.last_seen) < cutoff,
+            )
+        )
+        s.commit()
+        return int(events.rowcount or 0), int(problems.rowcount or 0)
 
 
 def list_problems(engine: Engine, state: str | None = None) -> list[ManagerProblemRow]:
@@ -172,9 +191,11 @@ def mark_undone(engine: Engine, event_id: int, undo_id: int) -> None:
 
 
 def events_of(engine: Engine, *, problem_key: str | None = None, ticket: int | None = None,
-              kinds: Iterable[str] = ()) -> list[ManagerEventRow]:
-    """Events of one problem and/or ticket, oldest first."""
+              kinds: Iterable[str] = (), since_id: int = 0) -> list[ManagerEventRow]:
+    """Events of one problem and/or ticket, oldest first; only those with an id above `since_id` when it is given."""
     q = select(ManagerEventRow).order_by(col(ManagerEventRow.id))
+    if since_id:
+        q = q.where(col(ManagerEventRow.id) > since_id)
     if problem_key is not None:
         q = q.where(ManagerEventRow.problem_key == problem_key)
     if ticket is not None:
