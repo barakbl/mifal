@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildFailedRun, buildRun, at } from '../fixtures'
 import {
   availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
-  estimateRerunCost, outcomeLine, stepHash, stepIdFromHash, mergeHeaderState, groupSummary,
+  estimateRerunCost, formatCoderTip, lastCoderRun, outcomeLine, stepHash, stepIdFromHash, mergeHeaderState, groupSummary,
 } from './model'
 
 const run = buildRun()
@@ -206,5 +206,19 @@ describe('merge as a stage of the run', () => {
   it('outcomeLine keeps only the lead-in lines when a story is shown', () => {
     expect(outcomeLine(ok, true)).toBeNull()
     expect(outcomeLine({ ...ok, resume_of: { ticket: '42', seq: 1, from_step: null } }, true)).toMatch(/^Resumed run 1/)
+  })
+})
+
+describe('formatCoderTip', () => {
+  const tip = { model: 'opus', effort: 'high', why: 'state machine' } as const
+  it('shows the tip and what ran', () => {
+    expect(formatCoderTip(tip, { model: 'claude-sonnet-5-5', effort: 'medium' })).toBe('Tip: opus · high, ran: sonnet · medium')
+  })
+  it('leaves out "ran" until the Coder has a model or effort', () => {
+    expect(formatCoderTip(tip)).toBe('Tip: opus · high')
+    expect(formatCoderTip(tip, { model: null, effort: null })).toBe('Tip: opus · high')
+  })
+  it('picks the last Coder step that ran', () => {
+    expect(lastCoderRun(steps.filter((s) => s.role !== 'coder'))).toBeNull()
   })
 })

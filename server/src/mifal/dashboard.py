@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
+from .dashboard_tips import model_tip_groups
 from .runtime.states import LISTED_ACTIVE, is_finished
 from . import features
 from . import home as home_mod
@@ -689,6 +690,10 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         failure_reasons=[DashFailureReason(reason=k, count=v) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))],
         attention=attention,
         reviewers=_reviewer_rows(current),
+        model_tips=model_tip_groups([
+            (RuntimePaths(r.repo.project), r.repo.id, r.repo.name, r.run.ticket, r.run.seq, r.run.pr_state == "merged")
+            for r in current if r.run.kind != "explore"
+        ]),
     )
     return DashboardResponse(
         from_=iso(q.from_), to=iso(q.to), tz=q.tz_name, lanes=lanes, total_lanes=total_lanes,

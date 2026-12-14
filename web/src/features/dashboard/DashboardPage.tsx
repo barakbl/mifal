@@ -20,6 +20,7 @@ import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, t
 import { laneTicket } from './lib/layout'
 import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
+import { ModelTipsTable } from './ModelTipsTable'
 import { ReviewersTable } from './ReviewersTable'
 import { RunDrawer, runHref } from './RunDrawer'
 import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
@@ -186,6 +187,7 @@ export default function DashboardPage() {
             )}
             {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
+            {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
           </>
         )}
       </main>

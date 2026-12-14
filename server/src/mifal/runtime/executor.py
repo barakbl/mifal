@@ -3045,6 +3045,7 @@ class RunExecutor:
         step.summary = first_line_summary(plan.plan_md)
         step.risk = plan.risk
         self.record.risk = plan.risk
+        self.record.coder_tip = plan.coder_tip  # issue #827: advice only, replaced by a re-plan
         self.record.migration = plan.migration
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         self._note_plan_hosts(step, plan.plan_md)

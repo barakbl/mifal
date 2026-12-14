@@ -140,6 +140,12 @@ repo's `findings` table (docs/phase2.md "Findings and their outcomes").
 
 On a phone the table scrolls sideways and the reviewer name column stays fixed. Rows are ordered by cost.
 
+## Model tips (issue #827)
+
+`breakdowns.model_tips`: one block per group over the runs of the filters (not only the returned lanes) that have a Planner Coder tip. The page hides the section when there is none. Built from the step records of `run.json` (the run index has no model column). Each group has `count`, the averages of Coder rounds, CI failures, review rounds and cost (null for none), and a row per run: the tip (`opus · high`), what ran (the last Coder step's model family and effort, null before the Coder ran), Coder rounds (finished Coder steps), CI failures (failed `ci` check steps), review rounds (reviewer steps with a verdict, per node and attempt), cost and outcome (the run status, `merged` once its PR is).
+
+Groups are exclusive, in this order: `tip_opus_ran_sonnet` ("tip opus, ran sonnet"), `tip_sonnet_ran_sonnet` ("tip sonnet, ran sonnet"), `matched` ("tip matched": the same model family in any other pair, such as opus and opus) and `other` (the rest: tip sonnet but ran opus, or no Coder step with a model yet). The tip is advice only; the report only shows whether it was right.
+
 ## Needs you
 
 The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list

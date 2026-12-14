@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import DashboardPage from './DashboardPage'
-import { makeDashboard, makeLane, makeRun } from './fixtures'
+import { makeDashboard, makeLane, makeRun, makeTipGroups } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -28,6 +28,18 @@ beforeEach(() => {
 const open = (qs = '') => renderApp(<DashboardPage />, { path: `/dashboard${qs}`, route: '/dashboard' })
 
 describe('DashboardPage', () => {
+  it('shows the Model tips section only when a run has a tip', async () => {
+    const base = makeDashboard()
+    m.getDashboard.mockResolvedValue({ ...base, breakdowns: { ...base.breakdowns, model_tips: makeTipGroups() } })
+    const { unmount } = open()
+    expect(await screen.findByTestId('model-tips-panel')).toBeInTheDocument()
+    unmount()
+    m.getDashboard.mockResolvedValue({ ...base, breakdowns: { ...base.breakdowns, model_tips: [] } })
+    open()
+    await screen.findByTestId('kpi-row')
+    expect(screen.queryByTestId('model-tips-panel')).toBeNull()
+  })
+
   it('shows skeletons while loading, then the KPIs and the timeline', async () => {
     m.getDashboard.mockReturnValue(new Promise(() => {}))
     const { unmount } = open()

@@ -119,6 +119,8 @@ export interface DashBreakdowns {
   failure_reasons: DashFailureReason[]
   attention: DashAttention[]
   reviewers: DashReviewer[]
+  /** #827: the Coder tip against what ran; empty when no run in the window has a tip */
+  model_tips?: DashTipGroup[]
 }
 export interface DashboardResponse {
   from: string
@@ -182,4 +184,31 @@ export interface TimeReport {
   total_ms: number
   throughput: Throughput
   summary: string
+}
+
+/** One run of the Model tips section (#827) */
+export interface DashTipRun {
+  repo: string
+  repo_name: string
+  ticket: string
+  seq: number
+  title: string | null
+  tip: string
+  why: string
+  ran: string | null
+  coder_rounds: number
+  ci_failures: number
+  review_rounds: number
+  cost_usd: number
+  outcome: string
+}
+export interface DashTipGroup {
+  key: 'tip_opus_ran_sonnet' | 'tip_sonnet_ran_sonnet' | 'matched' | 'other'
+  label: string
+  count: number
+  avg_coder_rounds: number | null
+  avg_ci_failures: number | null
+  avg_review_rounds: number | null
+  avg_cost_usd: number | null
+  runs: DashTipRun[]
 }

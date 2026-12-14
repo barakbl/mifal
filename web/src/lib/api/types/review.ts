@@ -45,7 +45,10 @@ export interface PlannerOutput {
   migration?: boolean
   migration_reason?: string
   decisions?: Decision[]
+  /** #827: the Planner's advice for the Coder's model and effort (advice only) */
+  coder_tip?: CoderTip | null
 }
+export interface CoderTip { model: 'sonnet' | 'opus'; effort: Effort; why: string }
 export interface ResearchSource { title: string; url: string }
 export interface ResearchFinding { answer_md: string; sources: ResearchSource[]; confidence: 'low' | 'medium' | 'high' }
 export interface ResearchItem { index: number; question: string; finding: ResearchFinding | null }

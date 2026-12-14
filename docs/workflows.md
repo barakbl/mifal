@@ -542,6 +542,12 @@ blocked by"). There is no body syntax and nothing is stored only in mifal. The C
 - **Fake GitHub.** `FakeGitHubState.blocked_by` (`{issue: [blocker numbers]}`, same repo only) and
   `FakeGitHub.set_blockers(n, [..])`; `scripts/dev.sh --fake` seeds issue #7 blocked by #1.
 
+## The Coder tip (issue #827)
+
+The Planner recommends the Coder's model and effort for every ticket: `coder_tip: {model, effort, why}` in its structured result. `model` is `sonnet` or `opus`, `effort` is one of `low`, `medium`, `high`, `xhigh`, `max`, and `why` is one short, concrete reason ("opus, high: changes the merge-stage state machine; concurrency in 6 files"). The prompt asks for opus or high effort for concurrency, state machines, wide refactors, security-sensitive code and a ticket that failed before.
+
+It is **advice only**: stored in `planner.json` and `run.json` (`coder_tip`), shown on the plan comment ("Coder tip: opus · high — why, ran: sonnet · medium" once the Coder has run) and on the run page next to the Coder step ("Tip: opus · high, ran: sonnet · medium"). Nothing applies it. An unknown model or effort, or an empty `why`, drops the tip with a log line; the plan is kept. A full model id (`claude-opus-5-5`) counts as its family. A re-plan replaces the tip. The repo's own `.mifal/agents/agent-planner.md` is write-if-absent: an existing repo gets the new "Coder tip" section by editing the agent; the brief carries the same rules either way. The dashboard's Model tips section (docs/dashboard.md) shows whether the tips were right.
+
 ## Umbrellas (issue #167)
 
 An umbrella is an issue that groups other issues. mifal never runs an umbrella: its sub-tickets run. The feature sits behind the global toggle `mifal-167-umbrellas` (one of mifal's own toggles, on the Toggles page under "mifal (this server)"; off by default). Off, an umbrella is a plain issue.
