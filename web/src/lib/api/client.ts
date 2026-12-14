@@ -300,6 +300,8 @@ export const api = {
   getInspector: (repo: string, number: number) => req<InspectorView>('GET', r(repo, `/umbrella/${number}/inspector`)),
   sendInspectorNote: (repo: string, number: number, id: string) =>
     req<{ ok: boolean; message: string }>('POST', r(repo, `/umbrella/${number}/inspector/notes/${id}/send`)),
+  retryIntegration: (repo: string, number: number) =>
+    req<{ ok: boolean; message: string }>('POST', r(repo, `/umbrella/${number}/integration/retry`)),
   undoManagerEvent: (repo: string, id: number) => req<{ ok: boolean; message: string }>('POST', r(repo, `/manager/events/${id}/undo`)),
   setReviewed: (repo: string, n: number, reviewed: boolean) =>
     req<Board>('POST', r(repo, `/issues/${n}/reviewed`), { reviewed }),

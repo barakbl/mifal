@@ -510,7 +510,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       )}
       {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
       {!overlay && card.umbrella_mode === 'integrated' && (
-        <UmbrellaModeBadge cardNumber={card.number} branch={card.umbrella_branch} phase={card.umbrella ? card.umbrella_phase : null} />
+        <UmbrellaModeBadge cardNumber={card.number} branch={card.umbrella_branch} phase={card.umbrella ? card.umbrella_phase : null}
+          link={card.umbrella && card.run && ctx.repo ? repoPath(ctx.repo, `/runs/${card.number}/${card.run.seq}`) : null} />
       )}
       {!overlay && card.inspector_suggestion && <InspectorSuggestionBadge cardNumber={card.number} suggestion={card.inspector_suggestion} />}
 

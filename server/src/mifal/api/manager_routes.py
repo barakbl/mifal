@@ -209,6 +209,20 @@ async def umbrella_send_note(number: int, note_id: str, request: Request) -> Man
     return ManagerActionResult(message=f"Sent the note to #{note.sibling}.")
 
 
+@router.post("/umbrella/{number}/integration/retry", response_model=ManagerActionResult)
+async def umbrella_integration_retry(number: int, request: Request) -> ManagerActionResult:
+    """The owner's way out of a stuck final stage: reset the fix rounds and run the checks again."""
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "The runtime is disabled", "no_runtime")
+    try:
+        message = integration.retry_stuck(ctx.runtime, number)
+    except ValueError as exc:
+        raise ApiError(409, str(exc), "integration_not_stuck") from exc
+    ctx.runtime._spawn_side_job(integration.advance_all(ctx.runtime))  # noqa: SLF001
+    return ManagerActionResult(message=message)
+
+
 def _status(ctx: RepoContext) -> ManagerStatus:
     manager = load_manager(ctx.project)
     return ManagerStatus(

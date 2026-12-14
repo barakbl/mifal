@@ -250,6 +250,65 @@ def test_the_fix_rounds_are_limited_then_the_umbrella_waits_for_a_person(tmp_pat
     asyncio.run(main())
 
 
+def test_the_checks_run_on_the_merged_sub_prs_not_on_a_stale_worktree(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        worktree = h.paths.worktree(str(UMBRELLA))
+        assert not (worktree / f"f-{a}.txt").exists()  # the worktree was made before the sub-PRs merged
+        await integration.refresh_worktree(h.rt, UMBRELLA, BRANCH)
+        assert (worktree / f"f-{a}.txt").exists() and (worktree / f"f-{b}.txt").exists()
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_second_pass_of_the_same_umbrella_returns_at_once(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        integration._RUNNING.add((id(h.engine), UMBRELLA))  # noqa: SLF001 - a pass in flight
+        try:
+            clone = Clone(h)
+            merge_sub(h, clone, a)
+            merge_sub(h, clone, b)
+            assert await integration.advance(h.rt, UMBRELLA) == "subs"  # did nothing
+            assert h.gh.find_pr(BRANCH) is None
+        finally:
+            integration._RUNNING.discard((id(h.engine), UMBRELLA))  # noqa: SLF001
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_final_pr_closed_without_merging_is_stuck_and_retry_opens_it_again(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        first = h.gh.find_pr(BRANCH)
+        h.gh.close_pr(first.number)
+        assert await integration.advance(h.rt, UMBRELLA) == "stuck"
+        assert integration.holds_close(h.engine, UMBRELLA)
+        assert integration.retry_stuck(h.rt, UMBRELLA)
+        assert integration.state(h.engine, UMBRELLA)["rounds"] == 0
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        assert h.gh.find_pr(BRANCH).number != first.number
+        try:
+            integration.retry_stuck(h.rt, UMBRELLA)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a umbrella that is not stuck cannot retry")
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 # -- closing ---------------------------------------------------------------------------------------
 
 

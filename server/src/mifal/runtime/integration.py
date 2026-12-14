@@ -180,6 +180,27 @@ async def ensure_branch(rt: Runtime, number: int) -> str:
     return branch
 
 
+async def _fast_forward(rt: Runtime, number: int, branch: str, worktree: Any) -> None:
+    """Bring the umbrella worktree up to `origin/<branch>` (the sub-PRs merged into it). A fast-forward only: a dirty or
+    diverged worktree is left as it is."""
+    try:
+        await asyncio.to_thread(rt.ports.git.fast_forward, worktree, branch)  # type: ignore[union-attr]
+    except GitError:
+        log.info("umbrella %s: could not fast-forward %s", number, branch)
+
+
+async def refresh_worktree(rt: Runtime, number: int, branch: str) -> None:
+    """Fetch the branch and fast-forward the umbrella worktree to it, so the checks see the merged sub-PRs and the fix."""
+    git = rt.ports.git
+    if git is None:
+        return
+    worktree = rt.paths.worktree(str(number))
+    async with rt.git("updating the umbrella worktree"):
+        await asyncio.to_thread(git.fetch, branch)
+        await asyncio.to_thread(git.ensure_worktree, worktree, branch, f"origin/{branch}", False)
+        await _fast_forward(rt, number, branch, worktree)
+
+
 async def sync_with_main(rt: Runtime, number: int) -> str:
     """Merge the base branch into the integration branch when it moved (a merge, not a rebase: the sub-PRs build on the
     branch). Returns "", "merged", or the conflict text (the files); a conflict is left for the umbrella's Coder."""
@@ -193,12 +214,9 @@ async def sync_with_main(rt: Runtime, number: int) -> str:
         await asyncio.to_thread(git.fetch, base)
         await asyncio.to_thread(git.fetch, branch)
         await asyncio.to_thread(git.ensure_worktree, worktree, branch, f"origin/{branch}", False)
+        await _fast_forward(rt, number, branch, worktree)  # the merged sub-PRs, also when main did not move
         if await asyncio.to_thread(git.is_ancestor, f"origin/{base}", f"origin/{branch}"):
             return ""
-        try:
-            await asyncio.to_thread(git.fast_forward, worktree, branch)
-        except GitError:
-            log.info("umbrella %s: could not fast-forward %s", number, branch)
         conflicts = await asyncio.to_thread(git.merge_in, worktree, f"origin/{base}")
         if conflicts:  # leave the branch as it is: the final PR carries the conflict into the merge line, whose Coder resolves it
             await asyncio.to_thread(git.reset_hard, worktree, f"origin/{branch}")
@@ -243,6 +261,16 @@ def revert_possible(rt: Runtime, number: int) -> bool:
     """Undo is possible while no sub-PR merged into the branch."""
     branch = branch_name(number)
     return not any(merged_into_branch(rt.index, n, branch) for n in sub_numbers(rt.engine, number))
+
+
+def retry_stuck(rt: Runtime, number: int) -> str:
+    """The owner's way out of "stuck": reset the fix rounds and check again (a closed final PR is opened again)."""
+    st = state(rt.engine, number)
+    if st.get("mode") != INTEGRATED or st.get("phase") != "stuck":
+        raise ValueError(f"#{number} is not stuck")
+    st.pop("failure", None)
+    _set_phase(rt, number, st, "pr", rounds=0)
+    return f"#{number}: checking the integration branch again"
 
 
 def switch_back(rt: Runtime, number: int) -> str:
@@ -310,8 +338,23 @@ async def advance_all(rt: Runtime) -> None:
             log.warning("integrated umbrella #%s: could not advance", number, exc_info=True)
 
 
+_RUNNING: set[tuple[int, int]] = set()  # (id of the engine, umbrella): the passes in flight
+
+
 async def advance(rt: Runtime, number: int) -> str:
-    """One pass over the umbrella's phases; returns the phase it stopped in. Idempotent."""
+    """One pass over the umbrella's phases; returns the phase it stopped in. Idempotent. A pass that starts while another
+    one of the same umbrella is still running returns at once (the phase is saved only when a step ends)."""
+    key = (id(rt.engine), number)
+    if key in _RUNNING:
+        return str(state(rt.engine, number).get("phase") or "")
+    _RUNNING.add(key)
+    try:
+        return await _advance(rt, number)
+    finally:
+        _RUNNING.discard(key)
+
+
+async def _advance(rt: Runtime, number: int) -> str:
     gh = rt.ports.github
     st = state(rt.engine, number)
     if st.get("mode") != INTEGRATED or gh is None:
@@ -410,7 +453,10 @@ async def run_checks(rt: Runtime, number: int) -> str | None:
 
 
 async def _phase_checks(rt: Runtime, number: int, st: dict[str, Any], branch: str) -> str:
-    failure = await run_checks(rt, number) if check_commands(rt) else None
+    failure = None
+    if check_commands(rt):
+        await refresh_worktree(rt, number, branch)
+        failure = await run_checks(rt, number)
     if failure is None:
         return await _start_reviews(rt, number, st, branch)
     return await _send_to_coder(rt, number, st, failure)
@@ -497,6 +543,9 @@ async def _phase_merging(rt: Runtime, number: int, st: dict[str, Any]) -> str:
     pr = await asyncio.to_thread(gh.get_pr, int(st["pr"]))
     if pr.state == "merged":
         return _set_phase(rt, number, st, "closing", merged_at=pr.merged_at or now_iso())
+    if pr.state == "closed":  # closed without merging: nothing else will move it
+        _event(rt, number, f"The final PR #{pr.number} was closed without merging: waiting for a person")
+        return _set_phase(rt, number, st, "stuck", failure=f"The final PR #{pr.number} was closed without merging.")
     return "merging"
 
 
