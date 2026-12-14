@@ -620,7 +620,10 @@ wins, per variable), and the two variables below:
     `npx`, a `tsc && ` before it) the flags go after the `--` that carries the test files. Left alone: a script that
     already has `--reporter(s)`, a shell script, `turbo`, `nx`, a missing or broken `package.json`. The full-suite
     path of the seed `run-tests.sh` gets the same flags through `MIFAL_REPORTER_ARGS`. A Tests step with no counts
-    shows "Tests · 3m 12s" (and "of ~5m" with a usual time) on the board card.
+    shows "Tests · 3m 12s" on the board card (elapsed since the step got a check slot, updated with the card's
+    clock). The board data carries no usual time, so the card shows elapsed time only; the "of ~5m" variant is
+    what `StepProgress` renders when a usual time is passed (the run page does). A step waiting for a slot keeps
+    its waiting line.
   - **Any other command**: no counts; the page keeps the time bar.
   The state is kept in memory (`runtime/progress.py`), never written to `run.json` or `events.jsonl`. It goes out as
   `progress` events on `GET /api/events` (at most one per step every 2 seconds, only when something changed and
