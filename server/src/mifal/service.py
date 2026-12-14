@@ -274,12 +274,28 @@ def read_server_file(home: Path) -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("pid"), int) else None
 
 
-def live_owner(home: Path, *, me: int | None = None) -> dict | None:
-    """The `server.json` of a server that is alive and serves `home`, else None (a stale file counts as none)."""
+def live_owner(
+    home: Path, *, me: int | None = None, probe: Callable[[str], dict | None] | None = None
+) -> dict | None:
+    """The `server.json` of a server that is alive and serves `home`, else None (a stale file counts as none).
+
+    A live pid is not enough (it may have been reused after a reboot): when the file records a port, that port's
+    `/api/health` must answer. Without a port the pid decides."""
     data = read_server_file(home)
     if data is None or data["pid"] == (me if me is not None else os.getpid()):
         return None
-    return data if pid_alive(data["pid"]) else None
+    if not pid_alive(data["pid"]):
+        return None
+    port = data.get("port")
+    if isinstance(port, int) and not isinstance(port, bool):
+        host = str(data.get("host") or "127.0.0.1")
+        if host in ("0.0.0.0", "::", ""):
+            host = "127.0.0.1"
+        if ":" in host:
+            host = f"[{host}]"
+        if (probe or http_get_json)(f"http://{host}:{port}/api/health") is None:
+            return None
+    return data
 
 
 def describe_owner(owner: dict) -> str:
@@ -454,7 +470,7 @@ class Service:
         if self.tailscale_check is not None:
             return self.tailscale_check()
         try:
-            return tailscale.Tailscale().is_serving()
+            return tailscale.Tailscale().is_serving(self._configured_address()[1])
         except tailscale.TailscaleError:
             return False
 

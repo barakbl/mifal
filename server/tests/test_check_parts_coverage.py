@@ -166,3 +166,16 @@ def test_migration_with_no_profile_only_writes_the_marker(proj):
 def test_plan_matches_what_the_script_covers(proj):
     rows = parts_mod.plan_coverage(proj.root, WEB_CMDS)
     assert "web" in check_script("lint", WEB_CMDS["lint"].command, "widgets", rows)
+
+
+def test_accepting_an_update_whose_parked_file_is_gone_drops_it(proj, engine):
+    old_profile(proj)
+    mine = "#!/bin/bash\necho mine\n"
+    (proj.checks_dir / "widgets-lint.sh").write_text(mine)
+    profile.migrate_check_parts(proj)
+    [update] = profile.load_profile(proj).pending_check_updates
+    (proj.root / update.new_text_path).unlink()
+    with Session(engine) as session:
+        assert profile.accept_check_update(proj, session, "widgets-lint.sh") is False
+    assert profile.load_profile(proj).pending_check_updates == []
+    assert (proj.checks_dir / "widgets-lint.sh").read_text() == mine

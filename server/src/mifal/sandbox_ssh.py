@@ -68,6 +68,27 @@ def _kill_group(proc: subprocess.Popen[bytes], sig: int = signal.SIGKILL) -> Non
         os.killpg(proc.pid, sig)
 
 
+def _is_ssh(pid: int) -> bool:
+    """Whether `pid` is an ssh process now (a reused pid belongs to something else)."""
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return bool(re.match(r"\s*(\S*/)?ssh(\s|$)", out))
+
+
+def kill_leftover_tunnel(pid_file: Path) -> None:
+    """Kill the tunnel a dead mifal left behind (its pid is in `pid_file`), only if that pid is still an ssh."""
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid > 1 and _is_ssh(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGTERM)  # the tunnel is its own session leader: pgid == pid
+    pid_file.unlink(missing_ok=True)
+
+
 def _ssh(r: _Remote, remote: list[str], timeout_s: float, script: str | None = None) -> tuple[int | None, str, str]:
     """`ssh <opts> -- <dest> <remote...>`; `script` goes to its stdin. (exit code or None on timeout, stdout, stderr)."""
     argv = ["ssh", *ssh_opts(r), "--", destination(r), *remote]
@@ -259,8 +280,11 @@ def check_prerequisites(spec: SshSpec, red: Redactor | None = None) -> SshPrereq
 class Tunnel:
     """`ssh -N -L <local>:127.0.0.1:<remote> <host>` in a process group of its own; `close()` ends it (idempotent)."""
 
-    def __init__(self, r: _Remote, local_port: int, remote_port: int, red: Redactor | None = None) -> None:
+    def __init__(
+        self, r: _Remote, local_port: int, remote_port: int, red: Redactor | None = None, pid_file: Path | None = None,
+    ) -> None:
         self.r = r
+        self.pid_file = pid_file
         self.local_port = local_port
         self.remote_port = remote_port
         self.red = _red(red)
@@ -271,8 +295,11 @@ class Tunnel:
         """"" once the local port accepts a connection, else why not (the ssh error, redacted)."""
         argv = [
             "ssh", "-N", "-L", f"{self.local_port}:127.0.0.1:{self.remote_port}", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
             *ssh_opts(self.r), "--", destination(self.r),
         ]
+        if self.pid_file is not None:
+            kill_leftover_tunnel(self.pid_file)
         self._err = tempfile.TemporaryFile()
         try:
             self.proc = subprocess.Popen(
@@ -280,6 +307,12 @@ class Tunnel:
             )
         except OSError as exc:
             return f"could not start ssh: {exc}"
+        if self.pid_file is not None:
+            try:
+                self.pid_file.parent.mkdir(parents=True, exist_ok=True)
+                self.pid_file.write_text(str(self.proc.pid), encoding="utf-8")
+            except OSError:
+                log.warning("could not record the tunnel pid in %s", self.pid_file)
         stop = threading.Event()
         deadline = time.monotonic() + deadline_s
         while True:
@@ -312,6 +345,9 @@ class Tunnel:
                 _kill_group(proc)
                 with contextlib.suppress(Exception):
                     proc.wait(timeout=10)
+        if self.pid_file is not None:
+            with contextlib.suppress(OSError):
+                self.pid_file.unlink(missing_ok=True)
         if self._err is not None:
             with contextlib.suppress(Exception):
                 self._err.close()

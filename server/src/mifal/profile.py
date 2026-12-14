@@ -629,7 +629,12 @@ def accept_check_update(project: Project, session: Session, update_id: str) -> b
     entry = next((e for e in prof.pending_check_updates if e.id == update_id), None) if prof else None
     if prof is None or entry is None:
         return False
-    text = _update_file(project, entry.path).read_text(encoding="utf-8")
+    try:
+        text = _update_file(project, entry.path).read_text(encoding="utf-8")
+    except OSError:  # the parked file is gone: forget the entry so it does not stay stuck
+        drop_check_update(project, prof, entry.path)
+        save_profile(project, prof)
+        return False
     write_check_script(project, entry.path, text)
     drop_check_update(project, prof, entry.path)
     save_profile(project, prof)

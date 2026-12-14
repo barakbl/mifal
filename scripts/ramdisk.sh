@@ -19,7 +19,15 @@ case "${1:-}" in
       echo "$MOUNT already exists"
     else
       dev="$(hdiutil attach -nomount "ram://$((size_mb * 2048))" | awk 'NR==1{print $1}')"
-      diskutil erasevolume HFS+ "$NAME" "$dev" >/dev/null
+      if [ -z "$dev" ]; then
+        echo "could not attach a RAM device" >&2
+        exit 1
+      fi
+      if ! diskutil erasevolume HFS+ "$NAME" "$dev" >/dev/null; then
+        hdiutil detach "$dev" -force >/dev/null 2>&1 || true
+        echo "could not format $dev; detached it" >&2
+        exit 1
+      fi
       echo "created $MOUNT (${size_mb} MB)"
     fi
     echo "export MIFAL_TEST_TMP=$MOUNT"
