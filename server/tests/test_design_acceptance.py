@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from api_helpers import set_features
-from engine_stubs import Harness, wait_for
+from engine_stubs import Harness, limit, wait_for
 from pydantic import ValidationError
 
 from mifal import design_acceptance as da
@@ -337,7 +337,16 @@ def test_the_last_error_is_commented_once_and_the_umbrella_stays_open(tmp_path):
 
         da.WALKER = boom
         _, u = await last_child_closes(h)
-        await wait_for(lambda: (da.state(h.rt, u) or {}).get("errors", 0) >= da.MAX_ERRORS)
+        # A retry starts only when a sync reaches decide(), and decide() skips while a run is in flight:
+        # drive the syncs ourselves instead of relying on the background loop.
+        loop = asyncio.get_running_loop()
+        end = loop.time() + limit(30)
+        while not ((da.state(h.rt, u) or {}).get("errors", 0) >= da.MAX_ERRORS and not da._ACTIVE):
+            if loop.time() >= end:
+                raise TimeoutError("the design acceptance did not reach its last error")
+            await h.rt.sync_now()
+            await asyncio.sleep(0.005)
+        await wait_for(lambda: any("not tried again" in c for c in comments(h, u)))
         for _ in range(3):
             await h.rt.sync_now()
         mine = [c for c in comments(h, u) if "not tried again" in c]
