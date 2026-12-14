@@ -351,12 +351,14 @@ def _proof_thread(ctx: RepoContext, job: SandboxProofJob, draft: SandboxDraft) -
         log.exception("sandbox proof %s crashed", job.id)
         final = job.model_copy(update={"state": "failed", "phase": "done", "summary": f"the proof crashed: {type(exc).__name__}: {exc}"})
     try:
-        _save(project, final)
-        # the list status and Repair read the last result under the sandbox's name
+        # the list status and Repair read the last result under the sandbox's name.
+        # Written before the final state on purpose: the state is the "done" signal,
+        # so everything it implies must already be on disk when it flips.
         sandbox.record_last_test(project, draft.name, SandboxTestResult(
             ok=final.state == "passed", status="ok" if final.state == "passed" else "failed",
             summary=final.summary, log_tail=final.log_tail,
         ))
+        _save(project, final)
         with contextlib.suppress(OSError):
             _prune_jobs(project)
     finally:
