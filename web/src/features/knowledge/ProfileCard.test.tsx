@@ -71,6 +71,19 @@ describe('ProfileCard', () => {
     renderCard()
     expect(await screen.findByTestId('profile-setup-note')).toHaveTextContent('Setup changed (CI flags only): no re-verify needed')
   })
+  it('shows when the setup note was written, without a live-region role, and wraps a long command on the phone', async () => {
+    const at = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    m.getProfile.mockResolvedValue(profileView({ profile: profile({ setup_note: 'Setup changed', setup_note_at: at }) }))
+    renderCard()
+    const note = await screen.findByTestId('profile-setup-note')
+    expect(note).not.toHaveAttribute('role')
+    expect(within(note).getByTestId('profile-setup-note-at')).toHaveTextContent('changed 3d ago')
+    expect(within(note).getByTestId('profile-setup-note-at')).toHaveAttribute('datetime', at)
+    const code = within(screen.getByTestId('cmd-install')).getByText('uv sync')
+    expect(code.className).toMatch(/break-words/)
+    expect(code.className).not.toMatch(/break-all/)
+    expect(code.className).toMatch(/max-sm:whitespace-pre-wrap/)
+  })
 
   it('verifying: a Checking… badge linking to the explore run, actions disabled', async () => {
     m.getProfile.mockResolvedValue(profileView({ verifying: true, explore_run: { ticket: 'explore', seq: 7, from_step: null } }))

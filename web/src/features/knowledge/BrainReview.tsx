@@ -1,15 +1,16 @@
 import { Hint } from '@/components/hint'
-import { useMemo, useState } from 'react'
-import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, UnlinkIcon, ClockIcon, GitPullRequestIcon, Undo2Icon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, ClockIcon, GitPullRequestIcon, Undo2Icon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { UseQueryResult } from '@tanstack/react-query'
 import type { BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
-import { ReasonPicker, refusalReady } from './ReasonPicker'
-import { NOTE_KINDS, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
+import { ReasonPicker } from './ReasonPicker'
+import { NOTE_KINDS, NOT_CLASSIFIED, refusalReady, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
 
@@ -197,7 +198,7 @@ function Pending({ view }: { view: BrainView }) {
         {confirmDiscard ? (
           <>
             <p className="min-w-0 flex-1 basis-48 text-sm font-medium" role="alert" data-testid="discard-confirm">
-              Discard all {notes.length} pending {noun(notes.length)}? The librarian starts over on the next run.
+              Discard all {notes.length} pending {noun(notes.length)}? The librarian starts over on the next run. Discarding saves no reason; untick notes to say why.
             </p>
             <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={busy} onClick={() => setConfirmDiscard(false)} data-testid="discard-cancel" autoFocus>
               Keep them
@@ -235,10 +236,16 @@ function Pending({ view }: { view: BrainView }) {
   )
 }
 
-function MergedRow({ note }: { note: BrainAutoMerged }) {
+function MergedRow({ note, onRemoved }: { note: BrainAutoMerged; onRemoved: () => void }) {
   const { removeMerged } = useBrainActions()
   const [asking, setAsking] = useState(false)
   const [reason, setReason] = useState<BrainRefusal | undefined>()
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const cancelled = useRef(false)
+  // "Keep it" unmounts the picker and the button that had focus: hand focus back to Remove
+  useEffect(() => {
+    if (!asking && cancelled.current) { cancelled.current = false; removeRef.current?.focus() }
+  }, [asking])
   const id = `merged-${note.id.replace(/[^a-z0-9]+/gi, '-')}`
   return (
     <li data-testid={`merged-${note.id}`} className="px-4 py-3">
@@ -251,22 +258,22 @@ function MergedRow({ note }: { note: BrainAutoMerged }) {
           <p className="mt-0.5 text-xs text-muted-foreground">merged {formatRelative(note.merged_at)}</p>
         </div>
         {!asking && (
-          <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => setAsking(true)} data-testid="merged-remove" aria-label={`Remove ${note.title}`}>
+          <Button ref={removeRef} type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => setAsking(true)} data-testid="merged-remove" aria-label={`Remove ${note.title}`}>
             Remove
           </Button>
         )}
       </div>
       {asking && (
         <div>
-          <ReasonPicker id={id} value={reason} onChange={setReason} label="Why remove it?" />
+          <ReasonPicker id={id} value={reason} onChange={setReason} label="Why remove it?" autoFocusFirst />
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={removeMerged.isPending} onClick={() => { setAsking(false); setReason(undefined) }} data-testid="merged-cancel">
+            <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={removeMerged.isPending} onClick={() => { cancelled.current = true; setAsking(false); setReason(undefined) }} data-testid="merged-cancel">
               Keep it
             </Button>
             <Button
               type="button" variant="destructive" className="max-md:h-11 max-md:flex-1" data-testid="merged-confirm"
               disabled={removeMerged.isPending || !refusalReady(reason)}
-              onClick={() => reason && removeMerged.mutate({ id: note.id, refusal: { code: reason.code, text: reason.text.trim() } })}
+              onClick={() => reason && removeMerged.mutate({ id: note.id, refusal: { code: reason.code, text: reason.text.trim() } }, { onSuccess: onRemoved })}
             >
               {removeMerged.isPending && <LoaderCircleIcon className="animate-spin" />} Remove note
             </Button>
@@ -279,12 +286,15 @@ function MergedRow({ note }: { note: BrainAutoMerged }) {
 
 /** Notes that merged without approval (setting "Decisions, conventions and architecture"), for 7 days, each removable. */
 function MergedWithoutApproval({ notes }: { notes: BrainAutoMerged[] }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  // the removed row unmounts with the focus in it: land on this heading, or on the notes heading when the list is gone
+  const onRemoved = () => { (notes.length > 1 ? heading.current : document.getElementById('notes-title'))?.focus() }
   return (
     <section aria-labelledby="merged-title" data-testid="brain-merged">
-      <h3 id="merged-title" className="text-sm font-semibold">Merged without approval <span className="font-normal text-muted-foreground">({notes.length}, last 7 days)</span></h3>
+      <h3 id="merged-title" ref={heading} tabIndex={-1} className="text-sm font-semibold outline-none">Merged without approval <span className="font-normal text-muted-foreground">({notes.length}, last 7 days)</span></h3>
       <p className="mt-0.5 mb-3 text-xs text-muted-foreground">These notes were live as soon as the librarian finished. Remove one that should not be there.</p>
       <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Merged without approval">
-        {notes.map((n) => <MergedRow key={n.id} note={n} />)}
+        {notes.map((n) => <MergedRow key={n.id} note={n} onRemoved={onRemoved} />)}
       </ul>
     </section>
   )
@@ -295,7 +305,7 @@ function RecheckLine({ note }: { note: BrainNote }) {
   const label = recheckLabel(note)
   if (!label) return null
   return (
-    <p data-testid="note-recheck" className={cn('mt-0.5 text-xs', note.recheck_pending ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}><Hint text={note.confirmed_commit ? `Checked against ${note.confirmed_commit}` : undefined}>
+    <p data-testid="note-recheck" className={cn('mt-0.5 text-xs', note.recheck_pending ? 'inline-flex items-center gap-1 text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}>{note.recheck_pending && <ClockIcon className="size-3 shrink-0" aria-hidden />}<Hint text={note.confirmed_commit ? `Checked against ${note.confirmed_commit}` : undefined}>
       {label}
     </Hint></p>
   )
@@ -309,18 +319,20 @@ function RetiredRow({ note, restoring, onRestore }: { note: BrainRetiredNote; re
           <span className="break-words">{note.title}</span>
           {note.kind && <Badge>{kindLabel(note.kind)}</Badge>}
         </p>
-        <p className="mt-0.5 text-xs text-muted-foreground">Retired{note.retired ? ` on ${note.retired}` : ''}{note.reason ? ` · ${note.reason}` : ''}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground" data-testid="retired-meta">
+          {note.retired ? <time dateTime={note.retired} title={note.retired}>Retired {formatRelative(note.retired)}</time> : 'Retired'}
+        </p>
+        {note.reason && <p className="mt-0.5 line-clamp-2 text-xs break-words text-muted-foreground" title={note.reason} data-testid="retired-reason">{note.reason}</p>}
       </div>
-      <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={restoring} onClick={onRestore} data-testid="restore-note">
+      <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={restoring} onClick={onRestore} data-testid="restore-note" aria-label={`Restore ${note.title}`}>
         {restoring ? <LoaderCircleIcon className="animate-spin" /> : <Undo2Icon />} Restore
       </Button>
     </li>
   )
 }
 
-function RetiredNotes({ shown }: { shown: boolean }) {
+function RetiredNotes({ retired }: { retired: UseQueryResult<BrainRetiredNote[]> }) {
   const { restore } = useBrainActions()
-  const retired = useRetiredNotes(shown)
   if (retired.isError) return <p role="alert" data-testid="retired-error" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm">Couldn’t load the retired notes.</p>
   const list = retired.data ?? []
   if (retired.isPending) return <Skeleton className="h-16 w-full rounded-xl" />
@@ -328,7 +340,7 @@ function RetiredNotes({ shown }: { shown: boolean }) {
   return (
     <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Retired notes">
       {list.map((n) => (
-        <RetiredRow key={n.id} note={n} restoring={restore.isPending && restore.variables === n.id} onRestore={() => restore.mutate(n.id)} />
+        <RetiredRow key={n.id} note={n} restoring={restore.isPending && restore.variables?.id === n.id} onRestore={() => restore.mutate(n)} />
       ))}
     </ul>
   )
@@ -341,10 +353,9 @@ function NoteRow({ note }: { note: BrainNote }) {
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
           <span className="break-words">{note.title}</span>
           <Badge>{note.type}</Badge>
-          {note.kind && <Badge testId="note-kind">{kindLabel(note.kind)}</Badge>}
+          {note.kind ? <Badge testId="note-kind">{kindLabel(note.kind)}</Badge> : <Badge testId="note-no-kind">No kind</Badge>}
           {note.team && <Badge tone="good">team</Badge>}
           {note.stale && <Badge tone="warn" testId="badge-stale"><ClockIcon className="size-3" aria-hidden /> stale</Badge>}
-          {note.orphan && <Badge tone="warn" testId="badge-orphan"><UnlinkIcon className="size-3" aria-hidden /> orphan</Badge>}
         </p>
         {note.summary && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{note.summary}</p>}
         <RecheckLine note={note} />
@@ -353,15 +364,15 @@ function NoteRow({ note }: { note: BrainNote }) {
         data-testid="note-use" aria-label="Use by agents"
         className="order-last flex basis-full gap-x-4 text-xs tabular-nums text-muted-foreground sm:order-none sm:basis-auto sm:grid sm:grid-cols-[3.5rem_3.5rem_5rem] sm:gap-x-2 sm:text-right"
       >
-        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Shown</dt><dd data-testid="use-shown" className="font-medium text-foreground">{note.shown}</dd></div>
-        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Opened</dt><dd data-testid="use-opened" className="font-medium text-foreground">{note.opened}</dd></div>
-        <div className="flex gap-1 sm:block"><dt className="sm:text-[11px]">Last used</dt><dd data-testid="use-last" className="font-medium text-foreground">{note.last_used ? formatRelative(note.last_used) : 'never'}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Shown</dt><dd data-testid="use-shown" className="font-medium text-foreground">{note.shown}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Opened</dt><dd data-testid="use-opened" className="font-medium text-foreground">{note.opened}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Last used</dt><dd data-testid="use-last" className="font-medium text-foreground">{note.last_used ? formatRelative(note.last_used) : 'never'}</dd></div>
       </dl>
-      {note.obsidian_url && (
-        <a href={note.obsidian_url} data-testid="open-obsidian" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 max-md:items-center">
+      {note.obsidian_url ? (
+        <a href={note.obsidian_url} data-testid="open-obsidian" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 max-md:items-center sm:w-32 sm:shrink-0">
           Open in Obsidian <ExternalLinkIcon className="size-3" aria-hidden />
         </a>
-      )}
+      ) : <span aria-hidden className="hidden sm:block sm:w-32 sm:shrink-0" />}
     </li>
   )
 }
@@ -374,26 +385,30 @@ function Notes({ view }: { view: BrainView }) {
   const [neverOpened, setNeverOpened] = useState(false)
   const [kind, setKind] = useState('')
   const [showRetired, setShowRetired] = useState(false)
+  const retired = useRetiredNotes(showRetired)
   const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened, kind), sortKey, sortDir), [view.notes, filter, neverOpened, kind, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
+  const noCounters = view.notes.length > 0 && view.notes.every((n) => n.shown === 0 && n.opened === 0 && !n.last_used)
   return (
     <section aria-labelledby="notes-title" data-testid="brain-notes">
       <div className="mb-3 flex flex-wrap items-end gap-x-3 gap-y-2">
-        <h3 id="notes-title" className="min-w-0 flex-1 text-sm font-semibold">Notes <span className="font-normal text-muted-foreground">({view.notes.length})</span></h3>
+        <h3 id="notes-title" tabIndex={-1} className="min-w-0 flex-1 text-sm font-semibold outline-none">
+          {showRetired ? 'Retired notes' : 'Notes'} <span className="font-normal text-muted-foreground">({showRetired ? (retired.data?.length ?? '…') : view.notes.length})</span>
+        </h3>
         {team > 0 && (
           <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={promote.isPending} onClick={() => promote.mutate()} data-testid="promote-team">
-            {promote.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GitPullRequestIcon />} Promote {team} team {team === 1 ? 'note' : 'notes'} to CLAUDE.md
+            {promote.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GitPullRequestIcon />} Open CLAUDE.md PR ({team} team {team === 1 ? 'note' : 'notes'})
           </Button>
         )}
         <input
-          type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes" aria-label="Filter notes"
+          type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes" aria-label="Filter notes" disabled={showRetired}
           className="h-9 w-full rounded-lg border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-56 max-md:h-11"
         />
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="note-controls">
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             Sort by
             <select
-              value={sortKey} aria-label="Sort notes by" data-testid="note-sort"
+              value={sortKey} aria-label="Sort notes by" data-testid="note-sort" disabled={showRetired}
               onChange={(e) => { const k = e.target.value as NoteSortKey; setSortKey(k); setSortDir(k === 'title' ? 'asc' : 'desc') }}
               className="h-9 rounded-lg border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
             >
@@ -402,7 +417,7 @@ function Notes({ view }: { view: BrainView }) {
           </label>
           <Hint text={sortDir === 'asc' ? 'Ascending: tap to switch to descending' : 'Descending: tap to switch to ascending'} focusable={false}>
             <Button
-              type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-w-11" data-testid="note-sort-dir"
+              type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-w-11" data-testid="note-sort-dir" disabled={showRetired}
               aria-label={sortDir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
               onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}
             >
@@ -412,15 +427,16 @@ function Notes({ view }: { view: BrainView }) {
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             Kind
             <select
-              value={kind} aria-label="Filter by kind" data-testid="note-kind-filter" onChange={(e) => setKind(e.target.value)}
+              value={kind} aria-label="Filter by kind" data-testid="note-kind-filter" disabled={showRetired} onChange={(e) => setKind(e.target.value)}
               className="h-9 rounded-lg border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
             >
               <option value="">All kinds</option>
               {NOTE_KINDS.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
+              <option value={NOT_CLASSIFIED}>Not classified</option>
             </select>
           </label>
           <Button
-            type="button" size="sm" variant={neverOpened ? 'default' : 'outline'} className="max-md:h-11" aria-pressed={neverOpened}
+            type="button" size="sm" variant={neverOpened ? 'default' : 'outline'} className="max-md:h-11" aria-pressed={neverOpened} disabled={showRetired}
             onClick={() => setNeverOpened(!neverOpened)} data-testid="never-opened"
           >
             Never opened
@@ -434,7 +450,7 @@ function Notes({ view }: { view: BrainView }) {
         </div>
       </div>
       {showRetired ? (
-        <RetiredNotes shown={showRetired} />
+        <RetiredNotes retired={retired} />
       ) : view.notes.length === 0 ? (
         <div data-testid="empty-notes" className="flex flex-col items-center rounded-xl border border-dashed bg-card/50 px-6 py-12 text-center">
           <div aria-hidden className="mb-3 grid size-10 place-items-center rounded-full bg-muted text-muted-foreground"><SparklesIcon className="size-5" /></div>
@@ -442,11 +458,19 @@ function Notes({ view }: { view: BrainView }) {
           <p className="mt-1 max-w-sm text-sm text-balance text-muted-foreground">After a run, the librarian turns what happened into linked notes. You approve them here before agents can read them.</p>
         </div>
       ) : notes.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{neverOpened && !filter.trim() && !kind ? 'Every note has been opened by an agent.' : filter.trim() ? `No note matches “${filter}”.` : 'No note has that kind.'}</p>
+        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{neverOpened && !filter.trim() && !kind ? 'Every note has been opened by an agent.' : filter.trim() && !neverOpened && !kind ? `No note matches “${filter}”.` : 'No note matches these filters.'}</p>
       ) : (
+        <>
+        {noCounters && <p data-testid="usage-hint" className="mb-2 text-xs text-muted-foreground">Counted from runs since usage tracking began, so older notes show “never”.</p>}
+        <div aria-hidden data-testid="note-use-header" className="hidden gap-x-3 px-4 pb-1 text-xs text-muted-foreground sm:flex">
+          <span className="min-w-0 flex-1" />
+          <span className="grid grid-cols-[3.5rem_3.5rem_5rem] gap-x-2 text-right"><span>Shown</span><span>Opened</span><span>Last used</span></span>
+          <span className="w-32 shrink-0" />
+        </div>
         <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Notes">
           {notes.map((n) => <NoteRow key={n.id} note={n} />)}
         </ul>
+        </>
       )}
     </section>
   )
@@ -456,7 +480,7 @@ function Notes({ view }: { view: BrainView }) {
 function LearningCounter({ stats }: { stats: LearningStats }) {
   const items: [string, number, string][] = [
     ['proposed', stats.proposed, 'proposed'],
-    ['dropped', stats.dropped, 'dropped (no evidence)'],
+    ['dropped', stats.dropped, 'dropped'],
     ['candidates', stats.candidates, 'waiting for a second run'],
     ['expired', stats.expired, 'expired'],
     ['notes', stats.notes, 'sent to the librarian'],
@@ -494,11 +518,21 @@ const DROP_REASON: Record<string, string> = {
   no_support: 'only run ids', no_evidence: 'no evidence given', unparseable: 'not a path or command', symbol_missing: 'symbol not found',
 }
 
+/** "2026-12-20 (in 6 days)": a local date, the days left and the full timestamp as a tooltip. */
+function ExpiryDate({ iso }: { iso: string }) {
+  const [now] = useState(Date.now)
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return <time dateTime={iso}>{iso.slice(0, 10)}</time>
+  const days = Math.ceil((t - now) / 86_400_000)
+  const left = days <= 0 ? 'today' : days === 1 ? 'in 1 day' : `in ${days} days`
+  return <time dateTime={iso} title={new Date(t).toLocaleString()}>{new Date(t).toLocaleDateString()} ({left})</time>
+}
+
 /** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */
 function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
   const { keepCandidate, dropCandidate } = useBrainActions()
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const pendingId = keepCandidate.isPending ? keepCandidate.variables : dropCandidate.isPending ? dropCandidate.variables : undefined
+  const pendingId = keepCandidate.isPending ? keepCandidate.variables : dropCandidate.isPending ? dropCandidate.variables?.id : undefined
   return (
     <div data-testid="seen-once">
       <h3 className="mb-1 text-sm font-semibold">Seen once <span className="font-normal text-muted-foreground">({candidates.length})</span></h3>
@@ -509,7 +543,7 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium break-words">{c.title}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <time dateTime={c.expires_at}>{c.expires_at.slice(0, 10)}</time>
+                {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <ExpiryDate iso={c.expires_at} />
               </p>
               {c.body_md && (
                 <>
@@ -523,9 +557,9 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
                 </>
               )}
             </div>
-            <div className="flex gap-2 max-sm:w-full">
-              <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => keepCandidate.mutate(c.id)} aria-label={`Keep ${c.title}`} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
-              <Button type="button" size="sm" variant="outline" className="max-sm:h-11 max-sm:flex-1" disabled={pendingId === c.id} onClick={() => dropCandidate.mutate(c.id)} aria-label={`Drop ${c.title}`} data-testid="candidate-drop">Drop</Button>
+            <div className="flex gap-2 max-md:w-full">
+              <Button type="button" size="sm" className="max-md:h-11 max-md:flex-1" disabled={pendingId === c.id} onClick={() => keepCandidate.mutate(c.id)} aria-label={`Keep ${c.title}`} data-testid="candidate-keep"><CheckIcon /> Keep</Button>
+              <Button type="button" size="sm" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={pendingId === c.id} onClick={() => dropCandidate.mutate({ id: c.id, title: c.title })} aria-label={`Drop ${c.title}`} data-testid="candidate-drop">Drop</Button>
             </div>
           </li>
         ))}
@@ -548,7 +582,7 @@ function BrainBody({ view }: { view: BrainView }) {
           <p className="mt-0.5 text-sm text-muted-foreground">What agents learned, compiled into notes. Agents read a note only after you approve it, and approved notes are live right away.</p>
           {view.approval === 'decisions' && (
             <p className="mt-0.5 text-xs text-muted-foreground" data-testid="approval-mode">
-              Only decisions, conventions and architecture wait for you; other notes merge by themselves. Change it in the repo settings.
+              Only test how-to, environment and flaky-test notes with checked evidence merge by themselves. Everything else, notes without a kind and hub changes wait for you. Change it in the repo settings.
             </p>
           )}
         </div>

@@ -67,8 +67,9 @@ test.describe('phase 6', () => {
     // untick one with a reason: the rest is merged, the reason is saved for the librarian
     const prod = pending(page, 'Ask before touching production data')
     await prod.getByTestId('note-check').uncheck()
-    await expect(page.getByTestId('approve-summary')).toHaveText('2 of 3 notes will be merged')
-    await prod.getByTestId('note-reason').fill('Too obvious to keep')
+    await expect(page.getByTestId('approve-summary')).toContainText('2 of 3 notes will be merged')
+    await prod.getByTestId('reason-other').click()
+    await prod.getByTestId('reason-text').fill('Too obvious to keep')
     await page.getByTestId('approve').click()
     await expect(page.getByText('Brain updated')).toBeVisible()
     await expect(page.getByTestId('brain-pending')).toHaveCount(0)
@@ -79,11 +80,10 @@ test.describe('phase 6', () => {
     const feedbackDir = path.join(E2E_BRAIN_DIR, 'raw', 'feedback')
     expect(fs.readdirSync(feedbackDir).map((f) => fs.readFileSync(path.join(feedbackDir, f), 'utf8')).join('\n')).toContain('Too obvious to keep')
 
-    // the merged notes: Obsidian links; the convention is linked from the gotcha, the gotcha from nothing (an orphan)
+    // the merged notes: Obsidian links; the convention is linked from the gotcha
     const notes = page.getByRole('list', { name: 'Notes' })
     await expect(notes.getByTestId('open-obsidian')).toHaveCount(2)
     await expect(notes.getByTestId('open-obsidian').first()).toHaveAttribute('href', /^obsidian:\/\/open\?path=/)
-    await expect(notes.getByTestId('badge-orphan')).toHaveCount(1)
     await page.getByRole('searchbox', { name: 'Filter notes' }).fill('Run the tests')
     await expect(notes.locator('li')).toHaveCount(1)
     await page.getByRole('searchbox', { name: 'Filter notes' }).fill('')

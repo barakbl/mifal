@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { BrainApproveRequest, BrainRefusal } from '@/lib/api/types'
+import type { BrainApproveRequest, BrainRefusal, BrainRetiredNote } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 export function useProfile() {
@@ -84,8 +84,11 @@ export function useBrainActions() {
     onSettled: settle,
   })
   const restore = useMutation({
-    mutationFn: (id: string) => api.restoreNote(repo, id),
-    onSuccess: () => toast.success('Note restored', { description: 'It is back in its folder and in the index.' }),
+    mutationFn: (note: BrainRetiredNote) => api.restoreNote(repo, note.id),
+    onSuccess: (_r, note) => {
+      const folder = note.restore_to.includes('/') ? note.restore_to.slice(0, note.restore_to.lastIndexOf('/')) : ''
+      toast.success('Note restored', { description: folder ? `Back in ${folder} and in the index.` : 'Back in its folder and in the index.' })
+    },
     onError: (e) => {
       if (e instanceof HttpError && e.status === 409) toast.error('Could not restore the note', { description: 'A note already has its old name.' })
       else toast.error('Could not restore the note', { description: errMsg(e) })
@@ -102,8 +105,9 @@ export function useBrainActions() {
     onSettled: settle,
   })
   const dropCandidate = useMutation({
-    mutationFn: (id: string) => api.dropCandidate(repo, id),
-    onSuccess: () => toast.success('Dropped'),
+    mutationFn: (v: { id: string; title: string }) => api.dropCandidate(repo, v.id),
+    // no undo: the server forgets a dropped learning, so the toast says which one went
+    onSuccess: (_r, v) => toast.success(`Dropped “${v.title}”`, { description: 'It is forgotten; it cannot be brought back.' }),
     onError: (e) => toast.error('Could not drop the learning', { description: errMsg(e) }),
     onSettled: settle,
   })
@@ -123,14 +127,14 @@ export function useBrainActions() {
         return await api.openClaudeMdPr(repo)
       } catch (e) {
         const reason = e instanceof HttpError && e.body && typeof e.body === 'object' ? (e.body as { reason?: string }).reason : undefined
-        // nothing_approved: no team notes CLAUDE.md lacks (pr_already_open is a real error with the PR link)
-        if (e instanceof HttpError && e.status === 409 && reason !== 'pr_already_open') return null
+        // nothing_approved: CLAUDE.md already has every team note. Other 409s (pr_already_open, github_not_configured) are real errors.
+        if (e instanceof HttpError && e.status === 409 && reason === 'nothing_approved') return null
         throw e
       }
     },
     onSuccess: (res) => {
       if (res) toast.success('Pull request opened', { description: `#${res.pr.number} · ${res.items.length} ${res.items.length === 1 ? 'note' : 'notes'}` })
-      else toast.info('No team notes', { description: 'Mark a note as a team note and it will be offered once CLAUDE.md lacks it.' })
+      else toast.info('Nothing new for CLAUDE.md', { description: 'CLAUDE.md already has every team note' })
     },
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,

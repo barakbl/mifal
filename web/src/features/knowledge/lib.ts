@@ -1,5 +1,5 @@
 // Pure helpers for the profile card (docs/repo-knowledge.md §9, §10).
-import type { BrainNote, CommandStatus, ProfileStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainNote, BrainRefusal, BrainRefusalCode, CommandStatus, ProfileStatus, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 import { CHECK_KINDS } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 
@@ -48,14 +48,17 @@ export const NOTE_KIND_LABEL: Record<string, string> = {
 }
 export const NOTE_KINDS = Object.keys(NOTE_KIND_LABEL)
 
+/** The kind filter's "no kind yet" choice: notes the one-time kind pass has not classified. */
+export const NOT_CLASSIFIED = '__none'
+
 export const kindLabel = (kind: string | undefined) => (kind ? (NOTE_KIND_LABEL[kind] ?? kind) : '')
 
-/** The note list's filter: the text (title, summary, type, kind), a kind ('' = all) and, optionally, only notes no agent has ever opened. */
+/** The note list's filter: the text (title, summary, type, kind), a kind ('' = all, NOT_CLASSIFIED = no kind) and, optionally, only notes no agent has ever opened. */
 export function filterNotes(notes: BrainNote[], text: string, neverOpened: boolean, kind = ''): BrainNote[] {
   const f = text.trim().toLowerCase()
   return notes.filter(
     (n) => (!f || `${n.title} ${n.summary} ${n.type} ${n.kind ?? ''}`.toLowerCase().includes(f))
-      && (!neverOpened || n.opened === 0) && (!kind || n.kind === kind),
+      && (!neverOpened || n.opened === 0) && (!kind || (kind === NOT_CLASSIFIED ? !n.kind : n.kind === kind)),
   )
 }
 
@@ -76,3 +79,16 @@ export function recheckLabel(n: Pick<BrainNote, 'last_confirmed' | 'recheck_pend
   if (n.recheck_pending) return 'Re-check pending'
   return n.last_confirmed ? `Confirmed on ${n.last_confirmed.slice(0, 10)}` : null
 }
+
+export const REFUSAL_LABEL: Record<BrainRefusalCode, string> = {
+  wrong: 'Wrong',
+  trivial: 'Trivial',
+  duplicate: 'Duplicate',
+  out_of_date: 'Out of date',
+  other: 'Other',
+}
+
+export const REFUSAL_CODES = Object.keys(REFUSAL_LABEL) as BrainRefusalCode[]
+
+/** A reason is ready when a code is picked, and "Other" has a line of text. */
+export const refusalReady = (r: BrainRefusal | undefined): r is BrainRefusal => !!r && (r.code !== 'other' || r.text.trim() !== '')

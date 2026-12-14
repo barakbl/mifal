@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BrainNote } from '@/lib/api/types'
-import { commandRows, explorePath, filterNotes, profileBadge, recheckLabel, sha7, sortNotes } from './lib'
+import { commandRows, explorePath, filterNotes, NOT_CLASSIFIED, profileBadge, recheckLabel, sha7, sortNotes } from './lib'
 import { bnote, profile, profileView } from './testData'
 
 describe('helpers', () => {
@@ -67,5 +67,13 @@ describe('recheckLabel', () => {
     expect(recheckLabel({ last_confirmed: '2026-12-01', recheck_pending: true })).toBe('Re-check pending')
     expect(recheckLabel({ last_confirmed: null, recheck_pending: false })).toBeNull()
     expect(recheckLabel({})).toBeNull()
+  })
+})
+
+describe('filterNotes: not classified (#769)', () => {
+  it('matches notes without a kind for the "no kind" choice', () => {
+    const notes = [bnote({ id: 'a', kind: 'decision' }), bnote({ id: 'b', kind: '' }), bnote({ id: 'c' })]
+    expect(filterNotes(notes, '', false, NOT_CLASSIFIED).map((n) => n.id)).toEqual(['b', 'c'])
+    expect(filterNotes(notes, '', false, 'decision').map((n) => n.id)).toEqual(['a'])
   })
 })
