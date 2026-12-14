@@ -60,8 +60,21 @@ beforeEach(() => {
   m.getDesignProfile.mockResolvedValue({ exists: false, status: 'missing', made_at: null, stale: false, changed_files: [], note: '', summary: '', css_bytes: 0, screenshots: [], running: false, error: null, recognisable: true, cost_usd: 0 })
 })
 
+// jsdom has no scrollIntoView: define a stub, and put the prototype back as it was after each test.
+const proto = Element.prototype as unknown as { scrollIntoView?: unknown }
+const originalScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+function stubScrollIntoView() {
+  const fn = vi.fn()
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { value: fn, configurable: true, writable: true })
+  return fn
+}
+
 describe('RepoSettingsPage', () => {
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (originalScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', originalScroll)
+    else delete proto.scrollIntoView
+  })
 
   it('has a Design section with the design profile and a nav entry', async () => {
     renderPage()
@@ -80,19 +93,16 @@ describe('RepoSettingsPage', () => {
   })
 
   it('scrolls to the section named by the URL hash once the form is up', async () => {
-    // jsdom has no scrollIntoView: define it for this test only (restored by restoreAllMocks)
-    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => undefined
-    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
+    const scroll = stubScrollIntoView()
     renderApp(<RepoSettingsPage />, { path: '/r/widgets/settings#sandboxes', route: '/r/:repo/settings' })
     expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
     expect(scroll.mock.contexts[0]).toBe(document.getElementById('sandboxes'))
+    expect(scroll.mock.calls[0][0]).toMatchObject({ behavior: 'auto' })
   })
 
   it('does not scroll when the URL has no hash', async () => {
-    // jsdom has no scrollIntoView: define it for this test only (restored by restoreAllMocks)
-    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => undefined
-    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
+    const scroll = stubScrollIntoView()
     renderPage()
     expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
     expect(scroll).not.toHaveBeenCalled()
