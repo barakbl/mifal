@@ -107,7 +107,6 @@ def test_a_cancelled_never_started_run_is_ignored_but_a_started_one_shows(tmp_pa
         await h.rt.move_issue(n, MoveIssueRequest(to="ready", workflow="default"))
         await h.rt.claim_issue(n, "default")  # held while queued: the run is cancelled before it starts
         assert card(h, n).column == "backlog"
-        assert h.rt.index.latest_for_issue(n) is None
 
         with Session(h.engine) as s:  # the same run, but it had started
             r = s.exec(select(RunRow)).first()

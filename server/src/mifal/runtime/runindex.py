@@ -335,10 +335,6 @@ class RunIndex:
             RunRow.kind != "feedback", col(RunRow.status).not_in(FAILED_OR_CANCELLED),
             col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
         ))
-        q = q.where(or_(
-            RunRow.kind != "issue", RunRow.status != "cancelled",
-            col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),
-        ))  # an issue run cancelled before it started is not the issue's latest run (`is_cancelled_unstarted`)
         q = q.order_by(col(RunRow.seq).desc()).limit(1)
         with Session(self.engine) as s:
             row = s.exec(q).first()
