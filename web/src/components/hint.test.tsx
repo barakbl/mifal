@@ -20,19 +20,71 @@ describe('Hint', () => {
     expect(await screen.findByTestId('hint-popover')).toHaveTextContent('Full board name')
   })
 
-  it('opens the tooltip when the link or button around a non-focusable hint takes keyboard focus', async () => {
+  const tip = (t: string) => screen.queryByText(t, { selector: '[data-slot="tooltip-content"]' })
+
+  it('opens no tooltip when the button around a non-focusable hint takes keyboard focus', () => {
     setPointer(false)
     render(<button>go <Hint focusable={false} text="Why this">chip</Hint></button>)
-    expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull()
     act(() => { screen.getByRole('button').focus() })
+    expect(tip('Why this')).toBeNull()
+  })
+
+  it('opens no hint when a tabindex=-1 scroller around hints takes focus', () => {
+    setPointer(false)
+    render(<div tabIndex={-1} data-testid="scroller"><Hint focusable={false} text="One"><a href="#a">a</a></Hint><Hint focusable={false} text="Two"><a href="#b">b</a></Hint></div>)
+    act(() => { screen.getByTestId('scroller').focus() })
+    expect(tip('One')).toBeNull()
+    expect(tip('Two')).toBeNull()
+  })
+
+  it('opens the hint when the link inside takes keyboard focus; Escape and blur close it', async () => {
+    setPointer(false)
+    render(<Hint focusable={false} text="Why this"><a href="#a">link</a></Hint>)
+    act(() => { screen.getByRole('link').focus() })
     expect(await screen.findByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('button'), { key: 'Escape' })
-    await vi.waitFor(() => expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull())
-    act(() => { screen.getByRole('button').blur() })
+    fireEvent.keyDown(screen.getByRole('link'), { key: 'Escape' })
+    await vi.waitFor(() => expect(tip('Why this')).toBeNull())
+    act(() => { screen.getByRole('link').blur() })
+    act(() => { screen.getByRole('link').focus() })
+    expect(await screen.findByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
+    act(() => { screen.getByRole('link').blur() })
+    await vi.waitFor(() => expect(tip('Why this')).toBeNull())
+  })
+
+  it('does not open on pointer focus', () => {
+    setPointer(false)
+    render(<Hint focusable={false} text="Why this"><a href="#a">link</a></Hint>)
+    const link = screen.getByRole('link')
+    fireEvent.pointerDown(link)
+    act(() => { link.focus() })
+    expect(tip('Why this')).toBeNull()
+  })
+
+  it('opens none when Tab lands on a card button with hints inside', () => {
+    setPointer(false)
+    render(<button>card <Hint focusable={false} text="Avatar tip"><span>A</span></Hint><Hint focusable={false} text="Time tip"><span>1s</span></Hint></button>)
     act(() => { screen.getByRole('button').focus() })
+    expect(tip('Avatar tip')).toBeNull()
+    expect(tip('Time tip')).toBeNull()
+  })
+
+  it('opening a second hint closes the first', async () => {
+    setPointer(false)
+    render(<><Hint focusable={false} text="First"><a href="#a">a</a></Hint><Hint focusable={false} text="Second"><a href="#b">b</a></Hint></>)
+    act(() => { screen.getByText('a').focus() })
+    expect(await screen.findByText('First', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
+    act(() => { screen.getByText('b').focus() })
+    expect(await screen.findByText('Second', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
+    await vi.waitFor(() => expect(tip('First')).toBeNull())
+  })
+
+  it('closes an open hint when something scrolls', async () => {
+    setPointer(false)
+    render(<div data-testid="scroller"><Hint focusable={false} text="Why this"><a href="#a">link</a></Hint></div>)
+    act(() => { screen.getByRole('link').focus() })
     expect(await screen.findByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeTruthy()
-    act(() => { screen.getByRole('button').blur() })
-    await vi.waitFor(() => expect(screen.queryByText('Why this', { selector: '[data-slot="tooltip-content"]' })).toBeNull())
+    fireEvent.scroll(screen.getByTestId('scroller'))
+    await vi.waitFor(() => expect(tip('Why this')).toBeNull())
   })
 
   it('describes the trigger for assistive technology', () => {

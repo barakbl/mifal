@@ -39,27 +39,31 @@ function Waiting({ since }: { since: string | null }) {
   return <span className="tabular-nums" data-testid="review-waiting">{formatWaiting(since, now)}</span>
 }
 
-function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | undefined }) {
+export function BlockedBy({ card, repo }: { card: BoardCard; repo: string | null | undefined }) {
   const blockers = card.blocked_by ?? []
   return (
     <div data-testid={`blocked-by-${card.number}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-3 text-[11px] text-muted-foreground">
       <span className="inline-flex items-center gap-1 font-medium text-status-warn-text">
         <BanIcon className="size-3" aria-hidden /> Blocked by
       </span>
-      {blockers.map((b, i) => (
-        <span key={`${b.repo}#${b.number}`}>
-          <Hint text={b.title ? `${b.title} (${b.repo}#${b.number})` : `${b.repo}#${b.number}`} focusable={false}><a
-            href={b.url}
-            target="_blank"
-            rel="noreferrer noopener"
-            data-testid={`blocker-${card.number}-${b.repo}-${b.number}`}
-            className="inline-flex min-h-5 items-center rounded px-0.5 font-mono underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8 max-md:px-1.5"
-          >
-            {blockerLabel(b, repo)}
-          </a></Hint>
-          {i < blockers.length - 1 && ','}
-        </span>
-      ))}
+      {blockers.map((b) => {
+        const label = blockerLabel(b, repo)
+        return (
+          <span key={`${b.repo}#${b.number}`} className="flex min-w-0 max-w-full">
+            <Hint className="min-w-0" text={b.title ? `${b.title} (${b.repo}#${b.number})` : `${b.repo}#${b.number}`} focusable={false}><a
+              href={b.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={b.title ? `Blocked by ${label}: ${b.title}` : undefined}
+              data-testid={`blocker-${card.number}-${b.repo}-${b.number}`}
+              className="inline-flex min-h-5 min-w-0 max-w-full items-baseline rounded px-0.5 underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-8 max-md:px-1.5"
+            >
+              <span className="shrink-0 font-mono">{label}</span>
+              {b.title && <span className="min-w-0 truncate" data-testid="blocker-title">{'\u00a0·\u00a0'}{b.title}</span>}
+            </a></Hint>
+          </span>
+        )
+      })}
     </div>
   )
 }
