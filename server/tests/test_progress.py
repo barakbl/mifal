@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 from api_helpers import R, StubRuntime, app_client, ctx_of, step, stub_factory, write_run
@@ -139,3 +140,50 @@ def test_vitest_and_jest_commands_get_the_reporter_only_when_asked() -> None:
     assert own[0].command.count("--reporter") == 1
     py = targeted_tests.build_commands("pytest", ["tests/test_a.py"], progress=True)
     assert py[0].command == 'pytest tests/test_a.py -m "not perf"'
+
+
+def _web_pkg(tmp_path, script):
+    web = tmp_path / "web"
+    web.mkdir(exist_ok=True)
+    if script is not None:
+        (web / "package.json").write_text(json.dumps({"scripts": {"test": script}}))
+    return tmp_path
+
+
+def _npm(tmp_path, base="cd web && npm test", tests=("web/a.test.ts",), root=True):
+    cmds = targeted_tests.build_commands(base, list(tests), progress=True, root=tmp_path if root else None)
+    return cmds[0].command
+
+
+def test_npm_test_gets_the_reporter_after_the_separator_when_the_script_runs_vitest_or_jest(tmp_path) -> None:
+    from mifal.runtime.progress import JEST_REPORTER, VITEST_REPORTER
+
+    _web_pkg(tmp_path, "vitest run")
+    assert _npm(tmp_path) == f"npm test -- a.test.ts --reporter=default --reporter={VITEST_REPORTER}"
+    _web_pkg(tmp_path, "jest --ci")
+    assert _npm(tmp_path) == f"npm test -- a.test.ts --reporters=default --reporters={JEST_REPORTER}"
+    _web_pkg(tmp_path, "cross-env X=1 vitest run")
+    assert "--reporter=default --reporter=" in _npm(tmp_path)
+    _web_pkg(tmp_path, "tsc -b && vitest run")
+    assert "--reporter=default" in _npm(tmp_path)
+    for base in ("cd web && pnpm test", "cd web && yarn test", "cd web && npm run test", "cd web && bun run test"):
+        assert "--reporter=default" in _npm(tmp_path, base)
+
+
+def test_npm_test_is_left_alone_when_the_script_is_not_a_plain_runner(tmp_path) -> None:
+    for script in ("vitest run --reporter=dot", "./scripts/test.sh", "turbo run test", "nx test", "vitest run && tsc"):
+        _web_pkg(tmp_path, script)
+        assert "--reporter" not in _npm(tmp_path), script
+    _web_pkg(tmp_path, None)
+    assert "--reporter" not in _npm(tmp_path)  # no package.json
+    (tmp_path / "web" / "package.json").write_text("{not json")
+    assert "--reporter" not in _npm(tmp_path)
+    _web_pkg(tmp_path, "vitest run")
+    assert _npm(tmp_path, root=False) == "npm test -- a.test.ts"  # no root: text only, as before
+
+
+def test_script_reporter_args_for_the_full_suite(tmp_path) -> None:
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
+    assert targeted_tests.script_reporter_args(tmp_path).startswith("--reporter=default --reporter=")
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "make test"}}')
+    assert targeted_tests.script_reporter_args(tmp_path) is None

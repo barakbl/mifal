@@ -30,6 +30,14 @@ export function shortTime(ms: number): string {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
+/** "45s", "3m 12s", "1h 5m": the elapsed time of a card line */
+function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
 function stalled(p: StepProgressData | null | undefined, now: number | null): number | null {
   if (!p || p.state !== 'running' || !p.has_counts || now == null || !p.last_move_at) return null
   const since = now - Date.parse(p.last_move_at)
@@ -79,6 +87,8 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
     const over = known && elapsed >= estimateMs
     pct = known ? Math.min(95, Math.round((elapsed / estimateMs) * 100)) : 0
     text = !known ? 'Progress unknown' : over ? 'longer than usual' : `~${pct}%`
+    // #801: a card with no counts (a runner mifal cannot read) says how long the step has run, not "Progress unknown"
+    if (compact && progress) text = `${label} · ${clock(elapsed)}${known ? ` of ~${shortTime(estimateMs)}` : ''}`
     valueText = text
     valueNow = known ? pct : undefined
     faint = !known

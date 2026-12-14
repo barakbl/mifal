@@ -131,6 +131,22 @@ describe('StepProgress with live counts', () => {
   })
 })
 
+describe('StepProgress compact without counts (#801)', () => {
+  const none = counts({ has_counts: false, total: null, done: 0, failed: 0, failures: [], phase: null, current: null })
+  it('shows the elapsed time', () => {
+    render(<StepProgress compact label="Tests" startedAt={at(0)} now={T0 + 192_000} estimateMs={null} progress={none} />)
+    expect(screen.getByText('Tests · 3m 12s')).toBeInTheDocument()
+  })
+  it('adds the usual time when there is one', () => {
+    render(<StepProgress compact label="Tests" startedAt={at(0)} now={T0 + 192_000} estimateMs={300_000} progress={none} />)
+    expect(screen.getByText('Tests · 3m 12s of ~5m')).toBeInTheDocument()
+  })
+  it('keeps the waiting line', () => {
+    render(<StepProgress compact label="Tests" startedAt={at(0)} now={T0} estimateMs={null} progress={{ ...none, state: 'waiting', ahead: 2 }} />)
+    expect(screen.getByText('Waiting for a check slot · 2 ahead')).toBeInTheDocument()
+  })
+})
+
 describe('Timeline with live counts', () => {
   it('uses the counts of the run detail and shows none once the step finished', () => {
     const props = { expanded: new Set<string>(), onToggle: () => {} }

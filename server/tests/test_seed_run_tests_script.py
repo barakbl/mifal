@@ -42,3 +42,21 @@ def test_the_selected_files_are_the_only_ones_pytest_gets(tmp_path):
 def test_without_the_variable_or_with_an_empty_file_everything_runs(tmp_path):
     assert run_script(tmp_path, None)["details"]["command"] == "uv run pytest -q"
     assert run_script(tmp_path / "x", "")["details"]["command"] == "uv run pytest -q"
+
+
+def test_reporter_args_follow_the_auto_detected_npm_test(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npm = bin_dir / "npm"
+    npm.write_text("#!/bin/sh\necho \"npm $@\"\n")
+    npm.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "MIFAL_REPORTER_ARGS": "--reporter=default --reporter=/x.mjs"}
+    env.pop("MIFAL_TEST_CMD", None)
+    out = subprocess.run(["bash", str(SCRIPT)], cwd=repo, env=env, capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout)["details"]["command"] == "npm test --silent -- --reporter=default --reporter=/x.mjs"
+    env["MIFAL_TEST_CMD"] = "npm test -- a.ts"  # an own command is never changed
+    out = subprocess.run(["bash", str(SCRIPT)], cwd=repo, env=env, capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout)["details"]["command"] == "npm test -- a.ts"

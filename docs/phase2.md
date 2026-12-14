@@ -615,7 +615,15 @@ wins, per variable), and the two variables below:
   - **vitest and jest**: a command built by `targeted_tests.build_commands` (`MIFAL_TEST_CMD`, the merge stage's Tests
     step) that names `vitest` or `jest` gets mifal's reporter next to the default one
     (`--reporter=default --reporter=<mifal-vitest-reporter.mjs>`, jest: `--reporters`); not when the command already
-    picks a reporter. A repo's own script (`npm test`) writes no file.
+    picks a reporter. #801: `npm test` / `npm run test` (also pnpm, yarn, bun) in a folder looks through that
+    folder's `package.json` `scripts.test`: when its last command is vitest or jest (also behind `cross-env X=1`,
+    `npx`, a `tsc && ` before it) the flags go after the `--` that carries the test files. Left alone: a script that
+    already has `--reporter(s)`, a shell script, `turbo`, `nx`, a missing or broken `package.json`. The full-suite
+    path of the seed `run-tests.sh` gets the same flags through `MIFAL_REPORTER_ARGS`. A Tests step with no counts
+    shows "Tests · 3m 12s" on the board card (elapsed since the step got a check slot, updated with the card's
+    clock). The board data carries no usual time, so the card shows elapsed time only; the "of ~5m" variant is
+    what `StepProgress` renders when a usual time is passed (the run page does). A step waiting for a slot keeps
+    its waiting line.
   - **Any other command**: no counts; the page keeps the time bar.
   The state is kept in memory (`runtime/progress.py`), never written to `run.json` or `events.jsonl`. It goes out as
   `progress` events on `GET /api/events` (at most one per step every 2 seconds, only when something changed and
