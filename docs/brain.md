@@ -348,6 +348,22 @@ It is read-only; editing and retiring stay in the pending-diff flow.
   cluster label (below), links thinned and, with more than 600 of them, hidden when zoomed far out. Only boxes on screen are
   in the page (`onlyRenderVisibleElements`).
 
+### Map side panel (issue #873)
+
+Clicking a box (or Enter / Space on a focused one) opens a panel for that note: a right slide-in on desktop, a bottom sheet
+below 768 px. The note is kept in the URL (`?view=map&note=<id>`), so a reload or a shared link reopens it. Tabs: Overview,
+Usage, History, Links; "Read the full note" shows the rendered text. The panel is read-only: editing stays in the pending diff.
+
+- `GET /api/repos/{repo}/brain/notes/{id}` answers `BrainNoteDetail` (`schemas/brain_map.py`, built by `brain_note.py`): the
+  note, its text and frontmatter (`why`, `solves`, `trigger`, `evidence`, `paths`), a `pending` flag, `uses` (one row per
+  step folder whose `brain.json` lists the note, newest first, at most 50; ticket, run and step come from the folder path,
+  the time from the file), `history` (the last 20 git versions with their diff, each cut at 20 000 characters), the repo's
+  `log.md` lines that mention it, the answered re-checks, links out and in, broken links, and the related notes (used
+  together = in the same `opened` or `cited` list, same source run, same code paths). Nothing is written. An id that is not a
+  note of this repo (or a topic), or that holds `..`, is a 404 `not_found`.
+- `POST …/notes/{id}/recheck` (202) queues the note with the reason `manual` (`brain_recheck.enqueue_manual`) and answers
+  `{queued, position}`; `queued` is false when the note already waits. The librarian drains it like any other re-check.
+
 ## 10. Migration
 
 The one-time migration of the inbox and the `mifal-*.md` memory notes into the brain was removed in #265 (see

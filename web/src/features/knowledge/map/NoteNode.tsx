@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { createContext, memo, useContext } from 'react'
 import { Handle, Position, useReactFlow, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
 import { cn } from '@/lib/utils'
 import type { BrainMapNote } from '@/lib/api/types'
@@ -10,6 +10,11 @@ import { useLod } from './useLod'
 export type NoteNodeData = { note: BrainMapNote; size: BoxSize; dimmed?: boolean }
 export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
 
+/** The id of the note whose panel is open, so its box can show it. */
+export const SelectedNote = createContext<string | null>(null)
+/** What a box does when it is opened from the keyboard (Enter or Space). */
+export const OpenNote = createContext<(id: string) => void>(() => undefined)
+
 const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
@@ -17,7 +22,15 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
   const rf = useReactFlow()
   const save = useSaveMapPositions()
   // keyboard route: Tab to a box, arrow keys move it (Shift = bigger step) and the position is saved like a drag
+  const selected = useContext(SelectedNote) === note.id
+  const open = useContext(OpenNote)
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      open(note.id)
+      return
+    }
     const d = NUDGE[e.key]
     if (!d) return
     e.preventDefault()
@@ -44,6 +57,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       data-lod={lod}
       data-health={health.join(' ')}
       data-dimmed={dimmed ? 'true' : undefined}
+      data-selected={selected || undefined}
       role="group"
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -52,6 +66,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       className={cn(
         'relative cursor-grab overflow-hidden transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
         lod >= 2 ? 'border-transparent bg-[var(--tc)]' : 'border-l-[5px] border-l-[var(--tc)]',
+        selected && 'outline-2 outline-offset-2 outline-primary',
         note.is_hub && lod < 2 && 'ring-2 ring-[var(--tc)]/40',
         has('never') && 'opacity-55',
         has('pending') && '!border-dashed !border-[var(--tc)]',

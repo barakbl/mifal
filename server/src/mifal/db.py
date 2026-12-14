@@ -536,7 +536,7 @@ class BrainRecheck(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     note_id: str = Field(index=True)  # vault-relative path without `.md`
-    reason: str = "paths"  # paths | evidence | command | no-evidence
+    reason: str = "paths"  # paths | evidence | command | no-evidence | manual
     pr: int | None = None  # the merged PR that queued it
     files: str = "[]"  # JSON list: the files of the PR(s) that matched
     queued_at: datetime = Field(default_factory=utcnow)
