@@ -25,14 +25,19 @@ MIN_RESUME_GAP_S = 10 * 60.0
 
 WAIT_REASON = "usage_limit"
 
-_LIMIT_RE = re.compile(r"hit your\b.{0,40}\blimit|usage limit|5-hour limit|rate limit", re.IGNORECASE | re.DOTALL)
+# Only the account's Claude limit. A bare "rate limit" / "usage limit" is not enough: a tool or GitHub error echoed
+# in the agent's text would pause every repo.
+_LIMIT_RE = re.compile(
+    r"hit your\b.{0,40}\blimit|5-hour limit|claude(?: ai)? usage limit|reached your\b.{0,40}\busage limit",
+    re.IGNORECASE | re.DOTALL,
+)
 _RESETS_RE = re.compile(
-    r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+\-0-9]+)*)\))?", re.IGNORECASE,
+    r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?(?!\w|\s*(?:hours?|hrs?|minutes?|mins?|seconds?|h|m)\b)(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+\-0-9]+)*)\))?", re.IGNORECASE,
 )
 
 
 def is_usage_limit(text: str | None, http_status: int | None = None) -> bool:
-    """The agent error is the account's usage or rate limit: HTTP 429, or the "hit your … limit" text."""
+    """The agent error is the account's Claude usage limit: HTTP 429, or the "hit your … limit" text."""
     if http_status == 429:
         return True
     return bool(text) and (_LIMIT_RE.search(text or "") is not None or "(HTTP 429)" in (text or ""))
@@ -48,6 +53,8 @@ def parse_reset(text: str | None, now: datetime, default_tz: tzinfo | None = Non
     if m is None:
         return None
     hour, minute, mer, zone = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower(), m.group(4)
+    if not (mer or m.group(2) or zone):
+        return None  # a bare number ("resets 5 hours") is no clock time
     if mer:
         if not 1 <= hour <= 12:
             return None

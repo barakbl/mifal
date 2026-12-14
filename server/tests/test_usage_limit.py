@@ -65,6 +65,32 @@ def test_parse_reset_variants_and_no_time():
     assert ul.parse_reset(None, now) is None
 
 
+def test_parse_reset_ignores_durations_and_bare_numbers():
+    now = datetime(2026, 12, 4, 0, 0, tzinfo=timezone.utc)
+    for text in ("resets in 5 hours", "resets 5 hours", "resets 5", "resets 5 minutes"):
+        assert ul.parse_reset(text, now) is None, text
+    assert ul.parse_reset("resets 7pm", now) is not None
+    assert ul.parse_reset("resets 19:20 (UTC)", now) == datetime(2026, 12, 4, 19, 20, tzinfo=timezone.utc)
+    assert ul.parse_reset("resets 5 (UTC)", now) == datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc)
+
+
+def test_is_usage_limit_ignores_other_rate_limits():
+    for text in (
+        "GitHub API rate limit exceeded",
+        "Error: rate limit hit on tool X",
+        "usage limit of the plan config mentioned in the issue",
+        "API rate limit exceeded (HTTP 500)",
+    ):
+        assert not ul.is_usage_limit(text), text
+    for text in (
+        "You've hit your limit",
+        "Claude AI usage limit reached",
+        "5-hour limit reached",
+        "You've reached your usage limit",
+    ):
+        assert ul.is_usage_limit(text), text
+
+
 def test_is_usage_limit():
     assert ul.is_usage_limit(MSG)
     assert ul.is_usage_limit("anything", 429)
