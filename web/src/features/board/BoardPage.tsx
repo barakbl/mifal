@@ -305,7 +305,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const netMap = useMemo(() => new Map((nets ?? []).filter((n) => n.state === 'approved' || n.state === 'closed').map((n) => [n.issue, n])), [nets])
   const dnd = !isMobile
   const ctxValue = useMemo<BoardCtxValue>(
-    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot, nets: netMap, managerNotes, managerUndo, managerUndoing }),
+    () => ({ workflow, repo: board?.runtime.repo, columns: columnsById, actions, openCard, openRun, openReview: setReviewNumber, confirm: setConfirm, dnd, merge: !!board?.merge_enabled, turnSeconds: board?.merge_turn_seconds, prodVerify: !!board?.prod_verify, ciMerge: board?.tests_in === 'ci', mergeHeadStartedAt: headStartedAt(board?.cards ?? []), lineMoves: (n: number) => lineMoveStates(boardRef.current, n), runAction, openIssue: (n: number) => setSheet('issue', String(n)), waitingForSlot: board?.runtime.waiting_for_slot, nets: netMap, managerNotes, managerUndo, managerUndoing }),
     [workflow, board?.runtime.repo, columnsById, actions, openCard, openRun, dnd, board?.merge_enabled, board?.merge_turn_seconds, board?.prod_verify, board?.cards, runAction, setReviewNumber, setConfirm, setSheet, board?.runtime.waiting_for_slot, netMap, managerNotes, managerUndo, managerUndoing],
   )
 
@@ -451,7 +451,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
           <BoardCtx.Provider value={ctxValue}>
             <BoardToolbar board={board} summary={summary} onSendBack={(n) => { const c = cardsByNumber.get(n); if (c && !sendBackBlock(c)) setSendingBack(n) }} />
             <BoardBanners runtime={board.runtime} quarantineOverdue={board.quarantine_overdue ?? 0} baseHealth={board.base_health} disk={board.disk} flakeBudget={board.flake_budget} workflow={workflow} />
-            {board.merge_enabled && <MergeQueueStrip cards={board.cards} turnSeconds={board.merge_turn_seconds} mobile={isMobile} />}
+            {board.merge_enabled && <MergeQueueStrip cards={board.cards} turnSeconds={board.merge_turn_seconds} mobile={isMobile} ciMerge={board.tests_in === 'ci'} />}
             {board.deploys_paused && <DeploysPausedBanner />}
             {needsWorkflow ? (
               <div className="min-h-0 flex-1 overflow-y-auto"><Onboarding runtime={board.runtime} /></div>

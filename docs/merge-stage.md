@@ -41,6 +41,11 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   `merging`, `deploy`, `verify`, `paused`, `stepped_aside`), `merge_step_started_at`, `merge_line_pos` (1 = in turn) and
   `merge_line_after` (the issue just ahead). `Board.merge_turn_seconds` holds how long the last 20 turns took (start to
   merge, or to the end of Prod verify) for the ETA (`merge_manager.record_turn`).
+  `Board.tests_in` is the repo's setting (#852). With `tests_in: ci` the board has no Tests node column
+  (only the guard tests run there; a column that still holds a card, such as one running them, stays), the GitHub CI
+  column stays and the Merge column keeps its name, the card's steps row has no Tests entry, and the stage line reads: In line
+  #2 (after #849) · Rebasing · CI running 3m · Merging · Verifying, and "CI red: back to the Coder (keeps place #2)" in
+  a Fix round. A `local` repo keeps the Tests column and the Tests entry. The stored graph is not edited.
 - **Restart.** The order is in the database and survives. A turn that was running is marked interrupted
   (`interrupt_stages`) and retried once per head; the turn is free again.
 

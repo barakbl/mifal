@@ -171,7 +171,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         <span>Sync</span>
       </Button>
       </div>
-      {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} />}
+      {workflow && board.merge_enabled && <MergeDialog open={mergeOpen} onOpenChange={setMergeOpen} workflow={workflow} cards={board.cards} onSendBack={onSendBack} ciMerge={board.tests_in === 'ci'} />}
     </div>
   )
 }

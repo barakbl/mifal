@@ -133,7 +133,7 @@ function AuthorList({ authors, onChange }: { authors: string[]; onChange: (autho
 const CANT_MERGE: MergeOutcomeKind[] = ['checks', 'blocked', 'behind', 'draft', 'conflict', 'needs_review', 'unknown', 'error', 'sha_mismatch', 'merge_failed', 'base_red']
 
 /** The merge queue as the board sees it: the line in order, then the PRs that can't merge yet and why. */
-function QueueList({ cards, onSendBack }: { cards: BoardCard[]; onSendBack?: (n: number) => void }) {
+function QueueList({ cards, onSendBack, ciMerge = false }: { cards: BoardCard[]; onSendBack?: (n: number) => void; ciMerge?: boolean }) {
   const now = useNow(true, 30_000)
   const line = lineCards(cards)
   const stuck = cards.filter((c) => c.merge_line_pos == null && c.merge_state && CANT_MERGE.includes(c.merge_state) && c.state !== 'closed')
@@ -150,7 +150,7 @@ function QueueList({ cards, onSendBack }: { cards: BoardCard[]; onSendBack?: (n:
                 <span className="font-mono font-medium">#{c.number}</span>
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 <span className="text-muted-foreground tabular-nums">
-                  {inTurn(c) ? stepText(c, undefined, now) : (waitingText(c, undefined, now) ?? 'Queued')}
+                  {inTurn(c) ? stepText(c, undefined, now, ciMerge) : (waitingText(c, undefined, now, undefined, ciMerge) ?? 'Queued')}
                 </span>
               </li>
             ))}
@@ -217,8 +217,8 @@ function Outcomes({ result, titles, cardsByNumber }: { result: MergeRunResult; t
 
 /** Per-board merge rules (what each risk level does) and the "Merge pull requests now" action with its outcomes. */
 export function MergeDialog({
-  open, onOpenChange, workflow, cards, onSendBack,
-}: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[]; onSendBack?: (n: number) => void }) {
+  open, onOpenChange, workflow, cards, onSendBack, ciMerge = false,
+}: { open: boolean; onOpenChange: (open: boolean) => void; workflow: string; cards?: BoardCard[]; onSendBack?: (n: number) => void; ciMerge?: boolean }) {
   const rules = useMergeRules(workflow, open)
   const checkNames = useMergeCheckNames(workflow, open)
   const save = useSaveMergeRules(workflow)
@@ -448,7 +448,7 @@ export function MergeDialog({
 
         <div role="status" aria-live="polite">
           {run.isPending && <span className="sr-only">Merging…</span>}
-          {cards && <QueueList cards={cards} onSendBack={onSendBack ? (n) => { onOpenChange(false); onSendBack(n) } : undefined} />}
+          {cards && <QueueList cards={cards} ciMerge={ciMerge} onSendBack={onSendBack ? (n) => { onOpenChange(false); onSendBack(n) } : undefined} />}
           {result && <Outcomes result={result} titles={titles} cardsByNumber={cardsByNumber} />}
         </div>
 

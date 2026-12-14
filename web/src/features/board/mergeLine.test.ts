@@ -86,3 +86,23 @@ describe('steps row', () => {
     expect(row.map((s) => s.status)).toEqual(['skipped', 'failed', 'current', 'todo'])
   })
 })
+
+describe('tests_in: ci wording (#852)', () => {
+  const c = (extra: object) => card(7, 'done', extra)
+  it('the steps row drops Tests and a Fix round belongs to CI', () => {
+    expect(stepsRow(c({ merge_step: 'ci' }), false, [], true).map((s) => s.id)).toEqual(['rebase', 'ci', 'merge'])
+    const fix = stepsRow(c({ merge_step: 'fix', merge_state: 'merging' }), false, [], true)
+    expect(fix.find((s) => s.id === 'ci')?.status).toBe('current')
+    expect(stepsRow(c({}), false).map((s) => s.id)).toContain('tests')
+  })
+  it('stage texts', () => {
+    expect(waitingText(c({ merge_step: 'queued', merge_line_pos: 2, merge_line_after: 849 }), undefined, NOW, null, true)).toBe('In line #2 (after #849)')
+    expect(stepText(c({ merge_step: 'rebase', merge_step_started_at: ago(1) }), undefined, NOW, true)).toBe('Rebasing')
+    expect(stepText(c({ merge_step: 'ci', merge_step_started_at: ago(3) }), undefined, NOW, true)).toBe('CI running 3m')
+    expect(stepText(c({ merge_step: 'merging' }), undefined, NOW, true)).toBe('Merging')
+    expect(stepText(c({ merge_step: 'verify', merge_step_started_at: ago(3) }), undefined, NOW, true)).toBe('Verifying')
+    expect(stepText(c({ merge_step: 'fix', merge_line_pos: 2 }), undefined, NOW, true)).toBe('CI red: back to the Coder (keeps place #2)')
+    expect(stepText(c({ merge_step: 'fix' }), undefined, NOW, true)).toBe('CI red: back to the Coder')
+    expect(stepLabel(c({ merge_step: 'ci', merge_step_started_at: ago(3) }), true)).toBe('CI running')
+  })
+})

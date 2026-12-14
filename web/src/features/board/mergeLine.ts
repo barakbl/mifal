@@ -25,9 +25,12 @@ export const STEP_ARIA: Record<string, string> = {
   queued: 'Queued', stepped_aside: 'Stepped aside',
 }
 
-export function stepsRow(card: Pick<BoardCard, 'merge_step' | 'merge_state' | 'merge_steps'>, prodVerify: boolean, skipped: StepId[] = []): { id: StepId; status: StepStatus }[] {
-  const ids: StepId[] = prodVerify ? ['rebase', 'tests', 'ci', 'merge', 'deploy', 'verify'] : ['rebase', 'tests', 'ci', 'merge']
-  const cur = ROW_STEP[card.merge_step ?? ''] ?? null
+/** `ciMerge` (`tests_in: ci`, #852): the tests only run in CI, so the row has no Tests entry and a Fix round belongs to CI. */
+export function stepsRow(card: Pick<BoardCard, 'merge_step' | 'merge_state' | 'merge_steps'>, prodVerify: boolean, skipped: StepId[] = [], ciMerge = false): { id: StepId; status: StepStatus }[] {
+  const all: StepId[] = prodVerify ? ['rebase', 'tests', 'ci', 'merge', 'deploy', 'verify'] : ['rebase', 'tests', 'ci', 'merge']
+  const ids = ciMerge ? all.filter((id) => id !== 'tests') : all
+  const step = card.merge_step ?? ''
+  const cur = ciMerge && (step === 'tests' || step === 'fix') ? 'ci' : (ROW_STEP[step] ?? null)
   const at = cur ? ids.indexOf(cur) : -1
   const failed = card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch'
   const recorded = card.merge_steps ?? {}
@@ -97,11 +100,37 @@ export function headStartedAt(cards: BoardCard[]): string | null {
   return head && inTurn(head) ? (head.merge_step_started_at ?? null) : null
 }
 
+/** The `tests_in: ci` wording of a step (null = same as for a local repo). */
+function ciStepText(card: BoardCard, turnSeconds: number[] | undefined, m: number | null): string | null {
+  switch (card.merge_step ?? '') {
+    case 'rebase': return 'Rebasing'
+    case 'ci': {
+      const hit = /^(?:Waiting for )?CI: (.+?) · (\d+)m/.exec(card.merge_detail ?? '')
+      const med = medianTurn(turnSeconds)
+      const typical = med != null ? ` of ~${Math.max(1, Math.round(med / 60))}m` : ''
+      if (hit) return `CI: ${hit[1]} · ${hit[2]}m${typical}`
+      return `CI running${m != null ? ` ${m}m` : ''}`
+    }
+    case 'tests':
+    case 'fix': {
+      const place = card.merge_line_pos != null ? ` (keeps place #${card.merge_line_pos})` : ''
+      return `CI red: back to the Coder${place}`
+    }
+    case 'merging': return 'Merging'
+    case 'verify': return 'Verifying'
+    default: return null
+  }
+}
+
 /** The live step of a card in its turn: "Coder resolving a conflict · 2m", "CI: test · 4m of ~9m". */
-export function stepText(card: BoardCard, turnSeconds: number[] | undefined, now: number): string {
+export function stepText(card: BoardCard, turnSeconds: number[] | undefined, now: number, ciMerge = false): string {
   const step = card.merge_step ?? ''
   const m = minutes(card.merge_step_started_at, now)
   const suffix = m != null ? ` · ${m}m` : ''
+  if (ciMerge) {
+    const text = ciStepText(card, turnSeconds, m)
+    if (text != null) return text
+  }
   switch (step) {
     case 'rebase': return `Rebasing on main${suffix}`
     case 'resolve': return `Coder resolving a conflict${suffix}`
@@ -129,22 +158,24 @@ export function isStackedDetail(detail: string | null | undefined): boolean {
 }
 
 /** The step of a card in its turn without the elapsed minutes: what a screen reader hears when the step changes. */
-export function stepLabel(card: BoardCard): string {
-  return stepText({ ...card, merge_step_started_at: null }, undefined, 0).replace(/ · \d+m.*$/, '')
+export function stepLabel(card: BoardCard, ciMerge = false): string {
+  return stepText({ ...card, merge_step_started_at: null }, undefined, 0, ciMerge).replace(/ · \d+m.*$/, '')
 }
 
 /** What a card waiting in the line says; null when it is not waiting. */
-export function waitingText(card: BoardCard, turnSeconds: number[] | undefined, now: number, headStarted?: string | null): string | null {
+export function waitingText(card: BoardCard, turnSeconds: number[] | undefined, now: number, headStarted?: string | null, ciMerge = false): string | null {
   const detail = card.merge_detail ?? ''
   if (card.merge_step === 'stepped_aside') {
     const reason = detail.replace(/^Stepped aside:\s*/, '').replace(/\s*Retries at its next turn\.?$/, '').replace(/[.;]\s*$/, '')
     return `Stepped aside${reason ? `: ${reason}` : ''}; tries again at its turn`
   }
+  if (ciMerge && card.merge_step === 'fix') return stepText(card, turnSeconds, now, true)  // red CI: the Coder fixes it, the place is kept
   if (isStackedDetail(detail)) return `Queued · ${detail}`
   if (card.merge_line_pos === 1 && card.merge_step === 'queued') return 'Next in line'
   if (card.merge_line_pos == null || card.merge_line_pos < 2) return null
   const after = card.merge_line_after != null ? ` (after #${card.merge_line_after})` : ''
   const eta = cardEta(card, turnSeconds, now, headStarted)
+  if (ciMerge) return `In line #${card.merge_line_pos}${after}${eta ? ` · ${eta}` : ''}`
   return `Queued · ${ordinal(card.merge_line_pos)}${after}${eta ? ` · ${eta}` : ''}`
 }
 
