@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 from types import SimpleNamespace
 
 from mifal import net_gate
@@ -99,3 +101,33 @@ def test_the_gate_reads_the_pr_live_and_fails_closed(project) -> None:
     assert not _gate(project, _Gh(files), texts={}).ok  # the file at the head cannot be read
     bad = _gate(project, _Gh(files), texts={files[0]: "import { x } from '../../src/x';\n"})
     assert not bad.ok and "imports app code" in bad.reasons[0]  # linted at the PR head, not the checkout
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("a.spec.ts", "import x from '../app/x';"),
+    ("a.spec.ts", "import x from '../../x';"),
+    ("a.spec.ts", "const x = require('../server/x');"),
+    ("a.spec.ts", "const x = await import('../x');"),
+    ("sub/a.spec.ts", "import x from '../../app/x';"),
+    ("a.spec.ts", "import x from '~/x';"),
+    ("a.spec.ts", "import x from '@/x';"),
+    ("a.spec.ts", "import x from '@app/x';"),
+    ("a.py", "from .. import x"),
+    ("a.py", "import mifal.core"),
+    ("a.py", "from app.x import y"),
+    ("sub/a.py", "from ... import x"),
+])
+def test_lint_flags_imports_that_leave_the_net_folder(rel: str, text: str) -> None:
+    assert len(net_gate.lint_text(rel, text)) == 1
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("sub/a.spec.ts", "import h from '../harness/h';"),
+    ("a.spec.ts", "import h from './helpers';"),
+    ("a.spec.ts", "import { test } from '@playwright/test';"),
+    ("a.py", "from . import h"),
+    ("a.py", "import pytest"),
+    ("sub/a.py", "from ..h import x"),
+])
+def test_lint_passes_imports_that_stay_in_the_net_folder(rel: str, text: str) -> None:
+    assert net_gate.lint_text(rel, text) == []

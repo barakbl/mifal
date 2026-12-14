@@ -61,14 +61,21 @@ class NetService:
             raise
         return view
 
-    def get(self, issue: int) -> NetView:
+    def _read(self, issue: int) -> NetView:
         path = self._dir / f"{issue}.json"
         if not path.is_file():
             raise NetError(404, f"no safety net on #{issue}", "not_a_net")
         try:
-            view = NetView.model_validate(json.loads(path.read_text(encoding="utf-8")))
+            return NetView.model_validate(json.loads(path.read_text(encoding="utf-8")))
         except ValueError as exc:
             raise NetError(500, f"the net record of #{issue} is unreadable: {exc}", "bad_record") from exc
+
+    def get(self, issue: int) -> NetView:
+        view = self._read(issue)
+        if view.state == "surveying" and (str(self.project.root), issue) not in _live:
+            # a survey saves its final record while still live, so once the key is not live a re-read is final: the
+            # survey may have finished between the first read and the check, and its record must not be overwritten
+            view = self._read(issue)
         if view.state == "surveying" and (str(self.project.root), issue) not in _live:
             # the server stopped mid-survey: no job is running it any more, so it failed (and can be retried)
             view = self._save(view.model_copy(update={"state": "failed", "survey": Survey(reason="The survey was interrupted (the server stopped). Retry it.")}))

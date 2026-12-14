@@ -6,8 +6,10 @@ back to the board's review rule."""
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
+import posixpath
 import re
 import subprocess
 from collections.abc import Callable, Iterable
@@ -27,9 +29,12 @@ REQUIRED_PASSES = 3
 REQUIRED_APPROVALS = 1
 LINT_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".py")
 
-# an import that reaches the app's own code: a relative path that leaves the net folder, or the app's package/src
-_BAD_TS = re.compile(r"""(?:from\s+|import\s*\(?\s*|require\(\s*)["'](\.\.\/\.\.[^"']*|(?:\.\.\/)+(?:src|app|server|web)\b[^"']*|@\/[^"']*|~\/[^"']*|src\/[^"']*)["']""")
+# an import specifier in TS/JS source: `from "x"`, `import "x"`, `import("x")`, `require("x")`
+_TS_SPEC = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"'\n]+)["']""")
+# an import that reaches the app's own code by name: the app's package/src roots and the usual tsconfig aliases
+_APP_ALIAS = re.compile(r"^(?:@/|~|#|\$lib/|@app/|(?:src|app|server|web|mifal)(?:/|$))")
 _BAD_PY = re.compile(r"^\s*(?:from|import)\s+(?:mifal|src|app)\b", re.M)
+_PY_ROOTS = ("mifal", "src", "app")
 
 
 class GateResult(BaseModel):
@@ -37,10 +42,40 @@ class GateResult(BaseModel):
     reasons: list[str] = []
 
 
+def _ts_bad(rel: str, spec: str) -> bool:
+    """A specifier that leaves the net folder (resolved against the file's own location) or names app code."""
+    if spec.startswith("."):
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
+        return joined == ".." or joined.startswith("../")
+    return bool(_APP_ALIAS.match(spec))
+
+
+def _py_bad(rel: str, node: ast.AST) -> bool:
+    depth = len(posixpath.dirname(rel).split("/")) if posixpath.dirname(rel) else 0
+    if isinstance(node, ast.Import):
+        return any(a.name.split(".")[0] in _PY_ROOTS for a in node.names)
+    if isinstance(node, ast.ImportFrom):
+        if node.level > 0:
+            return node.level - 1 > depth  # `.` is the file's own folder; each further dot goes one folder up
+        return (node.module or "").split(".")[0] in _PY_ROOTS
+    return False
+
+
 def lint_text(rel: str, text: str) -> list[str]:
-    """Imports of app code in one scenario file's text (`file:line: ...`)."""
-    pat = _BAD_PY if rel.endswith(".py") else _BAD_TS
-    return [f"{rel}:{text.count(chr(10), 0, m.start()) + 1}: imports app code ({m.group(0).strip()[:60]})" for m in pat.finditer(text)]
+    """Imports of app code in one scenario file's text (`file:line: ...`): each import is resolved against the file's
+    location and flagged when it leaves the net folder or names the app's own code."""
+    lines = text.split("\n")
+
+    def issue(lineno: int) -> str:
+        return f"{rel}:{lineno}: imports app code ({lines[lineno - 1].strip()[:60]})"
+
+    if rel.endswith(".py"):
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return [f"{rel}:{text.count(chr(10), 0, m.start()) + 1}: imports app code ({m.group(0).strip()[:60]})" for m in _BAD_PY.finditer(text)]
+        return [issue(n.lineno) for n in ast.walk(tree) if isinstance(n, ast.Import | ast.ImportFrom) and _py_bad(rel, n)]
+    return [issue(text.count("\n", 0, m.start()) + 1) for m in _TS_SPEC.finditer(text) if _ts_bad(rel, m.group(1))]
 
 
 def blackbox_lint(folder: Path) -> list[str]:
