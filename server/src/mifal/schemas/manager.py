@@ -44,7 +44,7 @@ ManagerAction = Literal[
     "resume", "retry_scratch", "send_back", "answer_environment_retry",
     "rerun_failed_jobs", "retry_merge", "rebase", "rebase_onto_base", "quarantine_test",
     "cancel_run", "wait", "stop_processes", "park", "reorder_ready", "reorder_merge_line", "close_issue",
-    "open_ticket", "change_setting", "draft_answer", "answer",
+    "open_ticket", "change_setting", "draft_answer", "answer", "note_sibling",
 ]
 ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))
 

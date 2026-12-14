@@ -14,7 +14,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 export type StepStatus =
   | 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
 /** 'review' = a rerun of only the reviews on the PR branch (docs/phase2.md) */
-export type RunKind = 'issue' | 'feedback' | 'explore' | 'review' | 'verify'
+export type RunKind = 'issue' | 'feedback' | 'explore' | 'review' | 'verify' | 'umbrella'
 export type Verdict = 'approve' | 'request_changes'
 export type FindingSeverity = 'blocking' | 'should_fix' | 'nice_to_have'
 export type AgentRole = 'planner' | 'coder' | 'reviewer' | 'explorer' | 'researcher' | 'repairer' | 'retro' | 'checker' | 'librarian' | 'orchestrator' | 'manager'
@@ -224,6 +224,7 @@ export type RunEventType =
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
   | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
   | 'label.request' | 'label.reverted' | 'model.changed' | 'model.applied'
+  | 'inspector.note' | 'inspector.note_hidden'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold { blocker: number; reason: string; since: string }
 /** stacked umbrellas: the state chip of one sub-ticket */

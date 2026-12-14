@@ -109,6 +109,12 @@ class WaitParams(_Params):
     waiting_for: str = Field("", alias="for", max_length=200)
 
 
+class NoteSiblingParams(_Params):
+    #: the umbrella and the stored note (`inspector/notes.json` of its run): the inspector writes the note, the action sends it
+    umbrella: int
+    note_id: str = Field(min_length=1, max_length=40)
+
+
 class TextParams(_Params):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -515,6 +521,38 @@ async def _answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label
     return Outcome(done)
 
 
+# ---- the umbrella inspector (#828) ----------------------------------------------------------------
+
+
+async def _note_sibling(ctx: RepoContext, row: ManagerProblemRow, p: NoteSiblingParams, label: str) -> Outcome:
+    from .. import inspector
+
+    rt = _runtime(ctx)
+    umbrella = inspector.run_of(rt, p.umbrella)
+    if umbrella is None:
+        raise ApplyError(404, f"Umbrella #{p.umbrella} has no inspector run")
+    notes = inspector.load_notes(rt.paths, umbrella)
+    note = next((n for n in notes if n.id == p.note_id), None)
+    if note is None or note.state == "hidden":
+        raise ApplyError(409, "The note is gone or was hidden")
+    done = await asyncio.to_thread(inspector.deliver, rt, umbrella, note)
+    inspector.save_notes(rt.paths, umbrella, notes)
+    return Outcome(
+        f"Sent a note to #{done.sibling} ({done.delivered}): {done.cause}.",
+        {"kind": "hide_note", "umbrella": p.umbrella, "note_id": done.id},
+    )
+
+
+async def _undo_note_sibling(ctx: RepoContext, data: dict[str, Any]) -> str:
+    from .. import inspector
+
+    rt = _runtime(ctx)
+    umbrella = inspector.run_of(rt, int(data["umbrella"]))
+    if umbrella is None:
+        raise ApplyError(404, "The umbrella's inspector run is gone")
+    return await asyncio.to_thread(inspector.hide, rt, umbrella, str(data["note_id"]))
+
+
 def _a(
     name: str, params: type[BaseModel], description: str, run: Run, undo: Undo | None = None, no_undo: str = "",
     applies: tuple[str, ...] | None = None,
@@ -577,6 +615,9 @@ _CATALOG = [
        _draft_answer, no_undo="it only saves a draft"),
     _a("answer", TextParams, 'answer the ticket\'s question (params: {"text": "..."}).', _answer,
        no_undo="the run it continued cannot be taken back", applies=_WAITING),
+    _a("note_sibling", NoteSiblingParams, "the umbrella inspector's own action: send a stored note to a sibling ticket "
+       "(a comment, the next prompt of its run, its Planner brief). Never offered to the board manager.", _note_sibling,
+       _undo_note_sibling),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`

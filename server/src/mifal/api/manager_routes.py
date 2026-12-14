@@ -10,8 +10,9 @@ from sqlalchemy import Engine
 from .. import manager_chat
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
-from ..runtime.manager import apply, catalog as manager_catalog, digest, store
-from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, RunChatRequest, RunChatResponse
+from ..runtime import inspector
+from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, store
+from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -143,6 +144,41 @@ async def undo(event_id: int, request: Request) -> ManagerActionResult:
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_undo") from exc
     return ManagerActionResult(message=message)
+
+
+@router.get("/umbrella/{number}/inspector", response_model=InspectorView)
+def umbrella_inspector(number: int, request: Request) -> InspectorView:
+    """The umbrella run, the flight inspector (#828): its map, journal, notes, what it chose not to act on, and the
+    `note_sibling` actions with their Undo state. An umbrella without an inspector run answers an empty view."""
+    ctx = ctx_of(request)
+    rt = ctx.runtime
+    record = inspector.run_of(rt, number) if rt is not None else None
+    if record is None:
+        return InspectorView()
+    paths = rt.paths
+    actions = [
+        {"id": e.id, "at": e.at, "text": e.text, "ticket": e.ticket, "kind": e.kind, **store.data_of(e)}
+        for e in store.events_of(ctx.engine, kinds=["action", "decision"])
+        if store.data_of(e).get("umbrella") == number and store.data_of(e).get("action") == "note_sibling"
+    ]
+    return InspectorView(
+        run=record.seq, parked=record.status == "waiting", pending_events=inspector.pending_count(paths, record),
+        map_md=inspector.read_text(paths, record, inspector.MAP), journal_md=inspector.read_text(paths, record, inspector.JOURNAL),
+        notes=inspector.load_notes(paths, record), skipped=list(reversed(inspector.load_skipped(paths, record))), actions=actions,
+    )
+
+
+@router.post("/umbrella/{number}/inspector/notes/{note_id}/send", response_model=ManagerActionResult)
+async def umbrella_send_note(number: int, note_id: str, request: Request) -> ManagerActionResult:
+    """The owner's click on a note the inspector only suggested (`note_sibling` is on suggest)."""
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "The runtime is disabled", "no_runtime")
+    try:
+        note = await inspector_apply.send_pending(ctx.runtime, number, note_id)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "inspector_send") from exc
+    return ManagerActionResult(message=f"Sent the note to #{note.sibling}.")
 
 
 def _status(ctx: RepoContext) -> ManagerStatus:

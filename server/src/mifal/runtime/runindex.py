@@ -260,7 +260,7 @@ class RunIndex:
 
     def stacked_on(self, number: int) -> list[RunRow]:
         """The latest run row of each issue whose run is stacked on issue `number` (oldest issue first)."""
-        q = select(RunRow).where(RunRow.stack_on == number, col(RunRow.kind).not_in(("review", "verify")))
+        q = select(RunRow).where(RunRow.stack_on == number, col(RunRow.kind).not_in(("review", "verify", "umbrella")))
         with Session(self.engine) as s:
             rows = list(s.exec(q).all())
         latest: dict[str, RunRow] = {}
@@ -330,7 +330,7 @@ class RunIndex:
         issue's status, board column and retry eligibility as they were. A `verify` run (Prod verify, after the merge)
         does not either: it has its own card state (`BoardCard.verify`). Nor does a feedback run cancelled before it
         started (`is_withdrawn_feedback`): the issue is as it was before that run."""
-        q = select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify")))
+        q = select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "verify", "umbrella")))
         q = q.where(or_(
             RunRow.kind != "feedback", col(RunRow.status).not_in(FAILED_OR_CANCELLED),
             col(RunRow.started_at).is_not(None) & (RunRow.started_at != ""),

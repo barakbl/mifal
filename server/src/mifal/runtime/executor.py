@@ -185,7 +185,7 @@ from .ports import (
     GitHubError,
     Ports,
 )
-from . import in_flight, review_panel
+from . import in_flight, inspector, review_panel
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -367,7 +367,7 @@ def reviewer_nodes(workflow: WorkflowGraph, project: Project | None = None) -> l
 def initial_frontier(workflow: WorkflowGraph | None, kind: str, project: Project | None = None) -> list[Activation]:
     if kind == "explore":
         return [Activation(node_id=EXPLORE_NODE)]
-    if kind == "verify":  # no graph: `runtime/verify.py` has its own steps
+    if kind in ("verify", "umbrella"):  # no graph: `runtime/verify.py` and `umbrella_run.py` have their own steps
         return []
     assert workflow is not None
     graph = RunGraph(workflow)
@@ -578,6 +578,9 @@ class RunExecutor:
         self._coder_criteria: str | None = None
         #: node id -> the "issue changed" markdown for the next step of that node (after a continue or a re-plan)
         self._node_change: dict[str, str] = {}
+        #: #828: notes of the umbrella inspector the next step has not read (under `INSPECTOR_ANY`; they are also on disk)
+        self._inspector_notes: dict[str, str] = dict(inspector.pending_notes(env.paths, record))
+        self._sync_inspector_notes()
         #: issue #206: the tickets the planner brief listed as in flight (its overlaps must name one of them), and the
         #: ticket the run ends waiting for ("wait" answer of an overlap review)
         self._in_flight: set[int] = set()
@@ -1149,6 +1152,10 @@ class RunExecutor:
                         order = [n.id for n in self.graph.workflow.nodes]
                         reviewer_steps.append((order.index(node.id) if node.id in order else len(order), step.id))
                     carried = self._node_change.pop(node.id, "")
+                    if self._inspector_notes:  # #828: read now; the file on disk is emptied with it
+                        carried = "\n\n".join(x for x in (carried, self._node_change.pop(self.INSPECTOR_ANY, "")) if x)
+                        self._inspector_notes = {}
+                        inspector.clear_pending(self.paths, self.record)
                     if change or carried:
                         self._step_change[step.id] = "\n\n".join(x for x in (carried, change) if x)
                     if self._role_of(node) == "coder":
@@ -2930,6 +2937,9 @@ class RunExecutor:
             self._in_flight = {i.ticket for i in flying}
             issue_text = f"{self._issue.title}\n{self._issue.body}" if self._issue is not None else ""
             plan_ctx["in_flight"] = in_flight.overlapping(flying, issue_text)  # #739: only the tickets that may overlap
+            if r.ticket.isdigit():  # #828: what the umbrella inspector told this sub-ticket
+                plan_ctx["inspector_notes"] = await asyncio.to_thread(
+                    inspector.notes_for_ticket, env.engine, env.index, self.paths, int(r.ticket))
             if wants_api_inventory(issue_text):  # #739: left out when the issue names neither
                 plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
         brief = build_brief(BriefContext(
@@ -3198,6 +3208,25 @@ class RunExecutor:
         if self._issue is not None:
             return list(self._issue.labels)
         return self._cached_labels() if self.record.issue is not None else []
+
+    INSPECTOR_ANY = "*"  # `_node_change` key: the next agent step, whichever node it is
+
+    def _sync_inspector_notes(self) -> None:
+        text = "\n\n".join(f"### From the umbrella inspector\n\n{t}" for t in self._inspector_notes.values())
+        if text:
+            self._node_change[self.INSPECTOR_ANY] = text
+        else:
+            self._node_change.pop(self.INSPECTOR_ANY, None)
+
+    def inject_note(self, note_id: str, text: str) -> None:
+        """#828: a note of the umbrella inspector goes into the prompt of the next agent step (`_node_change`)."""
+        self._inspector_notes[note_id] = text
+        self._sync_inspector_notes()
+
+    def drop_note(self, note_id: str) -> None:
+        """Undo of a note: it is not read by the next step any more."""
+        self._inspector_notes.pop(note_id, None)
+        self._sync_inspector_notes()
 
     def _plan_context(self, role: str) -> dict[str, Any]:
         """BriefContext fields from the plan (issue #120): the form's toggle override for the planner, the latest

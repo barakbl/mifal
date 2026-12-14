@@ -1,0 +1,45 @@
+// The umbrella run, the flight inspector (#828): mirrors server/src/mifal/schemas/inspector.py.
+
+export interface InspectorEvidence { files: string[]; contract: string; plan_ref: string }
+
+export interface InspectorNote {
+  id: string
+  at: string
+  sibling: number
+  source: number | null
+  cause: string
+  text: string
+  why: string
+  evidence: InspectorEvidence
+  comment_id: number | null
+  delivered: string
+  /** delivered | pending (suggested, waits for a click) | hidden (undone) */
+  state: string
+  event_id: number | null
+}
+
+export interface InspectorSkipped { at: string; what: string; why: string }
+
+/** A `note_sibling` event of the manager log: the action itself, its reason and its Undo state. */
+export interface InspectorAction {
+  id: number
+  at: string
+  text: string
+  ticket: number | null
+  kind: string
+  why?: string
+  auto?: boolean
+  undone?: number | null
+  undo?: { undoable: boolean; why?: string }
+}
+
+export interface InspectorView {
+  run: number | null
+  parked: boolean
+  pending_events: number
+  map_md: string
+  journal_md: string
+  notes: InspectorNote[]
+  skipped: InspectorSkipped[]
+  actions: InspectorAction[]
+}

@@ -22,6 +22,7 @@ from .net_loop import (
     ChildKind, ChildStatus, ChildTicket, DeadCode, DeadCodeStatus, Gauges, LoopStatus, Mutant, NetLoopState, PauseReason, Round,
     StopStatus, SuspectedBug,
 )
+from .inspector import InspectorEvidence, InspectorNote, InspectorNoteOut, InspectorNotActed, InspectorOutput, InspectorSkipped, InspectorView
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
@@ -199,6 +200,7 @@ __all__ = [
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
+    "InspectorEvidence", "InspectorNote", "InspectorNoteOut", "InspectorNotActed", "InspectorOutput", "InspectorSkipped", "InspectorView",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",

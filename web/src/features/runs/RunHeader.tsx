@@ -35,6 +35,7 @@ import { copyText, CopyButton, Tip } from './common'
 import { RerunReviewsDialog } from './RerunReviewsDialog'
 import { SendBackDialog } from './SendBackDialog'
 import { sendBackBlock } from '@/features/board/lib'
+import { InspectorPanel } from './InspectorPanel'
 import { RunVerify } from './RunVerify'
 import { canRetryMerge, canSendBackFromMerge, useRetryMerge } from '@/features/board/merge'
 import { useRunBoard } from './hooks'
@@ -46,7 +47,7 @@ const MERGE_BADGE: Record<MergeTone, 'succeeded' | 'failed' | 'interrupted' | 'r
   ok: 'succeeded', fail: 'failed', warn: 'interrupted', info: 'running', muted: 'pending',
 }
 
-const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun', verify: 'Prod verify' } as const
+const KIND_LABEL = { issue: null, feedback: 'PR feedback', explore: 'Explore', review: 'Review rerun', verify: 'Prod verify', umbrella: 'Umbrella inspector' } as const
 
 function Stat({ icon: Icon, children, label }: { icon: typeof ClockIcon; children: React.ReactNode; label: string }) {
   return (
@@ -271,6 +272,7 @@ export function RunHeader({
       )}
 
       <RunVerify record={r} />
+      <InspectorPanel record={r} />
 
       {merge?.kind === 'failed' && merge.summary && (
         <p data-testid="run-merge-summary" className="text-sm font-medium break-words text-status-fail-text">{merge.summary}</p>
