@@ -67,6 +67,8 @@ class Resolver:
         self.requests: list = []
 
     async def run(self, req, on_trace) -> AgentResult:
+        if req.role != "coder":  # the background triage of an issue added by the test also asks the agent port
+            return AgentResult(status="error", text="", error="not a merge request", cost_usd=0.0)
         self.requests.append(req)
         if self.content is not None:
             (req.cwd / "README.md").write_text(self.content)
@@ -885,7 +887,8 @@ class Fixer:
         self.requests: list = []
 
     async def run(self, req, on_trace) -> AgentResult:
-        if req.role != "coder":  # the background triage of the seeded issue shares the runtime's agent runner (#790)
+        # the background triage of the seeded issue (#790) and of the issue the test adds (#900) also ask the agent port
+        if req.role != "coder":
             return AgentResult(status="error", text="", error="not a fix round", cost_usd=0.0)
         self.requests.append(req)
         (req.cwd / f"fix{len(self.requests)}.txt").write_text("adapted\n")
