@@ -647,6 +647,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
     latest: dict[int, RunRow] = {}
     latest_verify: dict[int, RunRow] = {}
+    held_seq: dict[int, int] = {}  # issue -> seq of its newest run cancelled before it started (a Backlog hold)
     feedback_pending: set[int] = set()
     for r in run_rows:
         n = r.issue_number
@@ -660,14 +661,19 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             continue  # a rerun of the reviews changes nothing about the card
         if is_withdrawn_feedback(r.kind, r.status, r.started_at):
             continue  # a feedback run cancelled before it started: the card is as it was
-        if is_cancelled_unstarted(r.kind, r.status, r.started_at):
-            continue  # a queued run held in Backlog: the card shows as if it did not exist
         if r.workflow_id not in (None, workflow_id):
             continue  # a run of another workflow (the issue was moved here since): not this board's history
+        if is_cancelled_unstarted(r.kind, r.status, r.started_at):
+            # a queued run held in Backlog: the card shows as if it did not exist, and so do the runs before it
+            held_seq[n] = max(held_seq.get(n, 0), r.seq)
+            continue
         if n not in latest or r.seq > latest[n].seq:
             latest[n] = r
         if r.kind == "feedback" and is_live(r.status):
             feedback_pending.add(n)
+    for n, seq in held_seq.items():
+        if n in latest and latest[n].seq < seq:
+            del latest[n]  # held after that run (a retry moved to Backlog): the old failure does not decide the column
 
     from .merge_manager import (  # it imports this module
         enabled, line_view, mark_matches_run, merge_states, retarget_conflicts, review_marks, stage_records,

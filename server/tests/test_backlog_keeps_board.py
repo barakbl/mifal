@@ -166,3 +166,29 @@ def test_umbrella_to_backlog_only_the_umbrella_leaves_the_sub_tickets_queued(tmp
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_retry_held_in_backlog_is_not_put_back_in_failed_by_the_earlier_failure(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        n = h.issue("a", labels=())
+        await h.rt.sync_now()
+        await h.rt.move_issue(n, MoveIssueRequest(to="ready", workflow="default"))
+        with Session(h.engine) as s:  # run 1 ran and failed
+            r = s.exec(select(RunRow)).first()
+            r.started_at = "2026-12-14T10:00:00Z"
+            r.status = "failed"
+            s.add(r)
+            s.commit()
+        await h.rt.claim_issue(n, "default")  # out of Ready, then back in: a retry
+        await h.rt.move_issue(n, MoveIssueRequest(to="ready", workflow="default"))  # retry: a new queued run
+        with Session(h.engine) as s:
+            assert len(s.exec(select(RunRow)).all()) == 2
+
+        await h.rt.move_issue(n, MoveIssueRequest(to="backlog", workflow="default"))
+
+        c = card(h, n)
+        assert c is not None and c.column == "backlog" and c.run is None
+        await h.rt.stop()
+
+    asyncio.run(main())
