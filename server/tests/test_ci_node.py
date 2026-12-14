@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -140,6 +141,52 @@ def test_a_red_test_that_is_not_flaky_goes_to_the_coder_with_the_ids_and_message
         await h.rt.stop()
 
     run(main())
+
+
+VITEST_LINE = ("2026-12-14T10:46:36.7910832Z \x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m src/lib/no-info-title.test.ts"
+               "\x1b[2m > \x1b[22mno informational title=\x1b[2m > \x1b[22mevery native title repeats an aria-label")
+VITEST_ID = "src/lib/no-info-title.test.ts > no informational title= > every native title repeats an aria-label"
+
+
+def _web_only_failure(tmp_path, log: str):
+    """A red `web` job with no `server-junit` artifact (the server shards were skipped): the job log is all there is."""
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+
+        async def driver():
+            pr = await pr_of(h)
+            checks(h, pr.head_sha, web="failure")
+            h.gh.set_run_log(RUN, log)
+            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            checks(h, "fixed0001", web="success")
+            h.gh.set_head_sha(pr.number, "fixed0001")
+
+        await finish(h, n, driver())
+        first = ci_steps(h, n)[0]
+        result = json.loads((h.paths.step_dir(str(n), 1, first.id) / "result.json").read_text())
+        await h.rt.stop()
+        return result
+
+    return run(main())
+
+
+def test_a_web_only_vitest_failure_reaches_the_coder_with_the_test_id_and_an_excerpt(tmp_path):
+    log = f"2026-12-14T10:46:30.0000000Z > vitest run\n{VITEST_LINE}\n2026-12-14T10:46:37.0000000Z ##[error]Process completed with exit code 1.\n"
+    result = _web_only_failure(tmp_path, log)
+    details = result.get("details", result)
+    assert [f["test"] for f in details["failing"]] == [VITEST_ID]
+    assert "no-info-title" in details["failing"][0]["message"]
+    assert details["excerpt"].strip() and "2026-12-14T" not in details["excerpt"]
+
+
+def test_a_failed_job_whose_log_names_no_test_still_gives_an_excerpt(tmp_path):
+    log = "2026-12-14T10:46:30.0000000Z building\n2026-12-14T10:46:37.0000000Z ##[error]Process completed with exit code 2.\n"
+    result = _web_only_failure(tmp_path, log)
+    details = result.get("details", result)
+    assert details["failing"] == []
+    assert "Process completed with exit code 2" in details["excerpt"]
 
 
 def _no_change_coder(h: Harness) -> None:

@@ -152,12 +152,17 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
     elif scan.job:  # no usable report: the failed jobs' log says which tests failed
         log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
         ids = junit.parse_log(log_text)
+        if log_text.strip():
+            scan.source = "log"
+            # the log names no test: the excerpt is still its error lines and failure block, never empty
+            scan.excerpt = junit.log_tail(log_text)
         if ids:
-            scan.source, text = "log", log_text
             out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
+            out.excerpts = {i: ctx for i in ids if (ctx := junit.log_context(log_text, i))}
     scan.failed = list(out.failed_now)
     scan.flaked = [f[0] for f in out.flakes]
-    scan.excerpt = junit.excerpt(text) if text else ""
+    if not scan.excerpt:
+        scan.excerpt = junit.excerpt(text) if text else ""
     return out
 
 

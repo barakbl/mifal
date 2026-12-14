@@ -117,7 +117,9 @@ def plan_local_tests(
         return _everything("the test command cannot be narrowed")
     env_cmd = " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
     n = len(sel.tests)
-    limit = f" ({n} of {sel.total_mapped} mapped)" if sel.limited else ""
+    limit = f" ({n - len(sel.scan)} of {sel.total_mapped} mapped)" if sel.limited else ""
+    if sel.scan:
+        limit += f", incl. {len(sel.scan)} repo-wide scan test{'s' if len(sel.scan) != 1 else ''}"
     return LocalPlan(
         "narrowed", env_cmd=env_cmd, tests=sel.tests,
         note=f"Ran {n} test file{'s' if n != 1 else ''} near the change{limit}; CI runs the full suite",
