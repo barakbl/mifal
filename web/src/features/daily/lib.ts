@@ -24,12 +24,12 @@ export type AgentStatus = 'speaking' | 'reported' | 'failed' | 'later'
 export function agentStatuses(participants: DailyParticipant[], entries: DailyEntry[], state: DailyState): Map<string, AgentStatus> {
   const done = new Map<string, AgentStatus>()
   for (const e of entries) {
-    if (e.kind === 'agent_report') done.set(e.speaker, 'reported')
-    else if (e.kind === 'agent_failed') done.set(e.speaker, 'failed')
+    const status = e.kind === 'agent_report' ? 'reported' : e.kind === 'agent_failed' ? 'failed' : null
+    if (status) done.set(`${e.speaker}|${e.ticket ?? ''}`, status)
   }
   const out = new Map<string, AgentStatus>()
   for (const p of participants) {
-    out.set(p.key, state.speaking === p.node_name ? 'speaking' : (done.get(p.node_name) ?? 'later'))
+    out.set(p.key, state.speaking === p.node_name ? 'speaking' : (done.get(`${p.node_name}|${p.ticket ?? ''}`) ?? done.get(`${p.node_name}|`) ?? 'later'))
   }
   return out
 }

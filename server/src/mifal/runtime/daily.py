@@ -179,6 +179,11 @@ class DailyService:
     def running(self) -> store.DailyRow | None:
         return store.running(self.rt.engine)
 
+    @staticmethod
+    def _waiting_names(live: "_Live") -> list[str]:
+        names = {p.key: p.node_name for p in live.participants}
+        return [names.get(k, k) for k in live.waiting_for]
+
     def state(self, daily_id: int) -> DailyState | None:
         row = store.get(self.rt.engine, daily_id)
         if row is None:
@@ -187,7 +192,7 @@ class DailyService:
         if live is None:
             return DailyState(status=row.status)  # type: ignore[arg-type]
         return DailyState(
-            status=row.status, speaking=live.speaking, waiting_for=list(live.waiting_for), present=live.present(),  # type: ignore[arg-type]
+            status=row.status, speaking=live.speaking, waiting_for=self._waiting_names(live), present=live.present(),  # type: ignore[arg-type]
         )
 
     def view(self, daily_id: int) -> DailyView | None:
@@ -430,7 +435,7 @@ class DailyService:
         store.add_cost(rt.engine, live.id, result.cost_usd)
         if result.status == "usage_limited":
             rt.usage_limit.hit(result.limit_until)
-            live.end_requested = "usage_limit"
+            live.end_requested = live.end_requested or "usage_limit"
             return _Reply(error=result.error or "Claude's usage limit was reached", limited=True)
         if result.status != "ok":
             timed_out = result.status == "limit" and result.limit == "agent_timeout"
@@ -497,7 +502,7 @@ class DailyService:
                 live, "agent_report", p.node_name, text, in_progress=p.in_progress, **common,
                 data={"key": p.key, "run_seq": p.run_seq, "blockers": out.blockers, "next": out.next},
             )
-        live.waiting_for = [n for n in live.waiting_for if n != p.node_name]
+        live.waiting_for = [k for k in live.waiting_for if k != p.key]
         self._notify(live)
 
     def _resolve(self, live: _Live, key: str) -> DailyParticipant | None:
@@ -521,7 +526,7 @@ class DailyService:
             where = f"#{p.ticket} {p.title}" if p.ticket is not None else "the repository run"
             question = f"{p.node_name}, you are up on {where}. What did you do, what is next, is anything blocking you?"
             self._say(live, "scrum_master", "Scrum master", question, agent=p.agent_file, ticket=p.ticket, data={"to": p.key})
-            live.waiting_for = [p.node_name]
+            live.waiting_for = [p.key]
             await self._agent_turn(live, p, question)
         await self._converse(live)
 
@@ -553,7 +558,7 @@ class DailyService:
             self._say(live, "scrum_master", "Scrum master", turn.say)
             need_turn = False
             asked = [(p, a.question) for a in turn.ask if (p := self._resolve(live, a.agent)) is not None][:3]
-            live.waiting_for = [p.node_name for p, _q in asked]
+            live.waiting_for = [p.key for p, _q in asked]
             for p, question in asked:
                 live.ended_by = live.ended_by or self._end_reason(live)
                 if live.ended_by:

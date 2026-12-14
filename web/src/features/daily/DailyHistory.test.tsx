@@ -86,4 +86,17 @@ describe('DailyHistory', () => {
     expect(m.listDailies).toHaveBeenLastCalledWith('widgets', 20, 20)
     expect(screen.queryByRole('button', { name: /load more/i })).toBeNull()
   })
+
+  it('shows a daily once when a new one shifts the pages between Load more taps', async () => {
+    const first = Array.from({ length: 20 }, (_, i) => summaryRow(30 - i))
+    m.listDailies.mockImplementation(async (_repo: string, _limit: number, offset: number) =>
+      offset === 0
+        ? { items: first, total: 22, limit: 20, offset: 0 }
+        : { items: [summaryRow(11), summaryRow(10)], total: 22, limit: 20, offset }, // 11 was the last row of page 0
+    )
+    renderHistory()
+    await userEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    await waitFor(() => expect(screen.getAllByTestId('daily-status')).toHaveLength(21))
+    expect(screen.getAllByRole('link').filter((l) => l.getAttribute('href') === '/r/widgets/dailies/11')).toHaveLength(1)
+  })
 })

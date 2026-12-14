@@ -202,6 +202,15 @@ describe('DailyLivePage', () => {
     expect(screen.queryByTestId('daily-join-error')).toBeNull()
   })
 
+  it('hides the join note once the daily has ended', async () => {
+    m.joinDaily.mockRejectedValue(new HttpError(500, 'boom'))
+    renderPage()
+    expect(await screen.findByTestId('daily-join-error')).toBeInTheDocument()
+    await opened()
+    act(() => { src().send({ type: 'state', status: 'done', speaking: null, waiting_for: [], present: 0 }) })
+    await waitFor(() => expect(screen.queryByTestId('daily-join-error')).toBeNull())
+  })
+
   it('stays on the page when leaving fails, and leaves anyway when the daily has ended (409)', async () => {
     m.leaveDaily.mockRejectedValue(new HttpError(500, 'boom'))
     const { router } = renderPage()

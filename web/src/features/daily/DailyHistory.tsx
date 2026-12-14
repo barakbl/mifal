@@ -32,7 +32,7 @@ export function DailyHistory({ repo, activeId }: { repo: string; activeId?: numb
       />
     )
   }
-  const rows = q.data.pages.flatMap((p) => p.items)
+  const rows = q.data.pages.flatMap((p) => p.items).filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
   const total = q.data.pages[0]?.total ?? 0
   if (rows.length === 0) {
     return (
