@@ -1,0 +1,1049 @@
+{
+ "status": "ok",
+ "shots": [
+  {
+   "screen": "Map, one repo",
+   "state": "default view",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--default-view.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed out, all clusters",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--zoomed-out-all-clusters.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed in, readable boxes",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--zoomed-in-readable-boxes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "empty brain (a new repo)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--empty-brain.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "a repo with 300 notes",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "all healthy (no health counts)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "map-one-repo--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "default view",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--default-view.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed out, all clusters",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--zoomed-out-all-clusters.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed in, readable boxes",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--zoomed-in-readable-boxes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "empty brain (a new repo)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--empty-brain.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "a repo with 300 notes",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "all healthy (no health counts)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "map-one-repo--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "default view",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--default-view.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed out, all clusters",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--zoomed-out-all-clusters.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed in, readable boxes",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--zoomed-in-readable-boxes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "empty brain (a new repo)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--empty-brain.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "a repo with 300 notes",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "all healthy (no health counts)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "map-one-repo--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "default view",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--default-view.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed out, all clusters",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--zoomed-out-all-clusters.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "zoomed in, readable boxes",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--zoomed-in-readable-boxes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "empty brain (a new repo)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--empty-brain.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "a repo with 300 notes",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--error.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Map, one repo",
+   "state": "all healthy (no health counts)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "map-one-repo--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "several repos",
+   "viewport": "360",
+   "theme": "light",
+   "file": "whole-brain--several-repos.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with few notes",
+   "viewport": "360",
+   "theme": "light",
+   "file": "whole-brain--a-repo-with-few-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with 300 notes",
+   "viewport": "360",
+   "theme": "light",
+   "file": "whole-brain--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "several repos",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "whole-brain--several-repos.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with few notes",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "whole-brain--a-repo-with-few-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with 300 notes",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "whole-brain--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "several repos",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "whole-brain--several-repos.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with few notes",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "whole-brain--a-repo-with-few-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with 300 notes",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "whole-brain--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "several repos",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "whole-brain--several-repos.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with few notes",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "whole-brain--a-repo-with-few-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Whole brain",
+   "state": "a repo with 300 notes",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "whole-brain--a-repo-with-300-notes.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "matches highlighted",
+   "viewport": "360",
+   "theme": "light",
+   "file": "search-and-filters--matches-highlighted.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "no matches",
+   "viewport": "360",
+   "theme": "light",
+   "file": "search-and-filters--no-matches.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "filters applied (e.g. never opened)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "search-and-filters--filters-applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "matches highlighted",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "search-and-filters--matches-highlighted.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "no matches",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "search-and-filters--no-matches.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "filters applied (e.g. never opened)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "search-and-filters--filters-applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "matches highlighted",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "search-and-filters--matches-highlighted.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "no matches",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "search-and-filters--no-matches.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "filters applied (e.g. never opened)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "search-and-filters--filters-applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "matches highlighted",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "search-and-filters--matches-highlighted.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "no matches",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "search-and-filters--no-matches.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Search and filters",
+   "state": "filters applied (e.g. never opened)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "search-and-filters--filters-applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Overview",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--overview.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Usage",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--usage.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "History",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--history.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Links",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--links.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "full note text",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--full-note-text.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "re-check queued",
+   "viewport": "360",
+   "theme": "light",
+   "file": "side-panel--re-check-queued.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Overview",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--overview.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Usage",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--usage.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "History",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--history.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Links",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--links.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "full note text",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--full-note-text.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "re-check queued",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "side-panel--re-check-queued.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Overview",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--overview.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Usage",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--usage.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "History",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--history.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Links",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--links.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "full note text",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--full-note-text.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "re-check queued",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "side-panel--re-check-queued.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Overview",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--overview.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Usage",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--usage.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "History",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--history.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "Links",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--links.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "full note text",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--full-note-text.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Side panel",
+   "state": "re-check queued",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "side-panel--re-check-queued.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "1 hop",
+   "viewport": "360",
+   "theme": "light",
+   "file": "focus-mode--1-hop.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "2 hops",
+   "viewport": "360",
+   "theme": "light",
+   "file": "focus-mode--2-hops.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "1 hop",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "focus-mode--1-hop.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "2 hops",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "focus-mode--2-hops.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "1 hop",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "focus-mode--1-hop.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "2 hops",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "focus-mode--2-hops.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "1 hop",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "focus-mode--1-hop.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Focus mode",
+   "state": "2 hops",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "focus-mode--2-hops.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links only",
+   "viewport": "360",
+   "theme": "light",
+   "file": "edge-toggles--links-only.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links + used together",
+   "viewport": "360",
+   "theme": "light",
+   "file": "edge-toggles--links-used-together.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "all on",
+   "viewport": "360",
+   "theme": "light",
+   "file": "edge-toggles--all-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links only",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "edge-toggles--links-only.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links + used together",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "edge-toggles--links-used-together.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "all on",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "edge-toggles--all-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links only",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "edge-toggles--links-only.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links + used together",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "edge-toggles--links-used-together.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "all on",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "edge-toggles--all-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links only",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "edge-toggles--links-only.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "links + used together",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "edge-toggles--links-used-together.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Edge toggles",
+   "state": "all on",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "edge-toggles--all-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "counts shown",
+   "viewport": "360",
+   "theme": "light",
+   "file": "health-summary-strip--counts-shown.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "filter active (removable chip)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "health-summary-strip--filter-active.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "all healthy",
+   "viewport": "360",
+   "theme": "light",
+   "file": "health-summary-strip--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "counts shown",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "health-summary-strip--counts-shown.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "filter active (removable chip)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "health-summary-strip--filter-active.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "all healthy",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "health-summary-strip--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "counts shown",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "health-summary-strip--counts-shown.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "filter active (removable chip)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "health-summary-strip--filter-active.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "all healthy",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "health-summary-strip--all-healthy.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "counts shown",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "health-summary-strip--counts-shown.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "filter active (removable chip)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "health-summary-strip--filter-active.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Health summary strip",
+   "state": "all healthy",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "health-summary-strip--all-healthy.png",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}
