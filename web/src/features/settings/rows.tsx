@@ -457,6 +457,7 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
           ? `${MERGE_TESTS_LABELS[effective]} (set for this repo)`
           : `${MERGE_TESTS_LABELS[effective]} (default${reason ? `: ${reason}` : ''})`}
       </p>
+      <p data-testid="merge-tests-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
     </SettingRow>
   )
 }

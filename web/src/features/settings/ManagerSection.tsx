@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { TriangleAlertIcon } from 'lucide-react'
+import { ChevronRightIcon, TriangleAlertIcon } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -10,8 +11,10 @@ import { cn } from '@/lib/utils'
 import { describedBy, NumberField, SettingRow, useFieldIds } from './fields'
 import type { FormErrors, FormValues } from './forms'
 import { SectionCard } from './layout'
+import { MODEL_PRESETS } from './model'
 import { INHERIT, LEVELS, levelKey, MANAGER_NUMS, type ManagerNum, type ManagerScope } from './managerForm'
 
+const CUSTOM = 'custom'
 const GROUPS = ['Run', 'CI & merge', 'Board', 'Follow-up', 'Questions'] as const
 const LEVEL_LABEL: Record<ManagerLevel, string> = { off: 'Off', suggest: 'Suggest', auto: 'Auto' }
 
@@ -90,21 +93,39 @@ function TextField({ field, label, help, scope, values, set, errors, inherited }
   const key = `mgr_${field}`
   const err = errors[key]
   const value = values[key] ?? ''
+  const isPreset = MODEL_PRESETS.some((m) => m.value === value)
+  // a typed id that is not a known model, or an empty global value, starts in "Custom model id…"
+  const [custom, setCustom] = useState(() => (value === '' ? scope === 'global' : !isPreset))
+  const showCustom = custom || (value !== '' && !isPreset)
+  const items = [
+    ...(scope === 'repo' ? [{ value: INHERIT, label: `Inherit (${inherited ?? '…'})` }] : []),
+    ...MODEL_PRESETS.map((m) => ({ value: m.value as string, label: m.label })),
+    { value: CUSTOM, label: 'Custom model id…' },
+  ]
+  const selected = showCustom ? CUSTOM : value === '' ? INHERIT : value
+  const pick = (v: string) => {
+    if (v === CUSTOM) { setCustom(true); if (isPreset) set(key, ''); return }
+    setCustom(false)
+    set(key, v === INHERIT ? '' : v)
+  }
   return (
     <SettingRow label={label} htmlFor={f.id} descId={f.descId} error={err} testId={`row-mgr-${field}`} help={help}>
       <div className="space-y-1.5">
-        <Input
-          id={f.id}
-          data-testid={`settings-mgr-${field}`}
-          autoComplete="off"
-          spellCheck={false}
-          value={value}
-          placeholder={scope === 'repo' ? inherited : undefined}
-          aria-invalid={!!err || undefined}
-          aria-describedby={describedBy(f.descId, true, !!err)}
-          className="h-11 font-mono md:h-9"
-          onChange={(e) => set(key, e.target.value)}
-        />
+        <PickSelect id={f.id} testId={`settings-mgr-${field}-select`} describedby={describedBy(f.descId, true, !!err)} value={selected} items={items} onChange={pick} />
+        {showCustom && (
+          <Input
+            data-testid={`settings-mgr-${field}`}
+            aria-label={`${label}: custom model id`}
+            autoComplete="off"
+            spellCheck={false}
+            value={value}
+            placeholder={scope === 'repo' ? inherited : 'model id'}
+            aria-invalid={!!err || undefined}
+            aria-describedby={describedBy(f.descId, true, !!err)}
+            className="h-11 font-mono md:h-9"
+            onChange={(e) => set(key, e.target.value)}
+          />
+        )}
         {scope === 'repo' && value.trim() === '' && <InheritedNote field={field} text={inherited ?? '…'} />}
       </div>
     </SettingRow>
@@ -177,13 +198,15 @@ export function ManagerSection({ scope, values, set, errors, inherited }: Props)
     ? 'Watches this repo’s board for problems and suggests (or does) the fix. Leave a field to inherit the global value.'
     : 'Watches each board for problems and suggests (or does) the fix. Off by default; a repo can override all of this.'
   const common = { scope, values, set, errors }
+  const advancedErrors = ['mgr_sweep_interval_s', 'mgr_stuck_factor', 'mgr_max_auto_per_cause'].filter((k) => errors[k]).length
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const levelOf = (a: ManagerCatalogEntry): ManagerLevel => inherited?.levels[a.name] ?? a.default_level
   return (
     <SectionCard id="manager" title="Board manager" description={description}>
       <SwitchRow field="enabled" label="Board manager" testId="row-mgr-enabled" scope={scope} values={values} set={set} inherited={inherited?.enabled}
         help="Detects failed runs, red CI, stuck steps, questions and more, and asks an agent what to do. What it may do by itself is set per action below." />
       <SwitchRow field="paused" label="Pause" testId="row-mgr-paused" scope={scope} values={values} set={set} inherited={inherited?.paused}
-        help="While paused the manager only suggests; it applies nothing by itself. The board toolbar has the same switch." />
+        help="While paused the manager only suggests; it applies nothing by itself. The board toolbar has the same switch; resuming there clears this repo’s override." />
       <SwitchRow field="digest" label="Daily digest" testId="row-mgr-digest" scope={scope} values={values} set={set} inherited={inherited?.digest}
         help="Once a day, at the first sweep after 08:00 UTC, one inbox item (and a Telegram message) says what the manager handled alone yesterday, how many problems wait now and what it cost. Off by default." />
       <TextField field="model" label="Model" help="The model that analyses a problem." inherited={inherited?.model} {...common} />
@@ -213,8 +236,12 @@ export function ManagerSection({ scope, values, set, errors, inherited }: Props)
           })
         )}
       </div>
-      <details data-testid="mgr-advanced">
-        <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-5">Advanced</summary>
+      <details data-testid="mgr-advanced" className="group" open={advancedOpen || advancedErrors > 0} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
+        <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 px-4 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-5">
+          <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" aria-hidden />
+          Advanced
+          {advancedErrors > 0 && <span data-testid="mgr-advanced-errors" className="text-xs font-normal text-destructive">· {advancedErrors} {advancedErrors === 1 ? 'error' : 'errors'}</span>}
+        </summary>
         <div className="divide-y border-t">
           <NumField spec={MANAGER_NUMS.sweep_interval_s} inherited={inherited?.sweep_interval_s} {...common} />
           <NumField spec={MANAGER_NUMS.stuck_factor} inherited={inherited?.stuck_factor} {...common} />

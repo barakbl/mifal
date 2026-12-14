@@ -19,7 +19,8 @@ export function ManagerAutoWarning({ levels }: { levels: Levels }) {
       <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
       <p>
         The board manager applies <span className="font-mono">{risky.join(', ')}</span> by itself, without asking. Closing, cancelling and changing settings are
-        not always easy to take back: use Undo in the board toolbar, or set the action back to suggest.
+        not always easy to take back. Undo in the board toolbar covers only the most recent automatic action, for 24 hours, and does not restore a
+        closed issue’s local run history. Set the action back to suggest to stay in control.
       </p>
     </div>
   )

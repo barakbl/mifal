@@ -57,6 +57,7 @@ export interface SmokeCardView {
   setup_ticket: TogglesSetupTicket | null
   running: { id: string; started_at: string } | null
   last_run: SmokeLastRun | null
+  blocked_reason: 'deploying' | 'verify_open' | null
 }
 export interface SmokeRunView {
   id: string

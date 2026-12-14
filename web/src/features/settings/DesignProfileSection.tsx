@@ -1,5 +1,6 @@
 import { Hint } from '@/components/hint'
 import { useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { CircleCheckIcon, ImagePlusIcon, InfoIcon, LoaderCircleIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -41,9 +42,27 @@ function Screenshots({ repo, state }: { repo: string; state: DesignProfileState 
   const upload = useUploadProfileScreenshot(repo)
   const remove = useDeleteProfileScreenshot(repo)
   const full = state.screenshots.length >= MAX_SHOTS
-  const send = (files: FileList | File[]) => {
+  const [busy, setBusy] = useState(false)
+  // one at a time, one toast at the end: "3 of 5 added" instead of a toast per failed file
+  const send = async (files: FileList | File[]) => {
     const room = MAX_SHOTS - state.screenshots.length
-    for (const f of Array.from(files).slice(0, room)) upload.mutate(f)
+    const list = Array.from(files).slice(0, room)
+    if (list.length === 0 || busy) return
+    setBusy(true)
+    let added = 0
+    let firstError = ''
+    for (const f of list) {
+      try {
+        await upload.mutateAsync(f)
+        added += 1
+      } catch (e) {
+        if (!firstError) firstError = e instanceof Error ? e.message : 'Could not upload the screenshot'
+      }
+    }
+    setBusy(false)
+    if (added === list.length) { if (list.length > 1) toast.success(`${added} of ${list.length} added`) }
+    else if (list.length === 1) toast.error(firstError)
+    else toast.error(`${added} of ${list.length} added`, { description: firstError })
   }
   return (
     <div className="space-y-3 px-4 py-4 sm:px-5" data-testid="design-profile-shots">
@@ -73,15 +92,15 @@ function Screenshots({ repo, state }: { repo: string; state: DesignProfileState 
       <div
         onDragOver={(e) => { e.preventDefault(); if (!full) setOver(true) }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); if (!full) send(e.dataTransfer.files) }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); if (!full) void send(e.dataTransfer.files) }}
         className={cn('flex flex-wrap items-center gap-3 rounded-lg border border-dashed px-4 py-3', over && 'border-ring bg-accent/40')}
       >
         <input
           ref={input} type="file" accept={ACCEPT} multiple hidden data-testid="design-profile-file"
-          onChange={(e) => { if (e.target.files) send(e.target.files); e.target.value = '' }}
+          onChange={(e) => { if (e.target.files) void send(e.target.files); e.target.value = '' }}
         />
-        <Button type="button" variant="outline" className="max-md:h-11" disabled={full || upload.isPending} onClick={() => input.current?.click()}>
-          {upload.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <ImagePlusIcon aria-hidden />}
+        <Button type="button" variant="outline" className="max-md:h-11" disabled={full || busy} onClick={() => input.current?.click()}>
+          {busy ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <ImagePlusIcon aria-hidden />}
           Add screenshots
         </Button>
         <span className="text-xs text-muted-foreground">{full ? `That is the most (${MAX_SHOTS}): remove one to add another.` : 'or drop images here'}</span>

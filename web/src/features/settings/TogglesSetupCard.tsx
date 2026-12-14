@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleXIcon, ClipboardCopyIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCwIcon, ToggleRightIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/run-status'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
 import type { TogglesSetupView } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -20,29 +22,58 @@ function safeUrl(url: string | null | undefined): string | null {
   return url && /^https?:\/\//i.test(url) ? url : null
 }
 
-/** Copies one token on click. The value goes from the server to the clipboard and is never put in the page. */
+/** Copies one token on click. The value goes from the server to the clipboard and is never put in the page, except
+ *  when the browser refuses the clipboard: then it is shown once, in a field to copy by hand, until Done. */
 function CopyToken({ repo, which, label, name }: { repo: string; which: 'admin' | 'smoke'; label: string; name: string }) {
-  const copy = useMutation({
-    mutationFn: async () => {
-      const r = await api.revealTogglesToken(repo, which)
-      await navigator.clipboard.writeText(r.value)
-    },
-    onSuccess: () => toast.success(`Copied the ${label} token`),
-    onError: (e: Error) => toast.error('Could not copy the token', { description: e.message }),
-  })
+  const [busy, setBusy] = useState(false)
+  const [fallback, setFallback] = useState<string | null>(null)
+  const copy = async () => {
+    setBusy(true)
+    // the clipboard is asked inside the click, with the fetch still pending: Safari keeps the user gesture that way
+    const value = api.revealTogglesToken(repo, which).then((r) => r.value)
+    value.catch(() => undefined)
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': value.then((v) => new Blob([v], { type: 'text/plain' })) })])
+      } else {
+        await navigator.clipboard.writeText(await value)
+      }
+      toast.success(`Copied the ${label} token`)
+    } catch (e) {
+      try {
+        setFallback(await value)
+        toast.error('Could not copy the token', { description: 'Your browser refused. Copy it from the field below.' })
+      } catch {
+        toast.error('Could not copy the token', { description: (e as Error).message })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <li className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0 text-xs">
-        <code className="font-mono font-medium break-all">{label}</code>
-        <span className="text-muted-foreground"> — copies mifal’s stored value (<code className="font-mono break-all">{name}</code>)</span>
+    <li className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 text-xs">
+          <code className="font-mono font-medium break-all">{label}</code>
+          <span className="text-muted-foreground"> — copies mifal’s stored value (<code className="font-mono break-all">{name}</code>)</span>
+        </div>
+        <Button
+          type="button" variant="outline" size="sm" data-testid={`toggles-copy-${which}`} className="max-md:h-11"
+          disabled={busy} onClick={() => void copy()}
+          aria-label={`Copy the ${label} value`}
+        >
+          {busy ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <ClipboardCopyIcon aria-hidden />} Copy value
+        </Button>
       </div>
-      <Button
-        type="button" variant="outline" size="sm" data-testid={`toggles-copy-${which}`} className="max-md:h-11"
-        disabled={copy.isPending} onClick={() => copy.mutate()}
-        aria-label={`Copy the ${label} value`}
-      >
-        {copy.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <ClipboardCopyIcon aria-hidden />} Copy value
-      </Button>
+      {fallback !== null ? (
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+          <Input
+            readOnly ref={(el) => el?.focus()} value={fallback} data-testid={`toggles-fallback-${which}`} aria-label={`${label} value, shown once`}
+            className="h-11 min-w-0 flex-1 font-mono sm:h-9" onFocus={(e) => e.currentTarget.select()}
+          />
+          <Button type="button" variant="ghost" size="sm" data-testid={`toggles-fallback-done-${which}`} className="max-md:h-11" onClick={() => setFallback(null)}>Done</Button>
+        </div>
+      ) : null}
     </li>
   )
 }
@@ -119,9 +150,14 @@ export function TogglesSetupCard({ repo }: { repo: string }) {
     onSuccess: (v) => { put(v); toast.success(v.ticket ? `Opened setup ticket #${v.ticket.number}` : 'Toggle support is being set up') },
     onError: (e: Error) => toast.error('Could not start the setup', { description: e.message }),
   })
+  const [unchanged, setUnchanged] = useState(false)
   const check = useMutation({
     mutationFn: () => api.checkTogglesSetup(repo),
-    onSuccess: put,
+    onSuccess: (v) => {
+      const before = qc.getQueryData<TogglesSetupView>(qk.togglesSetup(repo))
+      setUnchanged(!!before && before.state === v.state && before.reason === v.reason && before.toggle_count === v.toggle_count)
+      put(v)
+    },
     onError: (e: Error) => toast.error('Check failed', { description: e.message }),
   })
   const view = q.data
@@ -152,8 +188,8 @@ export function TogglesSetupCard({ repo }: { repo: string }) {
           </Button>
         ) : null}
       </div>
-      <p role="status" aria-live="polite" className={check.isPending ? 'text-xs text-muted-foreground' : 'sr-only'}>
-        {check.isPending ? 'Checking…' : view?.checked_at ? `Checked ${new Date(view.checked_at).toLocaleTimeString()}` : ''}
+      <p role="status" aria-live="polite" data-testid="toggles-checked" className="text-xs text-muted-foreground empty:hidden">
+        {check.isPending ? 'Checking…' : view?.checked_at ? `Checked ${new Date(view.checked_at).toLocaleTimeString()}${unchanged ? ', no change' : ''}` : ''}
       </p>
       {q.isPending ? (
         <p role="status" className="text-xs text-muted-foreground">Checking the toggle service…</p>

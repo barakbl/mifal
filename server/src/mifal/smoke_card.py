@@ -17,7 +17,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from . import toggles
 from .config import Project
@@ -273,6 +273,19 @@ _state_lock = threading.Lock()
 _running: dict[str, SmokeRunning] = {}  # str(project.root) -> the run in flight
 
 
+_BLOCKED_TEXT = {"deploying": "prod is deploying: wait for it to finish", "verify_open": "a verify run is open: wait for it to finish"}
+
+
+def blocked_reason(src: Sources, svc: ProdService | None = None) -> Literal["deploying", "verify_open"] | None:
+    """Why "Run smoke now" would be refused right now: prod is deploying, or a verify run is open. One check for the
+    button's reason in the view and for `start_run`."""
+    if (svc or ProdService(src.project)).busy():
+        return "deploying"
+    if src.index is not None and any(r.kind == "verify" for r in src.index.active()):
+        return "verify_open"
+    return None
+
+
 def compute_view(src: Sources) -> SmokeCardView:
     """Blocking."""
     suite = read_suite(src.project, src.github)
@@ -290,6 +303,7 @@ def compute_view(src: Sources) -> SmokeCardView:
         setup_ticket=find_open_ticket(src),
         running=running,
         last_run=last_run(src),
+        blocked_reason=blocked_reason(src),
     )
 
 
@@ -355,10 +369,9 @@ def start_run(ctx: RepoContext) -> SmokeRunView:
     except SmokeConfigError as exc:
         raise SetupError(f"smoke needs the production URL: set it in the Production setup ({exc})", 422) from exc
     src = sources_of(ctx)
-    if svc.busy():
-        raise SetupError("prod is deploying: wait for it to finish", 409)
-    if src.index is not None and any(r.kind == "verify" for r in src.index.active()):
-        raise SetupError("a verify run is open: wait for it to finish", 409)
+    blocked = blocked_reason(src, svc)
+    if blocked:
+        raise SetupError(_BLOCKED_TEXT[blocked], 409)
     git, ref = _ref_of(project, src.github)
     if not ref:
         raise SetupError("the repo has no default branch to read the smoke tests from", 409)

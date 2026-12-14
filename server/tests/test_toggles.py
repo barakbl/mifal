@@ -385,3 +385,7 @@ def test_repo_has_no_ticket_smoke_specs():
     from pathlib import Path
 
     assert not (Path(__file__).resolve().parents[2] / "smoke" / "tickets").exists()
+
+
+def test_service_view_carries_the_cleanup_days():
+    assert tg.ServiceView(repo="r", name="r", reachable=True).cleanup_after_days == tg.CLEANUP_AFTER_DAYS

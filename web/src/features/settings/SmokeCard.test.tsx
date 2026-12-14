@@ -21,7 +21,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const BASE: SmokeCardView = {
   state: 'none', ref: 'origin/main', checks: 0, flows: 0, tickets: 0, error: '', prod_url_set: true, prod_configured: true,
-  setup_ticket: null, running: null, last_run: null,
+  setup_ticket: null, running: null, last_run: null, blocked_reason: null,
 }
 const view = (v: Partial<SmokeCardView>): SmokeCardView => ({ ...BASE, ...v })
 const TICKET = { number: 52, url: 'https://github.com/acme/widgets/issues/52', state: 'open' as const, run_status: 'running' as const, run_current: ['Coder'], pr: null }
@@ -172,5 +172,28 @@ describe('SmokeCard', () => {
     m.getSmokeCard.mockRejectedValue(new Error('boom'))
     renderIt()
     expect(await screen.findByTestId('smoke-error')).toHaveTextContent('boom')
+  })
+
+  it.each([
+    ['deploying', 'Prod is deploying'],
+    ['verify_open', 'A verify run is open'],
+  ] as const)('says why Run smoke now is blocked: %s', async (blocked_reason, text) => {
+    m.getSmokeCard.mockResolvedValue(view({ state: 'suite', checks: 3, blocked_reason }))
+    renderIt()
+    expect(await screen.findByTestId('smoke-run-reason')).toHaveTextContent(text)
+    expect(screen.getByTestId('smoke-run')).toBeDisabled()
+  })
+
+  it('run now: the result shows when it finished and can be dismissed', async () => {
+    m.getSmokeCard.mockResolvedValue(view({ state: 'suite', checks: 3 }))
+    m.runSmokeNow.mockResolvedValue(run({}))
+    m.getSmokeRun.mockResolvedValue(run({ state: 'done', finished_at: '2026-01-01T00:00:09Z', report: REPORT(0) }))
+    renderIt()
+    await userEvent.click(await screen.findByTestId('smoke-run'))
+    await screen.findByTestId('smoke-result', undefined, { timeout: 5000 })
+    expect(screen.getByTestId('smoke-run-finished')).toHaveTextContent('Finished')
+    await userEvent.click(screen.getByTestId('smoke-run-dismiss'))
+    expect(screen.queryByTestId('smoke-result')).toBeNull()
+    expect(screen.queryByTestId('smoke-run-dismiss')).toBeNull()
   })
 })

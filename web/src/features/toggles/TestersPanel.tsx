@@ -13,7 +13,7 @@ const IP_RE = /^[0-9a-fA-F:.]+$/
 function machineMessage(r: MachineIpResult) {
   switch (r.outcome) {
     case 'added': return `Added ${r.machine_ip ?? ''} as this machine`
-    case 'listed': return `Already a tester (as "${r.label ?? ''}")`
+    case 'listed': return `Already a tester (as "${r.label ?? ''}")${r.previous_ip ? ` · removed stale ${r.previous_ip}` : ''}`
     case 'unchanged': return `${r.machine_ip ?? ''} is already this machine`
     case 'updated': return `Updated: ${r.previous_ip ?? ''} → ${r.machine_ip ?? ''}`
   }
@@ -38,6 +38,7 @@ function Editor({ service }: { service: ServiceToggles }) {
     // the list changed on the server (refetch, hourly machine refresh): follow it unless there are unsaved edits
     const rowsJson = JSON.stringify(rows)
     setBase(serverJson)
+    setMachineResult(null)
     if (rowsJson === base || rowsJson === serverJson) {
       setRows(service.testers)
       setRemoteChanged(false)
@@ -45,6 +46,8 @@ function Editor({ service }: { service: ServiceToggles }) {
       setRemoteChanged(true)
     }
   }
+  // the result line describes the list as it was: any edit or reload of the list drops it
+  const edit = (next: Tester[]) => { setMachineResult(null); setRows(next) }
   const dirty = JSON.stringify(rows) !== serverJson
   const newIp = ip.trim()
   const badFormat = newIp !== '' && !IP_RE.test(newIp)
@@ -53,7 +56,7 @@ function Editor({ service }: { service: ServiceToggles }) {
 
   const add = () => {
     if (!newIp || invalid) return
-    setRows([...rows, { ip: newIp, label: label.trim() }])
+    edit([...rows, { ip: newIp, label: label.trim() }])
     setIp('')
     setLabel('')
   }
@@ -68,7 +71,8 @@ function Editor({ service }: { service: ServiceToggles }) {
       },
     })
   }
-  const submit = () =>
+  const submit = () => {
+    setMachineResult(null)
     save.mutate(
       { repo: service.repo, testers: rows },
       {
@@ -76,6 +80,7 @@ function Editor({ service }: { service: ServiceToggles }) {
         onError: (e) => toast.error('Could not save the testers', { description: (e as Error).message }),
       },
     )
+  }
 
   return (
     <div data-testid={`testers-${service.repo}`}>
@@ -97,13 +102,13 @@ function Editor({ service }: { service: ServiceToggles }) {
                 )}
                 <Input
                   aria-label={`Label for ${r.ip}`} value={r.label} maxLength={200} placeholder="Label"
-                  disabled={machine} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+                  disabled={machine} onChange={(e) => edit(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
                   className="min-w-32 flex-1 max-md:h-11"
                 />
                 <DisabledReason reason={machine ? 'Kept current automatically' : null}>
                   <Button
                     type="button" variant="ghost" size="icon" aria-label={`Remove ${r.ip}`} disabled={machine} className="max-md:size-11"
-                    onClick={() => setRows(rows.filter((_, j) => j !== i))}
+                    onClick={() => edit(rows.filter((_, j) => j !== i))}
                   >
                     <Trash2Icon />
                   </Button>
@@ -136,7 +141,7 @@ function Editor({ service }: { service: ServiceToggles }) {
         <Button type="button" onClick={submit} disabled={!dirty || save.isPending} data-testid="testers-save" className="max-md:h-11">
           {save.isPending ? 'Saving…' : 'Save testers'}
         </Button>
-        {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => { setRows(service.testers); setRemoteChanged(false) }}>Discard</Button>}
+        {dirty && <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => { edit(service.testers); setRemoteChanged(false) }}>Discard</Button>}
         <Button
           type="button" variant="outline" onClick={applyCurrentIp} disabled={dirty || machineIp.isPending}
           data-testid="tester-use-my-ip" className="max-md:h-11 sm:ml-auto"

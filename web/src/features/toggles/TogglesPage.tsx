@@ -61,6 +61,7 @@ function Unreachable({ service, onRetry, retrying }: { service: ServiceToggles; 
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-medium">{service.name} is unreachable</p>
         <p className="break-words text-xs text-muted-foreground">{service.error ?? 'No answer from the service.'}</p>
+        <p data-testid={`service-unreachable-orphans-${service.repo}`} className="text-xs text-muted-foreground">Its orphan smoke tests can’t be listed while it is down.</p>
       </div>
       <Button type="button" variant="outline" size="sm" className="max-md:h-11" onClick={onRetry} disabled={retrying}>
         <RotateCwIcon className={retrying ? 'animate-spin' : ''} /> Retry
@@ -250,11 +251,12 @@ function MifalSection({ a, mobile, fresh }: { a: Actions; mobile: boolean; fresh
 
 function OrphanSpecs({ service, a }: { service: ServiceToggles; a: Actions }) {
   const orphans = service.orphan_specs ?? []
+  const days = service.cleanup_after_days ?? 14
   if (orphans.length === 0) return null
   return (
     <section data-testid={`orphan-specs-${service.repo}`} className="rounded-xl border bg-card p-3.5" aria-label={`Orphan smoke tests of ${service.name}`}>
       <h3 className="text-sm font-semibold">Orphan smoke tests · {service.name}</h3>
-      <p className="mt-0.5 text-xs text-muted-foreground">Ticket specs whose toggle is gone or has been On for more than 14 days. Move each into a flow or delete it.</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">Ticket specs whose toggle is gone or has been On for more than {days} days. Move each into a flow or delete it.</p>
       <ul className="mt-2 divide-y">
         {orphans.map((o) => {
           const toggle = o.toggle ? service.toggles.find((t) => t.name === o.toggle) : undefined
@@ -264,7 +266,8 @@ function OrphanSpecs({ service, a }: { service: ServiceToggles; a: Actions }) {
             <li key={o.ticket} data-testid="orphan-spec" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
               <span className="min-w-0 text-sm">
                 <span className="font-mono text-[13px] break-all">smoke/tickets/{o.ticket}.spec.ts</span>
-                <span className="block text-xs text-muted-foreground">{o.reason === 'no-toggle' ? 'The toggle is gone' : `Toggle ${o.toggle} has been On for more than 14 days`}</span>
+                <span className="block text-xs text-muted-foreground">{o.reason === 'no-toggle' ? 'The toggle is gone' : `Toggle ${o.toggle} has been On for more than ${days} days`}</span>
+                {o.reason === 'no-toggle' && <span data-testid="orphan-no-toggle-hint" className="block text-xs text-muted-foreground">Move it into smoke/flows/ or delete it.</span>}
               </span>
               {row && (a.tickets[id] ? (
                 <a
@@ -331,6 +334,8 @@ export default function TogglesPage() {
   )
   const unreachable = services.filter((s) => !s.reachable && (!repoFilter || s.repo === repoFilter))
   const total = services.reduce((n, s) => n + s.toggles.length, 0)
+  const orphanServices = services.filter((s) => s.reachable && (!repoFilter || s.repo === repoFilter))
+  const orphanCount = orphanServices.reduce((n, s) => n + (s.orphan_specs?.length ?? 0), 0)
 
   const apply = (row: Row, to: ToggleState) => {
     const id = `${row.service.repo}-${row.toggle.name}`
@@ -406,8 +411,22 @@ export default function TogglesPage() {
               {filtered && (
                 <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => { setRepoFilter(''); setStateFilter('') }}>Clear filters</Button>
               )}
+              {orphanCount > 0 && (
+                <button
+                  type="button" data-testid="orphan-count"
+                  className="inline-flex items-center rounded-full bg-amber-500/15 px-3 text-xs font-medium ring-1 ring-inset ring-amber-500/40 max-md:min-h-11 md:h-8"
+                  onClick={() => document.getElementById('orphans')?.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}
+                >
+                  {orphanCount} orphan smoke {orphanCount === 1 ? 'test' : 'tests'}
+                </button>
+              )}
             </div>
             {unreachable.map((s) => <Unreachable key={s.repo} service={s} onRetry={() => void query.refetch()} retrying={query.isFetching} />)}
+            {orphanCount > 0 && (
+              <div id="orphans" data-testid="orphans" className="scroll-mt-24 space-y-3">
+                {orphanServices.map((s) => <OrphanSpecs key={s.repo} service={s} a={actions} />)}
+              </div>
+            )}
             {rows.length > 0 ? (
               mobile ? <Cards rows={rows} a={actions} /> : <Table rows={rows} a={actions} />
             ) : (
@@ -418,7 +437,6 @@ export default function TogglesPage() {
                 </p>
               </div>
             )}
-            {services.filter((s) => s.reachable && (!repoFilter || s.repo === repoFilter)).map((s) => <OrphanSpecs key={s.repo} service={s} a={actions} />)}
             <TestersPanel services={services} />
           </div>
         )}

@@ -92,6 +92,8 @@ class ServiceView(BaseModel):
     machine_ip: str | None = None
     ticket_specs: list[int] = []
     orphan_specs: list[OrphanSpec] = []
+    #: how long a toggle stays On before its ticket spec is an orphan (the page words it from this)
+    cleanup_after_days: int = CLEANUP_AFTER_DAYS
 
 
 class TogglesView(BaseModel):

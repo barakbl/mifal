@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { toast } from 'sonner'
 import { api } from '@/lib/api/client'
 import type { DesignProfileState } from '@/lib/api/types'
 import { DesignProfileSection } from './DesignProfileSection'
@@ -86,6 +87,21 @@ describe('DesignProfileSection', () => {
     await waitFor(() => expect(m.uploadProfileScreenshot).toHaveBeenCalledWith('widgets', file))
     await userEvent.click(screen.getByRole('button', { name: 'Remove screenshot home.png' }))
     await waitFor(() => expect(m.deleteProfileScreenshot).toHaveBeenCalledWith('widgets', 'aaaaaaaaaaaa.png'))
+  })
+
+  it('uploads several files one after the other and reports once', async () => {
+    m.getDesignProfile.mockResolvedValue(OK)
+    m.uploadProfileScreenshot
+      .mockResolvedValueOnce({ id: 'a'.repeat(12) + '.png', name: 'a.png', bytes: 1 })
+      .mockRejectedValueOnce(new Error('too big'))
+      .mockResolvedValueOnce({ id: 'c'.repeat(12) + '.png', name: 'c.png', bytes: 1 })
+    renderIt()
+    await screen.findByTestId('design-profile-file')
+    const files = ['a', 'b', 'c'].map((n) => new File([new Uint8Array([1])], `${n}.png`, { type: 'image/png' }))
+    await userEvent.upload(screen.getByTestId('design-profile-file'), files)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenCalledWith('2 of 3 added', { description: 'too big' })
+    expect(m.uploadProfileScreenshot).toHaveBeenCalledTimes(3)
   })
 
   it('disables adding at the limit', async () => {

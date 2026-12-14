@@ -170,6 +170,7 @@ describe('TogglesPage', () => {
   it.each([
     [{ outcome: 'added', machine_ip: '46.121.1.1', previous_ip: null, label: null }, 'Added 46.121.1.1 as this machine'],
     [{ outcome: 'listed', machine_ip: '46.121.1.1', previous_ip: null, label: 'Barak (owner)' }, 'Already a tester (as "Barak (owner)")'],
+    [{ outcome: 'listed', machine_ip: '46.121.1.1', previous_ip: '1.2.3.4', label: 'Barak (owner)' }, 'Already a tester (as "Barak (owner)") · removed stale 1.2.3.4'],
     [{ outcome: 'updated', machine_ip: '5.6.7.8', previous_ip: '1.2.3.4', label: null }, 'Updated: 1.2.3.4 → 5.6.7.8'],
     [{ outcome: 'unchanged', machine_ip: '127.0.0.1', previous_ip: null, label: null }, '127.0.0.1 is already this machine'],
   ])('use my current IP runs the refresh and says what happened (%#)', async (res, text) => {
@@ -180,6 +181,18 @@ describe('TogglesPage', () => {
     await userEvent.click(within(panel).getByTestId('tester-use-my-ip'))
     expect(await within(panel).findByTestId('tester-machine-result')).toHaveTextContent(text)
     expect(m.refreshMachineIp).toHaveBeenCalledWith('shop')
+  })
+
+  it('the result line goes away when the rows are edited', async () => {
+    m.getToggles.mockResolvedValue(view(service()))
+    m.refreshMachineIp.mockResolvedValue({ testers: [], outcome: 'unchanged', machine_ip: '127.0.0.1', previous_ip: null, label: null })
+    renderPage()
+    const panel = await screen.findByTestId('testers-panel')
+    await userEvent.click(within(panel).getByTestId('tester-use-my-ip'))
+    await within(panel).findByTestId('tester-machine-result')
+    await userEvent.type(within(panel).getByTestId('tester-ip'), '198.51.100.9')
+    await userEvent.click(within(panel).getByTestId('tester-add'))
+    expect(within(panel).queryByTestId('tester-machine-result')).toBeNull()
   })
 
   it('use my current IP is pending while the call runs', async () => {
@@ -272,11 +285,38 @@ describe('TogglesPage', () => {
     expect(await screen.findByTestId('orphan-ticket-shop-5')).toHaveAttribute('href', 'https://github.com/x/y/issues/99')
   })
 
+  it('words the days from the service and hints at what to do with a spec whose toggle is gone', async () => {
+    m.getToggles.mockResolvedValue(view(service({
+      cleanup_after_days: 21, toggles: [toggle({ name: 'old', ticket: 5, state: 'on', changed_at: daysAgo(30) })],
+      orphan_specs: [{ ticket: 5, toggle: 'old', reason: 'on-14d' }, { ticket: 9, toggle: null, reason: 'no-toggle' }],
+    })))
+    renderPage()
+    const box = await screen.findByTestId('orphan-specs-shop')
+    expect(box).toHaveTextContent('more than 21 days')
+    expect(box).not.toHaveTextContent('14 days')
+    expect(screen.getAllByTestId('orphan-no-toggle-hint')).toHaveLength(1)
+    expect(screen.getByTestId('orphan-no-toggle-hint')).toHaveTextContent('Move it into smoke/flows/ or delete it')
+  })
+
+  it('counts the orphans near the filters and puts them above the table; a down service says why it has none', async () => {
+    m.getToggles.mockResolvedValue(view(
+      service({ orphan_specs: [{ ticket: 9, toggle: null, reason: 'no-toggle' }, { ticket: 10, toggle: null, reason: 'no-toggle' }] }),
+      service({ repo: 'blog', name: 'blog', reachable: false, error: 'down', toggles: [], testers: [] }),
+    ))
+    renderPage()
+    expect(await screen.findByTestId('orphan-count')).toHaveTextContent('2 orphan smoke tests')
+    const orphans = screen.getByTestId('orphans')
+    const list = screen.getByTestId('toggles-list')
+    expect(orphans.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('service-unreachable-orphans-blog')).toHaveTextContent('can’t be listed while it is down')
+  })
+
   it('shows no orphan list without orphans', async () => {
     m.getToggles.mockResolvedValue(view(service()))
     renderPage()
     await screen.findByTestId('toggles-list')
     expect(screen.queryByTestId('orphan-specs-shop')).toBeNull()
+    expect(screen.queryByTestId('orphan-count')).toBeNull()
   })
 })
 

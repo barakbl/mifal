@@ -13,7 +13,7 @@ from test_manager_auto import AutoRuntime, stub
 from test_manager_detect import ctx  # noqa: F401  (fixture)
 
 from mifal.db import IssueRow
-from mifal.home import load_global_settings
+from mifal.home import load_global_settings, save_global_settings
 from mifal.runtime.manager import actions, apply, store
 from mifal.runtime.runindex import save_record
 from mifal.schemas import ACTION_NAMES, MoveIssueRequest, RepoSettings
@@ -307,7 +307,12 @@ def test_the_api_pauses_the_manager_and_undoes_an_action(client, ctx):
     assert client.put(f"{url}/pause", json={"paused": True}).json() == {"enabled": False, "paused": True, "waiting": 0}
     assert load_repo_settings(ctx.project).manager.paused is True
     assert client.put(f"{url}/pause", json={"paused": False}).json()["paused"] is False
-    assert load_repo_settings(ctx.project).manager.paused is False  # an explicit resume overrides a paused global
+    assert load_repo_settings(ctx.project).manager.paused is None  # resuming clears the override: inherit again
+    # a paused global would shadow a cleared override, so then the resume is an explicit False
+    g = load_global_settings(ctx.project.home)
+    save_global_settings(ctx.project.home, g.model_copy(update={"manager": g.manager.model_copy(update={"paused": True})}))
+    assert client.put(f"{url}/pause", json={"paused": False}).json()["paused"] is False
+    assert load_repo_settings(ctx.project).manager.paused is False
 
     assert client.post(f"{url}/events/999/undo").status_code == 404
     key = waiting(ctx, ticket=1)
