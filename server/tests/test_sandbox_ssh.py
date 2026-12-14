@@ -445,3 +445,44 @@ def test_the_fixture_yaml_is_valid(project, fake_ssh):
     make_ssh_sandbox(project)
     raw = yaml.safe_load((project.mifal_dir / "sandbox" / "remote" / "sandbox.yaml").read_text())
     assert SandboxConfig.model_validate(raw).tunnel is True
+
+
+def _tunnel(tmp_path: Path, monkeypatch) -> tuple[ssh.Tunnel, list[list[str]]]:
+    """A tunnel whose ssh never starts (Popen fails); the argv it tried is recorded."""
+    argvs: list[list[str]] = []
+
+    def popen(argv, **kw):
+        argvs.append(argv)
+        raise OSError("no ssh in tests")
+
+    monkeypatch.setattr(ssh.subprocess, "Popen", popen)
+    spec = SshSpec(host="box", remote_dir="/srv/app", remote_port=8000)
+    return ssh.Tunnel(spec, 18000, 8000, pid_file=tmp_path / "tunnel.pid"), argvs
+
+
+def test_the_tunnel_asks_ssh_for_keepalives(tmp_path, monkeypatch):
+    tunnel, argvs = _tunnel(tmp_path, monkeypatch)
+    assert "could not start ssh" in tunnel.open()
+    (argv,) = argvs
+    assert "ServerAliveInterval=15" in argv and "ServerAliveCountMax=3" in argv
+
+
+def test_a_leftover_tunnel_is_killed_on_the_next_open(tmp_path, monkeypatch):
+    tunnel, _ = _tunnel(tmp_path, monkeypatch)
+    (tmp_path / "tunnel.pid").write_text("424242")
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(ssh.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(ssh, "_is_ssh", lambda pid: True)
+    tunnel.open()
+    assert [pid for pid, _ in killed] == [424242]
+    assert not (tmp_path / "tunnel.pid").exists()
+
+
+def test_a_reused_pid_that_is_not_ssh_is_left_alone(tmp_path, monkeypatch):
+    tunnel, _ = _tunnel(tmp_path, monkeypatch)
+    (tmp_path / "tunnel.pid").write_text("424242")
+    killed: list[int] = []
+    monkeypatch.setattr(ssh.os, "killpg", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(ssh, "_is_ssh", lambda pid: False)
+    tunnel.open()
+    assert killed == [] and not (tmp_path / "tunnel.pid").exists()

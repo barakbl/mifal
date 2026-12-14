@@ -8,6 +8,7 @@ parameter, so the tests fake it.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -107,6 +108,28 @@ class Tailscale:
         proc = self._call(["serve", "status"])
         return (proc.stdout or proc.stderr or "").strip()
 
-    def is_serving(self) -> bool:
-        """Whether a serve entry exists on mifal's https port."""
-        return f":{HTTPS_PORT}" in self.serve_status()
+    def is_serving(self, port: int | None = None) -> bool:
+        """Whether mifal's own entry exists: the https `HTTPS_PORT` block that proxies to this server's port.
+
+        Without `port`, any entry on the https port counts (used to remove it)."""
+        return serves_status(self.serve_status(), port)
+
+
+def serves_status(status: str, port: int | None = None) -> bool:
+    """Parse `tailscale serve status` text for the https `HTTPS_PORT` entry (and its proxy target)."""
+    in_block = False
+    for raw in status.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if not raw[:1].isspace() and not line.startswith("|"):
+            head = line.split()[0]
+            in_block = head.startswith("https://") and re.search(rf":{HTTPS_PORT}$", head.rstrip("/")) is not None
+            if in_block and port is None:
+                return True
+            continue
+        if in_block and port is not None and " proxy " in f" {line} ":
+            target = line.split("proxy", 1)[1].strip()
+            if re.fullmatch(rf"https?://(127\.0\.0\.1|localhost):{port}/?", target):
+                return True
+    return False

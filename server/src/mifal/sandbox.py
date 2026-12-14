@@ -367,6 +367,7 @@ def start_and_wait(project: Project, target: Target, sha: str, worktree: Path, l
     if res.status == "ok" and target.local_port is not None:
         target.tunnel = sandbox_ssh.Tunnel(
             target.cfg, target.local_port, target.port, redactor(project, target.cfg),
+            pid_file=sandbox_dir(project, target.name) / "tunnel.pid",
         )
         why = target.tunnel.open()
         if why:

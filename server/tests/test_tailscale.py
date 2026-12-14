@@ -75,3 +75,39 @@ def test_serve_failure_is_an_error():
 def test_allowed_logins_owner_first_and_deduped():
     node = TsNode("a.ts.net", "me@example.com")
     assert allowed_logins(node, ["Other@x.com", "me@example.com", " "]) == ["me@example.com", "other@x.com"]
+
+
+MINE = "https://mac.tail1234.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n"
+
+
+def serving(status: str, port: int | None) -> bool:
+    return Tailscale(_StatusFake(status)).is_serving(port)
+
+
+class _StatusFake(Fake):
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def __call__(self, args):
+        if args[1:3] == ["serve", "status"]:
+            return subprocess.CompletedProcess(args, 0, self.text, "")
+        return super().__call__(args)
+
+
+def test_is_serving_needs_our_entry_and_port():
+    assert serving(MINE, 8765)
+    assert serving(MINE, None)
+    assert not serving(MINE, 8766)
+    assert not serving(MINE, 876)  # not a prefix match
+    assert not serving("", 8765)
+
+
+def test_is_serving_ignores_a_foreign_backend_on_8443():
+    foreign = "https://mac.tail1234.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:8443\n"
+    assert not serving(foreign, 8443)
+    assert not serving(foreign, None)
+    both = foreign + "\n" + MINE
+    assert serving(both, 8765)
+    other_port = "https://mac.tail1234.ts.net:9443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n"
+    assert not serving(other_port, 8765)

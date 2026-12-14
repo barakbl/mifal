@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -297,7 +298,8 @@ def test_other_platform_prints_plain_command(env) -> None:
     assert not svc.plist.exists() and svc.launchctl.calls == []
 
 
-def test_live_owner_refused(env) -> None:
+def test_live_owner_refused(env, monkeypatch) -> None:
+    monkeypatch.setattr(service, "http_get_json", lambda url: {"status": "ok"})
     svc, out = env
     svc.home.mkdir()
     service.write_server_file(svc.home, host="127.0.0.1", port=8765, how="dev --reload", pid=os.getppid())
@@ -316,6 +318,38 @@ def test_stale_owner_ignored(tmp_path: Path) -> None:
     assert service.live_owner(tmp_path) is None
 
 
+def test_alive_pid_without_a_health_answer_is_stale(tmp_path: Path) -> None:
+    seen: list[str] = []
+    service.write_server_file(tmp_path, host="127.0.0.1", port=8765, how="manual", pid=os.getppid())
+    assert service.live_owner(tmp_path, probe=lambda url: seen.append(url)) is None  # a reused pid
+    assert seen == ["http://127.0.0.1:8765/api/health"]
+
+
+def test_alive_pid_with_a_health_answer_is_the_owner(tmp_path: Path) -> None:
+    service.write_server_file(tmp_path, host="0.0.0.0", port=9, how="manual", pid=os.getppid())
+    seen: list[str] = []
+    owner = service.live_owner(tmp_path, probe=lambda url: seen.append(url) or {"status": "ok"})
+    assert owner is not None and owner["pid"] == os.getppid()
+    assert seen == ["http://127.0.0.1:9/api/health"]
+
+
+def test_alive_pid_without_a_port_is_trusted(tmp_path: Path) -> None:
+    service.server_file(tmp_path).write_text(json.dumps({"pid": os.getppid(), "how": "manual"}), encoding="utf-8")
+    assert service.live_owner(tmp_path, probe=lambda url: None) is not None
+
+
+def test_serves_tailnet_passes_the_configured_port(env, monkeypatch) -> None:
+    from mifal import tailscale
+
+    svc, _ = env
+    svc.tailscale_check = None
+    seen: list[int | None] = []
+    monkeypatch.setattr(tailscale.Tailscale, "is_serving", lambda self, port=None: seen.append(port) or True)
+    monkeypatch.setattr(svc, "_configured_address", lambda: ("127.0.0.1", 9123))
+    assert svc._serves_tailnet() is True
+    assert seen == [9123]
+
+
 def test_own_pid_is_not_an_owner_and_clear(tmp_path: Path) -> None:
     service.write_server_file(tmp_path, host="h", port=1, how="manual")
     assert service.live_owner(tmp_path) is None  # same pid: a re-exec
@@ -331,6 +365,7 @@ def test_how_started() -> None:
 
 @pytest.mark.parametrize("command", ["serve", "ui"])
 def test_serve_refuses_a_second_server(tmp_path: Path, monkeypatch, command: str) -> None:
+    monkeypatch.setattr(service, "http_get_json", lambda url: {"status": "ok"})
     home = tmp_path / "home"
     monkeypatch.setenv("MIFAL_HOME", str(home))
     home.mkdir()
