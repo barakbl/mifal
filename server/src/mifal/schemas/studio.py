@@ -552,8 +552,9 @@ class SplitDraft(BaseModel):
     body: str = Field("", max_length=60000)
     #: the keys of the drafts that must finish first
     blocked_by: list[str] = Field(default_factory=list, max_length=20)
-    #: the screens and states it covers (for the screenshot list of the body)
-    screens: list[SplitScreen] = Field(default_factory=list, max_length=30)
+    #: the screens and states it covers (for the screenshot list of the body). The one-ticket fallback lists every
+    #: screen x state of the brief, so the cap is generous (a 45-state brief failed Finish with a 500 at 30)
+    screens: list[SplitScreen] = Field(default_factory=list, max_length=200)
     #: the repo's default development workflow, until the person picks another
     workflow: str | None = None
     start: bool = False
