@@ -241,7 +241,7 @@ export function RunHeader({
           )}
           {r.status === 'waiting' && (
             <span data-testid="waiting-note" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand">
-              {r.kind === 'verify' ? 'Waiting for your approval' : 'Waiting for your answer'}
+              {r.kind === 'verify' ? 'Waiting for your approval' : r.kind === 'umbrella' ? 'Parked: wakes on a sibling event' : 'Waiting for your answer'}
             </span>
           )}
           {r.status === 'queued' && (
