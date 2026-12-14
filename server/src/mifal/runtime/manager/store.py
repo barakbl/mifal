@@ -72,7 +72,7 @@ def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Itera
     with Session(engine) as s:
         rows = s.exec(select(ManagerProblemRow).where(col(ManagerProblemRow.state).in_(UNRESOLVED))).all()
         for row in rows:
-            if row.key in seen or row.kind in skip or row.kind == DIGEST_KIND:
+            if row.key in seen or row.kind in skip or row.kind in (DIGEST_KIND, "inspector"):
                 continue
             row.state = "resolved"
             s.add(row)

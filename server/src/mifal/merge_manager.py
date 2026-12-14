@@ -1002,7 +1002,7 @@ def run(
                     # a stacked card waits in place while the next one goes: its base PR merges first
                     stacked = card_run.stack_on or 0
                     if card_run.stack_hold is not None:
-                        detail = f"{card_run.stack_hold.reason}: the stack is paused."
+                        detail = card_run.stack_hold.card_text()
                     else:
                         detail = f"after #{card_run.stack_on}, stacked"
                         if _base_merged(hub, engine, card_run):

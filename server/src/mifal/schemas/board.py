@@ -14,6 +14,7 @@ from .risk import EffectiveRisk
 from .runs import ExpectedCard, PrRef, RunError, RunSummary
 from .runtime import RuntimeStatus
 from .triage import TriageSuggestion
+from .inspector import CardSuggestion
 from .stack import StackHold, SubTicket
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
 
@@ -180,6 +181,8 @@ class BoardCard(BaseModel):
     sub_tickets: list[SubTicket] = Field(default_factory=list)
     stack_enabled: bool | None = None
     stack_hold: StackHold | None = None
+    #: umbrellas: the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet
+    inspector_suggestion: CardSuggestion | None = None
 
 
 class Board(BaseModel):

@@ -182,8 +182,8 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             if web_item is not None:
                 out.append(web_item)
         if status == "waiting":
-            if run.status != "waiting" or run.wait_reason == "usage_limit":
-                continue  # a continuing run after an answer, or paused by the Claude limit: nothing waits for the owner now
+            if run.status != "waiting" or run.wait_reason == "usage_limit" or run.kind == "umbrella":
+                continue  # (the parked umbrella inspector asks nothing: its suggestions are manager items) a continuing run after an answer, or paused by the Claude limit: nothing waits for the owner now
             question = _question(index, run, base, run_link)
             if question is not None:
                 out.append(question)
@@ -477,9 +477,14 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
     from .runtime.manager import store
     from .settings import manager_enabled
 
-    if not manager_enabled(ctx.project):
-        return [], set()
+    from .settings import load_settings
+
+    manager_on = manager_enabled(ctx.project)
+    if not manager_on and not load_settings(ctx.project).umbrellas:
+        return [], set()  # nothing to list: no query
     rows = store.list_problems(ctx.engine, "waiting_owner")
+    if not manager_on:  # the umbrella inspector's suggestions need no board manager (the umbrellas toggle gates them)
+        rows = [r for r in rows if r.kind == "inspector"]
     if not rows:
         return [], set()
     with Session(ctx.engine) as s:

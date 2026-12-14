@@ -35,6 +35,7 @@ from .. import disk
 from .states import is_failed_or_cancelled, is_live
 from ..db import IssueRow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
+from .executor import HOLD_REASONS
 from ..settings import load_settings
 from .check_slots import check_env, check_slot, slots_dir
 from .paths import issue_branch
@@ -826,17 +827,44 @@ class Stacker:
         key = (rec.ticket, rec.seq)
         task, executor = rt._run_tasks.get(key), rt._executors.get(key)
         if task is not None and executor is not None:
-            executor.pause_for_stack(hold)  # the executor ends `waiting` itself (no failed label)
+            executor.pause_with_hold(hold)  # the executor ends `waiting` itself (no failed label)
             self._waits.append(task)  # waited for by `_drain`, outside the tick's lock (#780)
             return
         fresh = rt.index.load(rec.ticket, rec.seq)
         if is_live(fresh.status):  # no executor: stop it on the files
-            rt._end_unstarted(fresh, "stack_paused", hold.reason, status="cancelled")
+            rt._end_unstarted(fresh, HOLD_REASONS[hold.kind], hold.reason, status="cancelled")
             fresh = rt.index.load(rec.ticket, rec.seq)
             fresh.status, fresh.finished_at = "waiting", None
         fresh.stack_hold = hold
-        self._event(fresh, "stack.paused", hold.reason, blocker=hold.blocker)
+        if hold.kind == "inspector":
+            self._event(fresh, "run.held", hold.reason, umbrella=hold.umbrella)
+        else:
+            self._event(fresh, "stack.paused", hold.reason, blocker=hold.blocker)
         self._store(fresh)
+
+    async def hold_run(self, rec: RunRecord, hold: StackHold) -> RunRecord:
+        """Hold one run for a reason that is not a failed blocker (the umbrella inspector's pause, approved by the
+        owner): a live run stops at once and ends `waiting`; `release_hold` lets it go on."""
+        async with self._lock:
+            await self._hold(rec, hold)
+        await self._drain()
+        fresh = self.rt.index.load(rec.ticket, rec.seq)
+        if fresh.stack_hold is None:  # the run parked on its own just before the signal: the hold goes on its files
+            fresh.stack_hold = hold
+            self._event(fresh, "run.held", hold.reason, umbrella=hold.umbrella)
+            self._store(fresh)
+        return fresh
+
+    async def release_hold(self, number: int) -> RunRecord:
+        """Clear an inspector hold (Resume / Undo). A stack hold is refused: it has its own three actions."""
+        rec = self.rt.index.latest_for_issue(number)
+        if rec is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        if rec.stack_hold is None or rec.stack_hold.kind != "inspector":
+            raise ValueError(f"The run of #{number} is not paused by the umbrella inspector")
+        async with self._lock:
+            await self._resume(rec)
+        return self.rt.index.latest_for_issue(number) or rec
 
     def _healthy(self, blocker: int) -> bool:
         latest = self.rt.index.latest_for_issue(blocker)
@@ -847,7 +875,7 @@ class Stacker:
 
     async def _resume_healed(self) -> None:
         for rec in self.stacked_runs():
-            if rec.stack_hold is not None and self._healthy(rec.stack_hold.blocker):
+            if rec.stack_hold is not None and rec.stack_hold.kind == "stack" and self._healthy(rec.stack_hold.blocker):
                 await self._resume(rec)
 
     async def _resume(self, rec: RunRecord) -> None:
@@ -859,7 +887,10 @@ class Stacker:
         if parked:
             end_wait(fresh)
             fresh.status, fresh.finished_at = "cancelled", now_iso()
-        self._event(fresh, "stack.resumed", f"Blocker #{hold.blocker if hold else '?'} passed review again: resumed")
+        if hold is not None and hold.kind == "inspector":
+            self._event(fresh, "run.released", "The umbrella inspector's pause was lifted: resumed")
+        else:
+            self._event(fresh, "stack.resumed", f"Blocker #{hold.blocker if hold else '?'} passed review again: resumed")
         self._store(fresh)
         if not parked:
             return
@@ -869,6 +900,12 @@ class Stacker:
                 rt.create_run("issue", fresh.ticket, detail, resume=fresh)
         except ValueError as exc:  # stopped between two steps: nothing to resume from
             log.warning("stack: could not resume #%s: %s", fresh.ticket, exc)
+            if hold is not None and hold.kind == "inspector":  # the pause was the owner's: start the run again, do not fail it
+                try:
+                    await rt.retry_issue(int(fresh.ticket), "scratch", ask_replace=False)
+                    return
+                except (ValueError, LookupError) as again:
+                    log.warning("stack: could not restart #%s: %s", fresh.ticket, again)
             fresh.status = "failed"
             self._store(fresh)
 
@@ -878,7 +915,7 @@ class Stacker:
         rec = self.rt.index.latest_for_issue(number)
         if rec is None:
             raise LookupError(f"Issue #{number} has no runs")
-        if rec.stack_on is None or rec.stack_hold is None:
+        if rec.stack_on is None or rec.stack_hold is None or rec.stack_hold.kind != "stack":
             raise ValueError(f"The run of #{number} is not paused on a failed blocker")
         return rec
 
@@ -914,7 +951,8 @@ class Stacker:
         """Cancel every run stacked on the failed blocker of this paused run (this one included)."""
         rec = self._paused(number)
         assert rec.stack_hold is not None
-        victims = [r for r in self.walk(self.stacked_runs(), rec.stack_hold.blocker) if r.stack_hold is not None]
+        victims = [r for r in self.walk(self.stacked_runs(), rec.stack_hold.blocker)
+                   if r.stack_hold is not None and r.stack_hold.kind == "stack"]
         out: list[RunRecord] = []
         async with self._lock:
             for victim in reversed(victims):  # the top first: nothing is left stacked on a run that is gone

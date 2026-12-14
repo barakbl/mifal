@@ -2,6 +2,7 @@ import type { CheckResult } from './agents'
 import type { BaseHealth, MergeOutcomeKind } from './merge'
 import type { ProdVerifyMode, VerifyInfo } from './prod'
 import type { EffectiveRisk, ReviewKind, Risk } from './review'
+import type { CardSuggestion } from './inspector'
 import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, SubTicket, Verdict } from './runs'
 import type { RuntimeStatus } from './runtime'
 import type { Effort, NodeType } from './workflow'
@@ -179,6 +180,8 @@ export interface BoardCard {
   sub_tickets?: SubTicket[]
   stack_enabled?: boolean | null
   stack_hold?: StackHold | null
+  /** the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet (#829) */
+  inspector_suggestion?: CardSuggestion | null
 }
 
 export type SandboxHold = 'smoke_failed' | 'cannot_start' | 'crash'

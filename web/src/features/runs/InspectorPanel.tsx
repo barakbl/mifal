@@ -1,12 +1,12 @@
 // The umbrella run, the flight inspector (#828): the cross-ticket map, the journal, the notes it sent (with Undo) and
 // what it chose not to act on.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageSquareIcon, RadarIcon, Undo2Icon } from 'lucide-react'
+import { CheckIcon, MessageSquareIcon, PauseCircleIcon, RadarIcon, RefreshCwIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { api, qk } from '@/lib/api/client'
-import type { InspectorNote, InspectorView, RunRecord } from '@/lib/api/types'
+import type { InspectorNote, InspectorSuggestion, InspectorView, RunRecord } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 function errMsg(e: unknown): string {
@@ -18,6 +18,50 @@ function stateOf(n: InspectorNote, view: InspectorView): { label: string; tone: 
   if (n.state === 'hidden' || undone) return { label: 'Undone', tone: 'bg-muted text-muted-foreground' }
   if (n.state === 'pending') return { label: 'Suggested', tone: 'bg-status-warn/15 text-status-warn-text' }
   return { label: 'Sent', tone: 'bg-status-ok/15 text-status-ok-text' }
+}
+
+const SUGGESTION_STATE: Record<InspectorSuggestion['state'], { label: string; tone: string }> = {
+  waiting: { label: 'Needs your decision', tone: 'bg-status-warn/15 text-status-warn-text' },
+  approved: { label: 'Approved', tone: 'bg-status-ok/15 text-status-ok-text' },
+  dismissed: { label: 'Dismissed', tone: 'bg-muted text-muted-foreground' },
+}
+
+/** One pause or re-plan the inspector suggests (#829): the reason, the evidence, the affected ticket, Approve / Dismiss. */
+function SuggestionCard({
+  s, busy, onApprove, onDismiss, onUndo,
+}: { s: InspectorSuggestion; busy: boolean; onApprove: () => void; onDismiss: () => void; onUndo: () => void }) {
+  const st = s.undone ? { label: 'Undone', tone: 'bg-muted text-muted-foreground' } : SUGGESTION_STATE[s.state]
+  const Icon = s.kind === 'pause' ? PauseCircleIcon : RefreshCwIcon
+  const what = s.kind === 'pause' ? 'Pause' : 'Send back for a new plan'
+  return (
+    <li data-testid="inspector-suggestion" data-state={s.state} className="space-y-1.5 rounded-md border bg-background px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="font-medium">{what}: #{s.sibling}</span>
+        {s.source != null && <span className="text-xs text-muted-foreground">after a change in #{s.source}</span>}
+        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.tone}`}>{st.label}</span>
+      </div>
+      <p className="break-words" data-testid="inspector-suggestion-reason">{s.reason}</p>
+      <p className="text-xs break-words text-muted-foreground" data-testid="inspector-suggestion-evidence">
+        Evidence: {s.evidence.length > 0 ? s.evidence.join(', ') : 'none'}.{s.result && ` ${s.result}`}
+      </p>
+      {s.state === 'waiting' && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" className="max-md:h-11" disabled={busy} onClick={onApprove} data-testid="inspector-approve">
+            <CheckIcon aria-hidden /> Approve
+          </Button>
+          <Button size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={onDismiss} data-testid="inspector-dismiss">
+            <XIcon aria-hidden /> Dismiss
+          </Button>
+        </div>
+      )}
+      {s.state === 'approved' && !s.undone && s.event_id != null && (
+        <Button size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={onUndo} data-testid="inspector-suggestion-undo">
+          <Undo2Icon aria-hidden /> Undo
+        </Button>
+      )}
+    </li>
+  )
 }
 
 export function InspectorPanel({ record }: { record: RunRecord }) {
@@ -37,6 +81,16 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
     onSuccess: (r) => { toast.success(r.message || 'Note sent'); void refresh() },
     onError: (e) => toast.error('Could not send the note', { description: errMsg(e) }),
   })
+  const approve = useMutation({
+    mutationFn: (key: string) => api.applyManagerOption(repo, key, 0),
+    onSuccess: (r) => { toast.success(r.message || 'Done'); void refresh(); void qc.invalidateQueries({ queryKey: ['repo', repo] }) },
+    onError: (e) => toast.error('Could not approve', { description: errMsg(e) }),
+  })
+  const dismiss = useMutation({
+    mutationFn: (key: string) => api.dismissManagerProblem(repo, key),
+    onSuccess: () => { toast.success('Dismissed: not suggested again for this cause'); void refresh(); void qc.invalidateQueries({ queryKey: ['repo', repo] }) },
+    onError: (e) => toast.error('Could not dismiss', { description: errMsg(e) }),
+  })
   if (record.kind !== 'umbrella') return null
   const view = q.data
   return (
@@ -54,6 +108,24 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
 
       {view && (
         <>
+          {(view.suggestions?.length ?? 0) > 0 && (
+            <div data-testid="inspector-suggestions" className="space-y-1.5">
+              <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Pause and re-plan suggestions</h3>
+              <ul className="space-y-2">
+                {view.suggestions.map((s) => (
+                  <SuggestionCard
+                    key={s.key}
+                    s={s}
+                    busy={approve.isPending || dismiss.isPending || undo.isPending}
+                    onApprove={() => approve.mutate(s.key)}
+                    onDismiss={() => dismiss.mutate(s.key)}
+                    onUndo={() => undo.mutate(s.event_id!)}
+                  />
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div data-testid="inspector-map" className="space-y-1.5">
             <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Cross-ticket map</h3>
             {view.map_md.trim() ? <div className="rounded-md border bg-background px-3 py-2"><MarkdownPreview source={view.map_md} /></div>

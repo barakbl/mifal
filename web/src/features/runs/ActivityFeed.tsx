@@ -52,6 +52,8 @@ const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   'stack.retargeted': { icon: GitBranchIcon, tone: 'text-status-ok-text' },
   'stack.paused': { icon: AlertTriangleIcon, tone: 'text-status-warn-text' },
   'stack.resumed': { icon: PlayIcon, tone: 'text-status-active-text' },
+  'run.held': { icon: AlertTriangleIcon, tone: 'text-status-warn-text' },
+  'run.released': { icon: PlayIcon, tone: 'text-status-active-text' },
   'usage_limit.hit': { icon: TimerOffIcon, tone: 'text-status-warn-text' },
   'usage_limit.paused': { icon: TimerOffIcon, tone: 'text-status-warn-text' },
   'usage_limit.resumed': { icon: PlayIcon, tone: 'text-status-active-text' },

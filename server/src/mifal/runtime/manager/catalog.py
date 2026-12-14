@@ -39,6 +39,13 @@ _META: dict[str, tuple[str, str, str]] = {
     "note_sibling": (
         "Board", "The umbrella inspector tells a sibling ticket that another sub-ticket's change affects it.",
         "Undo hides the note and drops it from the sibling run's next prompt."),
+    "pause_run": (
+        "Board", "The umbrella inspector pauses a sibling's run because it would build on something that is no longer true.",
+        "Undo lifts the pause and the run goes on."),
+    "replan": (
+        "Board", "The umbrella inspector sends a sibling back to its Planner with a note (mid-run: at the next step; open PR: "
+        "a feedback run; merged: a follow-up ticket).",
+        "Undo cancels the new run if it has not started; a stopped run cannot be put back."),
 }
 if tuple(_META) != tuple(ACTION_NAMES) or any(g not in GROUPS for g, _, _ in _META.values()):
     raise RuntimeError("the action UI catalog and the ManagerAction schema differ")
