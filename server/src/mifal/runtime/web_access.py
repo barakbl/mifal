@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import socket
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,13 @@ def _private_host(host: str) -> bool:
     h = host.strip("[]")
     if h == "localhost" or h.endswith((".localhost", ".local", ".internal")):
         return True
+    parts = h.split(".")
+    if all(re.fullmatch(r"0x[0-9a-f]*|[0-9]+", p) for p in parts):
+        # decimal, hex, octal and short forms (2130706433, 0x7f.1, 0177.0.0.1, 127.1): curl reads them as IPv4 (inet_aton)
+        try:
+            return not ipaddress.IPv4Address(socket.inet_aton(h)).is_global
+        except OSError:
+            return True  # all-numeric but not an address curl would resolve the usual way: refuse
     try:
         ip = ipaddress.ip_address(h)
     except ValueError:

@@ -114,6 +114,16 @@ def test_host_allowed_exact_and_suffix() -> None:
     assert not p.host_allowed("mako.co.il") and not p.host_allowed("evilmako.co.il")
 
 
+@pytest.mark.parametrize("host", ["2130706433", "0x7f.1", "0177.0.0.1", "127.1", "10.1", "0xa000001", "127.0.0.1"])
+def test_open_policy_refuses_numeric_private_hosts(host: str) -> None:
+    assert not wa.WebAccess(open=True).host_allowed(host)
+
+
+def test_open_policy_allows_real_hosts() -> None:
+    p = wa.WebAccess(open=True)
+    assert p.host_allowed("example.com") and p.host_allowed("8.8.8.8")
+
+
 # ---- the guard ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("cmd", [
@@ -124,6 +134,7 @@ def test_host_allowed_exact_and_suffix() -> None:
     "curl -X GET --url https://example.org/x",
     "curl -s https://example.org/x 2>&1",
     "grep -rn curl .",
+    "grep curl src/",
     "which curl",
     "command -v wget",
     "git log --grep=wget",
@@ -177,6 +188,11 @@ def test_guard_allows(cmd: str, step_dir: Path, tmp_path: Path) -> None:
     ("sudo curl https://example.org/x", "first word"),
     ("time wget -O - https://example.org/x", "first word"),
     ("nice -n 5 curl https://example.org/x", "first word"),
+    ("timeout 30 curl -d x https://example.org/x", "first word"),
+    ("find . -exec curl https://example.org/x \\;", "first word"),
+    ("stdbuf -o0 curl https://example.org/x", "first word"),
+    ("setsid curl https://example.org/x", "first word"),
+    ("ionice -c3 curl https://example.org/x", "first word"),
     ("LD_PRELOAD=x.so wget -O - https://example.org/x", "first word"),
     ("echo hi; curl https://other.org/x", "one simple command"),
     ("curl -s https://example.org/x | head", "one simple command"),
