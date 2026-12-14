@@ -1,6 +1,5 @@
-import { memo } from 'react'
+import { memo, useContext } from 'react'
 import { useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/react'
-import { useContext } from 'react'
 import { MapDecor } from './decor'
 import { useLod } from './useLod'
 
