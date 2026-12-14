@@ -16,7 +16,7 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
     <PanelShell
       testid="model-tips-panel"
       title="Model tips"
-      hint="The Planner's advice for the Coder's model and effort against what ran. Advice only: nothing applies it."
+      hint="The Planner's advice for the Coder's model and effort against what ran, and the runs where you chose the model yourself. The tip is advice only: nothing applies it."
     >
       <div className="space-y-4">
         {groups.map((g) => (
@@ -50,7 +50,8 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
                         </Link>
                       </th>
                       <td className={cn(cell, 'max-w-64 whitespace-normal')}>
-                        <div>{r.tip}</div>
+                        <div>{r.owner_change ? `You chose ${r.owner_change}` : r.tip}</div>
+                        {r.owner_change && r.tip && <div className="text-xs text-muted-foreground" data-testid="model-tips-followed">{r.followed_tip ? 'Followed the tip' : 'Not the tip'}: {r.tip}</div>}
                         {r.why && <div className="text-xs text-muted-foreground" data-testid="model-tips-why">{r.why}</div>}
                       </td>
                       <td className={cell}>{r.ran ?? <span className="text-muted-foreground">not yet</span>}</td>

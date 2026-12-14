@@ -1,0 +1,57 @@
+"""Schemas: a ticket's Coder model and effort override (issue #832, docs/workflows.md)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .common import Effort
+
+#: the model families the owner can pick; None = Default (the workflow node, the agent file, then `default_model`)
+ModelFamily = Literal["sonnet", "opus"]
+
+
+class ModelEffort(BaseModel):
+    model: str | None = None
+    effort: str | None = None
+
+
+class ModelChange(BaseModel):
+    """One owner change, kept in `run.json` (`model_changes`) for the Model tips report."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    at: str
+    by: str = "owner"
+    from_: ModelEffort = Field(default_factory=ModelEffort, alias="from")
+    to: ModelEffort = Field(default_factory=ModelEffort)
+    first_step: str | None = None  # the Coder step the change first applied to
+    followed_tip: bool | None = None  # the new setting equals the Planner's tip (None: no tip)
+
+
+class IssueModelBody(BaseModel):
+    """`PUT /issues/{n}/model`: null = Default."""
+
+    model: ModelFamily | None = None
+    effort: Effort | None = None
+
+
+class IssueModel(BaseModel):
+    model: ModelFamily | None = None  # the ticket's own value
+    effort: Effort | None = None
+    effective_model: str = ""  # what the next Coder step uses (family name when it is one, else the raw id)
+    effective_effort: str | None = None
+    default_model: str = ""  # what Default resolves to
+    default_effort: str | None = None
+
+
+class ModelEstimate(BaseModel):
+    """`GET /issues/{n}/model/estimate`: the Coder's cost per round, from this repo's history."""
+
+    from_usd: float | None = None
+    to_usd: float | None = None
+    basis: Literal["history", "price_ratio"] = "history"
+    from_samples: int = 0
+    to_samples: int = 0
+    cheaper: bool = False

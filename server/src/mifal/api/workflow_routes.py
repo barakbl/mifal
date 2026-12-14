@@ -10,14 +10,15 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from .. import autonomy as autonomy_mod
+from .. import model_override as model_mod
 from .. import board as board_mod
 from .. import triage as triage_mod
 from .. import checks, graph, templates
 from .. import home as home_mod
-from ..db import IssueRow
+from ..db import IssueRow, RunRow
 from .. import base_health, merge_manager, merge_tests_default, prod_verify, risk_preview
 from .. import settings as settings_mod
 from ..draft_chat import DraftChatError, run_draft_chat
@@ -27,6 +28,9 @@ from ..skill_runner import SkillRefused
 from ..runtime.design_state import design_marker
 from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
+from ..runtime.coder_tip import family as model_family
+from ..runtime.paths import RuntimePaths
+from ..runtime.runindex import append_event
 from ..runtime.sync import seed_issue
 from ..runtime.engine import ActivationFailed, WorkflowInactive
 from ..runtime.ports import GitHubError
@@ -35,6 +39,12 @@ from ..schemas import (
     AutonomySettings,
     IssueAutonomy,
     IssueAutonomyBody,
+    IssueModel,
+    IssueModelBody,
+    Effort,
+    ModelEffort,
+    ModelEstimate,
+    ModelFamily,
     RiskPreview,
     RiskPreviewRequest,
     RiskRules,
@@ -540,6 +550,70 @@ def put_issue_autonomy(number: IssueParam, body: IssueAutonomyBody, request: Req
         raise HTTPException(404, f"issue #{number} not found")
     ctx.bus.board()
     return IssueAutonomy(level=body.level, effective=autonomy_mod.effective(ctx.engine, number))
+
+
+def _issue_model(ctx: RepoContext, number: int) -> IssueModel:
+    with Session(ctx.engine) as s:
+        row = s.get(IssueRow, number)
+    if row is None:
+        raise HTTPException(404, f"issue #{number} not found")
+    settings = settings_mod.load_settings(ctx.project)
+    d_model, d_effort = model_mod.default_for(ctx.project, row.workflow_id, ctx.workflows, settings)
+    fam, effort = model_mod.get_ticket(ctx.engine, number)
+    return IssueModel(
+        model=fam, effort=effort,  # type: ignore[arg-type]
+        effective_model=fam or model_family(d_model) or d_model, effective_effort=effort or d_effort,
+        default_model=model_family(d_model) or d_model, default_effort=d_effort,
+    )
+
+
+@router.get("/issues/{number}/model")
+def get_issue_model(number: IssueParam, request: Request) -> IssueModel:
+    """The ticket's Coder model and effort override and what Default resolves to (issue #832)."""
+    return _issue_model(ctx_of(request), number)
+
+
+@router.put("/issues/{number}/model")
+def put_issue_model(number: IssueParam, body: IssueModelBody, request: Request) -> IssueModel:
+    """Set the ticket's Coder model and effort (null = Default). The step running now finishes on its model; the next
+    Coder step uses the new one and records the change in the run."""
+    ctx = ctx_of(request)
+    before = _issue_model(ctx, number)  # 404
+    if (before.model, before.effort) == (body.model, body.effort):
+        return before
+    model_mod.set_ticket(ctx.engine, number, body.model, body.effort)
+    after = _issue_model(ctx, number)
+    change = model_mod.add_pending(
+        ctx.engine, number, ModelEffort(model=before.effective_model, effort=before.effective_effort),
+        ModelEffort(model=after.effective_model, effort=after.effective_effort),
+    )
+    with Session(ctx.engine) as session:  # the index row only: the event needs no run.json
+        latest = session.exec(select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc())).first()
+    if latest is not None:
+        append_event(
+            RuntimePaths(ctx.project), latest.ticket, latest.seq, "model.changed",
+            f"Coder {change.from_.model} · {change.from_.effort or 'default'} → {change.to.model} · "
+            f"{change.to.effort or 'default'} (applies at the next Coder step)",
+            by=change.by, **{"from": change.from_.model_dump(), "to": change.to.model_dump()},
+        )
+        ctx.bus.run(latest.ticket, latest.seq)
+    ctx.bus.board()
+    return after
+
+
+@router.get("/issues/{number}/model/estimate")
+def get_issue_model_estimate(
+    number: IssueParam, request: Request, model: ModelFamily | None = None, effort: Effort | None = None,
+) -> ModelEstimate:
+    """Coder price per round, now against the given model and effort (omitted = Default), from this repo's history."""
+    ctx = ctx_of(request)
+    now = _issue_model(ctx, number)
+    to_model = model_mod.model_id(model) or model_mod.model_id(now.default_model) or now.default_model
+    return model_mod.estimate(
+        RuntimePaths(ctx.project),
+        (model_mod.model_id(now.effective_model) or now.effective_model, now.effective_effort),
+        (to_model, effort or now.default_effort),
+    )
 
 
 @router.post("/issues/{number}/reviewed")

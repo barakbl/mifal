@@ -9,11 +9,12 @@ import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { recommendedOption } from '@/features/review/QuestionOptions'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
-import type { CoderTip, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
+import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { useStepFile } from './hooks'
+import { settingText } from '@/features/modelpicker/lib'
 import { formatCoderTip, researchAgents } from './lib/model'
 import { TraceView } from './TraceView'
 
@@ -124,6 +125,18 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
         })}
       </ul>
     </section>
+  )
+}
+
+/** #832: the Coder step where the owner's model/effort change first applied. */
+export function ModelChangeLine({ change }: { change: ModelChange }) {
+  const from = settingText(change.from.model, change.from.effort) || 'Default'
+  const to = settingText(change.to.model, change.to.effort) || 'Default'
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="model-change-line">
+      <span className="font-medium text-foreground/90">Model changed by you: {from} → {to}</span>
+      <span> · first applied at this step{change.followed_tip === true ? ' · the Planner’s tip' : ''}</span>
+    </p>
   )
 }
 

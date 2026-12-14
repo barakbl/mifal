@@ -17,6 +17,7 @@ from .schemas.dashboard_tips import DashTipGroup, DashTipRun
 log = logging.getLogger(__name__)
 
 GROUPS = (
+    ("owner_chose", "owner chose"),
     ("tip_opus_ran_sonnet", "tip opus, ran sonnet"),
     ("tip_sonnet_ran_sonnet", "tip sonnet, ran sonnet"),
     ("matched", "tip matched"),
@@ -30,13 +31,15 @@ def _fmt(model: str | None, effort: str | None) -> str | None:
 
 
 def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, seq: int, pr_merged: bool) -> tuple[DashTipRun, str | None] | None:
-    """(row, ran model family) of a run with a tip; None without a tip or with an unreadable run.json."""
+    """(row, ran model family) of a run with a tip or an owner change; None without either or with an unreadable run.json."""
     try:
         data = json.loads(paths.run_json(ticket, seq).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     tip = data.get("coder_tip")
-    if not isinstance(tip, dict) or not tip.get("model"):
+    tip = tip if isinstance(tip, dict) and tip.get("model") else {}
+    changes = [c for c in data.get("model_changes") or [] if isinstance(c, dict)]  # issue #832: the owner's changes
+    if not tip and not changes:
         return None
     steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
     coder = [s for s in steps if s.get("role") == "coder"]
@@ -57,10 +60,17 @@ def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, se
         review_rounds=len(rounds), cost_usd=round(float(data.get("cost_usd") or 0.0), 6),
         outcome="merged" if pr_merged or pr.get("state") == "merged" else status,
     )
+    if changes:
+        last = changes[-1]
+        to = last.get("to") if isinstance(last.get("to"), dict) else {}
+        row.owner_change = _fmt(to.get("model"), to.get("effort")) or "Default"
+        row.followed_tip = last.get("followed_tip") if isinstance(last.get("followed_tip"), bool) else None
     return row, family(ran_step.get("model")) if ran_step else None
 
 
-def _group_key(tip: str, ran: str | None) -> str:
+def _group_key(tip: str, ran: str | None, owner_change: str | None = None) -> str:
+    if owner_change is not None:  # the owner picked the model: the Planner's tip does not explain what ran
+        return "owner_chose"
     t = tip.split(" · ")[0]
     if ran is None:
         return "other"
@@ -83,7 +93,7 @@ def model_tip_groups(items: Sequence[tuple[RuntimePaths, str, str, str, int, boo
         read = [r for r in pool.map(lambda i: read_tip_run(*i), items) if r]
     groups = {k: DashTipGroup(key=k, label=label) for k, label in GROUPS}
     for row, ran in read:
-        groups[_group_key(row.tip, ran)].runs.append(row)
+        groups[_group_key(row.tip, ran, row.owner_change)].runs.append(row)
     out: list[DashTipGroup] = []
     for g in groups.values():
         if not g.runs:

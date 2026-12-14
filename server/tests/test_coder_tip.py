@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 from test_dashboard import dash, t, two  # noqa: F401  (`two` is a fixture)
@@ -113,6 +114,25 @@ def test_the_report_groups_and_averages(client, two):
     assert groups["matched"]["runs"][0]["ticket"] == "4" and groups["other"]["runs"][0]["ran"] is None
     assert groups["tip_sonnet_ran_sonnet"]["count"] == 1
     assert all(r["ticket"] != "6" for gg in groups.values() for r in gg["runs"])
+
+
+def test_the_owner_chose_group(client, two):
+    """Issue #832: a run with an owner change is its own group, with or without a tip, and says if it followed the tip."""
+    from mifal.schemas import ModelChange, ModelEffort
+
+    a, _ = two
+    change = ModelChange(at=t(9), to=ModelEffort(model="opus", effort="high"), first_step="01-coder", followed_tip=True)
+    rec = RunRecord(ticket="8", seq=1, kind="issue", status="succeeded", created_at=t(9), started_at=t(9), finished_at=t(9, 13),
+                    coder_tip=TIP, steps=[coder(1, "claude-opus-5-5", "high")], model_changes=[change])
+    plain = rec.model_copy(update={"ticket": "9", "coder_tip": None})
+    for r in (rec, plain):
+        save_record(RuntimePaths(a.project), r)
+        RunIndex(a.project, a.engine).upsert(r)
+    groups = dash(client)["breakdowns"]["model_tips"]
+    assert [g["key"] for g in groups] == ["owner_chose"] and groups[0]["label"] == "owner chose" and groups[0]["count"] == 2
+    row = next(r for r in groups[0]["runs"] if r["ticket"] == "8")
+    assert (row["owner_change"], row["followed_tip"], row["ran"]) == ("opus · high", True, "opus · high")
+    assert json.loads(RuntimePaths(a.project).run_json("8", 1).read_text())["model_changes"][0]["from"] == {"model": None, "effort": None}
 
 
 def test_no_tips_no_groups(client, two):

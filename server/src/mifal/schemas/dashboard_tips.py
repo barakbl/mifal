@@ -18,6 +18,8 @@ class DashTipRun(BaseModel):
     ci_failures: int = 0
     review_rounds: int = 0
     cost_usd: float = 0.0
+    followed_tip: bool | None = None  # issue #832: an owner change that equals the tip
+    owner_change: str | None = None  # issue #832: "sonnet · medium → opus · high"
     outcome: str = ""  # the run status, "merged" once its PR is
 
 

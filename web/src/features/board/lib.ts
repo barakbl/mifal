@@ -159,7 +159,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back'
-  | 'move_up' | 'move_down' | 'move_top'
+  | 'move_up' | 'move_down' | 'move_top' | 'model'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -238,6 +238,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (opts.merge && inMergeLine(card) && !inTurn(card)) out.push('move_up', 'move_down', 'move_top')
   // another workflow can take it over (done issues stay where they finished)
   if (kind !== 'done') out.push('move_workflow')
+  // #832: the Coder's model and effort (Default or the owner's pick); a finished or closed ticket has no next Coder step
+  if (kind !== 'done' && card.state !== 'closed') out.push('model')
   if (card.run) out.push('open_run')
   if (card.run?.pr) out.push('open_pr')
   out.push('open_github')

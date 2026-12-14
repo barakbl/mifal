@@ -200,10 +200,13 @@ export interface DashTipRun {
   ci_failures: number
   review_rounds: number
   cost_usd: number
+  /** #832: the owner's last setting ("opus · high") and whether it equals the Planner's tip */
+  owner_change?: string | null
+  followed_tip?: boolean | null
   outcome: string
 }
 export interface DashTipGroup {
-  key: 'tip_opus_ran_sonnet' | 'tip_sonnet_ran_sonnet' | 'matched' | 'other'
+  key: 'owner_chose' | 'tip_opus_ran_sonnet' | 'tip_sonnet_ran_sonnet' | 'matched' | 'other'
   label: string
   count: number
   avg_coder_rounds: number | null
