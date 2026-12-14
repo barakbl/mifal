@@ -257,6 +257,13 @@ class UmbrellaExecutor:
         for n in kept:
             _note, line = await inspector_apply.propose(self.rt, r, n, out.analysis or out.journal or n.cause)
             sent.append(line)
+        kept_actions, dropped_actions = inspector.filter_actions(
+            self.rt, number, out.actions, subs, facts, bodies, inspector_apply.suggestion_known(self.rt))
+        for what, why_not in dropped_actions:
+            inspector.add_skipped(self.paths, r, what, why_not)
+            skipped.append(f"{what}: {why_not}")
+        for a in kept_actions:
+            sent.append(await inspector_apply.propose_action(self.rt, r, a, out.analysis or out.journal or a.reason))
         if out.map_md.strip():
             inspector.write_text(self.paths, r, inspector.MAP, out.map_md.strip() + "\n")
         body = [out.journal or out.analysis or "Looked at the events; nothing to do.", f"Events: {summary}."]
@@ -266,7 +273,7 @@ class UmbrellaExecutor:
             body.append("Chose not to act on: " + "; ".join(skipped) + ".")
         inspector.append_journal(self.paths, r, f"Wake-up {step.attempt}", "\n\n".join(body))
         inspector.mark_processed(self.paths, r, len(events))
-        self._end(step, "succeeded", f"{summary}; {len(sent)} note(s) sent")
+        self._end(step, "succeeded", f"{summary}; {len(sent)} thing(s) done")
 
     async def _bodies(self, subs: list[int]) -> dict[int, str]:
         gh = self.env.ports.github

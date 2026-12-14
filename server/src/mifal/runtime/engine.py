@@ -298,6 +298,7 @@ class Runtime:
         self._started = False
         self._loops: list[asyncio.Task[None]] = []
         self._run_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
+        self._replans: set[tuple[str, int]] = set()  # runs the umbrella inspector sends back to the Planner
         #: control requests taken from disk (their files are gone) but not handled yet
         self._requests_in_flight = 0
         self._executors: dict[tuple[str, int], RunExecutor] = {}
@@ -1985,6 +1986,9 @@ class Runtime:
         if self._run_tasks.pop(key, None) is not None:
             self.slots.release(self.repo_key)
         self._executors.pop(key, None)
+        if key in self._replans:  # the umbrella inspector's re-plan (docs/manager.md): a new run at the Planner
+            self._replans.discard(key)
+            self._spawn_side_job(self._start_replan(int(key[0])))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
         self._wake.set()
         self._run_finished.set()
@@ -1996,7 +2000,7 @@ class Runtime:
         record.status = status  # type: ignore[assignment]
         record.error = RunError(reason=reason, message=message)
         record.wait_reason, record.wait_until = None, None
-        if reason != "stack_paused":
+        if reason not in ("stack_paused", "run_held"):
             record.stack_hold = None  # an ended run is no longer paused (a pause itself sets the hold afterwards)
         end_wait(record)
         record.finished_at = now_iso()
@@ -2264,6 +2268,36 @@ class Runtime:
             )
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
+
+    async def release_hold(self, number: int) -> RunSummary:
+        """Clear the umbrella inspector's hold on the run of `number` (Resume / Undo); a stack hold is refused."""
+        return summarize(await self.stack.release_hold(number))
+
+    async def replan_run(self, number: int) -> str:
+        """The umbrella inspector's re-plan of a sibling that is mid-run: stop at the next step boundary and start a
+        new run at the Planner (the inspector's note is already delivered). Returns how it went: `stopping` (a live run
+        stops at the boundary), `restarted` (a parked run was ended and restarted), or `noted` (not started yet: its
+        first Planner reads the note)."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        key = (latest.ticket, latest.seq)
+        executor = self._executors.get(key)
+        if executor is not None and key in self._run_tasks:
+            self._replans.add(key)
+            executor.request_replan()
+            return "stopping"
+        if latest.status == "queued" and not latest.started_at:
+            return "noted"
+        await self._cancel_record(latest, number, relabel=False, reason="Sent back to the Planner by the umbrella inspector")
+        await self._start_replan(number)
+        return "restarted"
+
+    async def _start_replan(self, number: int) -> None:
+        try:
+            await self.retry_issue(number, "scratch", ask_replace=False)
+        except Exception as exc:  # noqa: BLE001 - the run stays cancelled; the owner can retry it by hand
+            log.warning("re-plan of #%s: could not start the new run: %s", number, exc)
 
     async def stack_retry_blocker(self, number: int) -> RunSummary:
         """A paused stacked run: retry the run of the blocker that failed; the stack resumes when it passes review."""

@@ -33,6 +33,26 @@ export interface InspectorAction {
   undo?: { undoable: boolean; why?: string }
 }
 
+/** A pause or re-plan the inspector suggested (#829): waits for the owner, was approved (with its result) or dismissed. */
+export interface InspectorSuggestion {
+  key: string
+  kind: 'pause' | 'replan'
+  sibling: number
+  source: number | null
+  cause: string
+  reason: string
+  evidence: string[]
+  state: 'waiting' | 'approved' | 'dismissed'
+  at: string
+  result: string
+  /** the manager event of the approval: its Undo */
+  event_id: number | null
+  undone: boolean
+}
+
+/** What a sub-ticket's card shows while a suggestion waits: "Inspector suggests pause" / "…re-plan", linking to the umbrella run. */
+export interface CardSuggestion { kind: 'pause' | 'replan'; umbrella: number; key: string; link: string }
+
 export interface InspectorView {
   run: number | null
   parked: boolean
@@ -40,6 +60,7 @@ export interface InspectorView {
   map_md: string
   journal_md: string
   notes: InspectorNote[]
+  suggestions: InspectorSuggestion[]
   skipped: InspectorSkipped[]
   actions: InspectorAction[]
 }

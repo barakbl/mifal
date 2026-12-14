@@ -203,6 +203,17 @@ def test_stack_action_routes(api, rt):
         del rt.errors[call]
 
 
+def test_hold_resume_route(api, rt):
+    """#829: lift the umbrella inspector's pause; 409 for a run that is not paused by it (a stack hold), 404 without runs."""
+    r = api.post(f"{R}/issues/5/hold/resume")
+    assert r.status_code == 200, r.text
+    assert rt.calls[-1] == ("release_hold", 5)
+    rt.errors["release_hold"] = ValueError("The run of #5 is not paused by the umbrella inspector")
+    assert api.post(f"{R}/issues/5/hold/resume").status_code == 409
+    rt.errors["release_hold"] = LookupError("Issue #5 has no runs")
+    assert api.post(f"{R}/issues/5/hold/resume").status_code == 404
+
+
 def test_rerun_reviews_route(api, rt):
     assert api.post(f"{R}/issues/5/rerun-reviews").json()["status"] == "queued"
     assert rt.calls[-1] == ("rerun_reviews", 5)

@@ -184,6 +184,11 @@ class StubRuntime:
         self._maybe_raise("stack_unstack")
         return self._summary(str(number))
 
+    async def release_hold(self, number: int) -> RunSummary:
+        self.calls.append(("release_hold", number))
+        self._maybe_raise("release_hold")
+        return self._summary(str(number))
+
     async def stack_cancel(self, number: int) -> list[RunSummary]:
         self.calls.append(("stack_cancel", number))
         self._maybe_raise("stack_cancel")

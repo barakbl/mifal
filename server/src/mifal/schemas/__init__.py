@@ -22,7 +22,7 @@ from .net_loop import (
     ChildKind, ChildStatus, ChildTicket, DeadCode, DeadCodeStatus, Gauges, LoopStatus, Mutant, NetLoopState, PauseReason, Round,
     StopStatus, SuspectedBug,
 )
-from .inspector import InspectorEvidence, InspectorNote, InspectorNoteOut, InspectorNotActed, InspectorOutput, InspectorSkipped, InspectorView
+from .inspector import CardSuggestion, InspectorActionOut, InspectorSuggestion, InspectorEvidence, InspectorNote, InspectorNoteOut, InspectorNotActed, InspectorOutput, InspectorSkipped, InspectorView
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
@@ -170,7 +170,7 @@ from .studio import (
     ApproveBriefRequest, BriefState, DesignProfileState, ProfileScreenshot, RaiseBudgetRequest, SaveBriefRequest, STUDIO_DEFAULT_BUDGET_USD, StartStudioJobRequest, StudioJob, StudioJobPhase, StudioJobStatus, StudioState,
 )
 from .stack import (
-    ReplacedPr, RunStack, StackHold, StackRef, StackState, SubTicket,
+    ReplacedPr, RunHold, RunStack, StackHold, StackRef, StackState, SubTicket,
 )
 from .trace import (
     TraceEntry, TraceKind, TracePage, TraceResultData,
@@ -200,7 +200,7 @@ __all__ = [
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
-    "InspectorEvidence", "InspectorNote", "InspectorNoteOut", "InspectorNotActed", "InspectorOutput", "InspectorSkipped", "InspectorView",
+    "CardSuggestion", "InspectorActionOut", "InspectorSuggestion", "InspectorEvidence", "InspectorNote", "InspectorNoteOut", "InspectorNotActed", "InspectorOutput", "InspectorSkipped", "InspectorView",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
@@ -274,7 +274,7 @@ __all__ = [
     "SkillRuleState", "SkillScope", "SkillSource", "SkillSourceKind", "SkillUpdatePreview",
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
-    "SmokeRunning", "SplitTask", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
+    "SmokeRunning", "SplitTask", "RunHold", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
     "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobPhase", "StudioJobStatus", "JobStep", "JobStepKind", "JobTraceCounts", "JobTracePage", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "BulkDecisionRequest", "BulkDecisionResult", "DecisionRequest", "FinishGate", "AnswerItem", "SaveAnswersRequest", "Requirement", "RequirementKind", "Verify", "MissingShot", "ShotOverrideRequest", "ScreenRequest", "ScreenStateShots", "ScreenStatus", "ScreenStatusName", "ScreensState", "FinishRequest", "FinishResult", "FinishTicket", "Flow", "FlowElement", "FlowEnd", "FlowFrom", "FlowKind", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatElement", "ChatMessage", "ChatState", "ChatSuggestion", "SuggestionRef", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
     "SurfaceDetail", "SurfaceMap", "ChildKind", "ChildStatus", "ChildTicket", "DeadCode", "DeadCodeStatus", "Gauges", "LoopStatus", "Mutant", "NetLoopState", "PauseReason", "Round",
     "StopStatus", "SuspectedBug",

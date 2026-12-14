@@ -7,11 +7,25 @@ from pydantic import BaseModel, Field
 
 
 class StackHold(BaseModel):
-    """Why a stacked run is paused: the blocker (the ticket the stack broke at) failed."""
+    """Why a run is held (it ends `waiting`, no failed label). `kind` `stack`: the blocker (the ticket the stack broke
+    at) failed. `kind` `inspector`: the umbrella inspector's pause, approved by the owner (docs/manager.md)."""
 
-    blocker: int
+    kind: Literal["stack", "inspector"] = "stack"
+    blocker: int = 0
     reason: str
     since: str
+    #: inspector hold: the umbrella and the suggestion (problem key) the owner approved
+    umbrella: int | None = None
+    suggestion: str | None = None
+
+    def card_text(self) -> str:
+        """What the card and the merge line say about the hold."""
+        if self.kind == "inspector":
+            return f"Paused by the umbrella inspector: {self.reason}"
+        return f"{self.reason}: the stack is paused."
+
+
+RunHold = StackHold
 
 
 class ReplacedPr(BaseModel):
