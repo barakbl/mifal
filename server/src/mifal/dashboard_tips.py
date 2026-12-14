@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
+from .runtime.states import is_succeeded_or_failed
 from .schemas.dashboard_tips import DashTipGroup, DashTipRun
 
 log = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def read_tip_run(paths: RuntimePaths, repo: str, repo_name: str, ticket: str, se
         repo=repo, repo_name=repo_name, ticket=ticket, seq=seq, title=title if isinstance(title, str) else None,
         tip=_fmt(tip.get("model"), tip.get("effort")) or "", why=str(tip.get("why") or ""),
         ran=_fmt(ran_step.get("model"), ran_step.get("effort")) if ran_step else None,
-        coder_rounds=sum(s.get("status") in ("succeeded", "failed") for s in coder),
+        coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
         ci_failures=sum(s.get("check_kind") == "ci" and s.get("status") == "failed" for s in steps),
         review_rounds=len(rounds), cost_usd=round(float(data.get("cost_usd") or 0.0), 6),
         outcome="merged" if pr_merged or pr.get("state") == "merged" else status,
