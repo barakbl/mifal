@@ -46,8 +46,8 @@ from .brain import (
     LearningStats, BrainCandidate,
 )
 from .brain_map import (
-    BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainMapPositionsRequest, BrainNoteDetail, BrainNoteRecheck,
-    BrainNoteRelated, BrainNoteUse, BrainNoteVersion,
+    BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainMapPositionsRequest, BrainMapTogether, BrainNoteDetail,
+    BrainNoteRecheck, BrainNoteRelated, BrainNoteUse, BrainNoteVersion,
 )
 from .chat import (
     BoardElement, BoardOp, BoardPayload, ChatQuestion, ChatQuestionOption, ChatSkillRef,
@@ -211,7 +211,7 @@ __all__ = [
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "WaitingOn", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainCandidate", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
-    "BrainMap", "BrainMapLink", "BrainMapNote", "BrainMapPosition", "BrainMapPositionsRequest", "BrainNoteDetail", "BrainNoteRecheck", "BrainNoteRelated", "BrainNoteUse", "BrainNoteVersion", "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
+    "BrainMap", "BrainMapLink", "BrainMapNote", "BrainMapPosition", "BrainMapPositionsRequest", "BrainMapTogether", "BrainNoteDetail", "BrainNoteRecheck", "BrainNoteRelated", "BrainNoteUse", "BrainNoteVersion", "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",
     "ChatQuestion", "ChatQuestionOption", "ChatServiceStatus", "ChatSettings", "ChatSkillRef",
     "CoderTip", "IssueModel", "IssueModelBody", "ModelChange", "ModelEffort", "ModelEstimate", "ModelFamily", "DashTipGroup", "DashTipRun", "ChatStatus", "CheckDetail", "CheckKind", "CheckNode", "CheckResult", "CheckRunResult",

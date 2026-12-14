@@ -1,4 +1,5 @@
 import { createContext, memo, useContext } from 'react'
+import { MapDecor } from './decor'
 import { Handle, Position, useReactFlow, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
 import { cn } from '@/lib/utils'
 import type { BrainMapNote } from '@/lib/api/types'
@@ -7,7 +8,7 @@ import { useSaveMapPositions } from '../hooks'
 import { HEALTH_BY_KEY, healthOf } from './health'
 import { useLod } from './useLod'
 
-export type NoteNodeData = { note: BrainMapNote; size: BoxSize; dimmed?: boolean }
+export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
 export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
 
 /** The id of the note whose panel is open, so its box can show it. */
@@ -18,7 +19,7 @@ export const OpenNote = createContext<(id: string) => void>(() => undefined)
 const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
-  const { note, size, dimmed } = data
+  const { note, size } = data
   const rf = useReactFlow()
   const save = useSaveMapPositions()
   // keyboard route: Tab to a box, arrow keys move it (Shift = bigger step) and the position is saved like a drag
@@ -46,6 +47,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
   const cluster = clusterOf(note)
   const used = usageOf(note)
   const { w, h } = BOX[size]
+  const decor = useContext(MapDecor).get(note.id)
   const health = healthOf(note)
   const has = (k: (typeof health)[number]) => health.includes(k)
   return (
@@ -56,7 +58,10 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       data-size={size}
       data-lod={lod}
       data-health={health.join(' ')}
-      data-dimmed={dimmed ? 'true' : undefined}
+      data-dimmed={decor?.dim ? 'true' : undefined}
+      data-hit={decor?.hit ? '' : undefined}
+      data-dim={decor?.dim ? '' : undefined}
+      data-active={decor?.active ? '' : undefined}
       data-selected={selected || undefined}
       role="group"
       tabIndex={0}
@@ -71,7 +76,9 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
         has('never') && 'opacity-55',
         has('pending') && '!border-dashed !border-[var(--tc)]',
         has('broken') && 'outline outline-2 -outline-offset-2 outline-[var(--map-bad)]',
-        dimmed && '!opacity-15',
+        decor?.dim && '!opacity-15 saturate-50',
+        decor?.hit && 'ring-[3px] ring-[var(--tc)] ring-offset-2 ring-offset-background shadow-lg',
+        decor?.active && 'ring-4',
       )}
     >
       {/* the edges need a handle on each box to find it; they are drawn box edge to box edge, so these are not shown */}

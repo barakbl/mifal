@@ -13,7 +13,7 @@ const THEMES = ['light', 'dark'] as const
 const REPO = 'acme/app'
 const SCREEN = 'map-one-repo'
 
-interface Note { id: string; path: string; title: string; type: string; kind: string; cluster: string; is_hub: boolean; is_topic: boolean; repos: string[]; sources: string[]; verified: string; updated: string; team: boolean; summary: string; backlinks: number; stale: boolean; shown: number; inlined: number; opened: number; cited: number; last_used: string | null; health: string[] }
+interface Note { id: string; path: string; title: string; type: string; kind: string; cluster: string; is_hub: boolean; is_topic: boolean; repos: string[]; sources: string[]; verified: string; updated: string; team: boolean; summary: string; backlinks: number; stale: boolean; shown: number; inlined: number; opened: number; cited: number; last_used: string | null; paths: string[]; pending: boolean; health: string[] }
 interface Pos { x: number; y: number }
 
 const FOLDERS = [['gotcha', 'gotchas'], ['convention', 'conventions'], ['decision', 'decisions'], ['how-to-run', 'how-to-run'], ['topic', 'topics']] as const
@@ -29,8 +29,9 @@ function note(id: string, cluster: string, title: string, i: number): Note {
   const hub = cluster === 'hub'
   return {
     id, path: `${id}.md`, title, type: hub ? 'hub' : cluster, kind: hub || cluster === 'topic' ? '' : ['decision', 'convention', 'environment', 'test-howto'][i % 4], cluster,
-    is_hub: hub, is_topic: cluster === 'topic', repos: [REPO], sources: [], verified: '2026-11-20', updated: '2026-11-20', team: false, summary: '',
-    backlinks: i % 3, stale: false, shown: 5 + (i % 7), inlined: i % 3, opened: hub ? 9 : [0, 3, 20][i % 3], cited: hub ? 3 : [0, 1, 6][i % 3], last_used: '2026-12-01T10:00:00Z', health: [],
+    is_hub: hub, is_topic: cluster === 'topic', repos: [REPO], sources: hub ? [] : [`run-${i % 5}`], verified: '2026-11-20', updated: i % 6 === 2 ? new Date().toISOString() : '2026-11-20', team: false, summary: '',
+    paths: hub ? [] : [`server/src/m${i % 4}.py`], pending: i % 9 === 4,
+    backlinks: i % 3, stale: i % 7 === 3, shown: 5 + (i % 7), inlined: i % 3, opened: hub ? 9 : [0, 3, 20][i % 3], cited: hub ? 3 : [0, 1, 6][i % 3], last_used: '2026-12-01T10:00:00Z', health: [],
   }
 }
 
@@ -47,11 +48,24 @@ function fixture(count: number) {
     if (i > 5) links.push({ src: id, dst: notes[i - 4].id, broken: false })
   }
   links.push({ src: notes[1].id, dst: '?nowhere', broken: true })
-  return { repo: REPO, notes, links }
+  // pairs of notes opened in the same step: some used together more often than others
+  const together = [1, 2, 3, 4, 5, 6].flatMap((i) => [{ a: notes[i].id, b: notes[i + 3].id, weight: 1 + (i % 4) * 3 }])
+  // the server flags the notes (brain_map._health); the fixture does the same from the same fields
+  const broken = new Set(links.filter((l) => l.broken).map((l) => l.src))
+  const week = 7 * 24 * 3600 * 1000
+  for (const n of notes) {
+    if (n.is_hub) continue
+    if (n.stale) n.health.push('stale')
+    if (n.pending) n.health.push('pending')
+    if (broken.has(n.id)) n.health.push('broken')
+    if (n.opened === 0 && n.cited === 0 && n.inlined === 0 && n.shown > 0) n.health.push('never')
+    if (Date.now() - Date.parse(n.updated) <= week) n.health.push('new')
+  }
+  return { repo: REPO, notes, links, together }
 }
 
 type Mode = 'ok' | 'error' | 'hold'
-async function stubMap(page: Page, data: { repo: string; notes: Note[]; links: unknown[] }, mode: Mode = 'ok') {
+async function stubMap(page: Page, data: { repo: string; notes: Note[]; links: unknown[]; together?: unknown[] }, mode: Mode = 'ok') {
   const positions: Record<string, Pos> = {}
   const calls: string[] = []
   let release: () => void = () => undefined
@@ -320,6 +334,117 @@ test.describe('brain map', () => {
     await expect(page.getByTestId('note-panel')).toBeVisible()
     await expect(page.getByTestId('note-panel').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     expect(stub.calls.filter((m) => m !== 'GET')).toEqual([])
+  })
+
+  const fitted = async (page: Page) => { await page.getByTestId('map-fit').click(); await settled(page) }
+  const edgeChip = (page: Page, kind: string) => page.getByTestId(`edge-chip-${kind}`)
+  const linkKinds = (page: Page) => page.getByTestId('map-link').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-kind')))].sort())
+  const search = (page: Page) => page.getByTestId('map-search')
+  const SF = 'search-and-filters'
+  const ET = 'edge-toggles'
+
+  test('R16 search flies to a match and highlights every match', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await search(page).fill('test')
+    const items = page.getByTestId('map-search-item')
+    const count = await items.count()
+    expect(count).toBeGreaterThanOrEqual(2)
+    await expect(page.getByTestId('map-search-count')).toContainText(`${count} match`)
+    await expect(page.locator('[data-testid="map-note"][data-hit]')).toHaveCount(count)
+    await expect(page.locator('[data-testid="map-note"][data-dim]')).toHaveCount(13 - count)
+    await shoot(page, ['R16'], 'matches-highlighted', async () => { await fitted(page); await search(page).click() }, SF)
+    const z0 = await zoomOf(page)
+    await search(page).press('ArrowDown')
+    await search(page).press('Enter')
+    await settled(page)
+    const target = page.locator('[data-testid="map-note"][data-active]')
+    await expect(target).toHaveCount(1)
+    await expect(target).toBeInViewport()
+    expect(await zoomOf(page)).toBeGreaterThan(z0) // it flew in on the note
+  })
+
+  test('R17 search with no match says so, and Clear filters brings the notes back', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await page.getByTestId('map-filters').click()
+    await page.getByRole('checkbox', { name: 'Never opened' }).check()
+    await page.keyboard.press('Escape')
+    await search(page).fill('zzzqx')
+    const empty = page.getByTestId('map-search-empty')
+    await expect(empty).toContainText('No notes match “zzzqx”')
+    await expect(empty).toContainText('Filters are on')
+    await expect(page.locator('[data-testid="map-note"][data-hit]')).toHaveCount(0)
+    await shoot(page, ['R17'], 'no-matches', async () => { await fitted(page); await search(page).click(); await expect(empty).toBeVisible() }, SF)
+    await empty.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(page.getByTestId('map-filter-chips')).toHaveCount(0)
+  })
+
+  test('R18 filters by type, health and repo: chips, a count and dimmed boxes', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await page.getByTestId('map-filters').click()
+    const pop = page.getByRole('dialog', { name: 'Filters' })
+    await expect(pop).toContainText('Repo')
+    await pop.getByRole('checkbox', { name: 'Never opened' }).check()
+    await pop.getByRole('checkbox', { name: 'Gotchas' }).check()
+    await expect(page.getByTestId('map-filter-chip')).toHaveText(['Gotchas', 'never opened'])
+    await page.keyboard.press('Escape')
+    const text = (await page.getByTestId('map-showing-inline').textContent()) ?? ''
+    const shown = Number(/Showing (\d+) of 12 notes/.exec(text)?.[1])
+    expect(shown).toBeGreaterThan(0)
+    expect(shown).toBeLessThan(12)
+    await expect(page.locator('[data-testid="map-note"][data-dim]')).toHaveCount(13 - shown)
+    await shoot(page, ['R18'], 'filters-applied', async () => { await fitted(page) }, SF)
+    await page.getByRole('button', { name: 'Remove filter never opened' }).click()
+    await expect(page.getByTestId('map-filter-chip')).toHaveText(['Gotchas'])
+  })
+
+  test('R21 links only: one solid grey kind, the other kinds are off', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await fitted(page)
+    await expect(edgeChip(page, 'link')).toHaveAttribute('aria-pressed', 'true')
+    for (const k of ['source', 'paths', 'together']) await expect(edgeChip(page, k)).toHaveAttribute('aria-pressed', 'false')
+    expect(await linkKinds(page)).toEqual(['link'])
+    await edgeChip(page, 'link').click({ force: true }) // aria-disabled: Playwright would wait forever
+    await expect(edgeChip(page, 'link')).toHaveAttribute('aria-pressed', 'true') // links stay on
+    await shoot(page, ['R21'], 'links-only', async () => { await fitted(page) }, ET)
+  })
+
+  test('R22 used together: thicker the more steps opened both notes; R54 R64', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await edgeChip(page, 'together').click()
+    await fitted(page)
+    await expect(edgeChip(page, 'together')).toHaveAttribute('aria-pressed', 'true')
+    expect(await linkKinds(page)).toEqual(['link', 'together'])
+    const widths = await page.locator('[data-testid="map-link"][data-kind="together"]').evaluateAll((els) => els.map((e) => ({
+      weight: Number(e.getAttribute('data-weight')), width: parseFloat(getComputedStyle(e.querySelector('path')!).strokeWidth),
+    })))
+    const light = widths.reduce((a, b) => (b.weight < a.weight ? b : a))
+    const heavy = widths.reduce((a, b) => (b.weight > a.weight ? b : a))
+    expect(heavy.weight).toBeGreaterThan(light.weight)
+    expect(heavy.width).toBeGreaterThan(light.width)
+    await shoot(page, ['R22', 'R54', 'R64'], 'links-used-together', async () => { await fitted(page) }, ET)
+  })
+
+  test('R23 all edge kinds on: each has its own line style', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    for (const k of ['source', 'paths', 'together']) await edgeChip(page, k).click()
+    await fitted(page)
+    expect(await linkKinds(page)).toEqual(['link', 'paths', 'source', 'together'])
+    const dash = async (kind: string) => page.locator(`[data-testid="map-link"][data-kind="${kind}"] path`).first().evaluate((e) => { const c = getComputedStyle(e); return `${c.stroke}|${c.strokeDasharray}` })
+    const styles = [await dash('link'), await dash('source'), await dash('paths'), await dash('together')]
+    expect(new Set(styles).size).toBe(4) // solid grey, dashed, dotted, solid coloured
+    await shoot(page, ['R23'], 'all-on', async () => { await fitted(page) }, ET)
   })
 
   test('R69 dark theme and a 390 px screen do not overflow', async ({ page }) => {

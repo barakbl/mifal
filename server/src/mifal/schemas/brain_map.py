@@ -19,12 +19,24 @@ class BrainMapNote(BrainNote):
     is_topic: bool = False
     #: what needs attention: stale | pending | broken | never | new (docs/brain.md, Map health); empty when healthy
     health: list[str] = Field(default_factory=list)
+    #: the code files the note's evidence cites (a line number stripped): notes sharing one are "same code paths"
+    paths: list[str] = Field(default_factory=list)
+    #: the note has a change waiting in the pending diff
+    pending: bool = False
 
 
 class BrainMapLink(BaseModel):
     src: str  # the linking note
     dst: str  # the target note id, or `?target` when the link is broken or ambiguous
     broken: bool = False
+
+
+class BrainMapTogether(BaseModel):
+    """Two notes opened in the same step, `weight` times (the number of steps)."""
+
+    a: str
+    b: str
+    weight: int = 1
 
 
 class BrainMapPosition(BaseModel):
@@ -37,6 +49,7 @@ class BrainMap(BaseModel):
     notes: list[BrainMapNote] = Field(default_factory=list)
     links: list[BrainMapLink] = Field(default_factory=list)
     positions: dict[str, BrainMapPosition] = Field(default_factory=dict)
+    together: list[BrainMapTogether] = Field(default_factory=list)
 
 
 class BrainMapPositionsRequest(BaseModel):

@@ -1,6 +1,18 @@
 import { memo } from 'react'
 import { useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/react'
+import { useContext } from 'react'
+import { MapDecor } from './decor'
 import { useLod } from './useLod'
+
+type Data = { many?: boolean; kind?: 'link' | 'source' | 'paths' | 'together'; weight?: number; stroke?: number }
+
+/** Own line style per kind: links solid grey with an arrow, same run dashed, same code paths dotted, used together a solid
+ *  coloured line that is thicker the more steps opened both. */
+const STYLE = {
+  source: { stroke: 'var(--map-edge-source)', dash: '7 5', width: 1.75, cap: 'butt' as const },
+  paths: { stroke: 'var(--map-edge-paths)', dash: '0.1 5', width: 2.6, cap: 'round' as const },
+  together: { stroke: 'var(--map-edge-together)', dash: undefined, width: 3, cap: 'round' as const },
+}
 
 function box(n: InternalNode) {
   const p = n.internals.positionAbsolute
@@ -23,9 +35,13 @@ function LinkEdgeImpl({ id, source, target, data }: EdgeProps) {
   const s = useInternalNode(source)
   const t = useInternalNode(target)
   const lod = useLod()
+  const decor = useContext(MapDecor)
   if (!s || !t) return null
-  const many = (data as { many?: boolean } | undefined)?.many === true
-  const dimmed = (data as { dimmed?: boolean } | undefined)?.dimmed === true
+  const d = (data ?? {}) as Data
+  const many = d.many === true
+  const kind = d.kind ?? 'link'
+  const derived = kind === 'link' ? undefined : STYLE[kind]
+  const faded = decor.get(source)?.dim === true || decor.get(target)?.dim === true
   if (lod === 3 && many) return null
   const a = box(s)
   const b = box(t)
@@ -33,14 +49,17 @@ function LinkEdgeImpl({ id, source, target, data }: EdgeProps) {
   const p2 = edgePoint(b, a)
   const far = lod >= 2
   return (
-    <g data-testid="map-link" data-src={source} data-dst={target}>
+    <g data-testid="map-link" data-kind={kind} data-src={source} data-dst={target} data-weight={d.weight}>
       <path
         id={id}
         d={`M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`}
         fill="none"
         className="react-flow__edge-path"
-        style={{ stroke: 'var(--muted-foreground)', strokeWidth: far ? 1 : 1.5, opacity: dimmed ? 0.08 : far ? 0.3 : 0.65 }}
-        markerEnd={far ? undefined : 'url(#brain-map-arrow)'}
+        style={derived ? {
+          stroke: derived.stroke, strokeWidth: far ? Math.max(1, (d.stroke ?? derived.width) * 0.6) : (d.stroke ?? derived.width),
+          strokeDasharray: far ? undefined : derived.dash, strokeLinecap: derived.cap, opacity: (faded ? 0.12 : far ? 0.4 : 0.8) * (kind === 'together' ? 0.75 : 1),
+        } : { stroke: 'var(--muted-foreground)', strokeWidth: far ? 1 : 1.5, opacity: faded ? 0.1 : far ? 0.3 : 0.65 }}
+        markerEnd={far || derived ? undefined : 'url(#brain-map-arrow)'}
       />
     </g>
   )
