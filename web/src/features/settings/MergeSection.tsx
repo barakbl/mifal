@@ -162,7 +162,7 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
         <>
           <p data-testid="risk-preview-total" aria-live="polite" className="text-sm font-medium">
             {data.would_wait} of {data.total} merge{data.total === 1 ? '' : 's'} would have waited
-            {q.isFetching && <LoaderCircleIcon className="ml-2 inline size-3.5 animate-spin text-muted-foreground" aria-label="Updating" />}
+            {q.isFetching && <LoaderCircleIcon className="ml-2 inline size-3.5 animate-spin text-muted-foreground" role="img" aria-label="Updating" />}
           </p>
           {data.total === 0 && <p className="text-xs text-muted-foreground">No PR was merged in the last 30 days.</p>}
           {data.missing > 0 && (
@@ -182,13 +182,13 @@ function Preview({ repo, rules, valid }: { repo: string; rules: RiskRules; valid
                     <span className="min-w-0 flex-1 truncate text-sm">{i.title || `PR #${i.pr}`}</span>
                     <span
                       data-testid={`risk-preview-wait-${i.number}`}
-                      className={cn('rounded-full px-2 py-px text-[11px] font-medium ring-1 ring-inset', i.would_wait ? 'bg-status-warn/12 text-status-warn-text ring-status-warn/25' : 'bg-status-ok/10 text-status-ok-text ring-status-ok/25')}
+                      className={cn('rounded-full px-2 py-px text-[11px] whitespace-nowrap font-medium ring-1 ring-inset', i.would_wait ? 'bg-status-warn/12 text-status-warn-text ring-status-warn/25' : 'bg-status-ok/10 text-status-ok-text ring-status-ok/25')}
                     >
                       {i.would_wait ? 'would wait' : 'merges alone'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    Planner <LevelBadge level={i.planner_level} /> Diff <LevelBadge level={i.diff_level} testId={`risk-preview-diff-${i.number}`} />
+                    <span>Planner<span className="sr-only">:</span> <LevelBadge level={i.planner_level} /></span> <span>Diff<span className="sr-only">:</span> <LevelBadge level={i.diff_level} testId={`risk-preview-diff-${i.number}`} /></span>
                     {i.source === 'missing'
                       ? <span>no diff stored</span>
                       : <span className="min-w-0 break-words">
@@ -268,7 +268,7 @@ export function MergeSection({ repo, children }: { repo: string; children?: Reac
           {MODES.map((m) => (
             <label
               key={m.value}
-              className={cn('flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm has-[:checked]:border-ring has-[:checked]:bg-muted/50')}
+              className={cn('flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm has-[:checked]:border-ring has-[:checked]:bg-muted/50 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50')}
             >
               <input type="radio" name="risk-mode" data-testid={`risk-mode-${m.value}`} className="mt-0.5" checked={rules.mode === m.value} onChange={() => edit({ mode: m.value })} />
               <span><span className="font-medium">{m.label}</span><span className="block text-xs text-muted-foreground">{m.help}</span></span>

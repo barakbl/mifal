@@ -158,6 +158,21 @@ describe('MergeDialog', () => {
     expect((m.putMergeRules.mock.calls[0][2] as MergeRules).test_time_budget_s).toBe(45)
   })
 
+  it('shows the red-main rerun limit, saves a change and rejects a value above 3', async () => {
+    m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
+    setup()
+    const field = await screen.findByTestId('rule-base-rerun-limit')
+    expect(field).toHaveValue(2) // the default
+    await userEvent.clear(field)
+    await userEvent.type(field, '5')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    await userEvent.clear(field)
+    await userEvent.type(field, '0')
+    await userEvent.click(screen.getByTestId('merge-save'))
+    await waitFor(() => expect(m.putMergeRules).toHaveBeenCalled())
+    expect((m.putMergeRules.mock.calls[0][2] as MergeRules).base_rerun_limit).toBe(0)
+  })
+
   it('edits who may auto-merge', async () => {
     m.putMergeRules.mockImplementation(async (_r: string, _w: string, body: MergeRules) => body)
     setup()

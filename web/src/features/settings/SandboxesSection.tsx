@@ -59,12 +59,12 @@ function Row({ s, phone, testing, onAction }: { s: SandboxView; phone: boolean; 
       </div>
       {phone ? (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon" aria-label={`Actions for ${s.name}`} className="size-11 shrink-0 self-end" />}>
-            {testing ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <MoreHorizontalIcon aria-hidden />}
+          <DropdownMenuTrigger render={<Button type="button" variant="outline" size={testing ? 'default' : 'icon'} aria-label={`Actions for ${s.name}`} className={cn('h-11 shrink-0 self-end', testing ? 'px-3' : 'size-11')} />}>
+            {testing ? <><LoaderCircleIcon className="animate-spin" aria-hidden />Testing…</> : <MoreHorizontalIcon aria-hidden />}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {actions.map(([id, label]) => (
-              <DropdownMenuItem key={id} className="min-h-11" disabled={id === 'test' && testing} onClick={() => onAction(id, s)}>{label}</DropdownMenuItem>
+              <DropdownMenuItem key={id} variant={id === 'remove' ? 'destructive' : 'default'} className="min-h-11" disabled={id === 'test' && testing} onClick={() => onAction(id, s)}>{label}</DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -157,7 +157,7 @@ export function SandboxesSection({ repo }: { repo: string }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
-            <AlertDialogAction className="max-md:h-11" onClick={() => removing && remove.mutate(removing.name)}>Remove</AlertDialogAction>
+            <AlertDialogAction variant="destructive" className="max-md:h-11" onClick={() => removing && remove.mutate(removing.name)}>Remove</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

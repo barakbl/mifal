@@ -72,23 +72,23 @@ export function useScrollSpy(sections: readonly SectionDef[]): [string, (id: str
     }
     return () => io.disconnect()
   }, [key])
-  const pick = (id: string) => {
+  const pick = (id: string, instant = false) => {
     setActive(id)
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    document.getElementById(id)?.scrollIntoView({ behavior: reduce || instant ? 'auto' : 'smooth', block: 'start' })
   }
   return [active, pick]
 }
 
 /** Scroll to the section named by the URL hash (e.g. `#sandboxes`) once the sections are mounted; once per hash. */
-export function useHashScroll(sections: readonly SectionDef[], pick: (id: string) => void) {
+export function useHashScroll(sections: readonly SectionDef[], pick: (id: string, instant?: boolean) => void) {
   const { hash } = useLocation()
   const done = useRef<string | null>(null)
   useEffect(() => {
     const id = hash.slice(1)
     if (!id || done.current === id || !sections.some((s) => s.id === id)) return
     done.current = id
-    pick(id)
+    pick(id, true) // the page may still reflow: jump, do not animate
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hash])
 }

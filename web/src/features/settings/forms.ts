@@ -6,7 +6,7 @@ import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
 export type NumKey =
   | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s' | 'phone_audit_max_routes' | 'phone_audit_timeout_s'
-  | 'agent_timeout_s' | 'agent_max_turns' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
+  | 'agent_timeout_s' | 'agent_max_turns' | 'baseline_timeout_min' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
 
 export interface NumSpec {
   key: NumKey
@@ -30,7 +30,8 @@ export const SPECS: Record<NumKey, NumSpec> = {
   worktree_keep_days: { key: 'worktree_keep_days', label: 'Keep idle worktrees', unit: 'days', factor: 1, min: 0, max: 365, int: true, testId: 'worktree-keep-days', help: 'How long the worktree of a finished run is kept before the cleanup removes it. The branch is kept, so a retry makes the worktree again.' },
   phone_audit_max_routes: { key: 'phone_audit_max_routes', label: 'Phone shots: routes per run', unit: 'routes', factor: 1, min: 0, max: 50, int: true, testId: 'phone-max-routes', help: 'How many pages a run takes before and after phone shots of for the UI and UX reviewers. The rest are named in their brief. 0 turns the shots off.' },
   phone_audit_timeout_s: { key: 'phone_audit_timeout_s', label: 'Phone shots: time limit', unit: 'seconds', factor: 1, min: 30, max: 3600, int: true, testId: 'phone-timeout', help: 'The longest each of the before and after shots may take (the web app is built once for each). Pages not shot by then are named in the brief.' },
-  idle_poll_interval_s: { key: 'idle_poll_interval_s', label: 'Idle poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'idle-poll', help: 'How often an idle repo is checked. The same value as the poll interval turns it off.' },
+  idle_poll_interval_s: { key: 'idle_poll_interval_s', label: 'Idle poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'idle-poll', help: 'How often an idle repo is checked. A mifal:ready label added on GitHub is seen up to this long later on an idle repo. The same value as the poll interval turns it off.' },
+  baseline_timeout_min: { key: 'baseline_timeout_min', label: 'Baseline timeout', unit: 'minutes', factor: 1, min: 1, max: 600, int: true, testId: 'baseline-timeout', help: 'How long the failed tests are run on the base commit to tell old failures from new ones. When it runs out the baseline is stopped and the failures count as the branch’s.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
   check_timeout_s: { key: 'check_timeout_s', label: 'Check timeout', unit: 'minutes', factor: 60, min: 5, max: 86400, int: true, testId: 'check-timeout', help: 'The longest a check script may run. A timeout counts as a failed check.' },
@@ -140,6 +141,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     poll_interval_s: String(g.poll_interval_s),
     max_concurrent_total: String(g.max_concurrent_total),
     max_concurrent_checks: String(g.max_concurrent_checks),
+    baseline_timeout_min: String(g.baseline_timeout_min ?? 20),
     host: g.host,
     port: String(g.port),
     ...modelToForm(g.default_model),
@@ -160,7 +162,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
 
 export function validateGlobal(v: FormValues): FormErrors {
   const e: FormErrors = {}
-  for (const k of ['poll_interval_s', 'max_concurrent_total', 'max_concurrent_checks', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], false)
+  for (const k of ['poll_interval_s', 'max_concurrent_total', 'max_concurrent_checks', 'baseline_timeout_min', ...LIMIT_KEYS] as const) e[k] = numError(SPECS[k], v[k], false)
   if (v.model_choice === INHERIT) e.custom_model = 'Pick a model.'
   else e.custom_model = modelError(v)
   const host = v.host.trim()
@@ -179,6 +181,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     poll_interval_s: Number(v.poll_interval_s),
     max_concurrent_total: Number(v.max_concurrent_total),
     max_concurrent_checks: Number(v.max_concurrent_checks),
+    baseline_timeout_min: Number(v.baseline_timeout_min),
     default_model: modelFromForm(v) ?? base.default_model,
     default_effort: effortFromForm(v),
     limits,

@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import { api, qk } from '@/lib/api/client'
 import type { ChatServiceState, ChatServiceStatus } from '@/lib/api/types'
 import { describedBy, SettingRow, useFieldIds } from './fields'
@@ -70,13 +71,12 @@ function NotifyRow({ name, label, on, set }: { name: string; label: string; on: 
       htmlFor={f.id}
       descId={f.descId}
       testId={`row-${name.replace(/_/g, '-')}`}
-      help={`Push ${label.toLowerCase()} to every allowed Telegram chat, with buttons to act on them.`}
+      help={`Push ${label.toLowerCase()} to every allowed Telegram chat, with buttons to act on them. Applies while the Telegram bot is on.`}
     >
       <div className="flex min-h-10 items-center gap-2.5 py-0.5 md:min-h-9">
         <Switch
           id={f.id}
           data-testid={`settings-${name.replace(/_/g, '-')}`}
-          aria-label={`Message me: ${label.toLowerCase()}`}
           aria-describedby={describedBy(f.descId, true, false)}
           checked={on}
           onCheckedChange={(v) => set(name, v ? 'on' : 'off')}
@@ -134,9 +134,14 @@ export function ChatSection({ values, set }: { values: FormValues; set: (k: stri
           </Button>
         </div>
       </SettingRow>
-      {CHAT_NOTIFY.map(([key, label]) => (
-        <NotifyRow key={key} name={key} label={label} on={values[key] !== 'off'} set={set} />
-      ))}
+      <div role="group" aria-labelledby="chat-notify-heading" data-testid="chat-notify-group" className={cn('divide-y', !on && 'opacity-60')}>
+        <p id="chat-notify-heading" className="px-4 py-2.5 text-xs font-medium text-muted-foreground sm:px-5">
+          Message me when…{!on && ' (the Telegram bot is off, so these do nothing yet)'}
+        </p>
+        {CHAT_NOTIFY.map(([key, label]) => (
+          <NotifyRow key={key} name={key} label={label} on={values[key] !== 'off'} set={set} />
+        ))}
+      </div>
     </SectionCard>
   )
 }

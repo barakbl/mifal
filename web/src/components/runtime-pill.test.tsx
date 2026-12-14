@@ -78,6 +78,17 @@ describe('RuntimePill popover', () => {
     expect(row.textContent).not.toContain('·')
   })
 
+  it('shows the free disk space, and the minimum a run needs', async () => {
+    await openPill({ disk_free_gb: 42, disk_min_gb: 10 })
+    expect(await screen.findByTestId('runtime-disk-free')).toHaveTextContent('42 GB free (runs need 10 GB)')
+  })
+
+  it('has no disk row without the number', async () => {
+    await openPill({ disk_free_gb: null })
+    await screen.findByTestId('runtime-popover')
+    expect(screen.queryByTestId('runtime-disk-free')).toBeNull()
+  })
+
   it('hides the row when the calls are null, and the share when there were no calls', async () => {
     await openPill({ github_calls_1h: null })
     await screen.findByTestId('runtime-popover')

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { readPermission, setNotifyPref, useNotifyPref } from '@/features/attention/notifications'
 import { describedBy, SettingRow, useFieldIds } from './fields'
@@ -15,6 +15,25 @@ export function NotificationsSection() {
   const pref = useNotifyPref()
   const [, rerender] = useState(0)
   const perm = readPermission()
+  // the owner may allow notifications in the browser while this page is open: re-read on focus and on the permission change
+  useEffect(() => {
+    const again = () => rerender((n) => n + 1)
+    window.addEventListener('focus', again)
+    let status: PermissionStatus | null = null
+    let gone = false
+    try {
+      void navigator.permissions?.query({ name: 'notifications' }).then((s) => {
+        if (gone) return
+        status = s
+        s.addEventListener('change', again)
+      }, () => undefined)
+    } catch { /* the Permissions API may be missing */ }
+    return () => {
+      gone = true
+      window.removeEventListener('focus', again)
+      status?.removeEventListener('change', again)
+    }
+  }, [])
   const checked = pref && perm === 'granted'
 
   const change = async (on: boolean) => {

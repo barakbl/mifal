@@ -173,9 +173,9 @@ function ActionRow({ action, scope, values, set, inheritedLevel }: {
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{action.description}</p>
         <p data-testid={`mgr-undo-${action.name}`} className="text-xs leading-relaxed text-muted-foreground/80">{action.undo_note}</p>
         {warn && (
-          <p data-testid={`mgr-warning-${action.name}`} role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs text-status-warn-text">
+          <p data-testid={`mgr-warning-${action.name}`} role="status" className="mt-1.5 flex items-start gap-1.5 text-xs text-status-warn-text">
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
-            Auto: the manager does this without asking. It is not always easy to take back.
+            Auto: the manager does <span className="font-mono">{action.name}</span> without asking. It is not always easy to take back.
           </p>
         )}
       </div>

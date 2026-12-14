@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  CircleDotDashedIcon, GaugeIcon, GitBranchIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
+  CircleDotDashedIcon, GaugeIcon, GitBranchIcon, HardDriveIcon, LoaderCircleIcon, PauseIcon, PlayIcon,
   RefreshCwIcon, SettingsIcon, TriangleAlertIcon, WorkflowIcon, type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
@@ -127,6 +127,14 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
               <Hint text="Share of calls answered 304 Not Modified (cheap: they do not count against the rate limit)">{status.github_not_modified_pct ?? 0}% not modified</Hint>
             )}
             {status.github_remaining != null && <Hint text="Rate limit left in the current window">{status.github_remaining} left</Hint>}
+          </span>
+        </Row>
+      )}
+      {status.disk_free_gb != null && (
+        <Row icon={HardDriveIcon} label="Disk">
+          <span data-testid="runtime-disk-free" className={cn(status.disk_min_gb != null && status.disk_free_gb < status.disk_min_gb && 'text-status-warn-text')}>
+            {status.disk_free_gb} GB free
+            {status.disk_min_gb != null && <span className="text-muted-foreground"> (runs need {status.disk_min_gb} GB)</span>}
           </span>
         </Row>
       )}

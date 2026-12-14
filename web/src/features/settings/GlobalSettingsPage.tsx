@@ -198,6 +198,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             />
             <NumRow spec={SPECS.max_concurrent_total} values={values} set={set} errors={errors} />
             <NumRow spec={SPECS.max_concurrent_checks} values={values} set={set} errors={errors} />
+            <NumRow spec={SPECS.baseline_timeout_min} values={values} set={set} errors={errors} />
             <ModelRow values={values} set={set} errors={errors} />
             <EffortRow values={values} set={set} />
             <LearnRow values={values} set={set} />
