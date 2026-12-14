@@ -135,6 +135,13 @@ async def integrated_run(tmp_path, count: int = 2, **kw: Any):
     return h, subs
 
 
+async def idle(h: Any) -> None:
+    """Wait for the side jobs a sync spawned (the umbrella pass), so a direct advance() is not skipped by the guard."""
+    await wait_for(
+        lambda: not h.rt._background and (id(h.engine), UMBRELLA) not in integration._RUNNING  # noqa: SLF001
+    )
+
+
 def test_sub_prs_target_the_branch_say_part_of_and_are_not_stacked(tmp_path):
     async def main():
         h, (a, b) = await integrated_run(tmp_path)
@@ -322,6 +329,7 @@ def test_closing_comments_every_sub_ticket_once_with_both_links_then_the_umbrell
         final = h.gh.find_pr(BRANCH)
         # the umbrella is held open while the final PR is on its way
         await h.rt.sync_now()
+        await idle(h)
         assert h.gh.get_issue(UMBRELLA).state == "open"
         h.gh.merge_pr(final.number)
         assert await integration.advance(h.rt, UMBRELLA) == "done"
@@ -331,6 +339,7 @@ def test_closing_comments_every_sub_ticket_once_with_both_links_then_the_umbrell
             own = h.gh.find_pr(f"mifal/issue-{n}")
             assert f"#{final.number}" in comments[0] and f"#{own.number}" in comments[0]
             assert h.gh.get_issue(n).state == "closed"
+        await idle(h)
         await integration.advance(h.rt, UMBRELLA)  # a second pass adds nothing
         assert all(len([c for c in h.gh.get_issue(n).comments if "mifal:umbrella-final" in c.body]) == 1 for n in (a, b))
         await h.rt.sync_now()
