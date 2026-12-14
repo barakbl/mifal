@@ -3524,6 +3524,7 @@ class RunExecutor:
             check_env.update(progress.plugin_env(check_env, progress_file, self.worktree))
             request.progress_file, request.on_progress, request.on_queue = (
                 progress_file, tracker.on_progress, tracker.on_queue)
+            self._save(step)  # #833: check_kind reaches run.json now, so the board and run API show the live progress
         if kind == "test":  # #606: where a design ticket's state tests save the screenshots the Spec review compares
             request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
         started = datetime.now(timezone.utc)

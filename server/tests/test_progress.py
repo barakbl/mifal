@@ -139,3 +139,22 @@ def test_vitest_and_jest_commands_get_the_reporter_only_when_asked() -> None:
     assert own[0].command.count("--reporter") == 1
     py = targeted_tests.build_commands("pytest", ["tests/test_a.py"], progress=True)
     assert py[0].command == 'pytest tests/test_a.py -m "not perf"'
+
+
+def test_for_run_needs_only_a_live_tracker_of_a_running_step(api, project) -> None:
+    """#833: the saved record of a running test step has no check_kind yet; the live tracker is enough."""
+    rec = write_run(project, ctx_of(api).engine, "7", 1, status="running", active=["01-run-tests"],
+                    steps=[step(1, "n_tests", "Run tests", "check", "running"),
+                           step(2, "n_done", "Done", "check", "succeeded")])
+    running, finished = rec.steps[0].id, rec.steps[1].id
+    assert rec.steps[0].check_kind is None
+    t = progress.begin(project.root, "7", 1, running, None)
+    t2 = progress.begin(project.root, "7", 1, finished, None)
+    try:
+        t.on_progress({"total": 4, "done": 2, "failed": 0})
+        t2.on_progress({"total": 4, "done": 4, "failed": 0})
+        assert set(progress.for_run(project.root, rec)) == {running}  # a finished step shows nothing
+    finally:
+        progress.finish(project.root, "7", 1, running)
+        progress.finish(project.root, "7", 1, finished)
+    assert progress.for_run(project.root, rec) == {}  # no tracker, nothing

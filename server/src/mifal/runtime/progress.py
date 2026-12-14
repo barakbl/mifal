@@ -176,7 +176,7 @@ def callbacks(t: Tracker) -> tuple[Callable[[dict[str, Any] | None], None], Call
 
 
 def for_run(root: Path, record: Any) -> dict[str, dict[str, Any]]:
-    """Step id -> live state of the running test steps of a run, plus the merge stage's Tests step (`merge-tests`)."""
+    """Step id -> live state of the running steps of a run that have a live tracker (only test steps start one; #833), plus the merge stage's Tests step (`merge-tests`)."""
     live = snapshots(root, record.ticket, record.seq)
-    running = {s.id for s in record.steps if s.status == "running" and s.node_type == "check" and s.check_kind == "test"}
+    running = {s.id for s in record.steps if s.status == "running"}
     return {k: v for k, v in live.items() if k in running or k == "merge-tests"}
