@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+import weakref
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -50,8 +51,10 @@ def load_snapshot() -> tuple[float | None, int | None]:
     return load, os.cpu_count()
 
 
-#: the checks of this process waiting for a slot, oldest first (a check in another process is not in the list)
-_waiters: list[object] = []
+#: the checks of this process waiting for a slot, oldest first, one queue per event loop (a check in another process
+#: is not in the list). A waiter left behind by a loop that was stopped without cancelling it never leaves its queue,
+#: so a process-wide queue would block every later waiter forever (#836).
+_waiters: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, list[object]] = weakref.WeakKeyDictionary()
 
 
 def _safe(fn: Callable[[int | None], None] | None, value: int | None) -> None:
@@ -85,19 +88,20 @@ async def check_slot(
         on_wait()
     if fd is None:
         token = object()
-        _waiters.append(token)
+        queue = _waiters.setdefault(asyncio.get_running_loop(), [])
+        queue.append(token)
         shown: int | None = -1
         try:
             while fd is None:
-                ahead = _waiters.index(token)
+                ahead = queue.index(token)
                 if ahead != shown:
                     shown = ahead
                     _safe(on_queue, ahead)
                 await asyncio.sleep(POLL_S)
-                if _waiters.index(token) == 0:  # first in line only: the queue the user sees is the real order
+                if queue.index(token) == 0:  # first in line only: the queue the user sees is the real order
                     fd = _try_slot(directory, limit)
         finally:
-            _waiters.remove(token)
+            queue.remove(token)
         _safe(on_queue, None)
     if on_acquired is not None:
         on_acquired(time.monotonic() - waited_from)

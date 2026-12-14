@@ -632,7 +632,7 @@ wins, per variable), and the two variables below:
   the current value for a page that loads while the step runs. A step waiting for a check slot reports
   `state: "waiting"` with the number of checks of this mifal ahead of it; its time bar starts when the slot is taken.
   The page shows "812 / 2,314 · 1 failed", the phase, "4m of about 9m" (the usual time from `step_estimates`), the first
-  three failed tests, and an amber "No progress for N minutes" when no test finished for 5 minutes (a hint; nothing is
+  three failed tests, and an amber "Stalled: no test finished for N min" (with the current test) when no test finished for 10 minutes, and a `stuck_step` problem for the board manager (a hint; nothing is
   killed). Baseline runs report as `ticket: "baseline"`, step = the first 12 characters of the commit.
 
 A baseline run (the check on the base commit itself) sets neither changed-files variable nor `MIFAL_SELECTED_TESTS`, so a script that reads them runs everything there.

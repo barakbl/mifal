@@ -17,7 +17,7 @@ interface Props {
 }
 
 /** No test finished for this long: an amber hint (nothing is killed) */
-export const STALL_MS = 5 * 60_000
+export const STALL_MS = 10 * 60_000
 const FAILURES_SHOWN = 3
 
 const num = (n: number) => n.toLocaleString('en-US')
@@ -120,7 +120,7 @@ export function StepProgress({ startedAt, now, estimateMs, label = 'Run tests', 
     </div>
   )
   const failures = counts?.failures ?? []
-  const stallText = quiet != null ? `No progress for ${Math.floor(quiet / 60_000)} minutes` : null
+  const stallText = quiet != null ? `Stalled: no test finished for ${Math.floor(quiet / 60_000)} min${progress?.current ? ` (${progress.current})` : ''}` : null
 
   if (compact) {
     return (

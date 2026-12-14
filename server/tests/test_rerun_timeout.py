@@ -1,0 +1,38 @@
+"""#836: a test that hits its timeout fails once; `--reruns` must not retry it (the retry runs with no timeout)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+TEST = """
+import threading
+
+def test_hangs():
+    threading.Event().wait(5)
+"""
+
+
+def run_pytest(tmp_path, *extra):
+    (tmp_path / "test_hang.py").write_text(TEST)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:randomly",
+         "--timeout", "1", "--timeout-method", "signal", "-q", "--reruns", "1", "--reruns-delay", "0", *extra,
+         str(tmp_path / "test_hang.py")],
+        capture_output=True, text=True, cwd=tmp_path, timeout=100,
+    )
+
+
+def test_a_timed_out_test_fails_once_and_is_not_retried(tmp_path):
+    out = run_pytest(tmp_path, "--rerun-except", "Timeout")
+    text = out.stdout + out.stderr
+    assert out.returncode != 0
+    assert "Timeout" in text
+    last = text.strip().splitlines()[-1]
+    assert "1 failed" in last and "rerun" not in last, text
+
+
+def test_without_rerun_except_the_retry_happens(tmp_path):
+    """The control: the flag is what stops the retry."""
+    out = run_pytest(tmp_path)
+    assert "1 rerun" in out.stdout, out.stdout

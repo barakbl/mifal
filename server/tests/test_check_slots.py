@@ -34,6 +34,47 @@ def test_slots_cap_concurrent_holders(tmp_path, monkeypatch):
     assert len(waits) == 3  # each waiter is told once
 
 
+def test_a_waiter_abandoned_on_a_closed_loop_does_not_block_a_later_loop(tmp_path, monkeypatch):
+    """#836: a loop stopped without cancelling its waiter leaves its token behind; another loop's waiter still gets in."""
+    import fcntl
+
+    monkeypatch.setattr(check_slots, "POLL_S", 0.01)
+    held = os.open(tmp_path / "check-0.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+
+    async def abandoned() -> None:
+        async def wait() -> None:
+            async with check_slot(tmp_path, 1):
+                pass
+
+        task = asyncio.ensure_future(wait())
+        while not any(check_slots._waiters.values()):
+            await asyncio.sleep(0.005)
+        task._log_destroy_pending = False  # the loop is closed with the task pending, on purpose
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(abandoned())
+    loop.close()
+    assert any(check_slots._waiters.values())  # the stale token is still there
+
+    async def later() -> None:
+        async with asyncio.timeout(5):
+            async with check_slot(tmp_path, 1):
+                pass
+
+    async def release_soon() -> None:
+        await asyncio.sleep(0.05)
+        fcntl.flock(held, fcntl.LOCK_UN)
+
+    async def main() -> None:
+        await asyncio.gather(later(), release_soon())
+
+    try:
+        asyncio.run(main())
+    finally:
+        os.close(held)
+
+
 def test_slot_is_released_when_the_body_raises(tmp_path):
     async def main() -> None:
         try:

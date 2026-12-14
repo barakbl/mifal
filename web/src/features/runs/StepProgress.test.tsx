@@ -113,14 +113,14 @@ describe('StepProgress with live counts', () => {
   })
 
   it('announces the stall hint and the failure list', () => {
-    render(<StepProgress startedAt={at(0)} now={T0 + 7 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
+    render(<StepProgress startedAt={at(0)} now={T0 + 12 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
     expect(screen.getByTestId('progress-stalled')).toHaveAttribute('role', 'status')
     expect(screen.getByTestId('progress-failures').parentElement).toHaveAttribute('role', 'status')
   })
 
-  it('shows an amber hint when no test finished for 5 minutes, only as a hint', () => {
-    render(<StepProgress startedAt={at(0)} now={T0 + 7 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
-    expect(screen.getByTestId('progress-stalled')).toHaveTextContent('No progress for 6 minutes')
+  it('shows an amber hint when no test finished for 10 minutes, only as a hint', () => {
+    render(<StepProgress startedAt={at(0)} now={T0 + 12 * 60_000} estimateMs={null} progress={counts({ last_move_at: at(60) })} />)
+    expect(screen.getByTestId('progress-stalled')).toHaveTextContent('Stalled: no test finished for 11 min')
     expect(screen.getByTestId('progress-stalled')).toHaveClass('text-status-warn-text')
   })
 

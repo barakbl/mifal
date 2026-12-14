@@ -27,6 +27,8 @@ from . import facts
 ATTENTION_KINDS = ("question", "environment", "run_failed", "merge_failed", "needs_review")
 STUCK_FACTOR = 3
 STUCK_MIN = timedelta(minutes=20)
+#: a running Tests step whose counts have not moved for this long is stalled (#836)
+TEST_STALL = timedelta(minutes=10)
 READY_IDLE = timedelta(hours=2)
 WAITING_IDLE = timedelta(hours=12)
 LOOP_SAME_CHECK = 3
@@ -55,6 +57,8 @@ class DetectCtx:
     stuck_factor: int = STUCK_FACTOR
     #: (run, step) -> what the step waits for (a baseline or a check slot), or None; a progressing wait is not stuck
     wait_of: Callable[[Any, Any], Any] | None = None
+    #: (run, step) -> the live progress snapshot of a Tests step (`runtime.progress`), or None
+    progress_of: Callable[[Any, Any], dict[str, Any] | None] | None = None
     #: the processes the leftover watcher flagged (`leftovers.Runaway`); None = no watcher (a standalone runtime)
     runaways: Callable[[], list[Any]] | None = None
 
@@ -205,6 +209,38 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
     return out
 
 
+def detect_stalled_tests(ctx: DetectCtx) -> list[Problem]:
+    """A running Tests step whose counts have not moved for `TEST_STALL` (10 min): a hung test or worker (#836).
+    A step waiting for a check slot is not stalled; the stuck-step detector judges it."""
+    out: list[Problem] = []
+    if ctx.progress_of is None:
+        return out
+    for record in ctx.index.active():
+        if record.status != "running":
+            continue
+        for st in record.steps:
+            if st.status != "running":
+                continue
+            snap = ctx.progress_of(record, st)
+            if not snap or snap.get("state") != "running" or not snap.get("has_counts"):
+                continue
+            moved = _when(snap.get("last_move_at"))
+            if moved is None or ctx.now - moved < TEST_STALL:
+                continue
+            minutes = int((ctx.now - moved).total_seconds() // 60)
+            current = snap.get("current")
+            out.append(Problem(
+                key=cause_key("stuck_step", record.ticket, record.seq, "", [st.id, "stalled"]), kind="stuck_step",
+                ticket=_ticket(record.ticket), run_seq=record.seq,
+                link=_link(ctx, f"/runs/{record.ticket}/{record.seq}"),
+                summary=f"{st.node_name}: no test finished for {minutes} min" + (f" (current: {current})" if current else "")
+                + "; the worker may be hung: stop it or the step",
+                detail={"step": st.id, "stalled_s": int((ctx.now - moved).total_seconds()), "current": current,
+                        "done": snap.get("done"), "failed": snap.get("failed"), "total": snap.get("total")},
+            ))
+    return out
+
+
 # ---- runaway processes ---------------------------------------------------------------------------
 
 
@@ -321,6 +357,7 @@ DETECTORS: list[tuple[str, Callable[[DetectCtx], list[Problem]], tuple[str, ...]
     ("attention", from_attention, ATTENTION_KINDS),
     ("red_ci", detect_red_ci, ("red_ci",)),
     ("stuck_step", detect_stuck_steps, ("stuck_step",)),
+    ("stalled_tests", detect_stalled_tests, ("stuck_step",)),
     ("idle_card", detect_idle_cards, ("idle_card",)),
     ("loop", detect_loops, ("loop",)),
     ("runaway_process", detect_runaway_processes, ("runaway_process",)),
