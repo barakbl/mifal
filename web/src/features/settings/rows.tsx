@@ -445,7 +445,7 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
           <Select value={value} items={items} onValueChange={(v) => set('merge_tests', v as string)}>
-            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`, noCi ? `${f.descId}-no-ci` : ''].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
+            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
