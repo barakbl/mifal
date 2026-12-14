@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -450,6 +451,33 @@ QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantine
 STABILITY_CHECK = "stability"  # the changed tests run repeatedly (ci.yml, docs/flaky-tests.md): a warning, never a gate
 PHONE_AUDIT_CHECK = "phone-audit"  # the phone audit of web PRs (ci.yml, docs/phone-audit.md): not a gate until its known list is short
 OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK, PHONE_AUDIT_CHECK})
+
+
+NON_TEST_CHECKS = frozenset({"test", "lint", "changes", "typecheck", "build"})  # the aggregate `test` job and the jobs that run no tests
+
+
+def test_jobs(checks: list[GhCheck]) -> list[GhCheck]:
+    """The counted checks that run tests: not the aggregate `test` job, and not lint, typecheck, build."""
+    return [c for c in counted(checks) if c.name not in NON_TEST_CHECKS]
+
+
+def collapse_names(names: list[str]) -> str:
+    """`server (1)`, `server (2)`, `web (1)` -> `server (1..2), web (1)`: a matrix's jobs read as one range."""
+    groups: dict[str, list[str]] = {}
+    for n in names:
+        m = re.fullmatch(r"(.+?) \((\d+)\)", n)
+        groups.setdefault(m.group(1) if m else n, []).append(m.group(2) if m else "")
+    out = []
+    for base, idx in groups.items():
+        idx = [i for i in idx if i]
+        if not idx:
+            out.append(base)
+        elif len(idx) == 1:
+            out.append(f"{base} ({idx[0]})")
+        else:
+            nums = sorted(idx, key=int)
+            out.append(f"{base} ({nums[0]}..{nums[-1]})")
+    return ", ".join(out)
 
 
 def counted(checks: list[GhCheck]) -> list[GhCheck]:

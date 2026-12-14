@@ -12,8 +12,8 @@ import pytest
 from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
-    board_card, eventually, fake, merge_manager, merge_on, merge_started, outcome_of, seed, set_state, sha_of, stage_of,
-    wait_for_stages, waits,
+    board_card, eventually, fake, fast_clock, merge_manager, merge_on, merge_started, outcome_of, seed, set_max_wait, set_state,
+    sha_of, stage_of, wait_for_stages, waits,
 )
 
 from mifal import flaky, merge_ci, merge_stage
@@ -760,3 +760,74 @@ def test_merge_tests_ci_reruns_a_rebased_failure_of_only_known_flaky_tests_once(
     green(live, pr)
     wait_for_stages(live)
     assert fake(live).get_pr(pr).state == "merged" and feedback_calls == []
+
+
+# ---- every failing test job reaches the Coder in one round (#849) -------------------------------------------------
+
+WEB_LOG = "FAIL  src/lib/no-info-title.test.ts > a title says nothing\n1 failed\n"
+
+
+def _wait_all_jobs(live, number: int, run: int):
+    """A PR whose server and web jobs run on one head; the report is the server's JUnit."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx_of(live).project, RepoSettings(tests_in="ci"))
+    pr = pr_touching_feature(live, number, run, MAPPED_FAIL)
+    fake(live).set_run_log(run, WEB_LOG)
+    return pr
+
+
+def _jobs(live, pr: int, run: int, **states: str) -> None:
+    fake(live).set_checks(sha_of(live, pr), [GhCheck(name=n.replace("_", " "), state=s, url=url(run))  # type: ignore[arg-type]
+                                              for n, s in states.items()])
+
+
+def test_a_failing_job_waits_for_the_other_test_jobs_then_one_round_lists_every_failure(live, waits, feedback_calls):
+    pr = _wait_all_jobs(live, 110, 1100)
+    _jobs(live, pr, 1100, **{"server_(1)": "pending", "server_(2)": "pending", "web_(1)": "pending", "lint": "success",
+                             "test": "pending"})
+    start(live, 110)
+    _jobs(live, pr, 1100, **{"server_(1)": "pending", "server_(2)": "pending", "web_(1)": "failure", "lint": "success",
+                             "test": "pending"})
+    assert eventually(lambda: "CI failed in web (1); waiting for server (1..2) before sending to the Coder"
+                      in step_texts(live, 110), seen=lambda: stage_of(live, 110))
+    assert feedback_calls == [] and stage_of(live, 110)["status"] == "running"
+    # the server jobs finish, one of them red: now one round with the failures of both jobs
+    _jobs(live, pr, 1100, **{"server_(1)": "failure", "server_(2)": "success", "web_(1)": "failure", "lint": "success",
+                             "test": "failure"})
+    wait_for_stages(live)
+    rec = stage_of(live, 110)
+    assert rec["category"] == "checks_feedback"
+    assert len(feedback_calls) == 1
+    text = feedback_calls[0][2]
+    assert "tests/test_feature.py::test_it" in text and "src/lib/no-info-title.test.ts > a title says nothing" in text
+
+
+def test_the_aggregate_test_job_and_lint_do_not_hold_the_coder_back(live, waits, feedback_calls):
+    pr = _wait_all_jobs(live, 111, 1110)
+    _jobs(live, pr, 1110, **{"server_(1)": "pending", "lint": "pending", "test": "pending", "phone-audit": "pending"})
+    start(live, 111)
+    _jobs(live, pr, 1110, **{"server_(1)": "failure", "lint": "pending", "test": "pending", "phone-audit": "pending"})
+    wait_for_stages(live)
+    assert stage_of(live, 111)["category"] == "checks_feedback" and len(feedback_calls) == 1
+
+
+def test_a_stage_waiting_for_the_other_jobs_still_respects_the_ceiling(live, waits, fast_clock, feedback_calls):
+    pr = _wait_all_jobs(live, 112, 1120)
+    set_max_wait(live, 5)
+    _jobs(live, pr, 1120, **{"server_(1)": "failure", "server_(2)": "pending", "test": "pending"})
+    start(live, 112)
+    wait_for_stages(live)
+    rec = stage_of(live, 112)
+    assert feedback_calls == [] and rec["category"] == "timeout" and rec["detail"].startswith("Stepped aside: ")
+
+
+def test_read_report_adds_the_failing_web_tests_to_the_junit_ones(live, waits):
+    import asyncio
+
+    pr = _wait_all_jobs(live, 113, 1130)
+    _jobs(live, pr, 1130, **{"server_(1)": "failure", "web_(1)": "failure"})
+    read = asyncio.run(merge_ci.read_report(fake(live), sha_of(live, pr)))
+    assert set(read.failed_now) == {"tests/test_feature.py::test_it", "src/lib/no-info-title.test.ts > a title says nothing"}
+    assert read.scan.source == "junit" and "no-info-title" in "".join(read.excerpts)

@@ -395,6 +395,13 @@ reads the JUnit report of the run (artifact `server-junit`) and falls back to th
     does not use up the rerun. Once the run has completed, the failed jobs are rerun. If GitHub still answers 403
     "already running", that is a wait too, not a failure; any other 403 fails the stage as before. A job that fails
     again after the rerun follows the normal path (a failing test goes back to the Coder, otherwise the stage fails).
+- **A failing test job waits for the other test jobs (#849).** Before a failing test goes to the Coder, the stage waits
+  until every test job of the run on that head has finished (`server (1..4)`, `web (1)`; not the aggregate `test` job, and
+  not `lint`, `typecheck`, `build`, `changes` or the optional jobs). The step reads "CI failed in web (1); waiting for
+  server (1..4) before sending to the Coder". The wait counts as progress; the `checks_max_wait_min` ceiling still applies
+  and steps the turn aside. Then **one** feedback run lists the failing tests of all jobs: the JUnit report (the server
+  shards) plus the tests named in the failed jobs' log (a vitest job has no JUnit). So the Coder is not sent back once
+  per job, and a push does not cancel jobs that still ran.
 - **A test failed even after its in-job retry** (no whole-job rerun, it would only repeat the failure). The test ids, the
   job, the run URL and a log excerpt (at most 2 KB) are saved on the stage record (`ci`):
   - a failing test that **maps to the PR's changed files** (`runtime/targeted_tests.py`: the changed tests, tests that
