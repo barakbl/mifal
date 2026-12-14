@@ -1,12 +1,14 @@
 import type { Edge, Node } from '@xyflow/react'
-import type { BrainMap } from '@/lib/api/types'
+import type { BrainMap, HealthKey } from '@/lib/api/types'
+import { matchesHealth } from './health'
 import { layoutMap } from './layout'
 import type { ClusterNodeData, NoteNodeData } from './NoteNode'
 import { BOX, MANY_EDGES } from './style'
 
 export type MapNode = Node<NoteNodeData, 'note'> | Node<ClusterNodeData, 'cluster'>
 
-export function buildGraph(map: BrainMap): { nodes: MapNode[]; edges: Edge[] } {
+/** `health` is the filter: notes that do not match are dimmed (not hidden: the layout and the fit stay put). */
+export function buildGraph(map: BrainMap, health: ReadonlySet<HealthKey> = new Set()): { nodes: MapNode[]; edges: Edge[] } {
   const layout = layoutMap(map.notes, map.positions)
   const nodes: MapNode[] = [
     ...layout.blocks.filter((b) => b.cluster !== 'hub').map((b): MapNode => ({
@@ -17,7 +19,7 @@ export function buildGraph(map: BrainMap): { nodes: MapNode[]; edges: Edge[] } {
       const size = layout.sizes[n.id]
       return {
         id: n.id, type: 'note', position: layout.positions[n.id], width: BOX[size].w, height: BOX[size].h,
-        data: { note: n, size }, zIndex: 1,
+        data: { note: n, size, dimmed: !matchesHealth(n, health) }, zIndex: 1,
       }
     }),
   ]
@@ -29,8 +31,10 @@ export function buildGraph(map: BrainMap): { nodes: MapNode[]; edges: Edge[] } {
     seen.add(key)
     return true
   })
+  const dimmed = new Set(map.notes.filter((n) => !matchesHealth(n, health)).map((n) => n.id))
   const edges: Edge[] = links.map((l) => ({
-    id: `${l.src}->${l.dst}`, source: l.src, target: l.dst, type: 'link', data: { many: links.length > MANY_EDGES },
+    id: `${l.src}->${l.dst}`, source: l.src, target: l.dst, type: 'link',
+    data: { many: links.length > MANY_EDGES, dimmed: dimmed.has(l.src) && dimmed.has(l.dst) },
     selectable: false, focusable: false, zIndex: 0,
   }))
   return { nodes, edges }

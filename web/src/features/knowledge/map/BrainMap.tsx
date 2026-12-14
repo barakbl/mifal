@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
 import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { useRepoId } from '@/lib/repo'
-import type { BrainMap as BrainMapData } from '@/lib/api/types'
+import type { BrainMap as BrainMapData, HealthKey } from '@/lib/api/types'
 import { useBrainMap, useSaveMapPositions } from '../hooks'
 import { buildGraph, type MapNode } from './graph'
+import { HealthStrip } from './HealthStrip'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode } from './NoteNode'
 import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf } from './style'
@@ -30,8 +31,8 @@ function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolea
   )
 }
 
-function Canvas({ map }: { map: BrainMapData }) {
-  const graph = useMemo(() => buildGraph(map), [map])
+function Canvas({ map, filters }: { map: BrainMapData; filters: ReadonlySet<HealthKey> }) {
+  const graph = useMemo(() => buildGraph(map, filters), [map, filters])
   const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
   const rf = useReactFlow()
   const save = useSaveMapPositions()
@@ -106,9 +107,18 @@ export function BrainMapView() {
   const repo = useRepoId()
   const q = useBrainMap()
   const map = q.data
+  const [filter, setFilter] = useState<{ repo: string; keys: ReadonlySet<HealthKey> }>({ repo: '', keys: new Set() })
+  // the filter belongs to the repo it was chosen in
+  const filters = useMemo(() => (filter.repo === map?.repo ? filter.keys : new Set<HealthKey>()), [filter, map?.repo])
+  const toggle = (k: HealthKey) => {
+    const next = new Set(filters)
+    if (!next.delete(k)) next.add(k)
+    setFilter({ repo: map?.repo ?? '', keys: next })
+  }
   const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
   return (
     <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
+      {map && !empty && <HealthStrip repo={map.repo} notes={map.notes} filters={filters} onToggle={toggle} onClear={() => setFilter({ repo: map.repo, keys: new Set() })} />}
       {map && !empty && <Legend map={map} />}
       <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
         {q.isPending ? <MapSkeleton repo={repo} />
@@ -129,7 +139,7 @@ export function BrainMapView() {
           ) : (
             <ReactFlowProvider>
               <ArrowDefs />
-              <Canvas map={map} />
+              <Canvas map={map} filters={filters} />
             </ReactFlowProvider>
           )}
       </div>

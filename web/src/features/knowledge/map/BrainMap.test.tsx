@@ -71,4 +71,17 @@ describe('buildGraph', () => {
     const { nodes } = buildGraph(brainMap([a], { positions: { a: { x: 5, y: 6 } } }))
     expect(nodes.find((n) => n.id === 'a')?.position).toEqual({ x: 5, y: 6 })
   })
+
+  it('dims the boxes and links that do not match the health filter, and leaves the hub', () => {
+    const hub = mapNote({ id: 'hub', cluster: 'hub', is_hub: true })
+    const stale = mapNote({ id: 's', health: ['stale'] })
+    const fine = mapNote({ id: 'f', health: [] })
+    const links = [{ src: 'hub', dst: 's', broken: false }, { src: 'f', dst: 'hub', broken: false }, { src: 'f', dst: 'f2', broken: false }]
+    const f2 = mapNote({ id: 'f2' })
+    const { nodes, edges } = buildGraph(brainMap([hub, stale, fine, f2], { links }), new Set(['stale']))
+    const dimmed = Object.fromEntries(nodes.filter((n) => n.type === 'note').map((n) => [n.id, (n.data as { dimmed: boolean }).dimmed]))
+    expect(dimmed).toEqual({ hub: false, s: false, f: true, f2: true })
+    expect(Object.fromEntries(edges.map((e) => [e.id, (e.data as { dimmed: boolean }).dimmed]))).toEqual({ 'hub->s': false, 'f->hub': false, 'f->f2': true })
+    expect(buildGraph(brainMap([stale, fine])).nodes.some((n) => n.type === 'note' && (n.data as { dimmed: boolean }).dimmed)).toBe(false)
+  })
 })

@@ -4,15 +4,16 @@ import { cn } from '@/lib/utils'
 import type { BrainMapNote } from '@/lib/api/types'
 import { BOX, CLUSTER_LABEL, clusterColor, clusterOf, usageOf, type BoxSize } from './style'
 import { useSaveMapPositions } from '../hooks'
+import { HEALTH_BY_KEY, healthOf } from './health'
 import { useLod } from './useLod'
 
-export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
+export type NoteNodeData = { note: BrainMapNote; size: BoxSize; dimmed?: boolean }
 export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
 
 const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
-  const { note, size } = data
+  const { note, size, dimmed } = data
   const rf = useReactFlow()
   const save = useSaveMapPositions()
   // keyboard route: Tab to a box, arrow keys move it (Shift = bigger step) and the position is saved like a drag
@@ -32,6 +33,8 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
   const cluster = clusterOf(note)
   const used = usageOf(note)
   const { w, h } = BOX[size]
+  const health = healthOf(note)
+  const has = (k: (typeof health)[number]) => health.includes(k)
   return (
     <div
       data-testid="map-note"
@@ -39,20 +42,32 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       data-type={cluster}
       data-size={size}
       data-lod={lod}
+      data-health={health.join(' ')}
+      data-dimmed={dimmed ? 'true' : undefined}
       role="group"
       tabIndex={0}
       onKeyDown={onKeyDown}
-      aria-label={`${note.title}, ${CLUSTER_LABEL[cluster]}, used ${used} ${used === 1 ? 'time' : 'times'}`}
+      aria-label={`${note.title}, ${CLUSTER_LABEL[cluster]}, used ${used} ${used === 1 ? 'time' : 'times'}${health.map((k) => `, ${HEALTH_BY_KEY[k]?.long ?? k}`).join('')}`}
       style={{ width: w, height: h, ['--tc' as string]: clusterColor(cluster) }}
       className={cn(
-        'cursor-grab overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
+        'relative cursor-grab overflow-hidden transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
         lod >= 2 ? 'border-transparent bg-[var(--tc)]' : 'border-l-[5px] border-l-[var(--tc)]',
         note.is_hub && lod < 2 && 'ring-2 ring-[var(--tc)]/40',
+        has('never') && 'opacity-55',
+        has('pending') && '!border-dashed !border-[var(--tc)]',
+        has('broken') && 'outline outline-2 -outline-offset-2 outline-[var(--map-bad)]',
+        dimmed && '!opacity-15',
       )}
     >
       {/* the edges need a handle on each box to find it; they are drawn box edge to box edge, so these are not shown */}
       <Handle type="target" position={Position.Top} isConnectable={false} className="!pointer-events-none !opacity-0" />
       <Handle type="source" position={Position.Bottom} isConnectable={false} className="!pointer-events-none !opacity-0" />
+      {(has('broken') || has('stale')) && (
+        <span aria-hidden data-testid="map-dot" data-dot={has('broken') ? 'broken' : 'stale'} className={cn('absolute right-1.5 top-1.5 size-2.5 rounded-full', has('broken') ? 'bg-[var(--map-bad)]' : 'bg-[var(--map-warn)]', lod >= 2 && 'ring-2 ring-background')} />
+      )}
+      {has('new') && lod < 3 && (
+        <span data-testid="map-new-badge" className="absolute bottom-1 right-1.5 rounded-full bg-primary px-1.5 py-px text-[9px] font-bold uppercase leading-none text-primary-foreground">New</span>
+      )}
       {lod < 2 && (
         <div className="flex h-full flex-col justify-center gap-0.5 px-3">
           <div className={cn('font-medium leading-snug', lod === 0 ? 'line-clamp-2 text-[13px]' : 'line-clamp-1 text-[15px]')}>{note.title}</div>

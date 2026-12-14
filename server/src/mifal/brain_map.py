@@ -8,6 +8,7 @@ import logging
 import os
 import tempfile
 import threading
+from datetime import date, timedelta
 from collections.abc import Callable
 from pathlib import Path
 
@@ -41,12 +42,36 @@ def cluster_of(note: BrainNote) -> str:
     return note.type if note.type in {"how-to-run", "gotcha", "convention", "decision", "topic"} else "note"
 
 
-def _box(note: BrainNote) -> BrainMapNote:
+NEW_DAYS = 7  # a note changed within this many days is "new"
+
+
+def _health(note: BrainNote, broken_srcs: frozenset[str] | set[str], pending_ids: frozenset[str] | set[str], today: date) -> list[str]:
+    """What needs attention on a note: stale (over 90 days, or a re-check is queued), pending (changed in the diff to
+    approve), broken (a link that goes nowhere), never (shown to agents but never opened, cited or inlined), new."""
+    out: list[str] = []
+    if note.stale or note.recheck_pending:
+        out.append("stale")
+    if note.id in pending_ids:
+        out.append("pending")
+    if note.id in broken_srcs:
+        out.append("broken")
+    if note.opened == 0 and note.cited == 0 and note.inlined == 0 and note.shown > 0:
+        out.append("never")
+    try:
+        if note.updated and today - date.fromisoformat(note.updated[:10]) <= timedelta(days=NEW_DAYS):
+            out.append("new")
+    except ValueError:
+        pass  # a hand-edited date: not new
+    return out
+
+
+def _box(note: BrainNote, broken_srcs: frozenset[str] | set[str] = frozenset(), pending_ids: frozenset[str] | set[str] = frozenset(), today: date | None = None) -> BrainMapNote:
     cluster = cluster_of(note)
     data = note.model_dump()
     if cluster == "hub":
         data["type"] = "hub"
-    return BrainMapNote(**data, cluster=cluster, is_hub=cluster == "hub", is_topic=cluster == "topic")
+    health = [] if cluster == "hub" else _health(note, broken_srcs, pending_ids, today or date.today())
+    return BrainMapNote(**data, cluster=cluster, is_hub=cluster == "hub", is_topic=cluster == "topic", health=health)
 
 
 def build(vault: Vault, repo: str, with_use: Callable[[list[BrainNote]], list[BrainNote]], saved: dict[str, BrainMapPosition]) -> BrainMap:
@@ -60,10 +85,18 @@ def build(vault: Vault, repo: str, with_use: Callable[[list[BrainNote]], list[Br
         notes += [n for n in brain_index.list_notes(vault) if n.id in topics]
         ids |= topics
     notes = with_use(notes)
+    map_links = [BrainMapLink(src=s, dst=d, broken=d.startswith("?") or d not in ids) for s, d in links]
+    broken_srcs = {link.src for link in map_links if link.broken}
+    try:
+        pending_ids = {n.id for n in vault.pending(repo).notes}
+    except Exception:  # the pending diff is a git call: the map still loads without the markers
+        log.warning("could not read the pending diff for the brain map", exc_info=True)
+        pending_ids = set()
+    today = date.today()
     return BrainMap(
         repo=repo,
-        notes=[_box(n) for n in notes],
-        links=[BrainMapLink(src=s, dst=d, broken=d.startswith("?") or d not in ids) for s, d in links],
+        notes=[_box(n, broken_srcs, pending_ids, today) for n in notes],
+        links=map_links,
         positions={k: v for k, v in saved.items() if k in ids},
     )
 

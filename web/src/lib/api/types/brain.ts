@@ -95,11 +95,15 @@ export interface LearningStats {
 export interface BrainCandidate { id: string; title: string; body_md: string; kind: string; first_seen: string; expires_at: string }
 
 /** The brain map (docs/brain.md, Map): one repo's notes as boxes — mirrors schemas/brain_map.py */
+/** What needs attention on a note (docs/brain.md, Map health). */
+export type HealthKey = 'stale' | 'pending' | 'broken' | 'never' | 'new'
 export interface BrainMapNote extends BrainNote {
   /** hub | how-to-run | gotcha | convention | decision | topic | note */
   cluster: string
   is_hub: boolean
   is_topic: boolean
+  /** stale | pending | broken | never | new; empty when healthy and for the hub */
+  health: HealthKey[]
 }
 export interface BrainMapLink { src: string; dst: string; broken: boolean }
 export interface BrainMapPosition { x: number; y: number }

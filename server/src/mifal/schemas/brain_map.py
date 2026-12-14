@@ -17,6 +17,8 @@ class BrainMapNote(BrainNote):
     cluster: str = "note"
     is_hub: bool = False
     is_topic: bool = False
+    #: what needs attention: stale | pending | broken | never | new (docs/brain.md, Map health); empty when healthy
+    health: list[str] = Field(default_factory=list)
 
 
 class BrainMapLink(BaseModel):
