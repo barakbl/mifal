@@ -32,6 +32,7 @@ from ..brain import Vault
 from ..schemas import LearningStats, RunRecord
 from ..util import atomic_write
 from .paths import TRACE_JSONL, RuntimePaths
+from .redact import Redactor, default_redactor
 
 log = logging.getLogger("mifal.learning_gate")
 
@@ -452,7 +453,9 @@ def load_candidates(vault: Vault) -> list[dict[str, Any]]:
     return [c for c in items if isinstance(c, dict) and c.get("id")] if isinstance(items, list) else []
 
 
-def _save_candidates(vault: Vault, items: list[dict[str, Any]]) -> None:
+def _save_candidates(vault: Vault, items: list[dict[str, Any]], redactor: Redactor | None = None) -> None:
+    """Write the candidates (title, body and evidence redacted: a secret must not sit in plain text in the vault)."""
+    items = (redactor or default_redactor()).obj(items)
     path = _raw(vault, CANDIDATES)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps({"candidates": items}, indent=1, ensure_ascii=False))
@@ -646,6 +649,7 @@ def _candidate_learning(c: dict[str, Any]) -> Any | None:
 
 def gate(
     vault: Vault, repo: str, learnings: list[Any], run: RunEvidence, now: datetime | None = None,
+    redactor: Redactor | None = None,
 ) -> Gated:
     """Check the evidence, apply the bar. Candidates and the event log are updated (under the vault lock)."""
     out = Gated()
@@ -707,5 +711,5 @@ def gate(
             items.remove(cand)
             out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, "same_as"))
             log_event(vault, "noted", repo, lr.title, now)
-        _save_candidates(vault, items)
+        _save_candidates(vault, items, redactor)
     return out

@@ -72,6 +72,10 @@ class BrainError(RuntimeError):
     pass
 
 
+class NothingPending(BrainError):
+    """There is no pending note to approve or discard."""
+
+
 class BrainNotFound(BrainError):
     """The note is not in the list of notes that merged without approval."""
 
@@ -570,12 +574,17 @@ class Vault:
         with self.lock:
             _guard(self.path)
             if not self.has_pending():
-                raise BrainError("nothing is pending")
+                raise NothingPending("nothing is pending")
             full = self.pending()
             mine = {n.id for n in self.pending(repo).notes}
             if not mine:
-                raise BrainError("nothing is pending")
+                raise NothingPending("nothing is pending")
             accepted = set(req.accepted) & mine
+            for old, new in self._retire_pairs(full.notes):  # a retire moves a note: both halves or none
+                if old.id in mine and new.id in mine and (old.id in accepted) != (new.id in accepted):
+                    raise BrainError(
+                        f"a retire moves a note: approve or refuse {old.path} and {new.path} together"
+                    )
             rejected = [n for n in full.notes if n.id not in accepted]  # unticked, and other repos' (carried over below)
             keep = [n.path for n in rejected if n.id not in mine or keep_rest]
             waits = any(n.id not in accepted for n in full.notes if n.id in mine)
@@ -604,6 +613,8 @@ class Vault:
             if self.git("diff", "--name-only", f"{MAIN}...{PENDING}").strip():
                 if self.git_rc("merge", "-q", "--no-ff", "-m", f"Approve {len(merged)} note(s)", PENDING) != 0:
                     self.git("merge", "--abort", check=False)
+                    # put the notes the drop commit removed back, so none of the waiting notes is lost
+                    self.git("reset", "-q", "--hard", tip, cwd=self.worktree)
                     raise BrainError("the approved notes cannot be merged into main (merge conflict)")
             brain_gen.regenerate(self, [repo] if repo else None)
             self.discard_pending()
@@ -635,7 +646,7 @@ class Vault:
             self.approve(
                 BrainApproveRequest(accepted=[], reasons=reasons or {}, refusals=refusals or {}), repo, refuse_all=False,
             )
-        except BrainError:  # nothing pending: nothing to discard
+        except NothingPending:  # nothing pending: nothing to discard
             return
 
     # ---- refusals ----------------------------------------------------------------------------
@@ -732,6 +743,15 @@ class Vault:
             atomic_write(self._auto_path(), json.dumps(records))
             return merged
 
+    @classmethod
+    def _retire_pairs(cls, notes: list[BrainPendingNote]) -> list[tuple[BrainPendingNote, BrainPendingNote]]:
+        """(deleted old note, added retired/ note) pairs: a retire shows as both in the pending diff."""
+        deleted = {n.path: n for n in notes if n.change == "deleted"}
+        return [
+            (deleted[old], n) for n in notes
+            if n.change == "added" and is_retired(n.path) and (old := cls._retired_from(n)) in deleted
+        ]
+
     @staticmethod
     def _retired_from(note: BrainPendingNote) -> str:
         return str(split_frontmatter(note.body_md)[0].get("retired_from") or "")
@@ -772,6 +792,10 @@ class Vault:
             if rec is None:
                 raise BrainNotFound(f"{note_id} is not in the list of notes that merged without approval")
             path = str(rec["path"])
+            if self.has_pending() and self.git(
+                "diff", "--name-only", "--no-renames", f"{MAIN}...{PENDING}", "--", path, check=False,
+            ).strip():
+                raise BrainError(f"the pending notes also change {path}; approve or reject them first")
             self._ensure_main()
             if self.git("rev-parse", f"{MAIN}:{path}", check=False).strip() != rec.get("blob"):
                 raise NoteChanged(f"{note_id} changed after it merged; edit or remove it by hand")

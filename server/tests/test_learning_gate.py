@@ -534,3 +534,21 @@ def test_over_the_limit_the_nearest_titles_are_kept_not_the_first(tmp_path: Path
     kept = retro.rank_titles(titles, "Fix login")
     assert len(kept) == retro.MAX_KNOWN_TITLES and kept == [t for t in titles if t in kept]
     assert retro.rank_titles(titles[:5], "x") == titles[:5]
+
+
+def test_a_secret_in_a_candidate_is_redacted_in_the_saved_file(tmp_path: Path, vault: brain.Vault) -> None:
+    secret = "ghp_" + "a1B2c3D4e5" * 3 + "a1B2c3"
+    repo, sha = make_git(tmp_path)
+    rec = run_of()
+    rec.steps[0].commit = sha
+    ev = evidence_of(tmp_path, rec, worktree=repo)
+    bad = lr(f"Token {secret} rotated", body_md=f"Use {secret} for the API.", trigger="observation", evidence=["app.py:2"])
+    out = learning_gate.gate(vault, REPO, [bad], ev)
+    assert out.waiting
+    (cand,) = learning_gate.open_candidates(vault, REPO)
+    assert secret not in cand["title"] and secret not in cand["body_md"] and "«redacted»" in cand["title"]
+    assert secret not in (vault.path / "raw" / ".candidates.json").read_text(encoding="utf-8")
+    # evidence is redacted too, whichever way a candidate is saved
+    cand["evidence"] = [f"`echo {secret}` → ok"]
+    learning_gate._save_candidates(vault, [cand])  # noqa: SLF001
+    assert secret not in (vault.path / "raw" / ".candidates.json").read_text(encoding="utf-8")

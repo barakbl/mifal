@@ -239,7 +239,10 @@ async def _lint_after_approval(ctx: RepoContext) -> None:
 @router.post("/reject")
 async def reject(body: BrainApproveRequest, request: Request) -> BrainView:
     ctx = ctx_of(request)
-    await asyncio.to_thread(vault_of(ctx).reject, body.reasons, repo_name(ctx), body.refusals)
+    try:
+        await asyncio.to_thread(vault_of(ctx).reject, body.reasons, repo_name(ctx), body.refusals)
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "reject_failed") from exc
     _changed(ctx)
     return await asyncio.to_thread(_view, ctx)
 
