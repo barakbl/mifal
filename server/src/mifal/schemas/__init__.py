@@ -45,6 +45,7 @@ from .brain import (
     BrainRawEntry, BrainRawKind, BrainRefusal, BrainRefusalCode, BrainRemoveRequest, BrainSearchHit, BrainView,
     LearningStats, BrainCandidate,
 )
+from .brain_ask import BrainAskChat, BrainAskMessage, BrainAskProposal, BrainAskProposeRequest, BrainAskRequest
 from .brain_map import (
     BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainMapPositionsRequest, BrainMapTogether, BrainNoteDetail,
     BrainNoteRecheck, BrainNoteRelated, BrainNoteUse, BrainNoteVersion,
@@ -209,7 +210,7 @@ __all__ = [
     "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "WaitingOn", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
-    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainCandidate", "BrainAutoMerged",
+    "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAskChat", "BrainAskMessage", "BrainAskProposal", "BrainAskProposeRequest", "BrainAskRequest", "BrainCandidate", "BrainAutoMerged",
     "BrainChange", "BrainNote", "BrainNoteType", "BrainPending", "BrainPendingNote", "BrainRetiredNote",
     "BrainMap", "BrainMapLink", "BrainMapNote", "BrainMapPosition", "BrainMapPositionsRequest", "BrainMapTogether", "BrainNoteDetail", "BrainNoteRecheck", "BrainNoteRelated", "BrainNoteUse", "BrainNoteVersion", "BrainRawEntry", "BrainRawKind", "BrainRefusal", "BrainRefusalCode", "BrainRemoveRequest", "BrainSearchHit", "BrainView", "BranchStatus", "CHECK_KINDS",
     "CLAIM_LABEL_PREFIX", "CLAUDE_MD_SECTIONS", "CardReview", "CardRun", "CardSandbox", "CardVerify",

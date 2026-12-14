@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { CheckIcon, ClockIcon, ExternalLinkIcon, FileTextIcon, FolderIcon, RefreshCwIcon } from 'lucide-react'
+import { CheckIcon, ClockIcon, ExternalLinkIcon, FileTextIcon, FolderIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { HttpError } from '@/lib/api/client'
 import type { BrainNoteDetail } from '@/lib/api/types'
 import { useBrainMap, useBrainNote, useRecheckNote } from '../hooks'
+import { NoteAsk } from './NoteAsk'
 import { FullText, HistoryTab, LinksTab, OverviewTab, UsageTab } from './NoteTabs'
 import { CLUSTER_LABEL, clusterColor, clusterOf } from './style'
 
@@ -41,6 +42,7 @@ function Skel() {
 function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Record<string, string>; onOpen: (id: string) => void; noteId: string }) {
   const [tab, setTab] = useState<Tab>('overview')
   const [full, setFull] = useState(false)
+  const [ask, setAsk] = useState(false)
   const recheck = useRecheckNote()
   const base = useId()
   const n = d.note
@@ -52,6 +54,7 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
     if (id) onOpen(id)
   }
   const counts: Partial<Record<Tab, number>> = { usage: n.opened + n.cited, links: d.links_out.filter((l) => !l.broken).length + d.links_in.length }
+  if (ask) return <NoteAsk d={d} noteId={noteId} onBack={() => setAsk(false)} onLink={link} />
   return (
     <div className="grid gap-4">
       <header className="grid gap-2">
@@ -71,6 +74,7 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
           {n.opened + n.cited === 0 && <Badge tone="muted">never opened</Badge>}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button size="sm" className="max-md:h-11" data-testid="note-ask-open" onClick={() => setAsk(true)}><SparklesIcon />Ask about this note</Button>
           {n.obsidian_url && (
             <a href={n.obsidian_url} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'max-md:h-11')}><ExternalLinkIcon />Open in Obsidian</a>
           )}

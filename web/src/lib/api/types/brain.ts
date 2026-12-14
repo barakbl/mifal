@@ -151,3 +151,17 @@ export interface BrainNoteDetail {
   same_paths: BrainNoteRelated[]
 }
 export interface BrainRecheckQueued { queued: boolean; position: number }
+
+/** Ask about this note (#874): a read-only chat per note, kept on the server. */
+export interface BrainAskProposal { body_md: string; why: string }
+export interface BrainAskMessage {
+  role: 'user' | 'assistant'
+  content: string
+  /** what the answer cost (answers only) */
+  cost_usd: number | null
+  proposal: BrainAskProposal | null
+  /** the proposal went to the pending diff */
+  proposed: boolean
+  at: string
+}
+export interface BrainAskChat { note_id: string; messages: BrainAskMessage[]; total_cost_usd: number }

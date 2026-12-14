@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { BrainMap, BrainMapPosition, BrainApproveRequest, BrainRefusal, BrainRetiredNote } from '@/lib/api/types'
+import type { BrainAskChat, BrainMap, BrainMapPosition, BrainApproveRequest, BrainRefusal, BrainRetiredNote } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 export function useProfile() {
@@ -235,5 +235,37 @@ export function useExploreActions() {
       void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
       void qc.invalidateQueries({ queryKey: qk.repos })
     },
+  })
+}
+
+/** The kept chat of one note (Ask about this note). */
+export function useBrainAsk(id: string) {
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.brainAsk(repo, id), queryFn: () => api.getBrainAsk(repo, id), retry: false })
+}
+
+/** One question. The question shows at once with the typing bubble; a failure leaves the question for Retry. */
+export function useAskNote(id: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (question: string) => api.askBrainNote(repo, id, question),
+    onSuccess: (chat) => qc.setQueryData<BrainAskChat>(qk.brainAsk(repo, id), chat),
+  })
+}
+
+/** "Propose fix": the proposed text goes to the vault's pending diff. */
+export function useProposeFix(id: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (index: number) => api.proposeBrainFix(repo, id, index),
+    onSuccess: (chat) => {
+      qc.setQueryData<BrainAskChat>(qk.brainAsk(repo, id), chat)
+      void qc.invalidateQueries({ queryKey: qk.brain(repo), exact: true }) // the pending diff, not the chats
+      void qc.invalidateQueries({ queryKey: qk.brainNote(repo, id) })
+      toast.success('Sent to the pending diff', { description: 'Approve it on the Notes tab.' })
+    },
+    onError: (e) => toast.error('Could not propose the fix', { description: errMsg(e) }),
   })
 }
