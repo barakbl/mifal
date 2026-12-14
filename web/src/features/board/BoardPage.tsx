@@ -47,7 +47,7 @@ import { Onboarding } from './Onboarding'
 import { WorkflowTabs } from './WorkflowTabs'
 import { useNets } from '@/features/net/hooks'
 import {
-  applyBacklogFilter, canDropOn, dropRefusal, EMPTY_FILTER, groupCards, lineMovePlan, lineMoveStates, planDrop, returnToBacklogConfirm, sendBackBlock, type BacklogFilter, type CardAction,
+  applyBacklogFilter, canDropOn, openSubTickets, dropRefusal, EMPTY_FILTER, groupCards, lineMovePlan, lineMoveStates, planDrop, returnToBacklogConfirm, sendBackBlock, type BacklogFilter, type CardAction,
 } from './lib'
 
 // The run view is owned elsewhere and heavy: load it when a run is opened.
@@ -215,6 +215,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [params] = useSearchParams()
   const [filter, setFilter] = useState<BacklogFilter>(EMPTY_FILTER)
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
+  const [holdAsk, setHoldAsk] = useState<{ number: number; open: number } | null>(null)
   const [closing, setClosing] = useState<number | null>(null)
   const [sendingBack, setSendingBack] = useState<number | null>(null)
   const [reviewNumber, setReviewNumber] = useState<number | null>(null)
@@ -263,8 +264,13 @@ function BoardScreen({ workflow }: { workflow: string }) {
       switch (action) {
         case 'send_ready': void actions.sendToReady(n); break
         case 'move_backlog':
-          if (returnToBacklogConfirm(card, col)) setConfirm({ kind: 'backlog', number: n })
+          if (openSubTickets(card) > 0) setHoldAsk({ number: n, open: openSubTickets(card) })
+          else if (returnToBacklogConfirm(card, col)) setConfirm({ kind: 'backlog', number: n })
           else void actions.moveToBacklog(n)
+          break
+        case 'back_to_triage':
+          if (returnToBacklogConfirm(card, col)) setConfirm({ kind: 'triage', number: n })
+          else void actions.moveToTriage(n)
           break
         case 'answer': if (card.run?.review) setReviewNumber(n); break
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
@@ -347,8 +353,6 @@ function BoardScreen({ workflow }: { workflow: string }) {
         // a reorder of the merge line the rules refuse: say why (a no-op drop says nothing)
         const move = lineMovePlan(board, card, { over: r.overCard })
         if ('refusal' in move) toast.info(`#${card.number} can’t go there`, { description: move.refusal })
-      } else if (r.column.kind === 'backlog' && r.column.id !== card.column) {
-        toast.info('Use Return to backlog in the card menu.')
       } else if (r.column.id !== card.column && !canDropOn(board, card, r.column)) {
         toast.info(`#${card.number} can’t be moved to ${r.column.title}`, { description: dropRefusal(board, card, r.column) ?? undefined })
       }
@@ -356,6 +360,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
     }
     if (plan.type === 'ready') void actions.sendToReady(card.number, plan.before)
     else if (plan.type === 'merge') void actions.moveInLine(card.number, plan.before)
+    else if (plan.type === 'backlog') runAction('move_backlog', card.number)
     else void actions.retry(card.number, 'scratch')
   }
 
@@ -506,10 +511,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
             <AlertDialog open={confirm !== null && confirm.kind !== 'rerun'} onOpenChange={(o) => !o && setConfirm(null)}>
               <AlertDialogContent data-testid="cancel-dialog">
                 <AlertDialogHeader>
-                  <AlertDialogTitle>{confirm?.kind === 'backlog' ? `Return #${confirm.number} to backlog?` : `Cancel the run for #${confirm?.number}?`}</AlertDialogTitle>
+                  <AlertDialogTitle>{confirm?.kind === 'backlog' ? `Move #${confirm.number} to Backlog?` : confirm?.kind === 'triage' ? `Send #${confirm.number} back to Triage?` : `Cancel the run for #${confirm?.number}?`}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {confirm?.kind === 'backlog'
-                      ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” goes back to the Backlog.`)
+                    {confirm?.kind === 'backlog' || confirm?.kind === 'triage'
+                      ? ((confirmCard && returnToBacklogConfirm(confirmCard, columnsById.get(confirmCard.column))) ?? `“${confirmCard?.title ?? 'this issue'}” ${confirm.kind === 'triage' ? 'goes back to the Triage page and loses its board' : 'stays on this board, in the Backlog'}.`)
                       : `The active run stops and “${confirmCard?.title ?? 'this issue'}” moves to Failed. You can retry it later.`}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -521,11 +526,39 @@ function BoardScreen({ workflow }: { workflow: string }) {
                     onClick={() => {
                       if (!confirm) return
                       if (confirm.kind === 'backlog') void actions.moveToBacklog(confirm.number)
+                      else if (confirm.kind === 'triage') void actions.moveToTriage(confirm.number)
                       else void actions.cancelRun(confirm.number)
                       setConfirm(null)
                     }}
                   >
-                    {confirm?.kind === 'backlog' ? 'Return to backlog' : 'Cancel run'}
+                    {confirm?.kind === 'backlog' ? 'Move to Backlog' : confirm?.kind === 'triage' ? 'Back to Triage' : 'Cancel run'}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog open={holdAsk !== null} onOpenChange={(o) => !o && setHoldAsk(null)}>
+              <AlertDialogContent data-testid="hold-dialog">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Move #{holdAsk?.number} to Backlog?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    The umbrella has {holdAsk?.open} open sub-ticket{holdAsk?.open === 1 ? '' : 's'}. Holding them moves each one to this Backlog and cancels what is queued. Moving the umbrella to Ready queues them again.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="outline"
+                    data-testid="hold-only"
+                    onClick={() => { if (holdAsk) void actions.moveToBacklog(holdAsk.number); setHoldAsk(null) }}
+                  >
+                    Only the umbrella
+                  </AlertDialogAction>
+                  <AlertDialogAction
+                    data-testid="hold-subs"
+                    onClick={() => { if (holdAsk) void actions.moveToBacklog(holdAsk.number, { holdSubs: true }); setHoldAsk(null) }}
+                  >
+                    Hold the {holdAsk?.open} sub-ticket{holdAsk?.open === 1 ? '' : 's'} too
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -572,7 +605,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
                 commentUrl={reviewRun.review.comment_url}
                 title={reviewCard.title}
                 onOpenChange={(o) => !o && setReviewNumber(null)}
-                onReturnToBacklog={() => actions.moveToBacklog(reviewNumber)}
+                onReturnToBacklog={() => actions.moveToTriage(reviewNumber)}
               />
             )}
 
@@ -586,6 +619,10 @@ function BoardScreen({ workflow }: { workflow: string }) {
                   void actions.sendToReady(issueParam)
                   setSheet('issue', null)
                 }}
+                onBackToTriage={previewCard?.workflow_id ? () => {
+                  runAction('back_to_triage', issueParam)
+                  setSheet('issue', null)
+                } : undefined}
                 onOpenRun={(t, s) => openRun(t, s)}
               />
             )}

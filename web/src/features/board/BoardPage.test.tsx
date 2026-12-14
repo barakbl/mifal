@@ -173,24 +173,61 @@ describe('BoardPage', () => {
     await waitFor(() => expect(m.cancelIssue).toHaveBeenCalledWith('test', 5))
   })
 
-  it('Return to backlog confirms with the run and step, then returns', async () => {
+  it('a running card has no Move to Backlog (its run stays the latest: Failed); Back to Triage confirms with the run and step', async () => {
     m.moveIssue.mockResolvedValue(makeBoard())
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('card-menu-5'))
-    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    expect(screen.queryByTestId('action-move_backlog')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('action-back_to_triage-hint')).toBeVisible()
+    await userEvent.click(await screen.findByTestId('action-back_to_triage'))
     expect(await screen.findByTestId('cancel-dialog')).toHaveTextContent('This cancels run 1 of #5 (step Coder). Its branch and PR stay.')
     expect(m.moveIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('cancel-confirm'))
-    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 5, { to: 'backlog' }))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 5, { to: 'triage' }))
   })
 
-  it('Return to backlog of a card with no active run does not ask', async () => {
+  it('Move to Backlog of a card with no active run does not ask', async () => {
     m.moveIssue.mockResolvedValue(makeBoard())
     setup(makeBoard())
     await userEvent.click(await screen.findByTestId('card-menu-4')) // Ready, no run
     await userEvent.click(await screen.findByTestId('action-move_backlog'))
-    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 4, { to: 'backlog' }))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 4, { to: 'backlog', workflow: 'default' }))
     expect(screen.queryByTestId('cancel-dialog')).not.toBeInTheDocument()
+  })
+
+  it('the card menu has Move to Backlog and Back to Triage, each sends its own move', async () => {
+    m.moveIssue.mockResolvedValue(makeBoard())
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-4'))
+    expect(await screen.findByTestId('action-move_backlog')).toHaveTextContent('Move to Backlog')
+    expect(screen.getByTestId('action-back_to_triage')).toHaveTextContent('Back to Triage')
+    await userEvent.click(screen.getByTestId('action-back_to_triage'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 4, { to: 'triage' }))
+  })
+
+  it('an umbrella asks whether to hold its sub-tickets too', async () => {
+    m.moveIssue.mockResolvedValue(makeBoard())
+    const b = makeBoard()
+    b.cards.push(card(60, 'ready', { umbrella: true, sub_total: 4, sub_done: 0, workflow_id: 'default' }))
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-60'))
+    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    const dialog = await screen.findByTestId('hold-dialog')
+    expect(dialog).toHaveTextContent('Hold the 4 sub-tickets too')
+    expect(dialog).toHaveTextContent('Only the umbrella')
+    await userEvent.click(screen.getByTestId('hold-subs'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 60, { to: 'backlog', workflow: 'default', hold_sub_tickets: true }))
+  })
+
+  it('"Only the umbrella" moves just the umbrella', async () => {
+    m.moveIssue.mockResolvedValue(makeBoard())
+    const b = makeBoard()
+    b.cards.push(card(60, 'ready', { umbrella: true, sub_total: 4, sub_done: 0, workflow_id: 'default' }))
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-60'))
+    await userEvent.click(await screen.findByTestId('action-move_backlog'))
+    await userEvent.click(await screen.findByTestId('hold-only'))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 60, { to: 'backlog', workflow: 'default' }))
   })
 
   it('a stale move toasts what the card is now and refetches the board', async () => {

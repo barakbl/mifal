@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRightIcon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
+import { ArrowRightIcon, Undo2Icon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
 import { AutonomyChip } from '@/features/autonomy/AutonomyChip'
 import { StatusBadge } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -21,7 +21,7 @@ import { StackBadge, StackSection } from './stack'
 
 /** Lightweight read-only issue view for cards that have no run yet (Backlog / Ready). */
 export function IssuePreviewSheet({
-  number, open, onOpenChange, canSend, onSend, onOpenRun,
+  number, open, onOpenChange, canSend, onSend, onBackToTriage, onOpenRun,
 }: {
   number: number
   open: boolean
@@ -29,6 +29,8 @@ export function IssuePreviewSheet({
   /** show "Send to Ready" (the card sits in Backlog) */
   canSend: boolean
   onSend: () => void
+  /** show "Back to Triage" (the ticket has a board): removes the board, the ticket goes to the Triage page */
+  onBackToTriage?: () => void
   onOpenRun: (ticket: string, seq: number) => void
 }) {
   const repo = useRepoId()
@@ -204,6 +206,14 @@ export function IssuePreviewSheet({
             <Button className="max-md:h-11" data-testid="issue-sheet-answer" onClick={() => setAnswering(true)}>
               <MessageSquareReplyIcon /> Answer
             </Button>
+          )}
+          {onBackToTriage && (
+            <div className="flex flex-col gap-1">
+              <Button variant="outline" className="max-md:h-11" data-testid="issue-sheet-triage" onClick={onBackToTriage} aria-describedby="issue-sheet-triage-hint">
+                <Undo2Icon /> Back to Triage
+              </Button>
+              <p id="issue-sheet-triage-hint" className="text-xs text-muted-foreground" data-testid="issue-sheet-triage-hint">Removes the board; the ticket goes to the Triage page.</p>
+            </div>
           )}
           {canSend && (
             <Button className="max-md:h-11" data-testid="issue-sheet-send" onClick={onSend}>

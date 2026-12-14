@@ -67,7 +67,7 @@ Triage is the only home of undecided tickets: a ticket with no board is never in
 settles the ticket, so it leaves the untriaged list:
 
 - triage on the Triage page (the New ticket form's board step too);
-- a board claim or move to Ready (`claim_issue`, `/issues/{n}/move`; a move to Backlog without a board is no decision);
+- a board claim or move to Ready (`claim_issue`, `/issues/{n}/move`; Backlog keeps the board and Triage is an explicit action (`{to: "triage"}`));
 - a run starting for the issue (`create_run`);
 - a `mifal:wf:*` claim label added on GitHub (seen by the sync pass);
 - the issue closing.

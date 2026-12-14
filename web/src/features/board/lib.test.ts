@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { card, makeBoard, run } from './fixtures'
 import {
   applyBacklogFilter, availableActions, canDropOn, dropRefusal, EMPTY_FILTER, expectOf, failReason, filterOptions, groupCards,
-  lineMovePlan, lineMoveStates, optimisticBacklog, optimisticMerge, optimisticReady, pickStartColumn, planDrop, returnToBacklogConfirm,
+  lineMovePlan, lineMoveStates, optimisticBacklog, optimisticMerge, optimisticReady, optimisticTriage, openSubTickets, pickStartColumn, planDrop, returnToBacklogConfirm,
 } from './lib'
 
 const board = makeBoard()
@@ -47,8 +47,13 @@ describe('backlog filter', () => {
 describe('availableActions', () => {
   it('offers only valid actions per state', () => {
     expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'move_workflow', 'open_github'])
-    expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'move_workflow', 'open_github'])
-    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'move_backlog', 'move_workflow', 'open_run', 'open_github'])
+    expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'back_to_triage', 'move_workflow', 'open_github'])
+    // a claimed card already in Backlog: no no-op Move to Backlog, unless an umbrella can hold its sub-tickets
+    const held = { ...byNum(1), workflow_id: 'default' }
+    expect(availableActions(held, col('backlog'))).toContain('back_to_triage')
+    expect(availableActions(held, col('backlog'))).not.toContain('move_backlog')
+    expect(availableActions({ ...held, umbrella: true, sub_total: 3, sub_done: 0 }, col('backlog'))).toContain('move_backlog')
+    expect(availableActions(byNum(5), col('node:coder'))).toEqual(['cancel_run', 'back_to_triage', 'move_workflow', 'open_run', 'open_github'])
     expect(availableActions(byNum(7), col('done'))).toEqual(['open_run', 'open_pr', 'open_github'])
     expect(availableActions(byNum(8), col('failed'))).toContain('resume')
     expect(availableActions(byNum(9), col('failed'))).not.toContain('resume') // cancelled: nothing to resume
@@ -103,10 +108,12 @@ describe('planDrop / canDropOn', () => {
     expect(planDrop(board, byNum(4), col('ready'), byNum(4))).toBeNull()
     expect(planDrop(board, byNum(4), col('ready'), null)).toBeNull()
   })
-  it('Backlog is never a drop target, from any column', () => {
+  it('Backlog is a drop target from Ready only (a started or failed run would show in Failed again)', () => {
     for (const c of board.cards) {
-      expect(canDropOn(board, c, col('backlog'))).toBe(false)
-      expect(planDrop(board, c, col('backlog'), null)).toBeNull()
+      const from = board.columns.find((x) => x.id === c.column)!
+      const ok = from.kind === 'ready'
+      expect(canDropOn(board, c, col('backlog'))).toBe(ok)
+      expect(planDrop(board, c, col('backlog'), null)).toEqual(ok ? { type: 'backlog' } : null)
     }
   })
   it('failed → ready is a retry; everything else is refused', () => {
@@ -118,10 +125,11 @@ describe('planDrop / canDropOn', () => {
     expect(canDropOn(board, byNum(1), col('ready'))).toBe(true)
     expect(canDropOn(board, byNum(5), col('backlog'))).toBe(false)
   })
-  it('explains why a column refuses the card, and has no hint for Backlog', () => {
+  it('explains why a column refuses the card', () => {
     expect(dropRefusal(board, byNum(5), col('ready'))).toBe('Running: wait for it or cancel it')
     expect(dropRefusal(board, byNum(5), col('done'))).toBe('Running: wait for it or cancel it')
-    expect(dropRefusal(board, byNum(5), col('backlog'))).toBeNull()
+    expect(dropRefusal(board, byNum(5), col('backlog'))).toBe('Running: wait for it or cancel it')
+    expect(dropRefusal(board, byNum(1), col('backlog'))).toBe('Already in Backlog')
     expect(dropRefusal(board, byNum(1), col('ready'))).toBeNull()
     expect(dropRefusal(board, byNum(1), col('done'))).toBe('Cards move to Done on their own')
     expect(dropRefusal(board, byNum(7), col('ready'))).toBe('Only Backlog and Failed cards go to Ready')
@@ -153,6 +161,21 @@ describe('optimistic updates', () => {
     const c = b.cards.find((x) => x.number === 5)!
     expect(c.column).toBe('backlog')
     expect(c.run).toBeNull()
+  })
+  it('keeps the board claim when a card goes to Backlog', () => {
+    const claimed = { ...board, cards: board.cards.map((x) => (x.number === 4 ? { ...x, workflow_id: 'default' } : x)) }
+    const c = optimisticBacklog(claimed, 4).cards.find((x) => x.number === 4)!
+    expect(c.column).toBe('backlog')
+    expect(c.workflow_id).toBe('default')
+    expect(c.queue_pos).toBeNull()
+  })
+  it('Back to Triage removes the card from the board', () => {
+    expect(optimisticTriage(board, 4).cards.some((x) => x.number === 4)).toBe(false)
+  })
+  it('counts the open sub-tickets of an umbrella only', () => {
+    expect(openSubTickets({ umbrella: true, sub_total: 4, sub_done: 1 })).toBe(3)
+    expect(openSubTickets({ umbrella: true, sub_total: 2, sub_done: 2 })).toBe(0)
+    expect(openSubTickets({ sub_total: 4, sub_done: 0 })).toBe(0)
   })
   it('does not mutate the input', () => {
     const before = JSON.stringify(board)

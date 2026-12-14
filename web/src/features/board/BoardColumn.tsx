@@ -211,8 +211,7 @@ export const BoardColumnView = memo(function BoardColumnView({
   const Icon = look.icon
   const { setNodeRef, isOver } = useDroppable({ id: `col:${column.id}`, data: { type: 'column', id: column.id }, disabled: !ctx.dnd })
   const dragging = drag.active !== null && drag.board !== null
-  // Backlog is never a target (Return to backlog is a card action): it shows no highlight and no hint while dragging
-  const allowed = dragging && column.kind !== 'backlog' ? canDropOn(drag.board!, drag.active!, column) : null
+  const allowed = dragging ? canDropOn(drag.board!, drag.active!, column) : null
   const refusal = allowed === false ? dropRefusal(drag.board!, drag.active!, column) : null
   const hover = isOver || drag.hint?.column === column.id
   const isBacklog = column.kind === 'backlog'

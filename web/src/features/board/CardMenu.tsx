@@ -1,6 +1,6 @@
 import {
   ArrowRightIcon, ArrowRightLeftIcon, ExternalLinkIcon, GitPullRequestIcon, InboxIcon, MessageSquareReplyIcon, MoreHorizontalIcon, PlayIcon, RotateCcwIcon, SendIcon,
-  ArrowDownIcon, ArrowUpIcon, ArrowUpToLineIcon, CircleCheckBigIcon, GitMergeIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, XIcon, type LucideIcon,
+  ArrowDownIcon, ArrowUpIcon, ArrowUpToLineIcon, CircleCheckBigIcon, GitMergeIcon, ScanSearchIcon, SquareArrowOutUpRightIcon, StepForwardIcon, Trash2Icon, Undo2Icon, XIcon, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,10 +14,11 @@ import { cn } from '@/lib/utils'
 import { useBoardCtx } from './context'
 import { availableActions, sendBackBlock, type CardAction } from './lib'
 
-export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean }> = {
+export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean; hint?: string }> = {
   answer: { label: 'Answer…', icon: MessageSquareReplyIcon },
   send_ready: { label: 'Send to Ready', icon: ArrowRightIcon },
-  move_backlog: { label: 'Return to backlog', icon: InboxIcon },
+  move_backlog: { label: 'Move to Backlog', icon: InboxIcon },
+  back_to_triage: { label: 'Back to Triage', icon: Undo2Icon, hint: 'Removes the board; the ticket goes to the Triage page' },
   move_workflow: { label: 'Move to workflow…', icon: ArrowRightLeftIcon },
   cancel_run: { label: 'Cancel run', icon: XIcon, destructive: true },
   rerun_reviews: { label: 'Rerun reviews', icon: ScanSearchIcon },
@@ -116,7 +117,13 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
           }
           return (
             <DropdownMenuItem key={a} variant={m.destructive ? 'destructive' : 'default'} data-testid={`action-${a}`} onClick={() => runAction(a, card.number)}>
-              <m.icon /> {m.label}
+              <m.icon />
+              {m.hint ? (
+                <span className="flex min-w-0 flex-col">
+                  <span>{m.label}</span>
+                  <span className="text-xs whitespace-normal text-muted-foreground" data-testid={`action-${a}-hint`}>{m.hint}</span>
+                </span>
+              ) : m.label}
             </DropdownMenuItem>
           )
         })}

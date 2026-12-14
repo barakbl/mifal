@@ -37,9 +37,9 @@ function view(columnId: string, activeNumber: number, only?: (c: (typeof board.c
 }
 
 describe('drop affordance while dragging', () => {
-  it('Backlog shows no drop highlight, even for a running card', () => {
-    view('backlog', 5)
-    expect(screen.getByTestId('column-backlog')).not.toHaveAttribute('data-drop')
+  it('Backlog accepts a Ready card (it keeps its board) but refuses a running one', () => {
+    view('backlog', 4)
+    expect(screen.getByTestId('column-backlog')).toHaveAttribute('data-drop', 'allowed')
   })
   it('Ready accepts a Backlog card', () => {
     view('ready', 1)

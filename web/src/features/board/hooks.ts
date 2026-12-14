@@ -6,7 +6,7 @@ import { claimOwner, conflictReason, errorBody } from '@/features/workflows/hook
 import { api, qk } from '@/lib/api/client'
 import type { Board, BoardCard, ReplaceFacts, RunSummary } from '@/lib/api/types'
 import { useRepoId, workflowBoardPath } from '@/lib/repo'
-import { expectOf, optimisticBacklog, optimisticMerge, optimisticReady, optimisticRemove } from './lib'
+import { expectOf, optimisticBacklog, optimisticMerge, optimisticReady, optimisticRemove, optimisticTriage } from './lib'
 import { replaceFacts, type ReplaceChoice } from './replaces'
 
 /** The board of one workflow, live via SSE `board` events with a 30 s poll as a fallback. */
@@ -25,7 +25,10 @@ export interface BoardActions {
   sendToReady: (n: number, before?: number | null) => Promise<void>
   /** reorder the merge line: put the card before `before` (null = the end of the line) */
   moveInLine: (n: number, before: number | null) => Promise<void>
-  moveToBacklog: (n: number) => Promise<void>
+  /** Backlog of this board: keeps the claim, cancels the runs; an umbrella can hold its open sub-tickets too */
+  moveToBacklog: (n: number, opts?: { holdSubs?: boolean }) => Promise<void>
+  /** no board: the ticket goes back to the Triage page */
+  moveToTriage: (n: number) => Promise<void>
   /** hand the issue to another (active) workflow: it lands in that workflow's Backlog, claimed */
   claimTo: (n: number, workflow: string, workflowName?: string) => Promise<void>
   cancelRun: (n: number) => Promise<void>
@@ -132,8 +135,14 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
         const expect = expectOf(qc.getQueryData<Board>(key)?.cards.find((c) => c.number === n))
         return optimistic(n, (b) => optimisticMerge(b, n, before), () => api.moveIssue(repo, n, { to: 'merge', workflow, before, expect }), `Could not move #${n} in the line`)
       },
-      moveToBacklog: (n) =>
-        optimistic(n, (b) => optimisticBacklog(b, n), () => api.moveIssue(repo, n, { to: 'backlog' }), `Could not return #${n} to the backlog`),
+      moveToBacklog: (n, opts) =>
+        optimistic(
+          n, (b) => optimisticBacklog(b, n),
+          () => api.moveIssue(repo, n, { to: 'backlog', workflow, ...(opts?.holdSubs ? { hold_sub_tickets: true } : {}) }),
+          `Could not move #${n} to the backlog`,
+        ),
+      moveToTriage: (n) =>
+        optimistic(n, (b) => optimisticTriage(b, n), () => api.moveIssue(repo, n, { to: 'triage' }), `Could not send #${n} back to Triage`),
       claimTo: (n, to, name) =>
         optimistic(
           n,

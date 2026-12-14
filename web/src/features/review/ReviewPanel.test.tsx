@@ -90,13 +90,13 @@ describe('ReviewPanel', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
-  it('Return to backlog confirms, then moves the issue', async () => {
+  it('Back to Triage confirms, then moves the issue', async () => {
     m.moveIssue.mockResolvedValue({})
     open()
     await userEvent.click(await screen.findByTestId('review-backlog'))
     expect(m.moveIssue).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('confirm-backlog'))
-    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 7, { to: 'backlog' }))
+    await waitFor(() => expect(m.moveIssue).toHaveBeenCalledWith('test', 7, { to: 'triage' }))
   })
 
   it('409 not_waiting: says "Already answered", refreshes and keeps the panel open', async () => {
