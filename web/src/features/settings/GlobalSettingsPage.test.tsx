@@ -242,6 +242,27 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).chat).toEqual({ telegram_enabled: true, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true })
   })
 
+  it('groups the pushed kinds under one heading, dims them while Telegram is off, and has no duplicate aria-label', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const group = await screen.findByRole('group', { name: /Message me when/ })
+    expect(group.className).toContain('opacity-60') // telegram is off in the fixture
+    expect(within(group).getByRole('switch', { name: 'Message me: failed runs' })).not.toHaveAttribute('aria-label')
+    expect(within(group).getAllByRole('switch')).toHaveLength(7)
+  })
+
+  it('edits the baseline timeout in minutes and saves it', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const field = await screen.findByLabelText('Baseline timeout')
+    expect(field).toHaveValue('20')
+    await userEvent.clear(field)
+    await userEvent.type(field, '35')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).baseline_timeout_min).toBe(35)
+  })
+
   it('has one switch per pushed kind, all on, and saves the one turned off', async () => {
     m.getChatStatus.mockResolvedValue({
       services: [{ name: 'telegram', enabled: true, state: 'running', token_configured: true, allowed_count: 1, error: null }],

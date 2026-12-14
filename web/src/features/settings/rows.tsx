@@ -376,7 +376,7 @@ export function FollowUpCleanupRow({ values, set }: { values: FormValues; set: (
           </SelectContent>
         </Select>
         <Select value={day} items={days} disabled={off} onValueChange={(v) => set('follow_up_cleanup_day', v as string)}>
-          <SelectTrigger data-testid="settings-follow-up-cleanup-day" aria-label="Weekday" className={cn('w-full sm:w-44', controlCls)}>
+          <SelectTrigger data-testid="settings-follow-up-cleanup-day" aria-label="Weekday of the weekly cleanup ticket" aria-describedby={describedBy(f.descId, true, false)} title={off ? 'The day is ignored while the cleanup ticket is Off' : undefined} className={cn('w-full sm:w-44', controlCls)}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -385,12 +385,13 @@ export function FollowUpCleanupRow({ values, set }: { values: FormValues; set: (
         </Select>
         {overridden && <ResetButton label="weekly cleanup ticket" onClick={() => { set('follow_up_cleanup', INHERIT); set('follow_up_cleanup_day', INHERIT) }} />}
       </div>
+      {off && <p data-testid="follow-up-cleanup-day-note" className="mt-1.5 text-xs text-muted-foreground">The day is ignored while the cleanup ticket is Off.</p>}
     </SettingRow>
   )
 }
 
 const LOCAL_TESTS_HELP =
-  'What a test check runs in the worktree. “Near the change” runs the test files the change touches or imports; GitHub CI runs the full suite before a merge. Changes to shared test config, lockfiles or CI run everything.'
+  'What a test check runs in the worktree. “Near the change” runs the test files the change touches or imports; GitHub CI runs the full suite before a merge. Changes to shared test config, lockfiles or CI run everything. Without CI on pull requests, or when the merge does not wait for checks, “Near the change” runs everything.'
 
 /** Per-repo "Local tests": Inherit (everything) / Everything / Near the change. */
 export function LocalTestsRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
@@ -422,9 +423,10 @@ export function LocalTestsRow({ values, set }: { values: FormValues; set: (k: st
 }
 
 const MERGE_TESTS_HELP =
-  'What the merge line does after it rebases a PR. In GitHub CI only: rebase, push, wait for GitHub CI, merge; the full suite runs once there, and a red run goes back to the Coder. On this Mac (targeted): run the tests of the PR’s files here first, then push and wait for CI. Use it for a repo without CI.'
+  'After a rebase. On this Mac: runs up to 20 related test files here, then pushes. In GitHub CI only: skips them; a red run goes back to the Coder.'
 
 const MERGE_TESTS_LABELS = { ci: 'In GitHub CI only', local: 'On this Mac (targeted)' } as const
+const MERGE_TESTS_EFFECTIVE = { ci: 'In GitHub CI only', local: 'On this Mac, targeted tests' } as const
 
 /** Per-repo "Tests after a rebase": Default (computed from the repo's CI, with its reason) / On this Mac / In GitHub CI only. */
 export function MergeTestsRow({ values, set, defaultValue = 'local', reason = '' }: { values: FormValues; set: (k: string, v: string) => void; defaultValue?: 'local' | 'ci'; reason?: string }) {
@@ -442,7 +444,7 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
           <Select value={value} items={items} onValueChange={(v) => set('merge_tests', v as string)}>
-            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={`${describedBy(f.descId, true, false)} ${f.descId}-effective`} className={cn('w-full', controlCls)}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -452,10 +454,10 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
         </div>
         {overridden && <ResetButton label="tests after a rebase" onClick={() => set('merge_tests', INHERIT)} />}
       </div>
-      <p data-testid="merge-tests-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
+      <p id={`${f.descId}-effective`} data-testid="merge-tests-effective" className="mt-1.5 break-words text-xs text-muted-foreground">
         {overridden
-          ? `${MERGE_TESTS_LABELS[effective]} (set for this repo)`
-          : `${MERGE_TESTS_LABELS[effective]} (default${reason ? `: ${reason}` : ''})`}
+          ? `${MERGE_TESTS_EFFECTIVE[effective]} (set for this repo)`
+          : `${MERGE_TESTS_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
       </p>
       <p data-testid="merge-tests-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
     </SettingRow>

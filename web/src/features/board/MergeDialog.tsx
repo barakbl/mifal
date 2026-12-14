@@ -15,6 +15,7 @@ import { MERGE_OUTCOME, MERGE_TONE, mergeBadge, canSendBackFromMerge, mergeCandi
 const MIN_WAIT = 5
 const MAX_WAIT = 240
 const MAX_BUDGET = 3600
+const validRerun = (v: string) => /^[0-3]$/.test(v)
 const validBudget = (v: string) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_BUDGET
 const validWait = (v: string) => /^\d+$/.test(v) && Number(v) >= MIN_WAIT && Number(v) <= MAX_WAIT
 
@@ -224,6 +225,7 @@ export function MergeDialog({
   const run = useRunMerge(workflow)
   const [draft, setDraft] = useState<MergeRules | null>(null)
   const [result, setResult] = useState<MergeRunResult | null>(null)
+  const [rerunText, setRerunText] = useState<string | null>(null)  // the rerun-limit field while it is typed
   const [budgetText, setBudgetText] = useState<string | null>(null)  // the budget field while it is typed
   const [waitText, setWaitText] = useState<string | null>(null)  // the field while it is typed (may be out of range)
 
@@ -372,6 +374,29 @@ export function MergeDialog({
             </div>
             {waitText !== null && !validWait(waitText) && (
               <p id="rule-max-wait-hint" role="alert" className="text-xs text-status-fail-text">Enter {MIN_WAIT} to {MAX_WAIT}.</p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+              <label htmlFor="rule-base-rerun-limit" className="text-sm">Reruns of a red main’s failed jobs (0 to 3)</label>
+              <Input
+                id="rule-base-rerun-limit"
+                data-testid="rule-base-rerun-limit"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={3}
+                value={rerunText ?? String(current?.base_rerun_limit ?? 2)}
+                aria-invalid={rerunText !== null && !validRerun(rerunText) ? true : undefined}
+                aria-describedby={rerunText !== null && !validRerun(rerunText) ? 'rule-base-rerun-limit-hint' : undefined}
+                onChange={(e) => {
+                  setRerunText(e.target.value)
+                  if (validRerun(e.target.value)) change({ base_rerun_limit: Number(e.target.value) })
+                }}
+                onBlur={() => setRerunText(null)}
+                className="h-8 w-24 max-sm:h-11 max-sm:w-full"
+              />
+            </div>
+            {rerunText !== null && !validRerun(rerunText) && (
+              <p id="rule-base-rerun-limit-hint" role="alert" className="text-xs text-status-fail-text">Enter 0 to 3.</p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
               <label htmlFor="rule-test-budget" className="text-sm">Test time a PR may add (seconds)</label>

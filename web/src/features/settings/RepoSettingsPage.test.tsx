@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import { makeList, makeRepo, RUNTIME, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
@@ -61,6 +61,8 @@ beforeEach(() => {
 })
 
 describe('RepoSettingsPage', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   it('has a Design section with the design profile and a nav entry', async () => {
     renderPage()
     expect(await screen.findByTestId('design-profile-missing')).toBeInTheDocument()
@@ -78,8 +80,9 @@ describe('RepoSettingsPage', () => {
   })
 
   it('scrolls to the section named by the URL hash once the form is up', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
+    // jsdom has no scrollIntoView: define it for this test only (restored by restoreAllMocks)
+    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => undefined
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
     renderApp(<RepoSettingsPage />, { path: '/r/widgets/settings#sandboxes', route: '/r/:repo/settings' })
     expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
@@ -87,8 +90,9 @@ describe('RepoSettingsPage', () => {
   })
 
   it('does not scroll when the URL has no hash', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
+    // jsdom has no scrollIntoView: define it for this test only (restored by restoreAllMocks)
+    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => undefined
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
     renderPage()
     expect(await screen.findByTestId('sandboxes-empty')).toBeInTheDocument()
     expect(scroll).not.toHaveBeenCalled()
@@ -172,12 +176,47 @@ describe('RepoSettingsPage', () => {
     expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
     await userEvent.click(trigger)
     await userEvent.click(await screen.findByRole('option', { name: 'On this Mac (targeted)' }))
-    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('On this Mac (targeted) (set for this repo)')
+    expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('On this Mac, targeted tests (set for this repo)')
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).merge_tests).toBe('local')
     await userEvent.click(within(row).getByTestId('override-reset'))
     expect(within(row).getByTestId('merge-tests-effective')).toHaveTextContent('In GitHub CI only (default: this repo has CI)')
+  })
+
+  it('has a Local tests row: picks Near the change, shows Overridden, saves it and resets to null', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const row = await screen.findByTestId('row-local-tests')
+    expect(within(row).getByTestId('settings-local-tests')).toHaveTextContent('Default (everything)')
+    expect(within(row).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    await userEvent.click(within(row).getByTestId('settings-local-tests'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Near the change' }))
+    expect(within(row).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalledTimes(1))
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).local_tests).toBe('near_change')
+    await userEvent.click(within(row).getByTestId('override-reset'))
+    expect(within(row).getByTestId('override-badge')).toHaveTextContent('Inherited')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalledTimes(2))
+    expect((m.saveRepoSettings.mock.calls[1][1] as RepoSettings).local_tests).toBeNull()
+  })
+
+  it('tells why the weekday is disabled while the cleanup ticket is Off', async () => {
+    renderPage()
+    const row = await screen.findByTestId('row-follow-up-cleanup')
+    await userEvent.click(within(row).getByTestId('settings-follow-up-cleanup'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }))
+    expect(within(row).getByTestId('follow-up-cleanup-day-note')).toHaveTextContent('ignored while the cleanup ticket is Off')
+    expect(within(row).getByTestId('settings-follow-up-cleanup-day')).toHaveAttribute('aria-describedby')
+  })
+
+  it('ties the effective line to the Tests after a rebase select', async () => {
+    renderPage()
+    const row = await screen.findByTestId('row-merge-tests')
+    const effective = within(row).getByTestId('merge-tests-effective')
+    expect(within(row).getByTestId('settings-merge-tests').getAttribute('aria-describedby')).toContain(effective.id)
   })
 
   it('connects GitHub for a repo without a remote', async () => {

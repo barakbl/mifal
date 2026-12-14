@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { DraftChatMessage, SandboxDraft, SandboxProofJob } from '@/lib/api/types'
+import { useRadioGroupKeys } from '@/components/radio-group-keys'
 import { cn } from '@/lib/utils'
 import { EMPTY_SSH, SandboxSshFields, sshReady } from './SandboxSshFields'
 
@@ -110,6 +111,8 @@ function ProofView({ job, pending, error }: { job: SandboxProofJob | undefined; 
   )
 }
 
+const KINDS = [['local', 'Local', 'On this machine, from a temporary checkout.'], ['ssh', 'SSH', 'On another machine you can reach over SSH.']] as const
+
 export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   repo: string; open: boolean; onOpenChange: (open: boolean) => void; existing?: SandboxSetupTarget
 }) {
@@ -117,6 +120,8 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   const [stage, setStage] = useState<Stage>(existing ? 'explore' : 'kind')
   const [messages, setMessages] = useState<DraftChatMessage[]>([])
   const [draft, setDraft] = useState<SandboxDraft>(existing ? { ...EMPTY, name: existing.name } : EMPTY)
+  const pickKind = (k: 'local' | 'ssh') => setDraft((d) => ({ ...d, kind: k, ssh: k === 'ssh' ? (d.ssh ?? EMPTY_SSH) : d.ssh }))
+  const kindKeys = useRadioGroupKeys(KINDS.length, (i) => pickKind(KINDS[i][0]))
   const [ready, setReady] = useState(false)
   const [text, setText] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
@@ -231,10 +236,12 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
           <div data-testid="sandbox-wizard-kind" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
             <p className="text-sm font-medium">Where does the sandbox run?</p>
             <div role="radiogroup" aria-label="Local or SSH" className="grid gap-2 sm:grid-cols-2">
-              {([['local', 'Local', 'On this machine, from a temporary checkout.'], ['ssh', 'SSH', 'On another machine you can reach over SSH.']] as const).map(([k, label, hint]) => (
+              {KINDS.map(([k, label, hint], idx) => (
                 <button
                   key={k} type="button" role="radio" aria-checked={draft.kind === k} data-testid={`sandbox-kind-${k}`}
-                  onClick={() => setDraft({ ...draft, kind: k, ssh: k === 'ssh' ? (draft.ssh ?? EMPTY_SSH) : draft.ssh })}
+                  tabIndex={draft.kind === k ? 0 : -1}
+                  ref={kindKeys.ref(idx)} onKeyDown={kindKeys.onKeyDown(idx)}
+                  onClick={() => pickKind(k)}
                   className={cn('rounded-lg border p-3 text-left text-sm ', draft.kind === k ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50')}
                 >
                   <span className="block font-medium">{label}</span>

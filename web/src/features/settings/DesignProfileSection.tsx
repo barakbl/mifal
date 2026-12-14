@@ -29,7 +29,7 @@ function StatusBadge({ state }: { state: DesignProfileState }) {
       ? 'bg-status-warn/10 text-status-warn-text ring-status-warn/25'
       : 'bg-status-ok/10 text-status-ok-text ring-status-ok/25'
   return (
-    <span data-testid="design-profile-status" className={cn('inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium ring-1 ring-inset', tone)}>
+    <span data-testid="design-profile-status" role="status" className={cn('inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium ring-1 ring-inset', tone)}>
       {state.running ? <LoaderCircleIcon className="size-3 animate-spin" aria-hidden /> : state.status === 'ok' ? <CircleCheckIcon className="size-3" aria-hidden /> : null}
       {text}
     </span>

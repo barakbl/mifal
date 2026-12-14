@@ -39,6 +39,7 @@ describe('AutonomyPicker', () => {
     screen.getByTestId('autonomy-3').focus()
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByTestId('autonomy-2')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('autonomy-2')).toHaveFocus() // focus follows the selection
     await userEvent.click(screen.getByTestId('autonomy-1'))
     expect(screen.getByTestId('autonomy-1')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('autonomy-3')).toHaveAttribute('aria-checked', 'false')

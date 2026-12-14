@@ -52,6 +52,8 @@ export interface GlobalSettings {
   max_concurrent_total: number
   /** check scripts (test suites, builds) running at once across every repo on this machine */
   max_concurrent_checks: number
+  /** minutes the Run tests step waits for the baseline run on the base commit */
+  baseline_timeout_min?: number
   default_model: string
   /** phase 5 */
   default_effort: Effort | null

@@ -1,5 +1,6 @@
 import { SparklesIcon } from 'lucide-react'
 import type { Autonomy } from '@/lib/api/types'
+import { useRadioGroupKeys } from '@/components/radio-group-keys'
 import { cn } from '@/lib/utils'
 import { AUTONOMY_LEVELS } from './lib'
 
@@ -17,15 +18,11 @@ export function AutonomyPicker({ value, onChange, suggested = null, reason = '',
   testIdPrefix?: string
   className?: string
 }) {
-  const move = (dir: 1 | -1) => {
-    const i = AUTONOMY_LEVELS.findIndex((l) => l.level === value)
-    const next = AUTONOMY_LEVELS[(i + dir + AUTONOMY_LEVELS.length) % AUTONOMY_LEVELS.length]
-    onChange(next.level)
-  }
+  const keys = useRadioGroupKeys(AUTONOMY_LEVELS.length, (i) => onChange(AUTONOMY_LEVELS[i].level))
   return (
     <div className={cn('flex flex-col gap-2', className)} data-testid={`${testIdPrefix}-picker`}>
       <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-3">
-        {AUTONOMY_LEVELS.map((l) => {
+        {AUTONOMY_LEVELS.map((l, idx) => {
           const checked = value === l.level
           return (
             <button
@@ -37,10 +34,8 @@ export function AutonomyPicker({ value, onChange, suggested = null, reason = '',
               disabled={disabled}
               data-testid={`${testIdPrefix}-${l.level}`}
               onClick={() => onChange(l.level)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(1) }
-                else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
-              }}
+              ref={keys.ref(idx)}
+              onKeyDown={keys.onKeyDown(idx)}
               className={cn(
                 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
                 checked ? 'bg-accent font-medium ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted',

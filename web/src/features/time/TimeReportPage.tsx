@@ -49,7 +49,7 @@ const pct = (share: number) => `${Math.round(share * 100)}%`
 
 function LoadFlag({ label }: { label: string }) {
   return (
-    <Hint text={label}><span aria-label={label} className="inline-flex align-middle text-amber-600">
+    <Hint text={label}><span role="img" aria-label={label} className="inline-flex align-middle text-amber-600">
       <TriangleAlertIcon className="size-3.5" />
     </span></Hint>
   )
@@ -97,7 +97,13 @@ function TicketBar({ t, max, labels }: { t: TicketTime; max: number; labels: Map
           data-testid={`seg-${id}`}
           className={cn('h-full', t.high_load.includes(id) && 'bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgb(0_0_0/0.18)_3px_5px)]')}
           style={{ width: `${(t.phases[id] / t.total_ms) * 100}%`, backgroundColor: PHASE_COLORS[id] ?? '#94a3b8' }}
-        /></Hint>
+        >
+          {t.phases[id] / t.total_ms >= 0.3 && (
+            <span aria-hidden className="block truncate px-1.5 text-[10px] leading-5 font-medium text-white [text-shadow:0_0_2px_rgb(0_0_0/0.6)]">
+              {labels.get(id) ?? id} {fmtMs(t.phases[id])}
+            </span>
+          )}
+        </span></Hint>
       ))}
     </div>
   )

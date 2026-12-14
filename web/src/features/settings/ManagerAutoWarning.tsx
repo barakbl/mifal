@@ -15,7 +15,7 @@ export function ManagerAutoWarning({ levels }: { levels: Levels }) {
   const risky = riskyAutoActions(levels)
   if (risky.length === 0) return null
   return (
-    <div data-testid="manager-auto-warning" role="alert" className="flex items-start gap-2.5 rounded-xl border bg-status-warn/8 px-4 py-3 text-sm">
+    <div data-testid="manager-auto-warning" role="status" className="flex items-start gap-2.5 rounded-xl border bg-status-warn/8 px-4 py-3 text-sm">
       <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
       <p>
         The board manager applies <span className="font-mono">{risky.join(', ')}</span> by itself, without asking. Closing, cancelling and changing settings are
