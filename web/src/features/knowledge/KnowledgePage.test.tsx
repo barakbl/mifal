@@ -71,7 +71,7 @@ describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evi
     renderPage(view([EVIDENCED], { learning_stats: STATS }))
     const c = await screen.findByTestId('learning-stats')
     expect(within(c).getByTestId('learning-stat-proposed')).toHaveTextContent('12proposed')
-    expect(within(c).getByTestId('learning-stat-dropped')).toHaveTextContent('3dropped (no evidence)')
+    expect(within(c).getByTestId('learning-stat-dropped')).toHaveTextContent('3dropped')
     expect(within(c).getByTestId('learning-stat-candidates')).toHaveTextContent('4waiting for a second run')
     expect(within(c).getByTestId('learning-stat-expired')).toHaveTextContent('1expired')
     expect(within(c).getByTestId('learning-stat-notes')).toHaveTextContent('5sent to the librarian')
@@ -102,11 +102,13 @@ describe('Knowledge page: seen once and why learnings were dropped', () => {
     m.dropCandidate.mockResolvedValue(view([], { learning_stats: STATS, candidates: [] }))
     const row = await screen.findByTestId('candidate')
     expect(row).toHaveTextContent('BSD sed on macOS')
-    expect(row).toHaveTextContent('2026-12-31')
+    expect(row.querySelector('time')).toHaveAttribute('datetime', CAND.expires_at)
+    expect(row.querySelector('time')).toHaveTextContent(/\(in \d+ days?\)|\(today\)/)
     await userEvent.click(within(row).getByTestId('candidate-keep'))
     await waitFor(() => expect(m.keepCandidate).toHaveBeenCalledWith('widgets', 'c-1'))
     await userEvent.click(within(row).getByTestId('candidate-drop'))
     await waitFor(() => expect(m.dropCandidate).toHaveBeenCalledWith('widgets', 'c-1'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Dropped “BSD sed on macOS”', expect.anything()))
   })
 
   it('expands a long candidate body with Show more', async () => {
@@ -218,7 +220,7 @@ describe('Knowledge page: the pending diff', () => {
     m.removeAutoMerged.mockResolvedValue(view([], { approval: 'decisions', auto_merged: [] }))
     renderPage(view([], { approval: 'decisions', auto_merged: [merged] }))
     const row = await screen.findByTestId(`merged-${merged.id}`)
-    expect(screen.getByTestId('approval-mode')).toBeInTheDocument()
+    expect(screen.getByTestId('approval-mode')).toHaveTextContent('Only test how-to, environment and flaky-test notes with checked evidence merge by themselves.')
     expect(within(row).getByTestId('merged-kind')).toHaveTextContent('Test how-to')
     expect(row).toHaveTextContent('Run one test')
     await user.click(within(row).getByTestId('merged-remove'))
@@ -243,6 +245,7 @@ describe('Knowledge page: the pending diff', () => {
     await user.click(await screen.findByTestId('discard-all'))
     expect(m.rejectBrain).not.toHaveBeenCalled()
     expect(screen.getByTestId('discard-confirm')).toHaveTextContent('Discard all 2 pending notes?')
+    expect(screen.getByTestId('discard-confirm')).toHaveTextContent('Discarding saves no reason; untick notes to say why.')
     expect(screen.getByTestId('discard-cancel')).toHaveFocus()
     await user.click(screen.getByTestId('discard-cancel'))
     expect(screen.getByTestId('approve')).toBeInTheDocument()
@@ -304,16 +307,15 @@ describe('Knowledge page: the pending diff', () => {
 describe('Knowledge page: the notes', () => {
   const notes = [
     bnote(),
-    bnote({ id: 'repos/acme/widgets/gotchas/old', path: 'repos/acme/widgets/gotchas/old.md', title: 'Old thing', stale: true, orphan: true, summary: 'dusty', obsidian_url: null }),
+    bnote({ id: 'repos/acme/widgets/gotchas/old', path: 'repos/acme/widgets/gotchas/old.md', title: 'Old thing', stale: true, summary: 'dusty', obsidian_url: null }),
     bnote({ id: 'repos/acme/widgets/conventions/ship', path: 'repos/acme/widgets/conventions/ship.md', title: 'Ship rules', team: true, type: 'convention', summary: 'ship it' }),
   ]
 
-  it('lists notes with stale and orphan markers, Obsidian links and a filter', async () => {
+  it('lists notes with the stale marker, Obsidian links and a filter', async () => {
     const user = userEvent.setup()
     renderPage(view([], { notes }))
     const old = await screen.findByTestId('note-repos/acme/widgets/gotchas/old')
     expect(within(old).getByTestId('badge-stale')).toBeInTheDocument()
-    expect(within(old).getByTestId('badge-orphan')).toBeInTheDocument()
     expect(within(old).queryByTestId('open-obsidian')).toBeNull()
     expect(within(screen.getByTestId('note-repos/acme/widgets/gotchas/uv')).getByTestId('open-obsidian')).toHaveAttribute('href', expect.stringMatching(/^obsidian:\/\/open\?path=/))
     await user.type(screen.getByRole('searchbox', { name: 'Filter notes' }), 'ship')
@@ -395,7 +397,7 @@ describe('Knowledge page: the notes', () => {
       await user.selectOptions(select, 'test-howto')
       expect(order()).toEqual(['note-b'])
       await user.selectOptions(select, 'flaky-test')
-      expect(screen.getByText('No note has that kind.')).toBeInTheDocument()
+      expect(screen.getByText('No note matches these filters.')).toBeInTheDocument()
       await user.selectOptions(select, '')
       expect(order()).toEqual(['note-a', 'note-b', 'note-c'])
     })
@@ -412,10 +414,10 @@ describe('Knowledge page: the notes', () => {
 
   it('says so when no team note is missing from CLAUDE.md (409)', async () => {
     const user = userEvent.setup()
-    m.openClaudeMdPr.mockRejectedValue(new HttpError(409, 'No team notes that CLAUDE.md does not have yet', 'nothing_approved'))
+    m.openClaudeMdPr.mockRejectedValue(new HttpError(409, 'No team notes that CLAUDE.md does not have yet', { reason: 'nothing_approved' }))
     renderPage(view([], { notes }))
     await user.click(await screen.findByTestId('promote-team'))
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('No team notes', expect.anything()))
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('Nothing new for CLAUDE.md', { description: 'CLAUDE.md already has every team note' }))
     expect(toast.success).not.toHaveBeenCalled()
   })
 
@@ -450,11 +452,18 @@ describe('Knowledge page: re-check and retired notes (docs/brain.md §13)', () =
     await user.click(await screen.findByTestId('show-retired'))
     const row = await screen.findByTestId(`retired-${retired.id}`)
     expect(row).toHaveTextContent('An old how-to')
-    expect(row).toHaveTextContent('Retired on 2026-12-01')
+    expect(row).toHaveTextContent('Retired')
+    expect(within(row).getByTestId('retired-meta').querySelector('time')).toHaveAttribute('datetime', '2026-12-01')
+    expect(within(row).getByTestId('retired-reason')).toHaveAttribute('title', 'No step opened it in 30 days.')
+    expect(within(row).getByTestId('retired-reason').className).toMatch(/line-clamp-2/)
+    expect(screen.getByRole('heading', { name: /Retired notes/ })).toHaveTextContent('(1)')
+    for (const id of ['note-sort', 'note-kind-filter', 'never-opened']) expect(screen.getByTestId(id)).toBeDisabled()
+    expect(screen.getByRole('searchbox', { name: 'Filter notes' })).toBeDisabled()
+    expect(within(row).getByRole('button', { name: 'Restore An old how-to' })).toBeInTheDocument()
     expect(screen.queryByTestId('note-a')).toBeNull()
     await user.click(within(row).getByTestId('restore-note'))
     await waitFor(() => expect(m.restoreNote).toHaveBeenCalledWith('widgets', retired.id))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Note restored', expect.anything()))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Note restored', { description: 'Back in repos/acme/widgets/gotchas and in the index.' }))
   })
 
   it('says so when nothing is retired, and goes back to the notes', async () => {
@@ -475,5 +484,114 @@ describe('Knowledge page: re-check and retired notes (docs/brain.md §13)', () =
     await user.click(await screen.findByTestId('show-retired'))
     await user.click(await screen.findByTestId('restore-note'))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not restore the note', { description: 'A note already has its old name.' }))
+  })
+})
+
+describe('Knowledge page: notes list details (#769)', () => {
+  const order = () => within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((li) => li.getAttribute('data-testid'))
+
+  it('shows an empty-counter line when every learning counter is zero, and still lists the pending note without Explain rows', async () => {
+    const onlyProvenance = pnote({ why: '', solves: '', trigger: 'failure', runs: 1 })
+    renderPage(view([onlyProvenance], { learning_stats: { proposed: 0, dropped: 0, candidates: 0, expired: 0, notes: 0 } }))
+    expect(await screen.findByTestId('learning-stats')).toHaveTextContent('No learnings proposed yet in the last 30 days.')
+    const card = screen.getByTestId(`pending-${onlyProvenance.id}`)
+    expect(within(card).queryByTestId('note-why')).toBeNull()
+    expect(within(card).queryByTestId('note-solves')).toBeNull()
+    expect(within(card).getByTestId('note-trigger')).toBeInTheDocument()
+  })
+
+  it('hints that counters start with usage tracking only while every counter is zero', async () => {
+    const { unmount } = renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha' })] }))
+    expect(await screen.findByTestId('usage-hint')).toHaveTextContent('Counted from runs since usage tracking began')
+    unmount()
+    renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha', shown: 3 })] }))
+    await screen.findByTestId('note-a')
+    expect(screen.queryByTestId('usage-hint')).toBeNull()
+  })
+
+  it('marks a note without a kind, filters "Not classified" and labels the use columns once from sm up', async () => {
+    const user = userEvent.setup()
+    renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha', kind: 'decision' }), bnote({ id: 'b', title: 'Bravo', kind: '' })] }))
+    expect(within(await screen.findByTestId('note-b')).getByTestId('note-no-kind')).toHaveTextContent('No kind')
+    expect(within(screen.getByTestId('note-a')).queryByTestId('note-no-kind')).toBeNull()
+    expect(screen.getByTestId('note-use-header')).toHaveTextContent('ShownOpenedLast used')
+    expect(within(screen.getByTestId('note-a')).getByText('Shown').className).toMatch(/sm:sr-only/)
+    await user.selectOptions(screen.getByTestId('note-kind-filter'), 'Not classified')
+    expect(order()).toEqual(['note-b'])
+  })
+
+  it('names the Retired toggle state and keeps the notes heading count', async () => {
+    renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha' })] }))
+    expect(await screen.findByRole('heading', { name: /^Notes/ })).toHaveTextContent('(1)')
+  })
+
+  it('puts the Keep and Drop buttons at the 44px size below md', async () => {
+    renderPage(view([], { learning_stats: STATS, candidates: [{ id: 'c-1', title: 'T', body_md: '', kind: '', first_seen: '2026-12-01T00:00:00Z', expires_at: '2026-12-31T00:00:00Z' }] }))
+    expect((await screen.findByTestId('candidate-keep')).className).toMatch(/max-md:h-11/)
+    expect(screen.getByTestId('candidate-drop').className).toMatch(/max-md:h-11/)
+  })
+})
+
+describe('Knowledge page: focus, reasons and promote (#769)', () => {
+  const merged = (n: string) => ({ id: `repos/acme/widgets/gotchas/${n}`, path: `repos/acme/widgets/gotchas/${n}.md`, title: `Note ${n}`, kind: 'test-howto', merged_at: new Date().toISOString() })
+
+  it('moves focus to the first reason chip when Remove opens the picker, and back to Remove on Keep it', async () => {
+    const user = userEvent.setup()
+    const a = merged('a')
+    renderPage(view([], { approval: 'decisions', auto_merged: [a] }))
+    const row = await screen.findByTestId(`merged-${a.id}`)
+    await user.click(within(row).getByTestId('merged-remove'))
+    expect(within(row).getByTestId('reason-wrong')).toHaveFocus()
+    await user.click(within(row).getByTestId('merged-cancel'))
+    expect(within(row).getByTestId('merged-remove')).toHaveFocus()
+  })
+
+  it('moves focus to the heading after a Remove, or to the Notes heading when the list is empty', async () => {
+    const user = userEvent.setup()
+    const a = merged('a'), b = merged('b')
+    m.removeAutoMerged.mockResolvedValueOnce(view([], { auto_merged: [b] })).mockResolvedValueOnce(view([], { auto_merged: [] }))
+    renderPage(view([], { approval: 'decisions', auto_merged: [a, b] }))
+    const rowA = await screen.findByTestId(`merged-${a.id}`)
+    await user.click(within(rowA).getByTestId('merged-remove'))
+    await user.click(within(rowA).getByTestId('reason-wrong'))
+    m.getBrain.mockResolvedValue(view([], { auto_merged: [b] }))
+    await user.click(within(rowA).getByTestId('merged-confirm'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Merged without approval/ })).toHaveFocus())
+    await waitFor(() => expect(screen.queryByTestId(`merged-${a.id}`)).toBeNull())
+    const rowB = screen.getByTestId(`merged-${b.id}`)
+    await user.click(within(rowB).getByTestId('merged-remove'))
+    await user.click(within(rowB).getByTestId('reason-wrong'))
+    m.getBrain.mockResolvedValue(view([], { auto_merged: [] }))
+    await user.click(within(rowB).getByTestId('merged-confirm'))
+    await waitFor(() => expect(document.getElementById('notes-title')).toHaveFocus())
+  })
+
+  it('makes the reason chips one tab stop and moves with the arrow keys', async () => {
+    const user = userEvent.setup()
+    renderPage(view([UV]))
+    await user.click(await screen.findByTestId('note-check'))
+    const chips = within(screen.getByTestId('reason-picker')).getAllByRole('radio')
+    expect(chips.map((c) => c.tabIndex)).toEqual([0, -1, -1, -1, -1])
+    chips[0].focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('reason-trivial')).toHaveFocus()
+    expect(screen.getByTestId('reason-trivial')).toHaveAttribute('aria-checked', 'true')
+    expect(chips.map((c) => c.tabIndex)).toEqual([-1, 0, -1, -1, -1])
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByTestId('reason-other')).toHaveFocus()
+  })
+
+  it('names the pull request on the Promote button', async () => {
+    renderPage(view([], { notes: [bnote({ team: true })] }))
+    expect(await screen.findByTestId('promote-team')).toHaveTextContent('Open CLAUDE.md PR (1 team note)')
+  })
+
+  it.each(['github_not_configured', 'pr_already_open'])('shows a %s 409 as an error, not as "nothing new"', async (reason) => {
+    const user = userEvent.setup()
+    m.openClaudeMdPr.mockRejectedValue(new HttpError(409, 'blocked', { reason }))
+    renderPage(view([], { notes: [bnote({ team: true })] }))
+    await user.click(await screen.findByTestId('promote-team'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not open the pull request', { description: 'blocked' }))
+    expect(toast.info).not.toHaveBeenCalled()
   })
 })

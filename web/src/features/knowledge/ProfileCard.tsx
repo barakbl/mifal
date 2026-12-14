@@ -70,7 +70,7 @@ function CommandLine({ row }: { row: CommandRow }) {
         <div className="grid min-w-0 flex-1 gap-x-3 gap-y-1 sm:grid-cols-[5rem_minmax(0,1fr)_auto] sm:items-center">
           <span className="text-sm font-medium">{row.label}</span>
           <div className="flex min-w-0 items-start gap-1 sm:items-center">
-            <Hint text={c.command}><code className="min-w-0 break-all rounded sm:truncate bg-muted px-1.5 py-0.5 font-mono text-[12px]">{c.command}</code></Hint>
+            <Hint text={c.command}><code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] break-words max-sm:whitespace-pre-wrap sm:truncate">{c.command}</code></Hint>
             <CopyButton text={c.command} label={`Copy ${row.label.toLowerCase()} command`} />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground tabular-nums">
@@ -328,8 +328,9 @@ function ProfileBody({ view }: { view: RepoProfileView }) {
         </div>
       )}
       {!view.stale && p.setup_note && (
-        <p data-testid="profile-setup-note" role="status" className="px-4 py-2.5 text-sm text-muted-foreground sm:px-5">
+        <p data-testid="profile-setup-note" className="px-4 py-2.5 text-sm text-muted-foreground sm:px-5">
           {p.setup_note}
+          {p.setup_note_at && <> <Hint text={p.setup_note_at}><time dateTime={p.setup_note_at} data-testid="profile-setup-note-at" className="text-xs">· changed {formatRelative(p.setup_note_at)}</time></Hint></>}
         </p>
       )}
       <ul aria-label="Commands" className="divide-y">
