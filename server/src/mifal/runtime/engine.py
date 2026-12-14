@@ -1991,9 +1991,12 @@ class Runtime:
     def _run_done(self, key: tuple[str, int]) -> None:
         if self._run_tasks.pop(key, None) is not None:
             self.slots.release(self.repo_key)
-        self._executors.pop(key, None)
-        if key in self._replans:  # the umbrella inspector's re-plan (docs/manager.md): a new run at the Planner
-            self._replans.discard(key)
+        executor = self._executors.pop(key, None)
+        pending_replan = key in self._replans
+        self._replans.discard(key)
+        # the umbrella inspector's re-plan (docs/manager.md): a new run at the Planner, only when the run stopped at
+        # the replan boundary (an owner cancel or a run that ended on its own drops the request)
+        if pending_replan and getattr(executor, "replanned", False):
             self._spawn_side_job(self._start_replan(int(key[0])))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due

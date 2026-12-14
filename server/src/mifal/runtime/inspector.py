@@ -233,6 +233,10 @@ def watch(rt: Runtime) -> None:
     """Find the new sibling events of every open umbrella run, add them to its event list, and wake a parked run once
     for all of them (events are coalesced). Never raises: it is bookkeeping on top of the sync."""
     try:
+        from ..settings import load_settings
+
+        if not load_settings(rt.project).umbrellas:  # the toggle is off: a parked umbrella run is left alone
+            return
         runs = [r for r in [*rt.index.active(), *rt.index.waiting()] if r.kind == "umbrella"]
         for record in runs:
             _watch_one(rt, record)
