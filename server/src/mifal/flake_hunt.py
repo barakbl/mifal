@@ -59,11 +59,16 @@ def failures_of(hub: Any, run_id: int) -> tuple[dict[str, tuple[str, str]], bool
 
 async def ingest(rt: "Runtime") -> list[str]:
     """Record the failures of the finished hunts not read yet; returns the test ids recorded. A run's failures are
-    recorded once (per commit, by the registry). Raises GitHubError only for the list call; the caller logs it."""
+    recorded once (per commit, by the registry). A GitHub error on the list call (a repo without the workflow gives a
+    404) is logged as a warning and gives []."""
     hub = rt.ports.github
     if hub is None:
         return []
-    runs = await asyncio.to_thread(hub.list_workflow_runs, WORKFLOW, LOOKBACK)
+    try:
+        runs = await asyncio.to_thread(hub.list_workflow_runs, WORKFLOW, LOOKBACK)
+    except GitHubError as exc:
+        log.warning("flake hunt: cannot list %s runs: %s", WORKFLOW, exc)
+        return []
     state = mm.get_setting(rt.engine, STATE_KEY, {})
     seen: list[int] = [int(x) for x in (state.get("seen") or [])] if isinstance(state, dict) else []
     recorded: list[str] = []
