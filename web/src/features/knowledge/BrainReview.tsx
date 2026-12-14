@@ -320,7 +320,7 @@ function RetiredRow({ note, restoring, onRestore }: { note: BrainRetiredNote; re
           {note.kind && <Badge>{kindLabel(note.kind)}</Badge>}
         </p>
         <p className="mt-0.5 text-xs text-muted-foreground" data-testid="retired-meta">
-          {note.retired ? <time dateTime={note.retired} title={note.retired}>Retired {formatRelative(note.retired)}</time> : 'Retired'}
+          {note.retired ? <Hint text={note.retired}><time dateTime={note.retired}>Retired {formatRelative(note.retired)}</time></Hint> : 'Retired'}
         </p>
         {note.reason && <p className="mt-0.5 line-clamp-2 text-xs break-words text-muted-foreground" title={note.reason} data-testid="retired-reason">{note.reason}</p>}
       </div>
@@ -525,7 +525,7 @@ function ExpiryDate({ iso }: { iso: string }) {
   if (Number.isNaN(t)) return <time dateTime={iso}>{iso.slice(0, 10)}</time>
   const days = Math.ceil((t - now) / 86_400_000)
   const left = days <= 0 ? 'today' : days === 1 ? 'in 1 day' : `in ${days} days`
-  return <time dateTime={iso} title={new Date(t).toLocaleString()}>{new Date(t).toLocaleDateString()} ({left})</time>
+  return <Hint text={new Date(t).toLocaleString()}><time dateTime={iso}>{new Date(t).toLocaleDateString()} ({left})</time></Hint>
 }
 
 /** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */

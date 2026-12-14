@@ -453,7 +453,7 @@ describe('Knowledge page: re-check and retired notes (docs/brain.md §13)', () =
     const row = await screen.findByTestId(`retired-${retired.id}`)
     expect(row).toHaveTextContent('An old how-to')
     expect(row).toHaveTextContent('Retired')
-    expect(within(row).getByTestId('retired-meta').querySelector('time')).toHaveAttribute('title', '2026-12-01')
+    expect(within(row).getByTestId('retired-meta').querySelector('time')).toHaveAttribute('datetime', '2026-12-01')
     expect(within(row).getByTestId('retired-reason')).toHaveAttribute('title', 'No step opened it in 30 days.')
     expect(within(row).getByTestId('retired-reason').className).toMatch(/line-clamp-2/)
     expect(screen.getByRole('heading', { name: /Retired notes/ })).toHaveTextContent('(1)')

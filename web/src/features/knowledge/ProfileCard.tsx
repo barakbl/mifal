@@ -330,7 +330,7 @@ function ProfileBody({ view }: { view: RepoProfileView }) {
       {!view.stale && p.setup_note && (
         <p data-testid="profile-setup-note" className="px-4 py-2.5 text-sm text-muted-foreground sm:px-5">
           {p.setup_note}
-          {p.setup_note_at && <> <time dateTime={p.setup_note_at} title={p.setup_note_at} data-testid="profile-setup-note-at" className="text-xs">· changed {formatRelative(p.setup_note_at)}</time></>}
+          {p.setup_note_at && <> <Hint text={p.setup_note_at}><time dateTime={p.setup_note_at} data-testid="profile-setup-note-at" className="text-xs">· changed {formatRelative(p.setup_note_at)}</time></Hint></>}
         </p>
       )}
       <ul aria-label="Commands" className="divide-y">
