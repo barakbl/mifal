@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import { Link } from 'react-router'
 import { ClockIcon, HistoryIcon, Loader2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { repoPath } from '@/lib/repo'
@@ -35,12 +36,14 @@ export function DailyHistory({ repo, activeId }: { repo: string; activeId?: numb
   const total = q.data.pages[0]?.total ?? 0
   if (rows.length === 0) {
     return (
-      <div className="flex flex-col items-center rounded-2xl border bg-card px-6 py-14 text-center" data-testid="daily-history-empty">
-        <div className="mb-4 grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><HistoryIcon className="size-5" /></div>
-        <h2 className="text-base font-semibold">No dailies yet</h2>
-        <p className="mt-1 max-w-sm text-sm text-muted-foreground">A daily saves its transcript, summary and action items here when it ends.</p>
-        <Button render={<Link to={repoPath(repo)} />} className="mt-5 max-md:h-11">Start the first daily</Button>
-      </div>
+      <Empty className="border bg-card py-14" data-testid="daily-history-empty">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><HistoryIcon /></EmptyMedia>
+          <EmptyTitle className="text-base font-semibold">No dailies yet</EmptyTitle>
+          <EmptyDescription>A daily saves its transcript, summary and action items here when it ends.</EmptyDescription>
+        </EmptyHeader>
+        <Button nativeButton={false} render={<Link to={repoPath(repo)} />} className="mt-5 max-md:h-11">Start the first daily</Button>
+      </Empty>
     )
   }
   return (

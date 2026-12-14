@@ -33,11 +33,12 @@ export default function DailyLivePage() {
 
   // joining is idempotent; a 409 `not_running` means the daily is over and the page just reads it
   const join = useMutation({ mutationFn: () => api.joinDaily(repo, id, who) })
+  const joinFailed = join.isError && !(join.error instanceof HttpError && join.error.status === 409)
   useOnceWhen(view != null && !isDailyFinal(view.state.status), () => join.mutate())
 
   const leave = useMutation({
     mutationFn: () => api.leaveDaily(repo, id, who).catch((e) => { if (!(e instanceof HttpError && e.status === 409)) throw e }),
-    onSettled: () => navigate(back),
+    onSuccess: () => navigate(back),
   })
   const end = useMutation({
     mutationFn: () => api.endDaily(repo, id, who),
@@ -84,6 +85,13 @@ export default function DailyLivePage() {
           />
         </>
       )}
+      {joinFailed && (
+        <div role="status" className="flex flex-wrap items-center gap-2 border-t bg-muted px-4 py-2 text-sm text-muted-foreground" data-testid="daily-join-error">
+          Could not join the daily. You can read it, but your messages may not arrive.
+          <Button variant="outline" size="sm" className="max-md:h-11" disabled={join.isPending} onClick={() => join.mutate()}>Retry</Button>
+        </div>
+      )}
+      {leave.isError && <p role="alert" className="px-4 pb-2 text-sm text-destructive" data-testid="daily-leave-error">Could not leave. Try again.</p>}
       {end.isError && <p role="alert" className="px-4 pb-2 text-sm text-destructive">Could not end the daily. {end.error.message}</p>}
       <ConfirmSheet
         open={confirmEnd} title="End the daily?" description="The scrum master stops asking and writes the summary. Everyone in the daily sees it end."

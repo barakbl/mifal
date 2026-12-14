@@ -58,8 +58,8 @@ describe('DailyStartPage', () => {
     renderPage()
     const start = await screen.findByTestId('daily-start')
     expect(start).toBeDisabled()
-    expect(screen.getByTestId('daily-why')).toHaveTextContent('nothing happened since the last daily')
-    expect(start).toHaveAccessibleDescription(/nothing happened/)
+    expect(screen.getByTestId('daily-why')).toHaveTextContent('Nothing happened since the last daily')
+    expect(start).toHaveAccessibleDescription(/Nothing happened/)
   })
 
   it('while the usage limit is in effect Start is disabled and says why', async () => {
@@ -133,7 +133,7 @@ describe('DailyStartPage', () => {
     m.dailyPreview.mockResolvedValue({ ...READY, recap: recap() })
     renderPage()
     const line = await screen.findByTestId('daily-recap-line')
-    expect(line).toHaveTextContent(/Since \w{3} \d\d:\d\d:/)
+    expect(line).toHaveTextContent(/Since \w{3} 9 Dec · \d\d:\d\d:/)
     expect(line).toHaveTextContent('1 merged')
     expect(line).toHaveTextContent('1 failed')
     expect(line).toHaveTextContent('1 closed')
@@ -155,6 +155,42 @@ describe('DailyStartPage', () => {
     m.dailyPreview.mockResolvedValue({ ...READY, recap: recap({ capped: true }) })
     renderPage()
     expect(await screen.findByTestId('daily-recap-line')).toHaveTextContent('Last 7 days:')
+  })
+
+  it('after a failed join, says the daily ended instead of offering a Retry that starts a new one', async () => {
+    const running = { id: 5, started_at: '2026-12-10T09:30:00Z', started_by: 'x', participants: 2 }
+    m.dailyPreview.mockResolvedValueOnce({ ...READY, running }).mockResolvedValue(READY)
+    m.joinDaily.mockRejectedValue(new HttpError(409, 'not_running'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('daily-join'))
+    expect(await screen.findByTestId('daily-ended')).toHaveTextContent('That daily has ended.')
+    expect(screen.queryByTestId('daily-retry')).toBeNull()
+    expect(m.startDaily).not.toHaveBeenCalled()
+    expect(screen.getByTestId('daily-start-new')).toBeEnabled()
+  })
+
+  it('names the window in the no_participants hint', async () => {
+    m.dailyPreview.mockResolvedValue({ participants: [], running: null, blocked: 'no_participants', recap: recap({ capped: true, counts: { merged: 0, failed: 0, closed: 0, new: 0, open_items: 0 }, merged: [], failed: [], closed: [], new: [], items: [] }) })
+    renderPage()
+    expect(await screen.findByTestId('daily-why')).toHaveTextContent('Nothing happened in the last 7 days, and no agent')
+    expect(screen.getByTestId('daily-recap-line')).toHaveTextContent('Nothing happened in the last 7 days')
+  })
+
+  it('counts only the proposed items and lists the same ones', async () => {
+    const r = recap({
+      items: [
+        { id: 'i1', title: 'Retry login', status: 'proposed', ticket: null, ticket_state: null, url: null },
+        { id: 'i2', title: 'Already dropped', status: 'dropped', ticket: null, ticket_state: null, url: null },
+      ],
+    })
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: r })
+    renderPage()
+    expect(await screen.findByTestId('daily-recap-line')).toHaveTextContent('1 open items')
+    await userEvent.click(screen.getByTestId('recap-count-items'))
+    const list = screen.getByTestId('recap-list-items')
+    expect(list).toHaveTextContent('Retry login')
+    expect(list).not.toHaveTextContent('Already dropped')
+    expect(list).toHaveClass('max-h-80')
   })
 
   it('on a recap-only day Start is enabled with no participants', async () => {

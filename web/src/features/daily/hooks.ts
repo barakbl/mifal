@@ -67,7 +67,14 @@ export function useDecideItem(repo: string, id: number) {
     onSuccess: (item) => {
       qc.setQueryData<DailyView>(qk.daily(repo, id), (v) => v && { ...v, item_list: v.item_list.map((i) => (i.id === item.id ? item : i)) })
       void qc.invalidateQueries({ queryKey: qk.dailies(repo) })
-      if (item.status === 'ticket') void qc.invalidateQueries({ queryKey: ['repo', repo] })
+      if (item.status === 'ticket') {
+        // a new ticket lands on a board: only the board, issue and run lists change
+        void qc.invalidateQueries({ queryKey: ['repo', repo, 'workflow'] })
+        void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
+        void qc.invalidateQueries({ queryKey: ['repo', repo, 'issue'] })
+        void qc.invalidateQueries({ queryKey: qk.runsAll(repo) })
+        void qc.invalidateQueries({ queryKey: qk.attention })
+      }
     },
     onError: (e) => {
       if (e instanceof HttpError && e.status === 409) void qc.invalidateQueries({ queryKey: qk.daily(repo, id) })

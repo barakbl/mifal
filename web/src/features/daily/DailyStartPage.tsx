@@ -8,16 +8,22 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { DailyParticipant } from '@/lib/api/types'
+import type { DailyParticipant, DailyRecap } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { AgentIcon } from './AgentIcon'
+import { windowLabel } from './format'
 import { clock, sinceLabel } from './lib'
 import { RecapLine } from './RecapSection'
 import { useDailyUser } from './identity'
 
-const WHY: Record<string, string> = {
-  no_participants: 'No agent has an active ticket or run, and nothing happened since the last daily. Start a run from the board, then come back.',
-  usage_limit: 'Claude’s usage limit is in effect, so a daily cannot start now. It can start when the limit ends.',
+function whyText(blocked: string, recap: DailyRecap | null | undefined): string {
+  if (blocked === 'no_participants') {
+    const window = recap ? windowLabel(recap.since, recap.capped) : null
+    const nothing = window ? `Nothing happened ${window === 'Last 7 days' ? 'in the last 7 days' : window.charAt(0).toLowerCase() + window.slice(1)}` : 'Nothing happened since the last daily'
+    return `${nothing}, and no agent has an active ticket or run. Start a run from the board, then come back.`
+  }
+  if (blocked === 'usage_limit') return 'Claude’s usage limit is in effect, so a daily cannot start now. It can start when the limit ends.'
+  return 'A daily cannot start now.'
 }
 
 function runText(p: DailyParticipant): string {
@@ -35,7 +41,7 @@ function ParticipantRow({ p }: { p: DailyParticipant }) {
           {p.node_name}
           {p.ticket != null && <span className="rounded bg-muted px-1.5 py-0.5 text-xs tabular-nums">#{p.ticket}</span>}
         </p>
-        <p className="truncate text-sm text-muted-foreground">{p.title || `Run ${p.run_seq}`}</p>
+        <p className="truncate text-sm text-muted-foreground" title={p.title || `Run ${p.run_seq}`}>{p.title || `Run ${p.run_seq}`}</p>
       </div>
       <span className={p.in_progress ? 'shrink-0 text-xs text-brand' : 'shrink-0 text-xs text-muted-foreground'}>{runText(p)}</span>
     </li>
@@ -59,6 +65,8 @@ export default function DailyStartPage() {
   const join = useMutation({
     mutationFn: (id: number) => { rename(who.name); return api.joinDaily(repo, id, who).then(() => id) },
     onSuccess: (id) => navigate(repoPath(repo, `/daily/${id}`)),
+    // the daily may have ended meanwhile: read the preview again so the page can say so
+    onError: () => { void preview.refetch() },
   })
 
   const data = preview.data
@@ -128,12 +136,20 @@ export default function DailyStartPage() {
               )}
               {blocked && blocked !== 'daily_running' && (
                 <p id="daily-why" className="flex max-w-md items-start gap-2 text-sm text-muted-foreground" data-testid="daily-why">
-                  <AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />{WHY[blocked] ?? 'A daily cannot start now.'}
+                  <AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />{whyText(blocked, data?.recap)}
                 </p>
               )}
-              {((start.isError && !running) || join.isError) && (
+              {join.isError && !running && (
+                <div role="alert" className="flex w-full max-w-md flex-col items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-center text-sm" data-testid="daily-ended">
+                  <p>That daily has ended.</p>
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="daily-start-new" disabled={!canStart || start.isPending} onClick={() => { join.reset(); start.reset(); start.mutate() }}>
+                    Start a new daily
+                  </Button>
+                </div>
+              )}
+              {((start.isError && !running) || (join.isError && running)) && (
                 <div role="alert" className="flex w-full max-w-md flex-col items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-center text-sm" data-testid="daily-error">
-                  <p>{join.isError ? `Could not join the daily. ${join.error.message}` : `Could not start the daily. ${startError ?? ''}`}</p>
+                  <p>{join.isError && running ? `Could not join the daily. ${join.error.message}` : `Could not start the daily. ${startError ?? ''}`}</p>
                   <Button
                     variant="outline" size="sm" className="max-md:h-11" data-testid="daily-retry"
                     onClick={() => { if (join.isError && running) join.mutate(running.id); else { void preview.refetch(); start.mutate() } }}

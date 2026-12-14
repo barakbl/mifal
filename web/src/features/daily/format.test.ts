@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { endedLine, formatDuration, groupByMonth, statusBadge } from './format'
+import { endedLine, formatDuration, groupByMonth, statusBadge, windowLabel } from './format'
 
 describe('daily format', () => {
   it('names the status of a daily', () => {
@@ -29,5 +29,12 @@ describe('daily format', () => {
     ]
     const groups = groupByMonth(rows)
     expect(groups.map((g) => [g.month, g.rows.map((r) => r.n)])).toEqual([['December 2026', [3, 2]], ['November 2026', [1]]])
+  })
+
+  it('puts the date in the window label when the window began over a day ago', () => {
+    const now = new Date('2026-12-11T12:00:00').getTime()
+    expect(windowLabel('2026-12-11T09:12:00', false, now)).toMatch(/^Since \w{3} \d\d:\d\d$/)
+    expect(windowLabel('2026-12-05T09:12:00', false, now)).toMatch(/^Since \w{3} 5 Dec · 09:12$/)
+    expect(windowLabel('2026-12-05T09:12:00', true, now)).toBe('Last 7 days')
   })
 })
