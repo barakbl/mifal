@@ -25,7 +25,6 @@ from .db import IssueRow, RunRow
 from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules
-from .settings import get_setting
 
 if TYPE_CHECKING:
     from .hub import Hub, RepoContext
