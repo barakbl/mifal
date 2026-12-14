@@ -56,7 +56,8 @@ tmp_path_retention_policy = "failed"
 tmp_path_retention_count = 1
 # The normal runs keep the test order (and the first-attempt results the flake registry reads); only the nightly flake hunt
 # turns random order on with `-p randomly` (.github/workflows/flake-hunt.yml). A test that hangs fails after 120 s with
-# its stack (docs/flaky-tests.md); the few that need longer carry `@pytest.mark.timeout(N)`.
+# its stack (docs/flaky-tests.md); the few that need longer carry `@pytest.mark.timeout(N)`. Any run with `--reruns` must add
+# `--rerun-except Timeout`: pytest-rerunfailures retries inside pytest-timeout's one-shot timer, so a retry would hang unguarded (#836).
 addopts = "-p no:randomly"
 timeout = 120
 markers = [

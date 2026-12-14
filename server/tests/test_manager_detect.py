@@ -218,6 +218,47 @@ def test_a_step_without_history_is_not_stuck(ctx, rt):
     assert detect.detect_stuck_steps(_ctx(ctx, rt)) == []
 
 
+def _stalled_ctx(ctx, rt, snap):
+    c = _ctx(ctx, rt)
+    c.progress_of = (lambda record, st: snap) if snap is not None else None
+    return c
+
+
+def _running_tests(ctx, number: int = 11) -> None:
+    issue(ctx, number)
+    run(ctx, number, 1, "running", steps=[step(1, "n3", "Tests", "agent", status="running", started_at=ago(40))])
+
+
+def _snap(minutes: float, **kw):
+    return {"state": "running", "has_counts": True, "last_move_at": ago(minutes), "current": "tests/x.py::t",
+            "done": 2400, "failed": 0, "total": 2462, **kw}
+
+
+def test_a_tests_step_with_no_finished_test_for_ten_minutes_is_stalled(ctx, rt):
+    _running_tests(ctx)
+    assert detect.detect_stalled_tests(_stalled_ctx(ctx, rt, _snap(9))) == []
+    [p] = detect.detect_stalled_tests(_stalled_ctx(ctx, rt, _snap(11)))
+    assert p.kind == "stuck_step" and p.ticket == 11
+    assert "tests/x.py::t" in p.summary and "11 min" in p.summary
+
+
+def test_a_waiting_or_countless_or_unknown_progress_is_not_stalled(ctx, rt):
+    _running_tests(ctx)
+    assert detect.detect_stalled_tests(_stalled_ctx(ctx, rt, _snap(30, state="waiting"))) == []
+    assert detect.detect_stalled_tests(_stalled_ctx(ctx, rt, _snap(30, has_counts=False))) == []
+    assert detect.detect_stalled_tests(_stalled_ctx(ctx, rt, None)) == []
+
+
+def test_sweep_raises_a_stalled_tests_problem(ctx, rt, monkeypatch):
+    from mifal.runtime import progress
+
+    turn_on(ctx)
+    _running_tests(ctx)
+    monkeypatch.setattr(progress, "snapshot", lambda *a, **k: _snap(12))
+    sweep_once(rt)
+    assert any("no test finished" in p.summary for p in problems(ctx, "stuck_step"))
+
+
 def test_a_ready_card_idle_for_two_hours_with_free_slots_is_detected(ctx, rt):
     turn_on(ctx)
     issue(ctx, 9, ready_since=NOW - timedelta(hours=3))

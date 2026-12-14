@@ -22,7 +22,7 @@ required check for the tests; `server (N)`, `web (N)` and `changes` are not requ
 only the failed shards and `test`; the other shards' reports stay from the earlier attempt, so the merged report stays
 complete.
 
-Server tests retry once inside CI (`--reruns 1`); the repo's `mifal-test.sh` runs `pytest -n auto --reruns 1 --reruns-delay 1`, so mifal's Tests step retries once too. mifal reads the JUnit
+Server tests retry once inside CI (`--reruns 1`); the repo's `mifal-test.sh` runs `pytest -n auto --reruns 1 --reruns-delay 1 --rerun-except Timeout`, so mifal's Tests step retries once too. mifal reads the JUnit
 report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.
 
 Python is linted with ruff (pyflakes rules `F` only, config in `server/pyproject.toml`; test files ignore F401/F811 because pytest fixtures are imported and used as parameters). Python has no type checker. e2e (Playwright) is not part of the required checks; the one exception is the `phone-audit` job (`docs/phone-audit.md`).

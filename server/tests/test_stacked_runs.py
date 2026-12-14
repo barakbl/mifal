@@ -1022,13 +1022,13 @@ def test_the_step_record_is_cleared_when_a_step_succeeds_or_fails(tmp_path, monk
             asyncio.run(main(kind, fail))
 
 
-@pytest.mark.quarantine  # hangs on the check-slot wait, and its --reruns retry has no timeout (Tests steps stuck up to 100 min); fix and unmark in #836
 def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path, monkeypatch):
     """#383: one retry of a failed command, as the merge turn does; a failure after that is reported with both tries."""
     from types import SimpleNamespace
 
     from mifal import profile as repo_profile
     from mifal.runtime import checks_runner, targeted_tests
+    from mifal.runtime.check_slots import check_slot
     from mifal.runtime.stack import Stacker
     from mifal.schemas import RepoProfile, VerifiedCommand
 
@@ -1049,13 +1049,16 @@ def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path
         monkeypatch.setattr(h.rt.ports.git, "changed_files", lambda wt, ref: ["x.py"], raising=False)
         shell = Shell(codes)
         monkeypatch.setattr(checks_runner, "run_shell", shell)
-        failure = await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main")
-        assert (failure is not None) is expected_failure, failure
-        assert shell.calls == len(codes)
-        if failure:
-            assert "both tries" in failure
-        monkeypatch.undo()
-        await h.rt.stop()
+        monkeypatch.setattr(Stacker, "_slot", lambda self, rec: check_slot(None, 1))  # not the machine-wide slot (#836)
+        try:
+            failure = await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main")
+            assert (failure is not None) is expected_failure, failure
+            assert shell.calls == len(codes)
+            if failure:
+                assert "both tries" in failure
+        finally:
+            monkeypatch.undo()
+            await h.rt.stop()
 
     asyncio.run(main([1, 0], False))  # a flake: the second try passes, the restack goes on
     asyncio.run(main([1, 1], True))  # failed twice: reported
