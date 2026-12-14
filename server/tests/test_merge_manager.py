@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from api_helpers import R, ctx_of
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 from timing import limit
 from test_api_integration import live  # noqa: F401  (fixture)
@@ -36,11 +37,20 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
     subprocess.run(["git", "push", "-q", "origin", f"main:refs/heads/mifal/issue-{number}"], cwd=ctx.project.root,
                    check=True, capture_output=True)
     risk_json = f'{{"level": "{risk}", "note": ""}}' if risk else None
-    with Session(ctx.engine) as s:
-        s.add(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default", author=author))
-        s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
-                     pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
-        s.commit()
+    # the live runtime's background sync may insert the issue row between `add_issue` and here: merge, and once more
+    # if the sync wins the get-then-insert gap (the row then exists, so the retry updates it)
+    for attempt in (1, 2):
+        try:
+            with Session(ctx.engine) as s:
+                s.merge(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default",
+                                 author=author))
+                s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
+                             pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
+                s.commit()
+            break
+        except IntegrityError:
+            if attempt == 2:
+                raise
     return pr.number
 
 
