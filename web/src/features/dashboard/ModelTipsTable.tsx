@@ -3,6 +3,7 @@ import { Hint } from '@/components/hint'
 import type { DashTipGroup } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { repoPath } from '@/lib/repo'
+import { cn } from '@/lib/utils'
 import { PanelShell } from './PanelShell'
 
 const head = 'px-3 py-2 text-right text-xs font-medium whitespace-nowrap text-muted-foreground'
@@ -30,7 +31,7 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
               <table className="w-full min-w-[40rem] border-collapse text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th scope="col" className={`${head} text-left`}>Run</th>
+                    <th scope="col" className={cn(head, 'text-left')}>Run</th>
                     <th scope="col" className={head}>Tip</th>
                     <th scope="col" className={head}>Ran</th>
                     <th scope="col" className={head}>Coder rounds</th>
@@ -43,12 +44,15 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
                 <tbody>
                   {g.runs.map((r) => (
                     <tr key={`${r.repo}:${r.ticket}:${r.seq}`} data-testid="model-tips-row" className="border-b last:border-0">
-                      <th scope="row" className={`${cell} text-left font-medium`}>
+                      <th scope="row" className={cn(cell, 'text-left font-medium')}>
                         <Link className="underline-offset-2 hover:underline" to={repoPath(r.repo, `/runs/${encodeURIComponent(r.ticket)}/${r.seq}`)}>
                           {r.repo_name || r.repo} #{r.ticket}
                         </Link>
                       </th>
-                      <td className={cell} title={r.why}>{r.tip}</td>
+                      <td className={cn(cell, 'max-w-64 whitespace-normal')} title={r.why}>
+                        <div>{r.tip}</div>
+                        {r.why && <div className="text-xs text-muted-foreground" data-testid="model-tips-why">{r.why}</div>}
+                      </td>
                       <td className={cell}>{r.ran ?? <span className="text-muted-foreground">not yet</span>}</td>
                       <td className={cell}>{r.coder_rounds}</td>
                       <td className={cell}>{r.ci_failures}</td>
