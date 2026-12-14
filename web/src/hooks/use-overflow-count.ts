@@ -29,10 +29,14 @@ export function useOverflowCount(container: RefObject<HTMLElement | null>, measu
       setCount(n)
     }
     compute()
-    if (typeof ResizeObserver === 'undefined') return
+    // a web font that loads after the first measurement widens the links: measure again once the fonts are ready
+    let alive = true
+    void document.fonts?.ready?.then(() => { if (alive) compute() })
+    if (typeof ResizeObserver === 'undefined') return () => { alive = false }
     const ro = new ResizeObserver(compute)
     ro.observe(box)
-    return () => ro.disconnect()
+    ro.observe(row) // the measure row grows when its labels do
+    return () => { alive = false; ro.disconnect() }
   }, [container, measure, key, gap])
   return count
 }

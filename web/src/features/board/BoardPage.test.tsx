@@ -209,6 +209,27 @@ describe('BoardPage', () => {
     spy.mockRestore()
   })
 
+  it('a stale move for a card still in the same column says it left the line', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    const { toast } = await import('sonner')
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    const b = makeBoard()
+    const same = b.cards.find((c) => c.number === 1)! // still in Backlog on the server too
+    m.moveIssue.mockRejectedValue(new HttpError(409, '#1 changed.', { detail: '#1 changed.', reason: 'stale', code: 'stale', card: same }))
+    setup(b)
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('#1 is no longer in the line. Nothing was moved.'))
+    spy.mockRestore()
+  })
+
+  it('puts the workflow name in the page title, so two tabs of one repo differ', async () => {
+    setup(makeBoard())
+    await screen.findByTestId('board-toolbar')
+    await waitFor(() => expect(document.title).toContain('Development'))
+    expect(document.title).toMatch(/^Board · test · Development/)
+  })
+
   it('a refused move shows the server message and refetches', async () => {
     const { HttpError } = await import('@/lib/api/client')
     const { toast } = await import('sonner')

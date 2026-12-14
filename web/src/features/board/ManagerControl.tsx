@@ -121,7 +121,7 @@ export function ManagerControl() {
               size="sm"
               data-testid="manager-pause"
               aria-pressed={paused}
-              aria-label={paused ? 'Resume the manager' : 'Pause the manager'}
+              aria-label="Pause manager"
               disabled={pause.isPending}
               onClick={() => pause.mutate(!paused)}
               className="h-8 max-md:px-0"
@@ -129,7 +129,8 @@ export function ManagerControl() {
           }
         >
           {paused ? <PlayIcon /> : <PauseIcon />}
-          <span className="max-md:sr-only">{paused ? 'Manager paused' : 'Manager'}</span>
+          {/* one fixed name with aria-pressed: pressed = the manager is paused (the status chip says so too) */}
+          <span className="max-md:sr-only">Pause manager</span>
         </TooltipTrigger>
         <TooltipContent>{paused ? 'The manager only suggests. Click to let it act again.' : 'Pause the manager: it only suggests until you resume it.'}</TooltipContent>
       </Tooltip>

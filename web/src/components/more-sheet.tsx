@@ -19,6 +19,7 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger
         data-testid="tab-more"
+        aria-label={dot ? 'More, has new items' : undefined}
         aria-haspopup="dialog"
         aria-current={active ? 'true' : undefined}
         className={cn(tabClass, active && activeClass)}

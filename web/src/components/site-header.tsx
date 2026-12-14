@@ -1,5 +1,5 @@
 import { MessagesSquareIcon, SearchIcon } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useCommandStore } from '@/app/commands'
 import { AppNav } from '@/components/header-nav'
 import { Logo, LogoMark } from '@/components/logo'
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
 
 /**
  * One width rule on every page (as wide as the board), and one row that never wraps: the nav takes the leftover width
@@ -22,6 +23,9 @@ export function SiteHeader() {
   const current = useCurrentRepo()
   const repoOk = current?.state === 'ok'
   const slug = current?.github ?? current?.name ?? repo
+  const { pathname } = useLocation()
+  const dailyPath = repo ? repoPath(repo, '/daily') : null
+  const onDaily = dailyPath != null && (pathname === dailyPath || pathname.startsWith(`${dailyPath}/`))
   return (
     <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
@@ -36,7 +40,11 @@ export function SiteHeader() {
             data-testid="crumb-repo"
             to={repoPath(repo, '/daily')}
             aria-label={`Daily: ${slug}`}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-offset-2 hover:bg-muted hover:text-foreground max-md:justify-center"
+            aria-current={onDaily ? 'page' : undefined}
+            className={cn(
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm outline-offset-2 hover:bg-muted hover:text-foreground max-md:justify-center',
+              onDaily ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground',
+            )}
           >
             <MessagesSquareIcon className="size-4 shrink-0 md:hidden" />
             <span className="max-w-[10rem] truncate max-md:sr-only">{slug}</span>

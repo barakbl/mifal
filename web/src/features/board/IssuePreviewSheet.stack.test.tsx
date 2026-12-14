@@ -46,7 +46,7 @@ describe('the umbrella preview', () => {
     expect(await screen.findByTestId('issue-sheet-stack')).toBeInTheDocument()
     expect(screen.getByText('1/3 merged')).toBeInTheDocument()
     expect(screen.getByText('1 waiting for a slot')).toBeInTheDocument()
-    expect(screen.getByTestId('issue-sheet-stack-note')).toHaveTextContent('Starts 2 sub-tickets in order. Each stacks on the one it depends on')
+    expect(screen.getByTestId('issue-sheet-stack-note')).toHaveTextContent('Starts 1 queued or waiting sub-ticket in order. Each stacks on the one it depends on')
     await userEvent.click(screen.getByTestId('sub-ticket-12'))
     expect(ctx.openIssue).toHaveBeenCalledWith(12)
     await userEvent.click(screen.getByRole('button', { name: /Start stack/ }))

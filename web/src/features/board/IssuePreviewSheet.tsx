@@ -46,6 +46,8 @@ export function IssuePreviewSheet({
   const inProgress = latest?.status === 'running' || latest?.status === 'queued'
   const canEdit = data?.state === 'open' && !inProgress
   const waiting = latest?.status === 'waiting' && latest.waiting_step ? latest : null
+  // Start stack queues the sub-tickets that are not running yet: count those, not every open one
+  const startable = data?.sub_tickets?.filter((t) => t.state === 'open' && (t.stack_state === 'queued' || t.stack_state === 'waiting_blocker' || t.stack_state === 'waiting_slot')).length ?? 0
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -118,7 +120,7 @@ export function IssuePreviewSheet({
                     <p data-testid="issue-sheet-stack-note" className="text-xs text-muted-foreground">
                       {data.stack_enabled === false
                         ? 'Stacking is off for this umbrella (the repo setting or the mifal:no-stack label): each sub-ticket waits for its blockers to merge before it starts.'
-                        : `Starts ${data.sub_tickets?.filter((t) => t.state === 'open').length ?? 0} sub-tickets in order. Each stacks on the one it depends on, so reviews run ahead of merges.`}
+                        : `Starts ${startable} queued or waiting sub-ticket${startable === 1 ? '' : 's'} in order. Each stacks on the one it depends on, so reviews run ahead of merges.`}
                     </p>
                   )}
                   {data.state === 'open' && <AcceptancePanel number={number} open={open} />}

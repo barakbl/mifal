@@ -46,6 +46,14 @@ describe('SiteHeader crumb', () => {
     expect(container.querySelector('#crumb-repo')).toBe(crumb)
   })
 
+  it('marks the crumb as the current page on the Daily pages only', async () => {
+    const { unmount } = setup('/r/test/daily/2026-12-01')
+    expect(await screen.findByTestId('crumb-repo')).toHaveAttribute('aria-current', 'page')
+    unmount()
+    setup('/r/test/workflows')
+    expect(await screen.findByTestId('crumb-repo')).not.toHaveAttribute('aria-current')
+  })
+
   it('has no crumb outside a repo', async () => {
     setup('/')
     await screen.findByTestId('repo-switcher')

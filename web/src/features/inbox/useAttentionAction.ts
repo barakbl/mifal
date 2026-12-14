@@ -27,7 +27,12 @@ async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
   }
   if (item.kind === 'manager') {
     if (!item.problem_key || !op || 'stub' in op) throw new Error('This suggestion has nothing to apply.')
-    const res = 'dismiss' in op ? await api.dismissManagerProblem(item.repo, item.problem_key) : await api.applyManagerOption(item.repo, item.problem_key, op.option)
+    if ('dismiss' in op) {
+      const res = await api.dismissManagerProblem(item.repo, item.problem_key)
+      // the manager's suggestion goes, but the plain item for the same cause stays in the list: say so
+      return res.message ? `${res.message} The item itself stays in the list.` : 'Dismissed the suggestion. The item itself stays in the list.'
+    }
+    const res = await api.applyManagerOption(item.repo, item.problem_key, op.option)
     return res.message || 'Done'
   }
   const n = item.issue_number

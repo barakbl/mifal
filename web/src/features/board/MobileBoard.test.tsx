@@ -48,7 +48,9 @@ describe('MobileBoard start column', () => {
     const chip = screen.getByRole('tab', { name: 'Done, 1 card' })
     expect(chip).toBeInTheDocument()
     const empty = screen.getByRole('tab', { name: 'Planner, 0 cards' })
-    expect(empty.className).toContain('opacity-55')
+    // dimmed by its icon only: the label keeps the muted text colour at full strength (contrast)
+    expect(empty.className).not.toContain('opacity-')
+    expect(empty.querySelector('svg')?.getAttribute('class')).toContain('opacity-60')
     expect(empty).not.toBeDisabled()
   })
 

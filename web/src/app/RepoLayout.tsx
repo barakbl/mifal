@@ -14,6 +14,9 @@ import { isActive, legacyWorkflowId, useWorkflows } from '@/features/workflows/h
 import { getLastWorkflow, repoPath, useRepoId, useRepos, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
+/** The phrase of the server's old-layout refusal (`old_layout_problem` in server/src/mifal/old_layout.py): the page is chosen by it. */
+export const OLD_LAYOUT_MARKER = 'can no longer migrate it'
+
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh">
@@ -63,7 +66,7 @@ export function RepoMissing({ repo }: { repo: RepoSummary }) {
   const navigate = useNavigate()
   const why = repo.state === 'not_git' ? 'The folder is no longer a git repository.' : 'The folder is gone or can’t be read.'
   // the server's refusal of an old .mifal layout (server/src/mifal/old_layout.py): the folder is fine, so say that
-  if (repo.state_detail?.includes('can no longer migrate it')) {
+  if (repo.state_detail?.includes(OLD_LAYOUT_MARKER)) {
     return (
       <Shell>
         <div data-testid="repo-old-layout" className="flex w-full flex-col items-center">

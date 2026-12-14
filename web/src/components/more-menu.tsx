@@ -15,7 +15,7 @@ export function useMoreDot(items: NavDestination[]): boolean {
 
 /** A small dot on the More trigger: an item inside the menu has a badge or news. */
 export function MoreDot({ className }: { className?: string }) {
-  return <span data-testid="more-dot" role="img" aria-label="Something new inside" className={cn('inline-block size-2 rounded-full bg-brand', className)} />
+  return <span data-testid="more-dot" aria-hidden className={cn('inline-block size-2 rounded-full bg-brand', className)} />
 }
 
 /**
@@ -31,6 +31,7 @@ export function MoreMenu({ items, pathname, className }: { items: NavDestination
         data-testid="nav-more"
         data-active={active ? '' : undefined}
         aria-current={active ? 'true' : undefined}
+        aria-label={dot ? 'More, has new items' : undefined}
         className={cn(
           'relative inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md px-3 text-sm font-medium outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground',
           active ? 'text-foreground' : 'text-muted-foreground',
@@ -39,7 +40,7 @@ export function MoreMenu({ items, pathname, className }: { items: NavDestination
       >
         More
         <ChevronDownIcon className="size-3.5" aria-hidden />
-        {dot && <MoreDot className="absolute top-1 right-1" />}
+        {dot && <MoreDot className="absolute -top-0.5 -right-0.5" />}
         {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56" data-testid="more-menu">

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -123,6 +123,26 @@ describe('the manager note on a card', () => {
     } finally {
       window.matchMedia = original
     }
+  })
+
+  it('disables Undo while that action is being taken back', () => {
+    const note = noteFor(7, [problem()], [action()], NOW)!
+    renderCard(ctxWith({ managerNotes: new Map([[7, note]]), managerUndo: vi.fn(), managerUndoing: 5 }))
+    expect(screen.getByTestId('manager-note-undo-7')).toBeDisabled()
+  })
+
+  it('enables Undo when another action is the one in flight', () => {
+    const note = noteFor(7, [problem()], [action()], NOW)!
+    renderCard(ctxWith({ managerNotes: new Map([[7, note]]), managerUndo: vi.fn(), managerUndoing: 9 }))
+    expect(screen.getByTestId('manager-note-undo-7')).toBeEnabled()
+  })
+
+  it('shows the Review text on a suggestion, with no Undo', () => {
+    const waiting = problem({ state: 'waiting_owner', last_decision_id: 3 })
+    const note = noteFor(7, [waiting], [decision()], NOW)!
+    renderCard(ctxWith({ managerNotes: new Map([[7, note]]), managerUndo: vi.fn() }))
+    expect(within(screen.getByTestId('manager-note-7')).getByText('Review')).toBeInTheDocument()
+    expect(screen.queryByTestId('manager-note-undo-7')).not.toBeInTheDocument()
   })
 
   it('shows nothing for a card without a note, and no Undo for a suggestion', () => {
