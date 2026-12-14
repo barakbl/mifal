@@ -308,6 +308,12 @@ def curl_denial(
 _NET_WORD_RE = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
 #: words that may sit before the real command (`env curl ...`, `time wget ...`)
 _COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "time", "xargs", "nice", "nohup"})
+#: commands that run another command given in their arguments (`timeout 30 curl ...`, `find -exec curl ...`): a curl/wget
+#: word after one of them is a hidden call the guard cannot cap
+_WRAPPER_COMMANDS = frozenset({
+    "timeout", "stdbuf", "setsid", "ionice", "chrt", "taskset", "unbuffer", "watch", "flock", "strace", "ltrace", "script",
+    "find", "fd", "parallel", "numactl", "setpriv", "nsenter", "chroot", "doas", "su", "runuser", "busybox", "exec", "caffeinate",
+})
 _SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "eval", "source", "."})
 _MAX_ASKS = 5  # hosts asked for in one call
 _WEB_CURL_FLAGS = frozenset("sSLfIiv")
@@ -514,10 +520,12 @@ def _web_command_denial(command: str, step_dir: Path | None, cwd: Path | None, w
                     "no VAR=value, env, sudo, time, nice, nohup, xargs or command prefix and no path, so its guard and size cap apply."
                 )
             calls.append((tool, words[1:], redirects))
-        elif tool != "command" and (words[0] in _COMMAND_PREFIXES or ("=" in words[0] and not words[0].startswith(("=", "/")))) and any(
+        elif tool != "command" and (
+            words[0] in _COMMAND_PREFIXES or tool in _WRAPPER_COMMANDS or ("=" in words[0] and not words[0].startswith(("=", "/")))
+        ) and any(
             w.rsplit("/", 1)[-1] in ("curl", "wget") for w in words[1:]
         ):
-            return "With web access curl and wget must be the first word of the command: no prefix (env, nice, VAR=value ...) before them."
+            return "With web access curl and wget must be the first word of the command: no prefix or wrapper (env, nice, timeout, find -exec, VAR=value ...) before them."
     if not calls:
         return None
     if separators or len(segments) > 1:
