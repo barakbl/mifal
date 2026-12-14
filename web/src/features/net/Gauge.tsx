@@ -53,8 +53,8 @@ export function MiniGauge({ name, value, target }: { name: GaugeName; value: num
   const met = value != null && value >= target
   return (
     <div className="grid gap-0.5" data-testid={`mini-${name}`}>
-      <div className="flex justify-between text-[11px]"><span className="text-muted-foreground">{name}</span><span className="font-medium tabular-nums">{pct(value)}</span></div>
-      <div className="relative h-1.5 rounded-full bg-muted" role="img" aria-label={`${name} ${pct(value)}, target ${target}%`}>
+      <div className="flex justify-between gap-2 text-xs"><span className="truncate text-muted-foreground">{GAUGE_LABEL[name]}</span><span className="font-medium tabular-nums">{pct(value)}</span></div>
+      <div className="relative h-1.5 rounded-full bg-muted" role="img" aria-label={`${GAUGE_LABEL[name]} ${pct(value)}, target ${target}%`}>
         {value != null && <div className={cn('h-full rounded-full', met ? 'bg-status-ok' : 'bg-status-active')} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />}
         <span className="absolute top-[-2px] h-2.5 w-px bg-foreground" style={{ left: `${target}%` }} aria-hidden />
       </div>

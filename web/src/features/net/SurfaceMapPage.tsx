@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { ArrowLeftIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -43,18 +44,22 @@ export default function SurfaceMapPage() {
   const [status, setStatus] = useState<SurfaceStatus | 'all'>('all')
   const [kind, setKind] = useState<SurfaceKind | 'all'>('all')
   const [open, setOpen] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [peek, setPeek] = useState<SurfaceDetail | null>(null)
   usePageTitle([`Surface map #${issue}`, repo])
   const items = useMemo(() => data?.items ?? [], [data])
   const counts = useMemo(() => Object.fromEntries(STATUSES.map((s) => [s, items.filter((i) => i.status === s).length])) as Record<SurfaceStatus, number>, [items])
   const kinds = useMemo(() => [...new Set(items.map((i) => i.kind))].sort(), [items])
   const areas = useMemo(() => {
+    const q = query.trim().toLowerCase()
     const out = new Map<string, SurfaceDetail[]>()
     for (const i of items) {
       if ((status !== 'all' && i.status !== status) || (kind !== 'all' && i.kind !== kind)) continue
+      if (q && !i.name.toLowerCase().includes(q) && !i.id.toLowerCase().includes(q)) continue
       out.set(i.area, [...(out.get(i.area) ?? []), i])
     }
     return [...out.entries()].sort(([a], [b]) => a.localeCompare(b))
-  }, [items, status, kind])
+  }, [items, status, kind, query])
   const shown = areas.reduce((n, [, xs]) => n + xs.length, 0)
   return (
     <div className="min-h-dvh">
@@ -75,6 +80,10 @@ export default function SurfaceMapPage() {
               </ul>
               <Filter label="Status" value={status} onChange={setStatus} testId="filter-status" options={[['all', 'All'], ...STATUSES.map((s): [SurfaceStatus, string] => [s, META[s].label])]} />
               <Filter label="Kind" value={kind} onChange={setKind} testId="filter-kind" options={[['all', 'All kinds'], ...kinds.map((k): [SurfaceKind, string] => [k, KIND_LABEL[k]])]} />
+              <Input type="search" aria-label="Search by name" data-testid="surface-search" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className="max-md:h-11" />
+              <p role="status" data-testid="surface-peek" className="min-h-5 break-all text-sm">
+                {peek ? <><span className="font-medium">{peek.name}</span> <span className="text-muted-foreground">· {META[peek.status].label}</span></> : <span className="text-muted-foreground">Tap or focus a square to see its name.</span>}
+              </p>
               {shown === 0 && <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground" data-testid="surface-none">No item matches these filters.</p>}
               {areas.map(([area, xs]) => (
                 <section key={area} className="rounded-2xl border bg-card p-4" data-testid={`area-${area}`}>
@@ -85,7 +94,7 @@ export default function SurfaceMapPage() {
                       return (
                         <button
                           key={i.id} type="button" data-testid={`surface-cell-${i.id}`} data-status={i.status} aria-label={`${i.name}, ${m.label}`}
-                          onClick={() => setOpen(i.id)}
+                          onClick={() => { setPeek(i); setOpen(i.id) }} onFocus={() => setPeek(i)} onMouseEnter={() => setPeek(i)}
                           className={cn('grid aspect-square min-h-11 place-items-center rounded-lg ring-1 ring-inset hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring', m.cell)}
                         ><m.icon className="size-4" aria-hidden /></button>
                       )

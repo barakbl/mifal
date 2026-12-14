@@ -1,10 +1,11 @@
-import { Link } from 'react-router'
+import { Link, useMatch } from 'react-router'
 import { GaugeIcon } from 'lucide-react'
 import { repoPath, useRepoId } from '@/lib/repo'
 
 /** The strip every safety net screen carries: its `default` link opens the coverage gauges (flow f1, R53). */
 export function NetNav({ issue }: { issue?: number }) {
   const repo = useRepoId()
+  const onSurvey = useMatch(repoPath(repo, `/net/${issue ?? 0}`)) != null
   return (
     <nav aria-label="Safety net" className="mb-4 flex flex-wrap items-center gap-x-2 text-sm" data-testid="net-nav">
       <GaugeIcon className="size-4 text-muted-foreground" aria-hidden />
@@ -17,6 +18,15 @@ export function NetNav({ issue }: { issue?: number }) {
       >
         Coverage gauges
       </Link>
+      {issue ? (
+        <Link
+          to={repoPath(repo, `/net/${issue}`)}
+          data-action="survey"
+          aria-current={onSurvey ? 'page' : undefined}
+          className="inline-flex min-h-11 items-center rounded-md px-2 text-primary underline-offset-4 hover:underline md:min-h-8">
+          Survey
+        </Link>
+      ) : null}
       {issue ? (
         <Link
           to={repoPath(repo, `/net/${issue}/findings`)}
