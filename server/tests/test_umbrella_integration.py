@@ -1,0 +1,306 @@
+"""Issue #830: an umbrella runs as one. The inspector proposes it, the owner approves, the sub-PRs target and merge into
+`mifal/umbrella-N`, and one PR goes to main after the checks, the review and the merge line. Real git with a bare origin,
+FakeGitHub, scripted agents; nothing waits on a clock."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+from engine_stubs import wait_for
+from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
+
+from mifal import board as board_mod
+from mifal import merge_manager
+from mifal.home import load_global_settings, open_home, save_global_settings
+from mifal.runtime import inspector, integration
+from mifal.runtime.manager import apply, inspector_apply, store
+from mifal.runtime.runindex import save_record
+from mifal.schemas import InspectorActionOut, InspectorEvidence, PrRef
+
+BRANCH = f"mifal/umbrella-{UMBRELLA}"
+SHARED = "src/shared.py"
+
+
+def ctx_of(h: Any) -> Any:
+    return SimpleNamespace(id="test", engine=h.engine, project=h.project, runtime=h.rt, bus=h.bus)
+
+
+def proposal(**kw: Any) -> InspectorActionOut:
+    return InspectorActionOut(**{
+        "kind": "run_as_one", "cause": "shared contract", "reason": f"both change {SHARED}",
+        "evidence": InspectorEvidence(files=[SHARED]), **kw,
+    })
+
+
+async def prepared(tmp_path, count: int = 2, **kw: Any):
+    """The umbrella #1 with `count` queued sub-tickets (nothing runs yet): the rows are synced, the runtime is paused."""
+    h = make(tmp_path, stack=False, **kw)
+    subs = umbrella(h, count)
+    for blocked in subs:
+        h.gh.set_blockers(blocked, [])  # independent: both can start at once
+    await h.rt.pause()
+    await h.rt.start()
+    await h.rt.sync_now()
+    return h, subs
+
+
+def merge_sub(h: Any, clone: Clone, number: int) -> None:
+    """What the merge stage does to a sub-PR: merge it into the umbrella branch on origin; the PR is `merged` on GitHub and
+    on the run."""
+    pr = h.gh.find_pr(f"mifal/issue-{number}")
+    git(clone.dir, "fetch", "origin")
+    git(clone.dir, "checkout", "-q", "-B", BRANCH, f"origin/{BRANCH}")
+    git(clone.dir, "merge", "-q", "--no-ff", "-m", f"#{number}", f"origin/mifal/issue-{number}")
+    git(clone.dir, "push", "-q", "origin", BRANCH)
+    h.gh.merge_pr(pr.number)
+    rec = h.record(number)
+    rec.pr = PrRef(number=pr.number, url=pr.url, state="merged")
+    save_record(h.paths, rec)
+    h.rt.index.upsert(rec)
+
+
+# -- the proposal and the approval -----------------------------------------------------------------
+
+
+def test_the_proposal_is_gated_and_not_repeated(tmp_path):
+    async def main():
+        h, (a, b) = await prepared(tmp_path)
+        out = proposal()
+        rt = h.rt
+        kept, dropped = inspector.filter_actions(rt, UMBRELLA, [out], [a, b], {}, {}, lambda k: False)
+        assert [x.kind for x in kept] == ["run_as_one"] and not dropped
+        assert inspector.filter_actions(rt, UMBRELLA, [out], [a], {}, {}, lambda k: False)[0] == []  # one sub-ticket is not enough
+        kept, dropped = inspector.filter_actions(rt, UMBRELLA, [proposal(evidence=InspectorEvidence())], [a, b], {}, {}, lambda k: False)
+        assert kept == [] and "names no shared file" in dropped[0][1]
+        # a dismissed (or waiting) suggestion is known by its key, whatever the wording
+        key = inspector.suggestion_key(UMBRELLA, out)
+        assert key == inspector.suggestion_key(UMBRELLA, proposal(cause="another wording")) == f"inspector:{UMBRELLA}:run_as_one"
+        assert inspector.filter_actions(rt, UMBRELLA, [out], [a, b], {}, {}, lambda k: k == key)[0] == []
+        await integration.switch(rt, UMBRELLA, "why")  # it runs as one already: nothing more to propose
+        assert inspector.filter_actions(rt, UMBRELLA, [out], [a, b], {}, {}, lambda k: False)[0] == []
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_approving_the_proposal_switches_the_mode_and_creates_the_branch_and_undo_goes_back(tmp_path):
+    async def main():
+        h, (a, b) = await prepared(tmp_path)
+        record = h.rt.create_umbrella_run(UMBRELLA, "default", [a, b])
+        await inspector_apply.propose_action(h.rt, record, proposal(), "tightly coupled")
+        (problem,) = [p for p in store.list_problems(h.engine) if p.kind == "inspector"]
+        assert problem.state == "waiting_owner" and problem.key == f"inspector:{UMBRELLA}:run_as_one"
+        assert integration.mode_of(h.engine, UMBRELLA) == "separate"  # only suggested
+        board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+        assert next(c for c in board.cards if c.number == UMBRELLA).inspector_suggestion.kind == "run_as_one"
+        assert next(c for c in board.cards if c.number == UMBRELLA).umbrella_mode == "separate"
+        message = await apply.apply_option(ctx_of(h), problem.key, 0)
+        assert BRANCH in message and integration.mode_of(h.engine, UMBRELLA) == "integrated"
+        assert remote(h, "rev-parse", BRANCH) == remote(h, "rev-parse", "main")  # created from main
+        board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+        modes = {c.number: c.umbrella_mode for c in board.cards}
+        assert modes[UMBRELLA] == modes[a] == modes[b] == "integrated"
+        assert integration.target_base(h.engine, a) == BRANCH
+        (choice,) = store.events_of(h.engine, problem_key=problem.key, kinds=["owner_choice"])
+        assert store.data_of(choice)["action"] == "run_as_one" and store.data_of(choice)["undo"]["undoable"]
+        await apply.undo_event(ctx_of(h), choice.id)
+        assert integration.mode_of(h.engine, UMBRELLA) == "separate" and integration.target_base(h.engine, a) is None
+
+    asyncio.run(main())
+
+
+def test_off_level_drops_the_proposal(tmp_path):
+    async def main():
+        from test_inspector_actions import set_level
+
+        h, (a, b) = await prepared(tmp_path)
+        set_level(h, "run_as_one", "off")
+        record = h.rt.create_umbrella_run(UMBRELLA, "default", [a, b])
+        line = await inspector_apply.propose_action(h.rt, record, proposal(), "why")
+        assert "turned off" in line and not [p for p in store.list_problems(h.engine) if p.kind == "inspector"]
+
+    asyncio.run(main())
+
+
+# -- the sub-tickets -------------------------------------------------------------------------------
+
+
+async def integrated_run(tmp_path, count: int = 2, **kw: Any):
+    h, subs = await prepared(tmp_path, count, **kw)
+    await integration.switch(h.rt, UMBRELLA, "tightly coupled")
+    await h.rt.resume()
+    await settle(h)
+    return h, subs
+
+
+def test_sub_prs_target_the_branch_say_part_of_and_are_not_stacked(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        for n in (a, b):
+            rec = h.record(n)
+            assert rec.status == "succeeded" and rec.base_branch == BRANCH and rec.stack_on is None
+            pr = h.gh.find_pr(f"mifal/issue-{n}")
+            assert pr.base == BRANCH and pr.body.startswith(f"Part of #{n}\n") and "Closes" not in pr.body.splitlines()[0]
+            assert git(h.paths.worktree(str(n)), "merge-base", "--is-ancestor", f"origin/{BRANCH}", "HEAD") == ""
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_merge_line_lets_a_sub_pr_into_the_branch_without_a_review_mark(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        home = open_home()
+        save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+        result = await asyncio.to_thread(merge_manager.run, h.project, h.engine, h.rt, "default")
+        by = {o.number: o for o in result.outcomes}
+        assert by[a].outcome != "needs_review" and by[b].outcome != "needs_review"
+        assert {merge_manager.line_view(h.engine, h.rt).get(n, {}).get("base") for n in (a, b)} <= {BRANCH, None}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- main moving -----------------------------------------------------------------------------------
+
+
+def test_main_moving_is_merged_into_the_branch_and_a_conflict_goes_to_the_coder(tmp_path):
+    async def main():
+        h, (a, b) = await prepared(tmp_path)
+        await integration.switch(h.rt, UMBRELLA, "why")
+        clone = Clone(h)
+        assert await integration.sync_with_main(h.rt, UMBRELLA) == ""  # nothing moved
+        clone.push_commit("main", "main-news.txt", "news\n")
+        assert await integration.sync_with_main(h.rt, UMBRELLA) == "merged"
+        assert "main-news.txt" in remote(h, "ls-tree", "-r", "--name-only", BRANCH)
+        # a conflict: the branch and main change the same file
+        clone.push_commit(BRANCH, "clash.txt", "branch\n")
+        clone.push_commit("main", "clash.txt", "main\n")
+        found = await integration.sync_with_main(h.rt, UMBRELLA)
+        assert "clash.txt" in found and found != "merged"
+        before = remote(h, "rev-parse", BRANCH)
+        assert await integration.advance(h.rt, UMBRELLA) == "subs"
+        st = integration.state(h.engine, UMBRELLA)
+        assert "clash.txt" in st["main_conflict"] and remote(h, "rev-parse", BRANCH) == before  # left as it was
+        assert not h.git.unmerged_files(h.paths.worktree(str(UMBRELLA)))
+
+    asyncio.run(main())
+
+
+# -- the final PR ----------------------------------------------------------------------------------
+
+
+def test_the_final_pr_opens_only_when_every_sub_ticket_merged_and_takes_the_highest_risk(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        assert await integration.advance(h.rt, UMBRELLA) == "subs"
+        assert h.gh.find_pr(BRANCH) is None  # b is still open
+        merge_sub(h, clone, b)
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        final = h.gh.find_pr(BRANCH)
+        assert final.base == "main" and f"Closes #{a}" in final.body and f"Closes #{b}" in final.body
+        assert final.body.startswith(f"Part of #{UMBRELLA}")
+        st = integration.state(h.engine, UMBRELLA)
+        assert st["pr"] == final.number and st["risk"] in ("low", "medium", "high")
+        review = h.record(UMBRELLA)
+        assert review.kind == "review" and review.pr.number == final.number and review.branch == BRANCH
+        assert integration.final_branch(h.engine, UMBRELLA) == BRANCH
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"  # repeating changes nothing
+        assert len(h.paths.list_seqs(str(UMBRELLA))) == len({*h.paths.list_seqs(str(UMBRELLA))})
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_failing_integration_check_goes_to_the_umbrella_coder_with_the_failure_and_the_guess(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path, integration_checks=["echo 'FAILED f-2.txt'; exit 1"])
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        await h.rt.pause()  # the fix run is queued, not started: this test reads its brief
+        assert await integration.advance(h.rt, UMBRELLA) == "fixing"
+        fix = h.record(UMBRELLA)
+        assert fix.kind == "feedback" and fix.feedback.kind == "checks" and fix.feedback.pr_number == h.gh.find_pr(BRANCH).number
+        assert "FAILED f-2.txt" in fix.feedback.ci_text and f"#{a}" in fix.feedback.ci_text  # the inspector's guess
+        assert integration.state(h.engine, UMBRELLA)["rounds"] == 1
+        # the Coder works on the integration branch
+        await h.rt.resume()
+        await wait_for(lambda: h.record(UMBRELLA).status in ("succeeded", "failed"))
+        assert h.record(UMBRELLA).branch == BRANCH
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_fix_rounds_are_limited_then_the_umbrella_waits_for_a_person(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        st = integration.state(h.engine, UMBRELLA)
+        st["rounds"] = integration.MAX_FIX_ROUNDS
+        integration.save_state(h.engine, UMBRELLA, st)
+        phase = await integration._send_to_coder(h.rt, UMBRELLA, st, "red")  # noqa: SLF001
+        assert phase == "stuck" and integration.holds_close(h.engine, UMBRELLA)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- closing ---------------------------------------------------------------------------------------
+
+
+def test_closing_comments_every_sub_ticket_once_with_both_links_then_the_umbrella_closes(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        await integration.advance(h.rt, UMBRELLA)
+        final = h.gh.find_pr(BRANCH)
+        # the umbrella is held open while the final PR is on its way
+        await h.rt.sync_now()
+        assert h.gh.get_issue(UMBRELLA).state == "open"
+        h.gh.merge_pr(final.number)
+        assert await integration.advance(h.rt, UMBRELLA) == "done"
+        for n in (a, b):
+            comments = [c.body for c in h.gh.get_issue(n).comments if "mifal:umbrella-final" in c.body]
+            assert len(comments) == 1
+            own = h.gh.find_pr(f"mifal/issue-{n}")
+            assert f"#{final.number}" in comments[0] and f"#{own.number}" in comments[0]
+            assert h.gh.get_issue(n).state == "closed"
+        await integration.advance(h.rt, UMBRELLA)  # a second pass adds nothing
+        assert all(len([c for c in h.gh.get_issue(n).comments if "mifal:umbrella-final" in c.body]) == 1 for n in (a, b))
+        await h.rt.sync_now()
+        await wait_for(lambda: h.gh.get_issue(UMBRELLA).state == "closed")
+        summary = [c.body for c in h.gh.get_issue(UMBRELLA).comments if "umbrella-summary" in c.body]
+        assert len(summary) == 1 and f"[#{final.number}]" in summary[0]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- a restart -------------------------------------------------------------------------------------
+
+
+def test_a_restart_resumes_from_the_stored_phase(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        await h.rt.stop()
+        h.rt = h.make_runtime()  # a new process: nothing in memory, only the stored state and the files
+        await h.rt.start()
+        assert integration.phase_of(h.engine, UMBRELLA) == "merging"
+        final = h.gh.find_pr(BRANCH)
+        h.gh.merge_pr(final.number)
+        assert await integration.advance(h.rt, UMBRELLA) == "done"
+        assert row(h, a).parent == UMBRELLA
+        await h.rt.stop()
+
+    asyncio.run(main())

@@ -32,12 +32,12 @@ function SuggestionCard({
 }: { s: InspectorSuggestion; busy: boolean; onApprove: () => void; onDismiss: () => void; onUndo: () => void }) {
   const st = s.undone ? { label: 'Undone', tone: 'bg-muted text-muted-foreground' } : SUGGESTION_STATE[s.state]
   const Icon = s.kind === 'pause' ? PauseCircleIcon : RefreshCwIcon
-  const what = s.kind === 'pause' ? 'Pause' : 'Send back for a new plan'
+  const what = s.kind === 'pause' ? 'Pause' : s.kind === 'replan' ? 'Send back for a new plan' : 'Run this umbrella as one'
   return (
     <li data-testid="inspector-suggestion" data-state={s.state} className="space-y-1.5 rounded-md border bg-background px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium">{what}: #{s.sibling}</span>
+        <span className="font-medium">{s.kind === 'run_as_one' ? what : `${what}: #${s.sibling}`}</span>
         {s.source != null && <span className="text-xs text-muted-foreground">after a change in #{s.source}</span>}
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.tone}`}>{st.label}</span>
       </div>

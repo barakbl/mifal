@@ -40,6 +40,7 @@ from .config import Project
 from .db import RunRow
 from .home import load_global_settings
 from . import risk_diff
+from .runtime import integration
 from .runtime import labels as risk_labels
 from .github.undraft import undraft
 from .runtime.paths import RuntimePaths
@@ -638,7 +639,11 @@ def _decide(
     replaced = _replaced_head(project, engine, number, run_seq) if project is not None else None
     if replaced is not None:
         auto = False  # a run replaced the PR's head: a person looks at it, whatever the risk
-    if project is not None and (net := net_gate.merge_gate(project, gh, number, pr_number)) is not None:
+    into_branch = integration.is_branch(pr.base) and not integration.is_branch(pr.head)  # a sub-PR into `mifal/umbrella-N`
+    if into_branch:
+        auto = replaced is None  # its reviews passed (the run succeeded); the final PR gets the rules, the net and the mark
+        trusted = True
+    elif project is not None and (net := net_gate.merge_gate(project, gh, number, pr_number)) is not None:
         auto = net.ok and replaced is None  # a safety-net PR auto-merges only when the net gate passes (R43), never otherwise
         trusted = net.ok
     else:
@@ -657,7 +662,7 @@ def _decide(
                 return out("needs_review", f"Risk {level} auto-merges only issues of the listed authors; this one is "
                                            f"by {who}: waiting for a person to mark the task reviewed."), False
             return out("needs_review", f"Risk {level}: waiting for a person to mark the task reviewed."), False
-    if project is not None and (hold := autonomy.merge_hold(project, engine, number, run_seq)) is not None:
+    if project is not None and not into_branch and (hold := autonomy.merge_hold(project, engine, number, run_seq)) is not None:
         return out("needs_review", hold), False  # issue #622: autonomy 3, high-risk decisions the owner has not approved
     if stage:
         read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None  # one read for both

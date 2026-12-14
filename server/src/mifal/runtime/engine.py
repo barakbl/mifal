@@ -142,9 +142,9 @@ from .runindex import (
 )
 from .slots import RunSlots
 from .usage_limit import UsageLimit
-from .stack import Stacker, stackable_blocker
+from .stack import Stacker, open_blockers, stackable_blocker
 from .status_comment import StatusComment
-from . import leftovers, net_intake, replace_facts, web_requests as web_req
+from . import integration, leftovers, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
 from . import umbrella as umbrella_mod
@@ -1534,6 +1534,8 @@ class Runtime:
         if latest is None or latest.status != "succeeded" or latest.workflow_id is None:
             return False
         detail = await asyncio.to_thread(github.get_issue, number)
+        if integration.mode_of(self.engine, number) == integration.INTEGRATED:  # the final PR: the inspector's guess
+            ci_text = f"{ci_text}\n\n{await integration.guess(self, number, ci_text)}"
         feedback = FeedbackRef(
             kind="checks", pr_number=pr_number, review_id=0, reviewer="mifal merge stage", submitted_at=now_iso(),
             ci_text=ci_text,
@@ -1659,6 +1661,10 @@ class Runtime:
                 return False
             if r.stack_on is not None:  # a resumed stacked run: already decided
                 return False
+            if r.ticket.isdigit() and integration.umbrella_of_sub(self.engine, int(r.ticket)) is not None:
+                row = rows.get(int(r.ticket))  # run as one: no stacking; a blocker merged into the branch is done
+                blockers = [b.number for b in open_blockers(row.blocked_by_json)] if row is not None else []
+                return not integration.sub_unblocked(self.engine, self.index, int(r.ticket), blockers)
             blocker = stackable_blocker(self.index, rows, settings, r, self._repo or settings.repo)
             if blocker is None:
                 return True
@@ -1990,6 +1996,8 @@ class Runtime:
             self._replans.discard(key)
             self._spawn_side_job(self._start_replan(int(key[0])))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
+        if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
+            self._spawn_side_job(integration.advance_all(self))
         self._wake.set()
         self._run_finished.set()
         self.bus.runtime()
@@ -2389,7 +2397,7 @@ class Runtime:
         hub = self.ports.github
         if hub is None:
             raise MoveRefused("no_finished_run", "There is no GitHub repo to send the pull request back on")
-        branch = latest.branch or issue_branch(number)
+        branch = latest.branch or integration.final_branch(self.engine, number) or issue_branch(number)
         try:
             pr = await asyncio.to_thread(hub.find_pr, branch)
         except Exception as exc:  # noqa: BLE001

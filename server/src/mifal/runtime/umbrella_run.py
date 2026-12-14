@@ -213,6 +213,22 @@ class UmbrellaExecutor:
         self._end(step, "succeeded", f"Map of {len(subs)} sub-ticket(s)")
         if out is None:
             self._event("error", f"The map is a plain list: {why}")
+            return
+        await self._propose_run_as_one(out, [n for n, *_ in subs])
+
+    async def _propose_run_as_one(self, out: InspectorOutput, subs: list[int]) -> None:
+        """The map may already show a tightly coupled umbrella: the same gate and approval as in a wake-up."""
+        from .manager import inspector_apply  # local: the actions import the engine, which imports this module
+
+        wanted = [a for a in out.actions if a.kind == "run_as_one"]
+        if not wanted:
+            return
+        kept, dropped = inspector.filter_actions(self.rt, int(self.record.ticket), wanted, subs, {}, {}, inspector_apply.suggestion_known(self.rt))
+        for what, why_not in dropped:
+            inspector.add_skipped(self.paths, self.record, what, why_not)
+        for a in kept:
+            line = await inspector_apply.propose_action(self.rt, self.record, a, out.analysis or out.journal or a.reason)
+            inspector.append_journal(self.paths, self.record, "Run as one", line)
 
     async def _wake(self) -> None:
         r = self.record

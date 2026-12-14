@@ -517,6 +517,10 @@ enforce.
 API: `GET/PUT /api/repos/{repo}/risk-rules` (422 on an empty glob, a leading `/`, a backslash, more than 100 rules or a
 medium threshold above the high one).
 
+## Integration branches (issue #830)
+
+An umbrella that runs as one (docs/workflows.md, "Run as one") merges its sub-PRs into `mifal/umbrella-N`. The merge line is per base branch, so such a PR has its own line and the stage (rebase, checks, merge) works unchanged. Only the gates differ for a PR whose base is an integration branch: it merges **automatically** once CI is green (its reviews passed when its run succeeded), with no review mark, no risk rule, no safety-net or autonomy hold. After the merge there is **no prod verify and no "done" bookkeeping**: the sub-ticket stays open and nothing is deployed. The **final PR** (head `mifal/umbrella-N`, base the base branch) goes through the normal gates and line, so CI, the risk rules and the mark apply to it. A red CI on it starts a feedback run of the umbrella ticket (its Coder works on the integration branch) with the inspector's guess at the sub-ticket that caused it in the failure text.
+
 ## Safety notes
 
 - **Replaced heads:** when a run's push replaces the head of an open PR with a commit that does not build on it (the

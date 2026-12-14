@@ -36,7 +36,7 @@ export interface InspectorAction {
 /** A pause or re-plan the inspector suggested (#829): waits for the owner, was approved (with its result) or dismissed. */
 export interface InspectorSuggestion {
   key: string
-  kind: 'pause' | 'replan'
+  kind: 'pause' | 'replan' | 'run_as_one'
   sibling: number
   source: number | null
   cause: string
@@ -51,10 +51,14 @@ export interface InspectorSuggestion {
 }
 
 /** What a sub-ticket's card shows while a suggestion waits: "Inspector suggests pause" / "…re-plan", linking to the umbrella run. */
-export interface CardSuggestion { kind: 'pause' | 'replan'; umbrella: number; key: string; link: string }
+export interface CardSuggestion { kind: 'pause' | 'replan' | 'run_as_one'; umbrella: number; key: string; link: string }
 
 export interface InspectorView {
   run: number | null
+  /** run as one (#830): the mode, the phase of an integrated umbrella and its branch */
+  mode?: 'separate' | 'integrated'
+  phase?: string | null
+  branch?: string | null
   parked: boolean
   pending_events: number
   map_md: string

@@ -178,6 +178,7 @@ UMBRELLA_MARKER = "<!-- mifal:umbrella -->"
 INSPECTOR_MARKER = "<!-- mifal:inspector -->"  # a note from the umbrella inspector on a sub-ticket (#828)
 #: the comment mifal posts when it closes an umbrella whose sub-tickets are all closed
 UMBRELLA_SUMMARY_MARKER = "<!-- mifal:umbrella-summary -->"
+UMBRELLA_FINAL_MARKER = "<!-- mifal:umbrella-final -->"
 
 
 def is_mifal_comment(body: str) -> bool:
