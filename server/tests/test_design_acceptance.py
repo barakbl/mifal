@@ -374,3 +374,63 @@ def test_a_missing_chromium_keeps_the_umbrella_open_and_says_how_to_accept(tmp_p
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_the_walker_kills_an_app_that_ignores_sigterm(tmp_path, monkeypatch):
+    import os
+    import time
+
+    pid_file = tmp_path / "app.pid"
+
+    def up(url, deadline_s):  # the app has started when it wrote its pid (polled with a deadline)
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            if pid_file.is_file() and pid_file.read_text().strip():
+                return True
+            time.sleep(0.05)
+        return False
+
+    async def walked(ctx):
+        return da.Walk(status="ok")
+
+    monkeypatch.setattr(da, "_wait_up", up)
+    monkeypatch.setattr(da, "_walk_app", walked)
+    monkeypatch.setattr(da, "TEARDOWN_GRACE_S", 0.2)
+    ctx = da.Ctx([], [], tmp_path, tmp_path, f"echo $$ > {pid_file}; trap '' TERM; sleep 60", "http://127.0.0.1:1", tmp_path)
+
+    async def main():
+        await da._playwright_walker(ctx)
+
+    asyncio.run(main())
+    pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pid, 0)  # the whole group is gone, `sleep` included
+
+
+def test_an_accept_as_is_made_during_the_check_is_not_overwritten_and_opens_no_ticket(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        da.WALKER = walker({"f1"})
+        accepted = []
+
+        async def review(rt, walk, design, out, max_cost):
+            if not accepted:  # the owner accepts as is while the check reviews
+                accepted.append(1)
+                await da.accept_as_is(rt, h.gh, _u[0], "the owner takes it")
+            return []
+
+        da.REVIEWER = review
+        a = h.issue("a", labels=())
+        _u = [umbrella(h, [a])]
+        await h.rt.start()
+        await h.rt.sync_now()
+        h.gh.close_issue(a)
+        await h.rt.sync_now()
+        await wait_for(lambda: bool(accepted) and da._ACTIVE == set())
+        u = _u[0]
+        assert da.state(h.rt, u)["status"] == da.ACCEPTED
+        assert not any(i.title == f"Fix design acceptance of #{u}" for i in h.gh._state.issues)
+        assert not any("failed" in c for c in comments(h, u))
+        await h.rt.stop()
+
+    asyncio.run(main())

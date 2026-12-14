@@ -947,6 +947,8 @@ class DesignBuilder:
             if c.get("status") != "approved" or c.get("id") not in sent:
                 continue
             outcome, reason, unverified = outcomes.get(c["id"], ("skipped", "", False))
+            if c["id"] not in outcomes and not c.get("reason"):  # never reported: say so, or it is resent silently
+                c["reason"] = "the designer did not report this change; it stays approved for the next apply"
             if outcome == "applied":
                 c["status"], c["applied_in"], c["unverified"] = "applied", new, unverified
                 c["reason"] = reason or (f"applied in {new}, not verified in a screenshot" if unverified else f"applied in {new}")

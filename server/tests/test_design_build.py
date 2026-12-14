@@ -752,3 +752,19 @@ def test_the_studio_state_carries_the_issue_body_cut_at_60k_and_survives_a_githu
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_change_the_designer_never_reports_gets_a_reason_and_stays_approved(tmp_path):
+    from mifal import design_changes as dc
+
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="keep"))
+        design = design_of(h, n)
+        target = design / "options" / "a" / "v1"
+        b._settle_changes(design, "a", "v2", target, {}, {"p1"})  # the designer reported nothing
+        (item,) = dc.items(design, "a")
+        assert item["status"] == "approved" and "did not report" in item["reason"]
+        await h.rt.stop()
+
+    run(main())

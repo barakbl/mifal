@@ -191,3 +191,15 @@ def test_remove_from_section_takes_one_line_and_keeps_the_rest():
     assert remove_from_section(out, "## Decided", "missing") == out
     assert remove_from_section(out, "## Nowhere", "two") == out
     assert remove_from_section(md, "## Goal", "one") == md
+
+
+def test_an_answer_to_a_question_with_an_arrow_round_trips():
+    from mifal.design_brief import answers, set_answer, unanswered
+
+    question = "Open the list → or the detail?"
+    md = f"# T\n\n## Open questions\n- {question}\n"
+    md = set_answer(md, question, "The detail")
+    assert answers(md) == {question: "The detail"}
+    assert unanswered(md) == []
+    md = set_answer(md, question, "The list")  # replaced, not doubled
+    assert answers(md) == {question: "The list"} and md.count(question) == 2  # once asked, once answered

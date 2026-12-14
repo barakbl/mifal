@@ -115,6 +115,21 @@ def plan_shots(brief: DesignBrief) -> list[ShotItem]:
     return items[:MAX_ITEMS] or [ShotItem("Demo", "", "", "")]
 
 
+def duplicate_state_slugs(brief: DesignBrief) -> list[str]:
+    """Warnings for states of one screen that spell the same hash (`empty (first run)` and `empty (after delete)` are both
+    `empty`): the demo cannot tell them apart, so both shoot the same state."""
+    out: list[str] = []
+    for screen in brief.screens:
+        by_slug: dict[str, list[str]] = {}
+        for state in screen.states:
+            by_slug.setdefault(slug(state), []).append(state)
+        for sl, names in by_slug.items():
+            if len(names) > 1:
+                joined = ", ".join(f"`{n}`" for n in names)
+                out.append(f"{screen.name}: the states {joined} share the demo hash `state={sl}`: rename one so the demo can tell them apart")
+    return out
+
+
 def matrix(items: list[ShotItem]) -> list[tuple[ShotItem, str, str]]:
     return [(i, v, t) for v in ds.SHOT_VIEWPORTS for t in ds.SHOT_THEMES for i in items]
 

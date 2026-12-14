@@ -101,6 +101,15 @@ class FinishError(DesignError):
     reason = "finish_error"
 
 
+class FinishInProgress(FinishError):
+    status = 409
+    reason = "finish_in_progress"
+
+
+#: issue numbers whose Finish is running: a second tap (or tab) gets a 409 instead of a second docs PR
+_FINISHING: set[int] = set()
+
+
 class GateBlocked(FinishError):
     reason = "gate_blocked"
 
@@ -751,7 +760,22 @@ class DesignFinisher:
         self, number: int, req: FinishRequest, *, create_tickets: CreateTickets, end_run: EndRun,
         write_notes: WriteNotes | None = None, relink: LinkBlockers | None = None,
     ) -> FinishResult:
-        """Docs PR, tickets, brain notes, then end the run. Errors of one part keep the others and leave the run parked."""
+        """Docs PR, tickets, brain notes, then end the run. Errors of one part keep the others and leave the run parked.
+        One Finish per issue at a time: a parallel call gets `FinishInProgress` (409)."""
+        if number in _FINISHING:  # no await between the check and the add: safe on one event loop
+            raise FinishInProgress("finish is already running for this design; wait for it to end")
+        _FINISHING.add(number)
+        try:
+            return await self._finish(
+                number, req, create_tickets=create_tickets, end_run=end_run, write_notes=write_notes, relink=relink,
+            )
+        finally:
+            _FINISHING.discard(number)
+
+    async def _finish(
+        self, number: int, req: FinishRequest, *, create_tickets: CreateTickets, end_run: EndRun,
+        write_notes: WriteNotes | None = None, relink: LinkBlockers | None = None,
+    ) -> FinishResult:
         c = self._ctx(number, req.option, req.version, gate=True)  # the gate is re-checked on the server
         check_split(req.tickets)
         await self._load_flows(c)

@@ -242,3 +242,13 @@ def test_a_long_finding_reaches_the_brief_and_the_ticket_whole():
 
 def test_the_dismiss_reason_is_still_cut_at_200_characters():
     assert len(dr._one_line("r " * 300, 200)) == 200
+
+
+def test_a_hebrew_question_matches_the_ticket_that_owns_its_requirements():
+    from mifal.schemas import Requirement
+
+    q = "האם הרשימה מציגה רשומה אחת בלבד?"
+    reqs = [Requirement(id="R1", text="הרשימה מציגה רשומה אחת", kind="screen"), Requirement(id="R2", text="Other thing", kind="screen")]
+    md = f"# T\n\n## Answers\n- {q} → כן\n"
+    got = sp.decisions_by_ticket(md, [q], reqs, {"a": ["R2"], "b": ["R1"]}, "a")
+    assert got == {"b": [(q, "כן")]}  # matched by words, not sent to the first ticket

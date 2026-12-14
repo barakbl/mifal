@@ -35,7 +35,7 @@ from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, ScreenFrozen, _spawn,
 )
 from .design_selector import parse_selector
-from .design_shots import plan_shots, read_index, take_shots, unreached
+from .design_shots import duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -513,6 +513,11 @@ class DesignReview:
     def approve_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
         """Approve every state of a screen on the latest version: it is frozen from now on."""
         record, design, latest = self._screen_target(number, option, req.screen)
+        if any(
+            c.get("status") == "approved" and da.screen_key({req.screen}, str(c.get("screen", ""))) is not None
+            for c in dc.items(design, option)
+        ):  # the next Apply would fail on every item with screen_frozen
+            raise BadPin("apply or reject the approved changes for this screen first")
         try:
             da.approve(design, option, latest, self._brief_for(design, option, latest), req.screen, self.shot_overrides(design, option))
         except da.ApprovalError as exc:
@@ -958,6 +963,7 @@ class DesignReview:
         that were reopened."""
         red = project_redactor(self.project)
         warnings: list[str] = []
+        warnings.extend(duplicate_state_slugs(self._brief_for(design, option, version)))
         taken = [Shot(**{k: v for k, v in s.items() if k in Shot.model_fields}) for s in shots or []]
         for item in _unreached(taken):
             warnings.append(_unreached_warning(item, _why_of(taken, item["screen"], item["state"])))

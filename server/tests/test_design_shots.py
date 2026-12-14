@@ -224,3 +224,14 @@ def test_a_trailing_explanation_is_not_part_of_the_slug():
     assert shots.slug("Daily start (repo page)") == "daily-start"
     assert shots.slug("(all)") == "all"
     assert shots.slug("Step (1) of 2") == "step-1-of-2"
+
+
+def test_states_that_share_a_slug_are_flagged():
+    from mifal.schemas import BriefScreen, DesignBrief
+
+    def brief(*states: str) -> DesignBrief:
+        return DesignBrief(title="T", screens=[BriefScreen(name="List", states=list(states))])
+
+    warnings = shots.duplicate_state_slugs(brief("empty (first run)", "empty (after delete)", "full"))
+    assert len(warnings) == 1 and "empty (first run)" in warnings[0] and "empty (after delete)" in warnings[0]
+    assert shots.duplicate_state_slugs(brief("empty", "full")) == []
