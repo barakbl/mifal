@@ -196,6 +196,12 @@ def flow_columns(graph: WorkflowGraph) -> list[BoardColumn]:
     return columns
 
 
+def hidden_check_columns(graph: WorkflowGraph) -> set[str]:
+    """Column ids of the Tests check nodes, which only run the guard tests when `tests_in: ci`: the board hides them
+    while no card sits there (docs/merge-stage.md, "State for the board"). The GitHub CI column stays (#854)."""
+    return {f"node:{n.id}" for n in graph.nodes if n.type == "check" and getattr(n, "check_kind", None) == "test"}
+
+
 def board_columns(flow: list[BoardColumn], prod_verify: bool = False, sandbox: bool = False) -> list[BoardColumn]:
     """The column before Failed is always Merge (docs/merge-stage.md). `prod_verify`: the workflow has a Prod verify
     node, so a verified task is Done after Deploying and Verifying (docs/prod.md). `sandbox`: the repo has a sandbox,
@@ -636,6 +642,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     # the Deploying / Verifying / Done columns show once the board verifies (mode not Off), or for a task that still has
     # a verify run from before it was switched off
     has_sandbox = bool(sandbox_mod.names(project))
+    tests_in = load_settings(project).tests_in
     columns = board_columns(flow_columns(graph), prod_verify=mode != "off", sandbox=has_sandbox)
     column_by_id = {c.id: c for c in columns}
     flow = [c for c in columns if c.kind in ("node", "group", "review")]
@@ -851,10 +858,14 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     counts: dict[str, int] = {}
     for c in cards:
         counts[c.column] = counts.get(c.column, 0) + 1
+    if tests_in == "ci":  # the Tests column (guard tests only) shows only for a card that still sits there
+        hidden = hidden_check_columns(graph)
+        columns[:] = [c for c in columns if not (c.id in hidden and counts.get(c.id, 0) == 0)]
     for column in columns:
         column.count = counts.get(column.id, 0)
 
     return Board(
+        tests_in=tests_in,
         repo=status.repo,
         workflow=workflow_id,
         workflow_version=version.version,

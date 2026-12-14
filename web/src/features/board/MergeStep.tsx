@@ -19,10 +19,10 @@ const STATUS_CLASS: Record<StepStatus, string> = {
 }
 
 /** The card of a PR in its turn: live icon, step text, steps row. A waiting card gets its place in line. */
-export function MergeStep({ card, turnSeconds, prodVerify, headStarted }: { card: BoardCard; turnSeconds?: number[]; prodVerify: boolean; headStarted?: string | null }) {
+export function MergeStep({ card, turnSeconds, prodVerify, headStarted, ciMerge = false }: { card: BoardCard; turnSeconds?: number[]; prodVerify: boolean; headStarted?: string | null; ciMerge?: boolean }) {
   const now = useNow(true, 30_000)
   const n = card.number
-  const waiting = waitingText(card, turnSeconds, now, headStarted)
+  const waiting = waitingText(card, turnSeconds, now, headStarted, ciMerge)
   const active = inTurn(card)
   const step = card.merge_step ?? ''
   const Icon = ICON[step] ?? LoaderCircleIcon
@@ -34,7 +34,7 @@ export function MergeStep({ card, turnSeconds, prodVerify, headStarted }: { card
       </span>
     )
   }
-  const row = stepsRow(card, prodVerify)
+  const row = stepsRow(card, prodVerify, [], ciMerge)
   return (
     <span data-testid={`merge-step-${n}`} data-step={step} className="flex flex-col gap-1">
       <span className="flex items-start gap-1.5 text-[12px] leading-[1.35] text-foreground">
@@ -43,9 +43,9 @@ export function MergeStep({ card, turnSeconds, prodVerify, headStarted }: { card
           role="img"
           className={cn('mt-px size-3.5 shrink-0', step === 'paused' ? 'text-status-warn-text' : 'text-brand', step !== 'paused' && step !== 'merging' && 'motion-safe:animate-pulse')}
         />
-        <span data-testid={`merge-step-text-${n}`} className="min-w-0 break-words tabular-nums">{stepText(card, turnSeconds, now)}</span>
+        <span data-testid={`merge-step-text-${n}`} className="min-w-0 break-words tabular-nums">{stepText(card, turnSeconds, now, ciMerge)}</span>
         {/* announced when the step changes; the elapsed minutes above are not */}
-        <span aria-live="polite" data-testid={`merge-step-live-${n}`} className="sr-only">{stepLabel(card)}. It is in its turn and cannot be moved.</span>
+        <span aria-live="polite" data-testid={`merge-step-live-${n}`} className="sr-only">{stepLabel(card, ciMerge)}. It is in its turn and cannot be moved.</span>
       </span>
       <ol data-testid={`merge-steps-${n}`} aria-label="Merge steps" className="flex flex-wrap items-center gap-x-0.5 text-[12px] leading-[1.35]">
         {row.map((s, i) => (

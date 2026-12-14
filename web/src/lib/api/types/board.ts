@@ -247,6 +247,8 @@ export interface Board {
   cards: BoardCard[]
   runtime: RuntimeStatus
   synced_at: string | null
+  /** where the tests run: `ci` = no Tests node column, CI-merge stage line on the card (#852) */
+  tests_in?: 'local' | 'ci'
   /** the merge manager is on (global setting); absent = off */
   merge_enabled?: boolean
   /** the workflow has a Prod verify node, the board's autonomy setting and the global Pause all deploys switch */

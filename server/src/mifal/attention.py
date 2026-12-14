@@ -477,8 +477,13 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
     from .runtime.manager import store
     from .settings import manager_enabled
 
+    from .settings import load_settings
+
+    manager_on = manager_enabled(ctx.project)
+    if not manager_on and not load_settings(ctx.project).umbrellas:
+        return [], set()  # nothing to list: no query
     rows = store.list_problems(ctx.engine, "waiting_owner")
-    if not manager_enabled(ctx.project):  # the umbrella inspector's suggestions need no board manager (the umbrellas toggle gates them)
+    if not manager_on:  # the umbrella inspector's suggestions need no board manager (the umbrellas toggle gates them)
         rows = [r for r in rows if r.kind == "inspector"]
     if not rows:
         return [], set()

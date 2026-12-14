@@ -348,7 +348,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
         {card.merge_step != null && card.merge_state !== 'base_red' && (
-          <MergeStep card={card} turnSeconds={ctx.turnSeconds} prodVerify={!!ctx.prodVerify} headStarted={ctx.mergeHeadStartedAt} />
+          <MergeStep card={card} turnSeconds={ctx.turnSeconds} prodVerify={!!ctx.prodVerify} ciMerge={!!ctx.ciMerge} headStarted={ctx.mergeHeadStartedAt} />
         )}
         {card.merge_step == null && card.merge_state === 'train' && card.merge_detail && (
           <span data-testid={`merge-line-${card.number}`} className="line-clamp-2 text-[12px] leading-[1.35] break-words text-muted-foreground">

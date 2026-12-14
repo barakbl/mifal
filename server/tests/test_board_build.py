@@ -417,3 +417,60 @@ def test_a_card_at_planner_questions_says_why_net_first_failed(project, engine, 
               steps=steps, started_at=iso_ago(5))
     card = cards_by_number(build_board(project, engine, runtime, "default"))[60]
     assert card.run.review.net_first is None
+
+
+# --- #852: tests_in: ci -> no Tests node column, GitHub CI and "Merge" stay -------------------------------
+
+
+def _ci_graph(project, engine):
+    from mifal.schemas import CheckNode
+    from mifal.templates import add_ci_node
+
+    graph = api_helpers.default_graph(project, engine)
+    graph = add_ci_node(graph) or graph
+    for n in graph.nodes:
+        if isinstance(n, CheckNode) and n.id == "n_tests":
+            n.check_kind = "test"
+    return graph
+
+
+def _set_tests_in(project, value):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(project, RepoSettings(tests_in=value))
+
+
+def test_tests_in_ci_hides_only_the_tests_column(project, engine, runtime):
+    graph = _ci_graph(project, engine)
+    save_workflow(project, engine, "cigraph", graph=graph, activate=True)
+    _set_tests_in(project, "local")
+    local = build_board(project, engine, runtime, "cigraph")
+    assert {"node:n_ci", "node:n_tests"} <= {c.id for c in local.columns}
+    assert [c.title for c in local.columns if c.kind == "done"] == ["Merge"]
+    assert local.tests_in == "local"
+
+    _set_tests_in(project, "ci")
+    board = build_board(project, engine, runtime, "cigraph")
+    ids = {c.id for c in board.columns}
+    assert "node:n_ci" in ids and "node:n_tests" not in ids
+    assert board.tests_in == "ci"
+    done = [c for c in board.columns if c.kind == "done"]
+    assert [c.title for c in done] == ["Merge"]
+    assert board.columns[-2] is done[0] and board.columns[-1].kind == "failed"
+    # agents and groups stay
+    assert "node:n_code" in ids and any(c.kind == "group" for c in board.columns)
+
+
+def test_a_card_in_a_hidden_column_brings_the_column_back(project, engine, runtime):
+    graph = _ci_graph(project, engine)
+    save_workflow(project, engine, "cigraph", graph=graph, activate=True)
+    _set_tests_in(project, "ci")
+    add_issue(engine, 31, workflow_id="cigraph")
+    write_run(project, engine, "31", 1, status="running", workflow=graph, workflow_id="cigraph", workflow_version=1, active=["n_tests"],
+              started_at=iso_ago(30),
+              steps=[step(1, "n_start", "Start", "start"), step(2, "n_tests", "Run tests", "check", status="running", started_at=iso_ago(5))])
+    board = build_board(project, engine, runtime, "cigraph")
+    assert "node:n_tests" in {c.id for c in board.columns}
+    assert cards_by_number(board)[31].column == "node:n_tests"
+    assert next(c for c in board.columns if c.id == "node:n_tests").count == 1
