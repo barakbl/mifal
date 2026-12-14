@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
+import pytest
 from test_dashboard import dash, t, two  # noqa: F401  (`two` is a fixture)
 
 from mifal.runtime import status_comment
@@ -162,3 +164,69 @@ def test_a_run_stores_the_tip_in_planner_json_and_the_comment(tmp_path):
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# issue #894: read_tip_run caches by (path, mtime, size)
+def _tip_json(paths, ticket, seq, tip_model, cost=1.0):
+    path = paths.run_json(ticket, seq)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"status": "succeeded", "cost_usd": cost, "coder_tip": {"model": tip_model} if tip_model else None, "steps": []}), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def tip_cache(project):
+    from mifal import dashboard_tips
+    dashboard_tips.clear_tip_cache()
+    yield dashboard_tips, RuntimePaths(project)
+    dashboard_tips.clear_tip_cache()
+
+
+def _count_reads(monkeypatch):
+    from pathlib import Path
+    reads = []
+    real = Path.read_text
+
+    def counting(self, *a, **kw):
+        reads.append(self)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    return reads
+
+
+def test_an_unchanged_run_json_is_read_once(tip_cache, monkeypatch):
+    mod, paths = tip_cache
+    _tip_json(paths, "1", 1, "opus")
+    reads = _count_reads(monkeypatch)
+    a = mod.read_tip_run(paths, "r", "R", "1", 1, False)
+    b = mod.read_tip_run(paths, "r2", "R2", "1", 1, False)
+    assert len(reads) == 1
+    assert a[0].tip == b[0].tip == "opus" and a[0] is not b[0]
+    assert (a[0].repo, b[0].repo, b[0].repo_name, b[0].ticket, b[0].seq) == ("r", "r2", "R2", "1", 1)
+
+
+def test_a_changed_mtime_rereads(tip_cache, monkeypatch):
+    mod, paths = tip_cache
+    path = _tip_json(paths, "1", 1, "opus")
+    first = mod.read_tip_run(paths, "r", "R", "1", 1, False)
+    st = path.stat()
+    _tip_json(paths, "1", 1, "opus", cost=2.0)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    reads = _count_reads(monkeypatch)
+    second = mod.read_tip_run(paths, "r", "R", "1", 1, False)
+    assert len(reads) == 1
+    assert first[0].cost_usd == 1.0 and second[0].cost_usd == 2.0
+
+
+def test_a_run_without_a_tip_is_cached_and_merged_overrides_outcome(tip_cache, monkeypatch):
+    mod, paths = tip_cache
+    _tip_json(paths, "1", 1, None)
+    _tip_json(paths, "2", 1, "sonnet")
+    reads = _count_reads(monkeypatch)
+    assert mod.read_tip_run(paths, "r", "R", "1", 1, False) is None
+    assert mod.read_tip_run(paths, "r", "R", "1", 1, False) is None
+    assert len(reads) == 1
+    assert mod.read_tip_run(paths, "r", "R", "2", 1, False)[0].outcome == "succeeded"
+    assert mod.read_tip_run(paths, "r", "R", "2", 1, True)[0].outcome == "merged"
+    assert mod.read_tip_run(paths, "r", "R", "2", 1, False)[0].outcome == "succeeded"
