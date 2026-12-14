@@ -291,6 +291,16 @@ for CI: the GitHub CI node pushes, opens the draft PR and is skipped. GitHub sti
 that run when it is already there (up to date and green: merge; red: Fix round) and otherwise rebases, pushes and waits for the
 one CI on the exact code that merges. `tests_in: local` keeps the old flow. Details: docs/workflows.md, docs/merge-stage.md.
 
+### Guard tests before the PR (#849)
+
+With `tests_in: ci` the Run tests step is not empty: it runs the repo-wide guard tests, the test files that walk a source
+tree for a rule (`runtime/targeted_tests.is_scan_test`: `rglob`, `os.walk`, `readdirSync`, `import.meta.glob`), python and web,
+after lint and typecheck and before the reviewers. They read files and start no server (a file that uses `TestClient`,
+`subprocess` and the like is left out; at most 40 files), so a clean run takes seconds. The list is cached per base commit; the
+scan tests the branch adds or changes join it. A failure is a normal check failure and goes to the Coder, like lint, with no
+base comparison or flake rerun. The step summary says which files ran and how long it took. With no guard test the step still
+reads "Tests run in CI". The merge turn collects every failing job of CI in one Coder round: docs/merge-stage.md.
+
 ## Same head, nothing changed (#520)
 
 The GitHub CI step remembers the heads it judged red in this run (`ci_red_heads`). When the Coder changes nothing and

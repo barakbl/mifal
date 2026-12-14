@@ -93,6 +93,7 @@ from . import (
     context_report,
     finding_merge,
     finding_outcomes,
+    guard_tests,
     junit,
     leftovers,
     librarian,
@@ -3482,12 +3483,15 @@ class RunExecutor:
             from . import net_first_node
 
             return await net_first_node.run(self, step)
+        guard: tuple[str, list[str]] | None = None
         if kind == "test" and env.settings.tests_in == "ci":  # #838: the tests run only in GitHub CI (the merge turn's)
             step.check_kind = kind
-            step.summary = TESTS_IN_CI_SUMMARY
-            self._skipped.add(step.id)
-            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
-            return "pass"
+            guard = await self._guard_plan()  # #849: but the fast repo-wide guard tests run here, before the PR
+            if guard is None:
+                step.summary = TESTS_IN_CI_SUMMARY
+                self._skipped.add(step.id)
+                self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+                return "pass"
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         script: Path | None = None
         check_id = step.check_id
@@ -3515,6 +3519,9 @@ class RunExecutor:
             self._event("error", f"Check script for '{step.node_name}' is missing")
             return "fail"
         check_env = await self._check_script_env(step_dir, step)
+        if guard is not None:  # only the guard tests: no mapped or narrowed plan, the command is theirs
+            check_env["MIFAL_TEST_CMD"] = guard[0]
+            self._local_plans.pop(step.id, None)
         plan = self._local_plans.get(step.id)
         if plan is not None and plan.mode == "none":
             step.summary = plan.note
@@ -3576,6 +3583,13 @@ class RunExecutor:
         if kind == "test":
             await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
+        if guard is not None:
+            took = (datetime.now(timezone.utc) - started).total_seconds()
+            note = guard_tests.summary(guard[1], took)
+            step.summary = note if result.status == "pass" else f"{step.summary} · {note}"
+            if result.status == "fail":
+                step.failure_category = "code"  # a rule the change breaks: no baseline, no flake rerun, the Coder fixes it
+                return "fail"
         if plan is not None and plan.note:
             step.summary = f"{step.summary} · {plan.note}"
         if result.error and result.error.startswith("timeout"):
@@ -3585,6 +3599,32 @@ class RunExecutor:
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
         return result.status
+
+    async def _guard_plan(self) -> tuple[str, list[str]] | None:
+        """#849, `tests_in: ci`: (the test command narrowed to the repo-wide guard tests, their files), or None (no guard
+        test, or no test command that can be narrowed: the step is skipped). Never raises."""
+        from .. import flaky
+
+        try:
+            profile = self._profile()
+            command = profile.commands.get("test") if profile is not None else None
+            if command is None:
+                return None
+            git, base = self.env.ports.git, self.record.base_sha
+            changed: list[str] = []
+            if git is not None and base:
+                changed = list(await asyncio.to_thread(git.worktree_changes, self.worktree, base))
+            files = await asyncio.to_thread(guard_tests.find, self.worktree, changed, key=base or None)
+            if not files:
+                return None
+            quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
+            cmds = targeted_tests.build_commands(command.command, files, quarantined, progress=True, root=self.worktree)
+            if not cmds:
+                return None
+            return targeted_tests.join_commands(cmds), files
+        except Exception as exc:  # noqa: BLE001
+            log.warning("guard tests of %s unavailable: %s", self.record.ticket, exc)
+            return None
 
     @staticmethod
     def _slot_acquired(step: StepRecord, waited_s: float) -> None:

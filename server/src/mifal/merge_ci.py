@@ -150,16 +150,27 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
         if out.failed_now:
             text = junit.failure_text(report or "", list(out.failed_now))
             out.excerpts = {t: junit.excerpt(junit.failure_text(report or "", [t]), 600) for t in out.failed_now}
-    elif scan.job:  # no usable report: the failed jobs' log says which tests failed
+    if scan.job:
+        # no usable report: the failed jobs' log says which tests failed. With a report (it holds the server shards
+        # only), the log adds the tests of jobs it does not cover: a failing vitest job has no JUnit (#849)
         log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
         ids = junit.parse_log(log_text)
-        if log_text.strip():
-            scan.source = "log"
-            # the log names no test: the excerpt is still its error lines and failure block, never empty
-            scan.excerpt = junit.log_tail(log_text)
-        if ids:
-            out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
-            out.excerpts = {i: ctx for i in ids if (ctx := junit.log_context(log_text, i))}
+        if results is None:
+            if log_text.strip():
+                scan.source = "log"
+                # the log names no test: the excerpt is still its error lines and failure block, never empty
+                scan.excerpt = junit.log_tail(log_text)
+            if ids:
+                out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
+                out.excerpts = {i: ctx for i in ids if (ctx := junit.log_context(log_text, i))}
+        else:
+            extra = [i for i in ids if "::" not in i and i not in out.failed_now]
+            for i in extra:
+                out.failed_now[i] = 1
+                if ctx := junit.log_context(log_text, i):
+                    out.excerpts[i] = ctx
+            if extra and not text:
+                scan.excerpt = junit.log_tail(log_text)
     scan.failed = list(out.failed_now)
     scan.flaked = [f[0] for f in out.flakes]
     if not scan.excerpt:
@@ -412,6 +423,15 @@ class CiRecovery:
             why = "Every failing test is known flaky or outside this PR"
             return await self._rerun_jobs(head, scan, st, detail, why, triage="known flaky or outside the PR: ")
         if real and auto and st["feedback"] < FEEDBACK_LIMIT:
+            # #849: the other test jobs of the run still run: wait, so one Coder round gets every failing test
+            checks = await asyncio.to_thread(self.hub.list_checks, head)
+            waiting = [c.name for c in mm.test_jobs(checks) if c.state == "pending"]
+            self.pending_names = None
+            if waiting:
+                self.pending_names = waiting  # the stage need not list them again
+                self.s.ci["triage"] = (f"CI failed in {scan.job or 'a job'}; waiting for {mm.collapse_names(waiting)} "
+                                       "before sending to the Coder")
+                return "wait"
             text = (f"Failing tests (they failed again after the job's retry; CI run: {scan.run_url or 'unknown'}):\n"
                     + "\n".join(f"- `{flaky.clean_id(t)}`" for t in real[:30]) + f"\n\n```\n{scan.excerpt}\n```")
             if rebased is not None:

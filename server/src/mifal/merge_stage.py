@@ -1179,9 +1179,13 @@ class MergeStage:
                     verdict = await recovery.on_failed(current, expected, outcome.detail, rules.auto_ci_recovery)
                     if verdict == "wait":  # the run has not completed: GitHub would refuse the rerun
                         await self._note_progress(wait, expected, "", recovery.pending_names)
-                        self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
-                                   f": {', '.join(wait.pending)}." if wait.pending else
-                                   "GitHub says the run is still running; the failed jobs are rerun when it completes.")
+                        triage = str(self.ci.get("triage") or "")
+                        if triage.startswith("CI failed in "):  # #849: failing tests wait for every test job
+                            self._step("Checks", "running", triage + ".")
+                        else:
+                            self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
+                                       f": {', '.join(wait.pending)}." if wait.pending else
+                                       "GitHub says the run is still running; the failed jobs are rerun when it completes.")
                         wait.idle_deadline = time.monotonic() + mm._CHECKS_IDLE_S  # the wait is progress
                         self._expire(wait, "Still waiting for the other CI jobs; merge again when CI finishes.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)

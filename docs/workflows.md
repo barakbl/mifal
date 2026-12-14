@@ -297,7 +297,8 @@ when the repo has CI the merge waits for (a workflow on `pull_request`, or merge
 It is read at runtime: **the stored workflow versions are not edited**, so a `local` repo keeps the same workflow.
 
 - `local`: as before. The Tests node (`check_kind: test`) runs on this Mac; the GitHub CI node waits for CI in the run.
-- `ci`: the Tests node is skipped ("Tests run in CI"). Lint and typecheck stay local. The GitHub CI node pushes and opens the
+- `ci`: the Tests node runs only the repo's fast repo-wide guard tests (scan tests, docs/ci.md, #849) and is skipped
+  ("Tests run in CI") when the repo has none. Lint and typecheck stay local. The GitHub CI node pushes and opens the
   draft PR, then is skipped ("CI runs in the merge turn") without waiting; the reviewers start right after lint and typecheck.
   The bar to join the merge line is lint, typecheck, the reviews and the tests the Coder ran near its change. The merge turn
   (rebase if behind → push → wait for CI on that head → merge) holds the one CI that counts, on the exact code that merges;
