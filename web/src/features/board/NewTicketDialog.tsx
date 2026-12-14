@@ -16,6 +16,7 @@ import { Segmented } from '@/features/knowledge/Segmented'
 import { GrillFlow } from '@/features/grill/GrillFlow'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
+import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { triageTicketPath, useRepoId } from '@/lib/repo'
@@ -559,6 +560,9 @@ export function NewTicketDialog({
                 taskCount={tasks.length}
                 grill={grill}
                 skills={skills.data ?? []}
+                skillsError={skills.isError}
+                onRetrySkills={() => void skills.refetch()}
+                repo={repo}
                 skill={skill}
                 onStartSkill={startSkill}
                 onEndSkill={() => setSkill(null)}
@@ -957,7 +961,7 @@ function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; o
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, onApplySplit, taskCount, onShowBoard, grill, skills, skill, onStartSkill, onEndSkill, grillNode, className,
+  items, pending, canReview, editing, onSend, onApply, onApplySplit, taskCount, onShowBoard, grill, skills, skillsError, onRetrySkills, repo, skill, onStartSkill, onEndSkill, grillNode, className,
 }: {
   onApplySplit: (index: number) => void
   taskCount: number
@@ -970,6 +974,9 @@ function ChatPanel({
   onShowBoard: () => void
   grill: unknown
   skills: ActiveSkill[]
+  skillsError: boolean
+  onRetrySkills: () => void
+  repo: string
   skill: LoadedSkill | null
   onStartSkill: (skill: { id: string; label: string; icon: string }, args: string) => void
   onEndSkill: () => void
@@ -1044,10 +1051,11 @@ function ChatPanel({
         )}
         <div ref={end} />
       </div>
-      {((skills.length > 0) || skill) && (
+      <TldrChip repo={repo} chat="ticket" className="px-3 pt-1" />
+      {((skills.length > 0) || skillsError || skill) && (
         <div className="space-y-2 border-t px-3 pt-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={onEndSkill} disabled={pending} />}
-          <SkillBar skills={skills} onStart={onStartSkill} disabled={!canReview || pending || Boolean(grill)} />
+          <SkillBar skills={skills} onStart={onStartSkill} disabled={!canReview || pending || Boolean(grill)} error={skillsError} onRetry={onRetrySkills} />
           {!canReview && <p className="pb-1 text-xs text-muted-foreground" data-testid="skill-hint">Write a title or some text first to use a skill.</p>}
         </div>
       )}

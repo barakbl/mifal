@@ -193,7 +193,7 @@ describe('SkillsPage', () => {
       finish({ imported: [TIDY], unchanged: [], failed: [{ path: 'skills/pdf', error: 'too many files' }] })
       const result = await within(dialog).findByTestId('import-result')
       expect(result).toHaveTextContent('Imported Tidy notes')
-      expect(within(result).getByTestId('import-failed')).toHaveTextContent('skills/pdf: too many files')
+      expect(within(result).getByTestId('import-failed')).toHaveTextContent('pdf-filler: too many files')
       expect(within(dialog).queryByTestId('import-progress')).not.toBeInTheDocument()
     })
 
@@ -206,7 +206,7 @@ describe('SkillsPage', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: /list skills/i }))
       await userEvent.click(await within(dialog).findByLabelText('Tidy Notes'))
       await userEvent.click(within(dialog).getByTestId('import-submit'))
-      expect(await within(dialog).findByTestId('import-result')).toHaveTextContent('skills/tidy: boom')
+      expect(await within(dialog).findByTestId('import-result')).toHaveTextContent('Tidy Notes: boom')
       expect(within(dialog).queryByTestId('import-candidates')).not.toBeInTheDocument()
       await userEvent.click(within(dialog).getByTestId('import-retry'))
       expect(within(dialog).queryByTestId('import-result')).not.toBeInTheDocument()
@@ -272,6 +272,57 @@ describe('SkillsPage', () => {
         expect(await within(dialog).findByTestId('import-error')).toHaveTextContent('unexpected response')
         expect(within(dialog).getByTestId('hub-results')).toBeInTheDocument()
       })
+    })
+
+    it('after a partial failure Try again keeps only the failed pick selected and focuses Import', async () => {
+      m.previewSkillImport.mockResolvedValue(PREVIEW)
+      m.importSkills.mockResolvedValueOnce({ imported: [TIDY], unchanged: [], failed: [{ path: 'skills/pdf', error: 'too many files' }] })
+      const dialog = await openDialog()
+      await userEvent.type(within(dialog).getByLabelText('GitHub URL'), 'acme/skills{Enter}')
+      await within(dialog).findByTestId('import-candidates')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Select all' }))
+      await userEvent.click(within(dialog).getByTestId('import-submit'))
+      await within(dialog).findByTestId('import-result')
+      await userEvent.click(within(dialog).getByTestId('import-retry'))
+      expect(within(dialog).getByText('1 of 2 selected')).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('Tidy Notes')).not.toBeChecked()
+      expect(within(dialog).getByLabelText('pdf-filler')).toBeChecked()
+      expect(within(dialog).getByTestId('import-submit')).toHaveFocus()
+    })
+
+    it('marks a hub skill imported once it is in, and the ones already installed', async () => {
+      m.listSkills.mockResolvedValue([GRILL, { ...TIDY, source_kind: 'hub', source: { slug: 'old' } }])
+      const OLD = { slug: 'old', name: 'Old one', description: '', version: '1', author: '', source_name: '', installs: 1 }
+      const NEW = { slug: 'new', name: 'New one', description: '', version: '1', author: '', source_name: '', installs: 1 }
+      m.searchHubSkills.mockResolvedValue({ results: [OLD, NEW], has_more: true })
+      m.importSkills.mockResolvedValue({ imported: [TIDY], unchanged: [], failed: [] })
+      const dialog = await openDialog()
+      await userEvent.click(within(dialog).getByTestId('import-tab-hub'))
+      await userEvent.type(within(dialog).getByLabelText('Search skills-hub.ai'), 'one')
+      const rows = await within(dialog).findAllByTestId('hub-result')
+      await waitFor(() => expect(within(rows[0]).getByTestId('hub-result-installed')).toHaveTextContent('already imported'))
+      expect(within(rows[1]).queryByTestId('hub-result-installed')).not.toBeInTheDocument()
+      expect(within(dialog).getByTestId('hub-more')).toHaveTextContent('Showing the first 2')
+      await userEvent.click(within(rows[1]).getByRole('button', { name: 'Import New one' }))
+      await within(dialog).findByTestId('import-result')
+      expect(within(rows[1]).getByTestId('hub-result-done')).toHaveTextContent('Imported')
+      expect(within(rows[1]).getByRole('button', { name: 'Import New one' })).toBeDisabled()
+      expect(within(rows[0]).getByRole('button', { name: 'Import Old one' })).toBeEnabled()
+    })
+
+    it('names a failed hub import by its display name, not the slug, and focuses the search box on Try again', async () => {
+      const HUBX = { slug: 'pdf', name: 'PDF filler', description: '', version: '1', author: '', source_name: '', installs: 1 }
+      m.searchHubSkills.mockResolvedValue({ results: [HUBX], has_more: false })
+      m.importSkills.mockResolvedValue({ imported: [], unchanged: [], failed: [{ path: 'pdf', error: 'skills-hub.ai could not be reached' }] })
+      const dialog = await openDialog()
+      await userEvent.click(within(dialog).getByTestId('import-tab-hub'))
+      await userEvent.type(within(dialog).getByLabelText('Search skills-hub.ai'), 'pdf')
+      await userEvent.click(await within(dialog).findByRole('button', { name: 'Import PDF filler' }))
+      const failed = await within(dialog).findByTestId('import-failed')
+      expect(failed).toHaveTextContent('PDF filler: skills-hub.ai could not be reached')
+      expect(failed.querySelector('.font-mono')).toBeNull()
+      await userEvent.click(within(dialog).getByTestId('import-retry'))
+      expect(within(dialog).getByLabelText('Search skills-hub.ai')).toHaveFocus()
     })
 
     it('select all picks every candidate', async () => {
@@ -471,5 +522,53 @@ describe('SkillsPage updates (toggle mifal-141-skill-updates)', () => {
     await userEvent.click(await screen.findByTestId('tab-usage'))
     expect(await screen.findByTestId('usage-panel')).toBeInTheDocument()
     expect(m.skillUsage).toHaveBeenCalledWith(30)
+  })
+})
+
+describe('SkillsPage update review from the list', () => {
+  const AHEAD: Skill = { ...TIDY, approved_version: 1, current_version: 2 }
+  const PREVIEW_UPDATE = {
+    skill_id: 'tidy-notes', from_version: 2, pin: 'f'.repeat(40), purpose: 'New', when_to_use: '', does: [], risks: [], new_risks: [],
+    files: [],
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubMatchMedia()
+    m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+    m.listSkills.mockResolvedValue([GRILL, AHEAD])
+    m.getSkill.mockResolvedValue({ ...TIDY_DETAIL, approved_version: 1, current_version: 2, versions: [] })
+    m.getFeatures.mockResolvedValue(featuresOn('mifal-141-skill-updates'))
+    m.checkSkillUpdates.mockResolvedValue([{ skill_id: 'tidy-notes', status: 'available', latest_pin: 'f'.repeat(40), error: null }])
+    m.previewSkillUpdate.mockResolvedValue(PREVIEW_UPDATE)
+  })
+
+  it('opens the update review straight from the list, focuses its heading and keeps focus in the detail on Cancel', async () => {
+    renderApp(<SkillsPage />, { path: '/skills', route: '/skills' })
+    await userEvent.click(await screen.findByTestId('skills-check-updates'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Review update for Tidy notes' }))
+    expect(await screen.findByTestId('update-review')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Update Tidy notes' })).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const detail = await screen.findByTestId('skill-detail')
+    await waitFor(() => expect(detail.contains(document.activeElement)).toBe(true))
+  })
+
+  it('moves focus into the review and back to the button that opened it', async () => {
+    renderApp(<SkillsPage />, { path: '/skills', route: '/skills' })
+    await userEvent.click(await screen.findByTestId('skills-check-updates'))
+    await userEvent.click((await screen.findAllByTestId('skill-row'))[1])
+    const detail = await screen.findByTestId('skill-detail')
+    await userEvent.click(within(detail).getByTestId('skill-check-update'))
+    const open = await within(detail).findByTestId('skill-review-update')
+    await userEvent.click(open)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Update Tidy notes' })).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByTestId('skill-review-update')).toHaveFocus())
+  })
+
+  it('uses status tokens, not amber or emerald classes', async () => {
+    renderApp(<SkillsPage />, { path: '/skills', route: '/skills' })
+    await screen.findAllByTestId('skill-row')
+    expect(document.body.innerHTML).not.toMatch(/amber-|emerald-/)
   })
 })

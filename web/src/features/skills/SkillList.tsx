@@ -1,6 +1,7 @@
 import { Hint } from '@/components/hint'
 import { ChevronRightIcon, GitBranchIcon, HardDriveIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import type { Skill, SkillUpdateStatus } from '@/lib/api/types'
 import { SkillIcon } from './SkillIcon'
 
@@ -27,7 +28,7 @@ export function RiskBadges({ risks, max = 3 }: { risks: string[]; max?: number }
   return (
     <>
       {risks.slice(0, max).map((r) => (
-        <Badge key={r} variant="outline" data-testid="skill-risk" className="max-w-full gap-1 border-amber-500/40 text-amber-700 dark:text-amber-400">
+        <Badge key={r} variant="outline" data-testid="skill-risk" className="max-w-full gap-1 border-status-warn/40 text-status-warn-text">
           <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
           <span className="truncate">{r}</span>
         </Badge>
@@ -38,16 +39,17 @@ export function RiskBadges({ risks, max = 3 }: { risks: string[]; max?: number }
 }
 
 /** `updates`: the last manual update check per skill id (empty while the skill_updates setting is off). */
-export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: { skills: Skill[]; onOpen: (id: string) => void; updates?: Record<string, SkillUpdateStatus>; updatesOn?: boolean }) {
+/** `onReview`: opens the skill straight on its update review (the "Update available" badge). */
+export function SkillList({ skills, onOpen, onReview, updates = {}, updatesOn = false }: { skills: Skill[]; onOpen: (id: string) => void; onReview?: (id: string) => void; updates?: Record<string, SkillUpdateStatus>; updatesOn?: boolean }) {
   return (
     <ul className="space-y-2" data-testid="skill-list">
       {skills.map((s) => (
-        <li key={s.id}>
+        <li key={s.id} className="rounded-xl border bg-card transition-colors focus-within:ring-3 focus-within:ring-ring/50">
           <button
             type="button"
             data-testid="skill-row"
             onClick={() => onOpen(s.id)}
-            className="flex w-full items-start gap-3 rounded-xl border bg-card p-4 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex w-full items-start gap-3 rounded-xl p-4 text-left outline-none transition-colors hover:bg-muted/50 max-md:min-h-11"
           >
             <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
               <SkillIcon name={s.icon} className="size-5" />
@@ -57,10 +59,10 @@ export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: {
                 <span className="font-medium break-words">{s.label}</span>
                 <Badge variant="secondary" data-testid="skill-version">{s.builtin ? 'Built in' : `v${s.current_version}`}</Badge>
                 {s.active
-                  ? <Badge variant="outline" data-testid="skill-active" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">Active</Badge>
+                  ? <Badge variant="outline" data-testid="skill-active" className="border-status-ok/40 text-status-ok-text">Active</Badge>
                   : <Badge variant="outline" data-testid="skill-inactive" className="text-muted-foreground">Inactive</Badge>}
                 {updates[s.id]?.status === 'available' && <Badge data-testid="skill-update-available">Update available</Badge>}
-                {updates[s.id]?.status === 'error' && <Hint focusable={false} text={updates[s.id]?.error ?? undefined}><Badge variant="outline" data-testid="skill-update-error" className="border-amber-500/40 text-amber-700 dark:text-amber-400">Check failed</Badge></Hint>}
+                {updates[s.id]?.status === 'error' && <Hint focusable={false} text={updates[s.id]?.error ?? undefined}><Badge variant="outline" data-testid="skill-update-error" className="border-status-warn/40 text-status-warn-text">Check failed</Badge></Hint>}
                 {updatesOn && s.approved_version != null && !s.builtin && s.approved_version !== s.current_version && <Badge variant="outline" data-testid="skill-needs-approval">Needs approval</Badge>}
               </span>
               {s.purpose && <span className="mt-1 line-clamp-2 block text-sm text-muted-foreground">{s.purpose}</span>}
@@ -71,6 +73,13 @@ export function SkillList({ skills, onOpen, updates = {}, updatesOn = false }: {
             </span>
             <ChevronRightIcon aria-hidden className="mt-2 size-4 shrink-0 text-muted-foreground" />
           </button>
+          {onReview && updates[s.id]?.status === 'available' && (
+            <div className="px-4 pb-3 pl-16">
+              <Button type="button" size="sm" variant="outline" className="max-md:h-11" data-testid="skill-list-review" aria-label={`Review update for ${s.label}`} onClick={() => onReview(s.id)}>
+                Review update
+              </Button>
+            </div>
+          )}
         </li>
       ))}
     </ul>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type Ref, useState } from 'react'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -27,12 +27,13 @@ export function EnableReviewDialog({ skill, busy, onCancel, onApprove }: {
 }
 
 /** The review itself, also shown inline in the skill detail to approve an update (no second modal on a phone). */
-export function EnableReviewDialogBody({ skill, busy, onCancel, onApprove, initialTools = [], approveLabel = 'Approve and turn on' }: { skill: Skill; busy: boolean; onCancel: () => void; onApprove: (tools: SkillExtraTool[]) => void; initialTools?: SkillExtraTool[]; approveLabel?: string }) {
+export function EnableReviewDialogBody({ skill, busy, onCancel, onApprove, initialTools = [], approveLabel = 'Approve and turn on', headingRef, heading }: { headingRef?: Ref<HTMLHeadingElement>; heading?: string; skill: Skill; busy: boolean; onCancel: () => void; onApprove: (tools: SkillExtraTool[]) => void; initialTools?: SkillExtraTool[]; approveLabel?: string }) {
   const detail = useSkill(skill.id)
   const [tools, setTools] = useState<SkillExtraTool[]>(initialTools)
   const files = detail.data?.files ?? []
   return (
     <div className="space-y-4" data-testid="enable-review">
+      {heading && <h3 ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">{heading}</h3>}
       <section>
         <h3 className="text-sm font-medium">Summary</h3>
         <p className="mt-1 text-sm text-muted-foreground">{skill.purpose || 'No summary.'}</p>

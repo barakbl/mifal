@@ -5,7 +5,7 @@ import { LoadError } from '@/features/settings/layout'
 import type { SkillFileDiff, SkillUpdatePreview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { TriangleAlertIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { type Ref, useMemo } from 'react'
 import { useApplySkillUpdate, useSkillUpdatePreview } from './hooks'
 import { sideBySide, type SideRow } from './lineDiff'
 
@@ -13,7 +13,7 @@ const STATUS_TEXT = { added: 'Added', removed: 'Removed', changed: 'Changed' } a
 
 function Cell({ side, tone }: { side: SideRow['left']; tone: 'del' | 'add' | 'same' }) {
   return (
-    <div className={cn('flex min-w-0 gap-2 px-2', tone === 'del' && 'bg-red-500/10', tone === 'add' && 'bg-emerald-500/10', !side && 'bg-muted/30')}>
+    <div className={cn('flex min-w-0 gap-2 px-2', tone === 'del' && 'bg-red-500/10', tone === 'add' && 'bg-status-ok/10', !side && 'bg-muted/30')}>
       <span aria-hidden className="w-7 shrink-0 select-none text-right text-muted-foreground/70">{side?.n ?? ''}</span>
       <span aria-hidden className="w-3 shrink-0 select-none font-bold">{side && tone === 'del' ? '−' : side && tone === 'add' ? '+' : ''}</span>
       {side && tone !== 'same' && <span className="sr-only">{tone === 'del' ? 'Removed: ' : 'Added: '}</span>}
@@ -76,13 +76,13 @@ export function UpdateSummary({ preview }: { preview: SkillUpdatePreview }) {
 
 /** The review of an update: every changed file side by side, the new summary with the new risk flags highlighted,
  * then Update (saves a new version; chats keep the approved one until it is approved) or Cancel. */
-export function UpdateReview({ skillId, label, onClose }: { skillId: string; label: string; onClose: () => void }) {
+export function UpdateReview({ skillId, label, onClose, headingRef }: { skillId: string; label: string; onClose: () => void; headingRef?: Ref<HTMLHeadingElement> }) {
   const q = useSkillUpdatePreview(skillId)
   const apply = useApplySkillUpdate(skillId)
   return (
     <div className="space-y-4" data-testid="update-review">
       <div>
-        <h3 className="text-base font-semibold">Update {label}</h3>
+        <h3 ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">Update {label}</h3>
         <p className="text-sm text-muted-foreground">Review what changed. Updating saves a new version; chats keep using the approved version until you approve the new one.</p>
       </div>
       {q.isError ? (

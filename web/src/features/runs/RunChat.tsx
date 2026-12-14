@@ -11,6 +11,7 @@ import { api, qk } from '@/lib/api/client'
 import type { ChatQuestion, ReplaceFacts, RunChatAction, RunChatMessage } from '@/lib/api/types'
 import { QuestionCards, lastAnswerIndex } from '@/features/skills/QuestionCards'
 import { SkillBanner } from '@/features/skills/SkillBanner'
+import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
@@ -169,10 +170,11 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
         )}
         <div ref={endRef} />
       </div>
-      {((skills.data?.length ?? 0) > 0 || skill) && (
+      <TldrChip repo={repo} chat="run" className="px-3 pt-1" />
+      {((skills.data?.length ?? 0) > 0 || skills.isError || skill) && (
         <div className="space-y-2 border-t p-2">
           {skill && <SkillBanner label={skill.label} icon={skill.icon} onEnd={() => setSkill(null)} disabled={chat.isPending} />}
-          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={chat.isPending} />
+          <SkillBar skills={skills.data ?? []} onStart={startSkill} disabled={chat.isPending} error={skills.isError} onRetry={() => void skills.refetch()} />
         </div>
       )}
       <form

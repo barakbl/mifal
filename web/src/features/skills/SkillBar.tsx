@@ -20,14 +20,17 @@ export interface SkillBarProps {
   onStart: (skill: Skill, args: string) => void
   disabled?: boolean
   className?: string
+  /** the active-skills query failed: say so instead of showing nothing (which reads as "no skills") */
+  error?: boolean
+  onRetry?: () => void
 }
 
 /**
  * The active skills of a chat as buttons: up to three inline in priority order, the rest in a searchable menu. On
  * mobile everything is in the menu. Every skill has a "with notes" way in that opens a box for its arguments.
- * Renders nothing without skills.
+ * Renders nothing without skills (a short note when `error` says they could not be loaded).
  */
-export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps) {
+export function SkillBar({ skills, onStart, disabled, className, error, onRetry }: SkillBarProps) {
   const mobile = useIsMobile()
   const [notesFor, setNotesFor] = useState<Skill | null>(null)
   const notesRef = useRef<HTMLTextAreaElement>(null)
@@ -35,7 +38,15 @@ export function SkillBar({ skills, onStart, disabled, className }: SkillBarProps
   useEffect(() => { if (notesFor) notesRef.current?.focus() }, [notesFor])
   const [notes, setNotes] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  if (skills.length === 0) return null
+  if (skills.length === 0) {
+    if (!error) return null
+    return (
+      <p role="status" data-testid="skill-bar-error" className={cn('flex flex-wrap items-center gap-2 text-xs text-muted-foreground', className)}>
+        Skills unavailable
+        {onRetry && <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={onRetry}>Retry</Button>}
+      </p>
+    )
+  }
   const list = skills.map((a) => a.skill)
   const inline = mobile ? [] : list.slice(0, MAX_INLINE_SKILLS)
   const overflow = mobile ? list : list.slice(MAX_INLINE_SKILLS)
