@@ -236,7 +236,8 @@ export function NewTicketDialog({
   const save = (start: boolean, workflow: string | null) => {
     if (!titleOk || busy || placed || savingRef.current) return
     savingRef.current = true
-    if (tasks.length === 1) {
+    // a lone retried task that still has links to tasks already created goes through the batch path, which can carry them
+    if (tasks.length === 1 && !externalBlockers[tasks[0].id]?.length) {
       create.mutate(
         { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle, ...(autonomy ? { autonomy } : {}) },
         {
@@ -542,10 +543,10 @@ export function NewTicketDialog({
                 >
                   <p className="break-words">
                     {saveReport.umbrellaError !== undefined
-                      ? `All tasks were created (${saveReport.created.map((n) => `#${n}`).join(', ')}). The umbrella was not: ${saveReport.umbrellaError}`
+                      ? `All tasks were created (${saveReport.created.map((n) => `#${n}`).join(', ')}). The umbrella issue has a problem: ${saveReport.umbrellaError}`
                       : saveReport.created.length > 0
                         ? `Created ${saveReport.created.map((n) => `#${n}`).join(', ')}. These tasks were not created, fix them and save again. ${
-                          tasks.length > 1
+                          tasks.length > 1 || externalBlockers[tasks[0]?.id]?.length
                             ? 'Saving again keeps the links to the tasks already created; its umbrella lists only the tasks saved this time.'
                             : 'A single task is saved on its own, with no links to the tasks already created or to their umbrella: add those links by hand.'
                         }`

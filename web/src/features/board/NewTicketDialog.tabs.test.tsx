@@ -252,7 +252,7 @@ describe('NewTicketDialog tabs', () => {
     await user.click(screen.getByTestId('ticket-save-backlog'))
     const report = await screen.findByTestId('ticket-save-report')
     expect(report).toHaveTextContent('#21, #22')
-    expect(report).toHaveTextContent('The umbrella was not: GitHub refused the umbrella')
+    expect(report).toHaveTextContent('The umbrella issue has a problem: GitHub refused the umbrella')
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
     expect(screen.getByTestId('ticket-choose-board')).toBeDisabled() // saving again would duplicate the tasks
     await user.click(screen.getByTestId('ticket-save-report-close'))
