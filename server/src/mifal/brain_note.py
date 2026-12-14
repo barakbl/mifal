@@ -124,6 +124,8 @@ def detail(
     if not valid_id(note_id) or not (note_id.startswith(f"repos/{repo}/") or note_id.startswith("topics/")):
         return None
     notes = brain_index.list_notes(vault)
+    scoped = brain_index.list_notes(vault, repo)  # this repo's notes and the topics that name it, as the map does
+    scoped_ids = {n.id for n in scoped}
     me = next((n for n in notes if n.id == note_id), None)
     if me is None:
         return None
@@ -133,10 +135,10 @@ def detail(
     ids = {n.id for n in notes}
     pairs = list(dict.fromkeys(brain_index.list_links(vault, ids)))
     links_out = [BrainMapLink(src=s, dst=d, broken=d.startswith("?") or d not in ids) for s, d in pairs if s == note_id]
-    links_in = [BrainMapLink(src=s, dst=d) for s, d in pairs if d == note_id and s not in ("index", "log", "BRAIN")]
+    links_in = [BrainMapLink(src=s, dst=d) for s, d in pairs if d == note_id and s in scoped_ids]
     uses, together = scan_uses(runtime_root, note_id)
     titles = {n.id: n.title for n in notes}
-    source, same_paths = _related(notes, me, paths, vault)
+    source, same_paths = _related(scoped, me, paths, vault)
     pend = next((p.change for p in vault.pending(repo).notes if p.id == note_id), None)
     return BrainNoteDetail(
         note=brain_map._box(me),  # noqa: SLF001

@@ -65,3 +65,26 @@ def test_recheck_queues_once_and_get_writes_nothing(live: TestClient) -> None:  
     assert second["queued"] is False
     assert [r.reason for r in rows()] == ["manual"]
     assert live.get(f"{R}/brain/notes/{nid}").json()["note"]["recheck_pending"] is True
+
+
+def test_related_and_links_in_stay_in_this_repo(live: TestClient) -> None:  # noqa: F811
+    from mifal import brain, brain_index
+    from mifal.schemas import BrainApproveRequest
+
+    name = _seed(live)
+    nid = f"repos/{name}/gotchas/a"
+    vault = brain.Vault(brain.brain_dir(None)).ensure()
+    vault.ensure_pending()
+    for rel, body, repos in (
+        (f"{nid}.md", "# Gotcha A\n\nLinks [[topics/shared]].", [name]),
+        ("repos/other/repo/gotchas/z.md", "# Other repo\n\nSee [[gotchas/a]].", ["other/repo"]),
+    ):
+        p = vault.worktree / rel
+        p.write_text(brain.make_note({"repos": repos, "sources": ["run-1"], "paths": ["src/x.py"]}, body))
+    vault.commit_pending("share")
+    vault.approve(BrainApproveRequest(accepted=[n.id for n in vault.pending().notes]))
+    brain_index.rebuild(vault)
+    body = live.get(f"{R}/brain/notes/{nid}").json()
+    foreign = "repos/other/repo/gotchas/z"
+    assert foreign not in {r["id"] for r in body["same_source"] + body["same_paths"] + body["together"]}
+    assert foreign not in {lk["src"] for lk in body["links_in"]}
