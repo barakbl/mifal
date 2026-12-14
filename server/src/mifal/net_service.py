@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +51,14 @@ class NetService:
     # -- store -----------------------------------------------------------------------------
     def _save(self, view: NetView) -> NetView:
         self._dir.mkdir(parents=True, exist_ok=True)
-        tmp = self._dir / f"{view.issue}.json.tmp"
-        tmp.write_text(view.model_dump_json(indent=1), encoding="utf-8")
-        tmp.replace(self._dir / f"{view.issue}.json")
+        # a tmp name of its own: two writers of one record (a survey and a `get()` that saw it as dead) never share a file
+        tmp = self._dir / f"{view.issue}.json.{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_text(view.model_dump_json(indent=1), encoding="utf-8")
+            tmp.replace(self._dir / f"{view.issue}.json")
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
         return view
 
     def get(self, issue: int) -> NetView:
@@ -156,15 +162,17 @@ class NetService:
         key = (str(self.project.root), view.issue)
         _live.add(key)
         try:
-            self._save(view)
-            survey = run_survey(self.project.root, cfg, only)
-        except OSError as exc:
-            log.warning("survey of #%s failed", view.issue, exc_info=True)
-            survey = Survey(reason=f"The survey could not read the repo: {exc}")
+            try:
+                self._save(view)
+                survey = run_survey(self.project.root, cfg, only)
+            except OSError as exc:
+                log.warning("survey of #%s failed", view.issue, exc_info=True)
+                survey = Survey(reason=f"The survey could not read the repo: {exc}")
+            state = "ready" if not survey.reason else "failed"
+            # still live while the final record is written: `get()` must not take a finished survey for a dead one
+            return self._save(view.model_copy(update={"state": state, "survey": survey}))
         finally:
             _live.discard(key)
-        state = "ready" if not survey.reason else "failed"
-        return self._save(view.model_copy(update={"state": state, "survey": survey}))
 
     def approve(self, issue: int, req: ApproveNetRequest) -> NetView:
         with _lock:
