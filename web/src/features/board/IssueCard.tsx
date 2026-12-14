@@ -393,7 +393,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
           </span>
         )}
-        {run && running && run.progress && <CardProgress run={run} />}
+        {run && running && <CardProgress run={run} />}
         {run && running && run.research && (
           <span
             data-testid={`research-${card.number}`}
