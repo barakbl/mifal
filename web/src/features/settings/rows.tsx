@@ -445,7 +445,7 @@ export function MergeTestsRow({ values, set, defaultValue = 'local', reason = ''
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
           <Select value={value} items={items} onValueChange={(v) => set('merge_tests', v as string)}>
-            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
+            <SelectTrigger id={f.id} data-testid="settings-merge-tests" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`, noCi ? `${f.descId}-no-ci` : ''].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -484,12 +484,13 @@ export function TestsInRow({ values, set, defaultValue = 'local', reason = '' }:
   ]
   const overridden = value !== INHERIT
   const effective = overridden ? (value as 'local' | 'ci') : defaultValue
+  const noCi = effective === 'ci' && defaultValue === 'local' && reason.includes('no CI')
   return (
     <SettingRow label="Tests run in" htmlFor={f.id} descId={f.descId} testId="row-tests-in" badge={<OverrideBadge overridden={overridden} />} help={TESTS_IN_HELP}>
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
           <Select value={value} items={items} onValueChange={(v) => set('tests_in', v as string)}>
-            <SelectTrigger id={f.id} data-testid="settings-tests-in" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
+            <SelectTrigger id={f.id} data-testid="settings-tests-in" aria-describedby={[describedBy(f.descId, true, false), `${f.descId}-effective`, noCi ? `${f.descId}-no-ci` : ''].filter(Boolean).join(' ')} className={cn('w-full', controlCls)}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -504,6 +505,11 @@ export function TestsInRow({ values, set, defaultValue = 'local', reason = '' }:
           ? `${TESTS_IN_EFFECTIVE[effective]} (set for this repo)`
           : `${TESTS_IN_EFFECTIVE[effective]} (default${reason ? `: ${reason}` : ''})`}
       </p>
+      {noCi && (
+        <p id={`${f.descId}-no-ci`} data-testid="tests-in-no-ci-warning" className="mt-1 break-words text-xs text-muted-foreground">
+          No CI was detected, so no tests run before merge.
+        </p>
+      )}
       <p data-testid="tests-in-save-note" className="mt-1 text-xs text-muted-foreground">Saved with the page (Save bar). The risk rules below have their own Save button.</p>
     </SettingRow>
   )

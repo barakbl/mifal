@@ -188,3 +188,58 @@ def test_failed_task_shows_retry_and_workflow_back(live, chat, monkeypatch):
     chat("/repo test")
     reply = chat.tap("t:3:0")
     assert "w:0" in _data(reply) and "a:3:r" not in _data(reply)  # no run: nothing to retry
+
+
+def _stub_retry(live, monkeypatch, replaces_pr: bool = True):
+    from types import SimpleNamespace
+
+    from mifal.runtime.engine import MoveRefused
+
+    calls: list[tuple] = []
+    runtime = live.app.state.hub.get("test").runtime
+
+    async def fake(number, mode, from_seq=None, confirm_replace=False, **_):
+        calls.append((number, mode, confirm_replace))
+        if replaces_pr and mode == "scratch" and not confirm_replace:
+            raise MoveRefused("replaces_pr", "This replaces the work on PR #7", pr=7)
+        return SimpleNamespace(seq=2, status="running")
+
+    monkeypatch.setattr(runtime, "retry_issue", fake)
+    return calls
+
+
+def test_retry_scratch_asks_then_confirm_replaces(live, chat, monkeypatch):
+    calls = _stub_retry(live, monkeypatch)
+    chat("/repo test")
+    refused = chat("/retry 3 scratch")
+    assert "This replaces the work on PR #7" in refused and "/retry 3 scratch confirm" in refused
+    assert calls == [(3, "scratch", False)]
+    assert "Retrying #3 (scratch)" in chat("/retry 3 scratch confirm")
+    assert calls[-1] == (3, "scratch", True)
+    assert chat("/retry 3 confirm").startswith("Usage")
+    assert chat("/retry 3 resume confirm").startswith("Usage")
+
+
+def test_restart_button_offers_the_replace_button_and_it_confirms(live, chat, monkeypatch):
+    calls = _stub_retry(live, monkeypatch)
+    chat("/repo test")
+    reply = chat.tap("a:3:s")
+    assert "a:3:S" in _data(reply)
+    done = chat.tap("a:3:S")
+    assert "Retrying #3 (scratch)" in done.text and calls[-1] == (3, "scratch", True)
+
+
+def test_menu_after_expiry_shows_the_note_once(chat, monkeypatch):
+    from mifal.chat import core, skill_session
+
+    stale = {"on": True}
+
+    def take(home, service, user_id):
+        was, stale["on"] = stale["on"], False
+        return was
+
+    monkeypatch.setattr(skill_session, "take_expired", take)
+    assert core.EXPIRED_NOTE in chat("/menu").text
+    assert core.EXPIRED_NOTE not in chat("/menu").text
+    stale["on"] = True
+    assert core.EXPIRED_NOTE in chat("/start").text
