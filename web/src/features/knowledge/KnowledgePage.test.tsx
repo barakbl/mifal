@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(), keepCandidate: vi.fn(), dropCandidate: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), getBrainMap: vi.fn(), putBrainMapPositions: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(), keepCandidate: vi.fn(), dropCandidate: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -593,5 +593,19 @@ describe('Knowledge page: focus, reasons and promote (#769)', () => {
     await user.click(await screen.findByTestId('promote-team'))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not open the pull request', { description: 'blocked' }))
     expect(toast.info).not.toHaveBeenCalled()
+  })
+})
+
+describe('Knowledge page: the Map tab (#870)', () => {
+  it('opens the map next to the notes and goes back', async () => {
+    m.getBrainMap.mockReturnValue(new Promise(() => undefined))
+    renderPage(view([]))
+    expect(await screen.findByTestId('knowledge-brain')).toBeInTheDocument()
+    expect(m.getBrainMap).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('radio', { name: 'Map' }))
+    expect(await screen.findByTestId('knowledge-map')).toBeInTheDocument()
+    expect(screen.queryByTestId('knowledge-brain')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: 'Notes' }))
+    expect(await screen.findByTestId('knowledge-brain')).toBeInTheDocument()
   })
 })

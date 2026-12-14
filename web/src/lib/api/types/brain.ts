@@ -93,3 +93,19 @@ export interface LearningStats {
 }
 /** a learning seen once: waits for a second run until `expires_at` */
 export interface BrainCandidate { id: string; title: string; body_md: string; kind: string; first_seen: string; expires_at: string }
+
+/** The brain map (docs/brain.md, Map): one repo's notes as boxes — mirrors schemas/brain_map.py */
+export interface BrainMapNote extends BrainNote {
+  /** hub | how-to-run | gotcha | convention | decision | topic | note */
+  cluster: string
+  is_hub: boolean
+  is_topic: boolean
+}
+export interface BrainMapLink { src: string; dst: string; broken: boolean }
+export interface BrainMapPosition { x: number; y: number }
+export interface BrainMap {
+  repo: string
+  notes: BrainMapNote[]
+  links: BrainMapLink[]
+  positions: Record<string, BrainMapPosition>
+}

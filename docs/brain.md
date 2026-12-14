@@ -323,6 +323,26 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 checkbox per note (an unticked note takes a reason: five chips, "Other" with a line of text), the "Merged without approval" list, an approve bar, the note list with stale/orphan markers,
 Shown / Opened / Last used per note (§11) and `obsidian://open?path=…` links; browsing happens in Obsidian.
 
+## 9b. The Map tab (issue #870)
+
+The Knowledge page has a **Map** tab (`?view=map`) next to the note list: one repo's notes as boxes on a zoomable canvas.
+It is read-only; editing and retiring stay in the pending-diff flow.
+
+- `GET /api/repos/{repo}/brain/map` → `{repo, notes, links, positions}`. `notes` are the repo's merged notes (with the usage
+  counters of §11) plus the `topics/` notes they link to; each has a `cluster` (its type folder: hub, how-to-run, gotcha,
+  convention, decision, topic, note). `links` come from the index (`src` is the linking note, `dst` is `?target` and
+  `broken: true` when the link does not resolve).
+- `PUT /api/repos/{repo}/brain/map/positions` `{positions: {noteId: {x, y} | null}}` merges dragged box positions (`null`
+  forgets one). They are kept per repo, on the server, in `<repo>/.mifal/runtime/brain-map.json` (git-ignored, written
+  atomically, at most 2000 per repo, finite numbers within ±1e6); the vault is never written. Ids that are no longer notes
+  are dropped when the map is read.
+- Layout (web, `features/knowledge/map/layout.ts`): `_hub` at the centre, one block per cluster on a ring around it, notes in a
+  grid sorted by id (so the same notes land in the same places); saved positions win over it. Colour = cluster, box size =
+  `opened + cited` on a log scale (3 sizes).
+- 300 notes stay readable by level of detail from the zoom: full box (≥ 0.6), title only (≥ 0.3), colour chip with a large
+  cluster label (below), links thinned and, with more than 600 of them, hidden when zoomed far out. Only boxes on screen are
+  in the page (`onlyRenderVisibleElements`).
+
 ## 10. Migration
 
 The one-time migration of the inbox and the `mifal-*.md` memory notes into the brain was removed in #265 (see

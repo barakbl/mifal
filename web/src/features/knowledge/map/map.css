@@ -1,0 +1,18 @@
+@import "@xyflow/react/dist/style.css";
+
+.brain-map {
+  --map-hub: #3f3f46; --map-how-to-run: #0f766e; --map-gotcha: #7c3aed; --map-convention: #0369a1;
+  --map-decision: #4d7c0f; --map-topic: #be185d; --map-note: #71717a;
+}
+.dark .brain-map {
+  --map-hub: #d4d4d8; --map-how-to-run: #2dd4bf; --map-gotcha: #a78bfa; --map-convention: #38bdf8;
+  --map-decision: #a3e635; --map-topic: #f472b6; --map-note: #a1a1aa;
+}
+.brain-map .react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-width: 1.25;
+  background: var(--background);
+}
+.brain-map .react-flow__node { transition: none; }
+.brain-map .react-flow__node:focus-visible > div { outline: 2px solid var(--ring); outline-offset: 2px; }

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { BrainApproveRequest, BrainRefusal, BrainRetiredNote } from '@/lib/api/types'
+import type { BrainMap, BrainMapPosition, BrainApproveRequest, BrainRefusal, BrainRetiredNote } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 export function useProfile() {
@@ -42,6 +42,36 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : undefined)
 export function useBrain() {
   const repo = useRepoId()
   return useQuery({ queryKey: qk.brain(repo), queryFn: () => api.getBrain(repo) })
+}
+
+/** One repo's notes as boxes (docs/brain.md, Map). */
+export function useBrainMap(enabled = true) {
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.brainMap(repo), queryFn: () => api.getBrainMap(repo), enabled })
+}
+
+/** Remember dragged boxes (null forgets one). The cache changes at once; a failed save puts the server's answer back. */
+export function useSaveMapPositions() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (positions: Record<string, BrainMapPosition | null>) => api.putBrainMapPositions(repo, positions),
+    onMutate: (positions) => {
+      qc.setQueryData<BrainMap>(qk.brainMap(repo), (old) => {
+        if (!old) return old
+        const merged = { ...old.positions }
+        for (const [id, pos] of Object.entries(positions)) {
+          if (pos) merged[id] = pos
+          else delete merged[id]
+        }
+        return { ...old, positions: merged }
+      })
+    },
+    onError: (e) => {
+      toast.error('Could not save the box position', { description: errMsg(e) })
+      void qc.invalidateQueries({ queryKey: qk.brainMap(repo) })
+    },
+  })
 }
 
 /** The notes moved to `retired/`; only fetched while the "Retired" filter is on. */
