@@ -90,6 +90,11 @@ def stage_env(live, monkeypatch):
 
     monkeypatch.setattr(merge_stage, "run_shell", shell)
     rt = ctx.runtime
+
+    async def no_tick() -> None:  # the loop's tick could merge a trusted PR before a test has built its base commits
+        return
+
+    monkeypatch.setattr(rt, "_merge_tick", no_tick)
     original_push = rt.ports.git.push
 
     def push(worktree, branch, force_with_lease=True):  # GitHub would now see the rebased branch as mergeable
@@ -106,8 +111,21 @@ def stage_env(live, monkeypatch):
     return ran, result, pushes
 
 
+class _StageAgentsOnly:
+    """Routes the stage's Coder requests to the stand-in; the sync's background triage (a Haiku suggestion for each new
+    issue) gets an error, so it neither lands in the stand-in's `requests` nor lets it write into the repo."""
+
+    def __init__(self, resolver) -> None:
+        self.resolver = resolver
+
+    async def run(self, req, on_trace) -> AgentResult:
+        if req.role == "triager":
+            return AgentResult(status="error", error="no triage in this test")
+        return await self.resolver.run(req, on_trace)
+
+
 def set_resolver(live, resolver: Resolver) -> None:
-    ctx_of(live).runtime.ports.agents = resolver
+    ctx_of(live).runtime.ports.agents = _StageAgentsOnly(resolver)
 
 
 def stage(live, number: int) -> dict:
