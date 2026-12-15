@@ -75,8 +75,9 @@ def _fan_workflow(h: Harness) -> None:
 
 def test_resume_requeues_every_branch_that_was_in_flight(tmp_path):
     async def main():
+        # The check is held until the failed Polish step cancels it: no wall-clock race with Polish.
         h = Harness(
-            tmp_path, workflow=None, checks=ScriptedChecks(delay_s=2.0),
+            tmp_path, workflow=None, checks=ScriptedChecks(delay_s=3600.0),
             responses=[{"match": {"node": "Polish"}, "error": "boom"}],
         )
         _fan_workflow(h)
