@@ -461,6 +461,14 @@ class Git(Protocol):
         """[(sha, subject)] of the commits on `head` that `base` does not contain, newest first (read only)."""
         ...
 
+    def is_on_base(self, base: str, sha: str, cwd: Path | None = None) -> bool | None:
+        """True when a commit with the same patch as `sha` is already on `base` (`git cherry`); None when unknown (read only)."""
+        ...
+
+    def show_file(self, ref: str, path: str, cwd: Path | None = None) -> str | None:
+        """The text of `path` at `ref`; None when the file is not there (read only)."""
+        ...
+
     def merge_conflicts(self, a: str, b: str, cwd: Path | None = None) -> list[str]:
         """The files a merge of `b` into `a` would conflict in (`git merge-tree`; nothing is written to the tree)."""
         ...

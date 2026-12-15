@@ -219,3 +219,66 @@ def test_a_waiting_run_whose_fix_is_on_main_is_offered_cancel_and_close_and_appl
         await h.rt.stop()
 
     go(main())
+
+
+# ---- rebase_onto_base that cannot fix the cause (#930) -----------------------------------------------------
+
+
+class _Git:
+    def __init__(self, commits, fail=False):
+        self.commits, self.fail = commits, fail
+
+    def commits_ahead(self, base, head, cwd=None):
+        if self.fail:
+            raise actions_error()
+        return list(self.commits)
+
+
+def actions_error():
+    from mifal.runtime.ports import GitError
+
+    return GitError("boom")
+
+
+CARRIED_OWN_CARRIED = [("d4444444", "mifal(#873): Coder"), ("c3333333", "mifal(#{n}): Coder"), ("a1111111", "mifal(#873): Coder")]
+LEADING_ONLY = [("c3333333", "mifal(#{n}): Coder"), ("b2222222", "mifal(#873): Coder"), ("a1111111", "mifal(#873): Coder")]
+
+
+def _unable(tmp_path, commits, fail=False):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        await h.rt.stop()
+        record = h.rt.index.latest_for_issue(n)
+        record.branch = f"mifal/issue-{n}"
+        save_record(h.paths, record)
+        h.rt.index.upsert(record)
+        h.rt.ports.git = _Git([(s, t.format(n=n)) for s, t in commits], fail)
+        opts = option("rebase_onto_base")
+        return agent.with_unable_notes(h.rt, row_of(c, n), decision(options=opts, recommended=0))
+
+    return go(main())
+
+
+def test_rebase_onto_base_with_a_stranded_carried_commit_is_marked_and_not_recommended(tmp_path):
+    out = _unable(tmp_path, CARRIED_OWN_CARRIED)
+    first = out["options"][0]
+    assert first["why"].startswith("Cannot fix the cause") and "d444444" in first["unable"]
+    assert out["recommended"] == 1 and out["recommended_dropped"] is True
+
+
+def test_rebase_onto_base_with_only_leading_carried_commits_is_unchanged(tmp_path):
+    out = _unable(tmp_path, LEADING_ONLY)
+    assert "unable" not in out["options"][0] and out["recommended"] == 0 and not out.get("recommended_dropped")
+
+
+def test_a_git_error_leaves_the_decision_unchanged(tmp_path):
+    out = _unable(tmp_path, CARRIED_OWN_CARRIED, fail=True)
+    assert "unable" not in out["options"][0] and out["recommended"] == 0
+
+
+def test_the_catalog_text_of_rebase_onto_base_says_leading():
+    from mifal.runtime.manager import catalog
+
+    assert "leading" in actions.ACTIONS["rebase_onto_base"].description.lower()
+    assert "leading" in catalog._META["rebase_onto_base"][1].lower()

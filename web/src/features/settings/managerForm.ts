@@ -1,7 +1,7 @@
 // The board manager's part of the settings forms (docs/manager.md). Everything lives in the flat form values, under
 // `mgr_*` keys: a repo's empty string (or INHERIT for a level) means "inherit", a global level of INHERIT means "the
 // action's default".
-import type { ManagerDefaults, ManagerLevel, ManagerOverrides } from '@/lib/api/types'
+import type { ManagerDefaults, ManagerEffort, ManagerLevel, ManagerOverrides } from '@/lib/api/types'
 
 export const INHERIT = '__inherit'
 export const LEVELS: readonly ManagerLevel[] = ['off', 'suggest', 'auto']
@@ -43,12 +43,16 @@ export function toManagerForm(m: ManagerDefaults | ManagerOverrides | undefined,
     out.mgr_digest = g?.digest ? 'on' : 'off'
     out.mgr_model = g?.model ?? ''
     out.mgr_escalation_model = g?.escalation_model ?? ''
+    out.mgr_effort = g?.effort ?? 'medium'
+    out.mgr_escalation_effort = g?.escalation_effort ?? 'medium'
   } else {
     out.mgr_enabled = triFrom(m?.enabled)
     out.mgr_paused = triFrom(m?.paused)
     out.mgr_digest = triFrom(m?.digest)
     out.mgr_model = m?.model ?? ''
     out.mgr_escalation_model = m?.escalation_model ?? ''
+    out.mgr_effort = m?.effort ?? ''
+    out.mgr_escalation_effort = m?.escalation_effort ?? ''
   }
   for (const k of NUM_KEYS) out[`mgr_${k}`] = num(k)
   for (const [name, level] of Object.entries(m?.levels ?? {})) out[levelKey(name)] = level
@@ -89,6 +93,9 @@ const numOf = (v: Values, k: ManagerNum['key']): number | null => {
   return t === '' ? null : Number(t)
 }
 
+export const EFFORTS = ['low', 'medium', 'high'] as const
+const effortOf = (t: string | undefined): ManagerEffort | null => ((EFFORTS as readonly string[]).includes(t ?? '') ? (t as ManagerEffort) : null)
+
 export function managerFromGlobalForm(v: Values, base: ManagerDefaults): ManagerDefaults {
   return {
     enabled: v.mgr_enabled === 'on',
@@ -96,6 +103,8 @@ export function managerFromGlobalForm(v: Values, base: ManagerDefaults): Manager
     digest: v.mgr_digest === 'on',
     model: (v.mgr_model ?? '').trim() || base.model,
     escalation_model: (v.mgr_escalation_model ?? '').trim() || base.escalation_model,
+    effort: effortOf(v.mgr_effort) ?? base.effort,
+    escalation_effort: effortOf(v.mgr_escalation_effort) ?? base.escalation_effort,
     daily_cap_usd: numOf(v, 'daily_cap_usd') ?? base.daily_cap_usd,
     sweep_interval_s: numOf(v, 'sweep_interval_s') ?? base.sweep_interval_s,
     stuck_factor: numOf(v, 'stuck_factor') ?? base.stuck_factor,
@@ -111,6 +120,8 @@ export function managerFromRepoForm(v: Values): ManagerOverrides {
     digest: triTo(v.mgr_digest),
     model: (v.mgr_model ?? '').trim() || null,
     escalation_model: (v.mgr_escalation_model ?? '').trim() || null,
+    effort: effortOf(v.mgr_effort),
+    escalation_effort: effortOf(v.mgr_escalation_effort),
     daily_cap_usd: numOf(v, 'daily_cap_usd'),
     sweep_interval_s: numOf(v, 'sweep_interval_s'),
     stuck_factor: numOf(v, 'stuck_factor'),

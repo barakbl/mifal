@@ -163,6 +163,7 @@ DEFAULT_MANAGER_STUCK_FACTOR = 3
 DEFAULT_MANAGER_MAX_AUTO = 2
 
 ManagerLevel = Literal["off", "suggest", "auto"]
+ManagerEffort = Literal["low", "medium", "high"]
 
 
 def _known_actions(v: dict[str, str]) -> dict[str, str]:
@@ -181,6 +182,9 @@ class ManagerDefaults(BaseModel):
     levels: dict[str, ManagerLevel] = Field(default_factory=dict)
     model: str = Field(DEFAULT_MANAGER_MODEL, pattern=MODEL_PATTERN)
     escalation_model: str = Field(DEFAULT_MANAGER_ESCALATION_MODEL, pattern=MODEL_PATTERN)
+    #: how hard each model thinks (and how readily it uses its read-only tools): low, medium or high
+    effort: ManagerEffort = "medium"
+    escalation_effort: ManagerEffort = "medium"
     #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more
     daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0, le=100000)
     sweep_interval_s: int = Field(DEFAULT_MANAGER_SWEEP_S, ge=30, le=3600)
@@ -207,6 +211,8 @@ class ManagerSettings(BaseModel):
     levels: dict[str, ManagerLevel] = Field(default_factory=dict)
     model: str | None = Field(None, pattern=MODEL_PATTERN)
     escalation_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    effort: ManagerEffort | None = None
+    escalation_effort: ManagerEffort | None = None
     daily_cap_usd: float | None = Field(None, ge=0, le=100000)
     sweep_interval_s: int | None = Field(None, ge=30, le=3600)
     stuck_factor: int | None = Field(None, ge=1, le=20)

@@ -386,6 +386,65 @@ def carried_subjects(commits: list[tuple[str, str]], ticket: str) -> list[tuple[
     return out
 
 
+def branch_split(
+    ordered: list[tuple[str, str, int | None]],
+) -> tuple[list[tuple[str, str, int | None]], list[tuple[str, str, int | None]]]:
+    """(leading, stranded) of `carried_subjects` output: leading carried commits come before the first own commit (the
+    ones `Stacker.rebase_onto_base` drops, `stack.carried_upstream`; keep the two the same rule); stranded ones come after."""
+    leading: list[tuple[str, str, int | None]] = []
+    seen_own = False
+    stranded: list[tuple[str, str, int | None]] = []
+    for c in ordered:
+        if c[2] is None:
+            seen_own = True
+        elif seen_own:
+            stranded.append(c)
+        else:
+            leading.append(c)
+    return leading, stranded
+
+
+def _on_base(git: Any, base_ref: str, sha: str) -> str:
+    try:
+        v = git.is_on_base(base_ref, sha)
+    except Exception:  # noqa: BLE001 - a reader that cannot tell says unknown
+        return "unknown"
+    return "unknown" if v is None else ("yes" if v else "no")
+
+
+_PATH_IN_TEXT = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z]{1,5})(?::(\d+))?")
+MAX_EXCERPT_FILES, MAX_EXCERPT_LINES = 3, 60
+
+
+def file_excerpt_lines(git: Any, ref: str, texts: list[str]) -> list[str]:
+    """Excerpts (up to 3 files, 60 lines each) of the files the failure texts name, read at `ref` (the branch head), so
+    the analysis rests on the code. Files that are not there are left out; a line number centres the excerpt."""
+    found: dict[str, int | None] = {}
+    for text in texts:
+        for m in _PATH_IN_TEXT.finditer(text or ""):
+            path = m.group(1)
+            if "/" not in path and "." not in path:
+                continue
+            found.setdefault(path, int(m.group(2)) if m.group(2) else None)
+    out: list[str] = []
+    for path, line_no in found.items():
+        if len([1 for x in out if x.startswith("[file ")]) >= MAX_EXCERPT_FILES:
+            break
+        try:
+            body = git.show_file(ref, path)
+        except Exception:  # noqa: BLE001
+            continue
+        if body is None:
+            continue
+        rows = body.splitlines()
+        start = max(0, (line_no or 1) - 1 - MAX_EXCERPT_LINES // 2) if line_no else 0
+        chunk = rows[start:start + MAX_EXCERPT_LINES]
+        numbered = "\n".join(f"{start + i + 1}: {r}" for i, r in enumerate(chunk))
+        out.append(f"[file {path} at {ref}, lines {start + 1}-{start + len(chunk)} of {len(rows)}]")
+        out.append(_untrusted(_cut(numbered, 6000)))
+    return out
+
+
 def branch_lines(rt: Runtime, record: RunRecord, git: Any, base: str | None = None) -> list[str]:
     """Commits ahead of the base with their subjects (the ones named for another ticket are flagged), the merge-base,
     the files a merge with the base would conflict in, and blockers that merged after the branch was built."""
@@ -402,14 +461,28 @@ def branch_lines(rt: Runtime, record: RunRecord, git: Any, base: str | None = No
         conflicts = git.merge_conflicts(base_ref, head)
     except GitError as exc:
         return lines + [f"(could not read it: {_cut(str(exc), 200)})"]
-    carried = [c for c in carried_subjects(commits, record.ticket) if c[2] is not None]
+    ordered = carried_subjects(commits, record.ticket)
+    leading, stranded = branch_split(ordered)
+    lead_shas = {c[0] for c in leading}
+    carried = leading + stranded
     lines.append(f"- {len(commits)} commit(s) ahead, merge-base {merge_base[:7]} (recorded base {(record.base_sha or '?')[:7]}).")
-    shown = carried_subjects(commits, record.ticket)[-MAX_COMMITS:]
-    lines += [f"  - {sha[:7]} {_cut(subject, 100)}" + (f"  <- NAMED FOR #{other}, another ticket" if other else "") for sha, subject, other in shown]
+    lines.append("- the commits, oldest first (sha, subject, the ticket it is named for, whether its patch is already on the base):")
+    for sha, subject, other in ordered[:MAX_COMMITS]:
+        if other is None:
+            named = "own"
+        else:
+            named = f"NAMED FOR #{other}, another ticket; carried, " + ("leading" if sha in lead_shas else "NOT leading")
+        lines.append(f"  - {sha[:7]} {_cut(subject, 100)}  [{named}; on base: {_on_base(git, base_ref, sha)}]")
+    if len(ordered) > MAX_COMMITS:
+        lines.append(f"  - (+{len(ordered) - MAX_COMMITS} more, newer)")
     if carried:
         lines.append(
             "- " + str(len(carried)) + " commit(s) belong to another ticket: " + ", ".join(sorted({f"#{c[2]}" for c in carried}))
             + ". Suspect a stale stack: the blocker was squash-merged and its commits are carried on this branch.")
+        lines.append(
+            f"- `rebase_onto_base` drops only the {len(leading)} leading carried commit(s) (before the ticket's first own commit)"
+            + (f"; {len(stranded)} carried commit(s) come after an own commit ({', '.join(c[0][:7] for c in stranded)}) and would stay,"
+               " so it cannot fix a cause in them." if stranded else "."))
     lines.append("- a merge with the base conflicts in: " + (", ".join(conflicts[:MAX_FILES]) if conflicts else "no file (it merges cleanly)"))
     lines += _blocker_lines(rt, record)
     return lines

@@ -16,6 +16,7 @@ inherits the global value, and `levels` lists only the actions the repo changes.
 |---|---|
 | `enabled` | off |
 | `model` / `escalation_model` | `claude-sonnet-5-5` / `claude-opus-5-5` |
+| `effort` / `escalation_effort` | `medium` / `medium` (`low`, `medium` or `high`: how hard each model thinks; at `low` it rarely opens files) |
 | `daily_cap_usd` | 5 (the agent's budget per UTC day and repo; 0 = no agent calls) |
 | `sweep_interval_s` | 300 |
 | `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
@@ -26,7 +27,7 @@ It is off for every repo except mifal's own (`barakbl/mifal`): `profile.migrate_
 true` there once at the runtime's start (a marker in the repo's `.migrations` folder, written either way, so a person who
 turns it off keeps it off). While it is off the loop reads and writes nothing. It is re-read on every sweep, so turning
 it on takes effect within one sweep interval (or at the next attention event). An unknown level, an action that is not in
-the catalog, a negative cap or a bad model name is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
+the catalog, a negative cap or a bad model name or effort is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
 
 ## The loop
 
@@ -136,7 +137,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.
 * `rebase_onto_base`: for a stale stack (the blocker was squash-merged and its commits are still on the branch). It drops
-  the commits named for another ticket (or everything up to the recorded blocker head), moves the run's own commits onto
+  the *leading* commits named for another ticket (before the ticket's first own commit; or everything up to the recorded blocker head). A carried commit after an own one stays, so the manager marks the option "Cannot fix the cause" (`unable`) and recommends another option; the brief lists the commits oldest first with `own` / `carried, leading|NOT leading` and `on base`, and excerpts of the files a failure names, moves the run's own commits onto
   the base branch (`Stacker.rebase_onto_base`, the bottom-up move of a stacked run), pushes with a lease, keeps the old head at
   `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the run record, retargets the PR and resumes the run. It is
   refused with the file list (409, nothing pushed) when the rebase conflicts, and while the run is active. It cannot be undone.

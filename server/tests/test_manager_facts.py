@@ -245,7 +245,45 @@ def test_commits_named_for_another_ticket_are_flagged_with_the_conflicting_files
     text = brief(rt, problem("run_failed"), git=git)
     assert "3 commit(s) ahead" in text
     assert "NAMED FOR #454, another ticket" in text and text.count("NAMED FOR #454") == 2
+    assert "[own; on base: unknown]" in text and "carried, leading; on base: unknown]" in text
     assert "Suspect a stale stack" in text and "conflicts in: docs/ci.md" in text
+
+
+class SplitGit(FakeGit):
+    """Commits oldest first: carried #873, own, carried #873 (newest first in the list)."""
+
+    def __init__(self, files=None, **kw):
+        super().__init__(**kw)
+        self.files = files or {}
+
+    def is_on_base(self, base, sha, cwd=None):
+        return sha.startswith("a")
+
+    def show_file(self, ref, path, cwd=None):
+        return self.files.get(path)
+
+
+STRANDED = [("d4444444", "mifal(#873): Coder (step 05)"), ("c3333333", "mifal(#7): Coder (step 03)"),
+            ("a1111111", "mifal(#873): Coder (step 03)")]
+
+
+def test_the_brief_lists_the_commits_in_order_with_leading_and_on_base(ctx, rt):
+    with_branch(ctx, rt, STRANDED)
+    text = brief(rt, problem("run_failed"), git=SplitGit(commits=STRANDED))
+    a, c, d = (text.index(x) for x in ("a111111 ", "c333333 ", "d444444 "))
+    assert a < c < d
+    assert "carried, leading; on base: yes]" in text and "[own; on base: no]" in text and "carried, NOT leading; on base: no]" in text
+    assert "drops only the 1 leading carried commit(s)" in text and "d444444" in text.split("drops only")[1]
+
+
+def test_the_brief_holds_an_excerpt_of_a_file_the_failure_names(ctx, rt):
+    git = with_branch(ctx, rt, STRANDED)
+    git = SplitGit(commits=STRANDED, files={"web/src/hooks.ts": "export const a = 1\nexport const a = 2\n"})
+    record = rt.index.latest_for_issue(7)
+    lines = facts.file_excerpt_lines(git, "origin/mifal/issue-7", ["error web/src/hooks.ts:2 duplicate", "gone/x.py missing"])
+    text = "\n".join(lines)
+    assert "[file web/src/hooks.ts at origin/mifal/issue-7" in text and "2: export const a = 2" in text
+    assert "gone/x.py" not in text and record is not None
 
 
 def test_a_clean_branch_has_no_flag(ctx, rt):

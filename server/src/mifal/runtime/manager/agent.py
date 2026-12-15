@@ -209,7 +209,26 @@ def _facts_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
         lines += [""] + facts.safe(lambda: facts.pr_ci_lines(rt, record, step, rt.ports.github), "PR and CI")
     if record.branch:
         lines += [""] + facts.safe(lambda: facts.branch_lines(rt, record, rt.ports.git), "branch")
+        if step is not None and rt.ports.git is not None:
+            lines += facts.safe(lambda: _excerpts(rt, record, step), "file excerpts")
     return ["## Facts the failure does not show", "", *lines] if lines else []
+
+
+def _excerpts(rt: Runtime, record: Any, step: Any) -> list[str]:
+    """What the failing files say, read from the branch head: the paths the step's errors, its result and its log tail
+    name (the manager's own tools read the main checkout, not this branch)."""
+    texts: list[str] = list(facts._step_errors(rt, record, step))
+    step_dir = rt.paths.step_dir(record.ticket, record.seq, step.id)
+    for name in (facts.STDOUT_LOG, facts.STDERR_LOG):
+        try:
+            texts.append(facts._tail((step_dir / name).read_text(encoding="utf-8", errors="replace"), facts.CUT_LOG * 2))
+        except OSError:
+            continue
+    found = facts.file_excerpt_lines(rt.ports.git, f"origin/{record.branch}", texts)
+    if not found:
+        return []
+    return ["", "Files the failure names, read at the branch head (read them before you name a cause; they are in this brief, "
+            "so do not say you have not opened the files):", *found]
 
 
 def _ci_section(rt: Runtime, row: ManagerProblemRow, detail: dict[str, Any]) -> list[str]:
@@ -447,6 +466,44 @@ def without_inapplicable(rt: Runtime, row: ManagerProblemRow, decision: dict[str
     return out
 
 
+def with_unable_notes(rt: Runtime, row: ManagerProblemRow, decision: dict[str, Any]) -> dict[str, Any]:
+    """A `rebase_onto_base` option cannot fix the cause when a carried commit comes after an own one: the action drops only
+    the leading carried commits. The option stays, marked (`unable`, and its `why` says so); when it is the recommended one,
+    the recommendation moves to another option with `recommended_dropped` set (the manager never auto-applies it)."""
+    options = list(decision.get("options") or [])
+    if row.ticket is None or not any(o.get("action") == "rebase_onto_base" for o in options):
+        return decision
+    try:
+        record = rt.index.latest_for_issue(row.ticket)
+        git = rt.ports.git
+        if record is None or not record.branch or git is None:
+            return decision
+        from ...settings import load_settings
+
+        base = record.base_branch or load_settings(rt.project).base_branch or "main"
+        commits = git.commits_ahead(f"origin/{base}", f"origin/{record.branch}")
+    except Exception:  # noqa: BLE001 - without the facts nothing is known to be unable
+        log.exception("manager: could not read the branch of #%s", row.ticket)
+        return decision
+    _leading, stranded = facts.branch_split(facts.carried_subjects(commits, record.ticket))
+    if not stranded:
+        return decision
+    shas = ", ".join(c[0][:7] for c in stranded)
+    note = (f"Cannot fix the cause: {len(stranded)} carried commit(s) ({shas}) come after the ticket's own commits and stay "
+            "after the rebase.")
+    out = dict(decision)
+    out["options"] = [
+        {**o, "why": f"{note} {str(o.get('why') or '').strip()}".strip(), "unable": note} if o.get("action") == "rebase_onto_base" else o
+        for o in options
+    ]
+    recommended = decision.get("recommended")
+    if isinstance(recommended, int) and 0 <= recommended < len(options) and options[recommended].get("action") == "rebase_onto_base":
+        others = [i for i, o in enumerate(options) if o.get("action") != "rebase_onto_base"]
+        out["recommended"] = others[0] if others else recommended
+        out["recommended_dropped"] = True
+    return out
+
+
 def without_off_actions(rt: Runtime, decision: dict[str, Any]) -> dict[str, Any]:
     """The decision as it is stored: the options whose action the owner turned `off` are gone, even when the agent
     returned them. `recommended` follows its option; when that one is gone it points at the first one left and
@@ -531,7 +588,7 @@ async def decide_runaway(rt: Runtime, key: str) -> str:
     return "decided"
 
 
-async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
+async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime, effort: str = "medium") -> Call:
     """One call and its `decision` event (the event also carries a failed call's cost, which counts toward the cap)."""
     prompt, meta = system_prompt(rt)
     with tempfile.TemporaryDirectory(prefix="mifal-manager-") as tmp:
@@ -539,7 +596,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
             step_dir=Path(tmp), cwd=rt.project.root, role="manager", agent_file=AGENT_FILE, node_name="Board manager",
             system_prompt=prompt, prompt=brief, model=model, tools=roles.tools_for("manager", meta),
             max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, max_budget_usd=CALL_BUDGET_USD,
-            output_schema=output_schema(), ticket=str(row.ticket or ""), effort="low",
+            output_schema=output_schema(), ticket=str(row.ticket or ""), effort=effort,
         )
 
         def sink(_entry: TraceEntry) -> None:  # the trace of a manager call is not kept; the event has the numbers
@@ -561,7 +618,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
     }
     if decision is not None:
-        data.update(with_cancel_notes(rt, row, without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json")))))
+        data.update(with_cancel_notes(rt, row, with_unable_notes(rt, row, without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json"))))))
         text = decision.analysis
     else:
         data["error"] = error
@@ -572,13 +629,13 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
     return Call(model, decision, error, result.cost_usd, _tokens(result), event_id, len(data.get("options") or []), bool(data.get("dropped_for_state")))
 
 
-async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime) -> Call:
+async def _ask(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime, effort: str = "medium") -> Call:
     """A call; an invalid or failed answer is asked for once more."""
-    first = await _call(rt, row, brief, model, now)
+    first = await _call(rt, row, brief, model, now, effort)
     if first.decision is not None:
         return first
     log.warning("manager: %s gave no valid decision for %s: %s", model, row.key, first.error)
-    return await _call(rt, row, brief, model, now)
+    return await _call(rt, row, brief, model, now, effort)
 
 
 def had_owner_choice(rt: Runtime, key: str) -> bool:
@@ -622,13 +679,13 @@ async def decide(rt: Runtime, key: str) -> str:
     models = load_manager(rt.project)
     try:
         if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
-            used = await _ask(rt, row, brief, models.escalation_model, now)
+            used = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
             final = used
         else:
-            used = await _ask(rt, row, brief, models.model, now)
+            used = await _ask(rt, row, brief, models.model, now, models.effort)
             final = used
             if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
-                stronger = await _ask(rt, row, brief, models.escalation_model, now)
+                stronger = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
                 if stronger.decision is not None:  # Opus's answer is the one that is shown
                     final = stronger
                 else:

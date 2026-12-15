@@ -18,7 +18,7 @@ _META: dict[str, tuple[str, str, str]] = {
     "retry_merge": ("CI & merge", "Run the merge again after a cause that has passed.", "Cannot be undone: a merge cannot be taken back."),
     "rebase": ("CI & merge", "Rebase the PR on its base branch.", "Cannot be undone: the rebase has been pushed."),
     "rebase_onto_base": (
-        "CI & merge", "Drop commits carried from a merged blocker and move the run's own commits onto the base, then resume.",
+        "CI & merge", "Drop the leading commits named for another ticket (a merged blocker; carried commits after an own commit stay) and move the run's own commits onto the base, then resume.",
         "Cannot be undone: the rebase has been pushed (the old head is kept at refs/mifal/replaced/)."),
     "quarantine_test": ("CI & merge", "Open the PR that quarantines a flaky test.", "Cannot be undone: close the PR by hand."),
     "cancel_run": ("Board", "Cancel the ticket's active or queued run.", "Cannot be undone: retry the ticket instead."),
