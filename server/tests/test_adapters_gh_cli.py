@@ -24,6 +24,8 @@ with open(os.path.join(d, "log.jsonl"), "a") as fh:
     fh.write(json.dumps({{"method": method, "path": path, "args": args, "stdin": stdin}}) + "\\n")
 routes = json.load(open(os.path.join(d, "routes.json")))
 r = routes.get(method + " " + path) or routes.get(path)
+if isinstance(r, list):
+    r = next((x for x in r if x.get("when", "") in stdin), None)
 if r is None:
     sys.stderr.write("gh: Not Found (HTTP 404)\\n"); print(json.dumps({{"message": "Not Found"}})); sys.exit(1)
 time.sleep(r.get("sleep", 0))
@@ -461,6 +463,29 @@ def test_update_pr_base_patches_the_pull_request(h):
     assert all(e["path"] == "repos/acme/widgets/pulls/9" for e in patches)
     # the base change, then close and reopen: `reopened` is what starts the PR's CI for the new base (#922)
     assert [json.loads(e["stdin"]) for e in patches] == [{"base": "main"}, {"state": "closed"}, {"state": "open"}]
+
+
+def test_update_pr_base_failing_reopen_raises_and_says_the_pr_is_closed(h):
+    h.routes["PATCH repos/acme/widgets/pulls/9"] = [
+        {"when": 'open', "stderr": "gh: boom (HTTP 502)\n", "code": 1},
+        {"stdout": "{}"},
+    ]
+    h.save()
+    with pytest.raises(GitHubError, match="closed and needs reopening"):
+        h.client().update_pr_base(9, "main")
+    bodies = [json.loads(e["stdin"]) for e in h.log() if e["method"] == "PATCH"]
+    assert bodies == [{"base": "main"}, {"state": "closed"}, {"state": "open"}, {"state": "open"}]
+
+
+def test_update_pr_base_failing_close_leaves_the_pr_open_and_does_not_raise(h):
+    h.routes["PATCH repos/acme/widgets/pulls/9"] = [
+        {"when": 'closed', "stderr": "gh: boom (HTTP 502)\n", "code": 1},
+        {"stdout": "{}"},
+    ]
+    h.save()
+    h.client().update_pr_base(9, "main")
+    bodies = [json.loads(e["stdin"]) for e in h.log() if e["method"] == "PATCH"]
+    assert bodies == [{"base": "main"}, {"state": "closed"}]
 
 
 def test_update_pr_body_patches_the_pull_request(h):
