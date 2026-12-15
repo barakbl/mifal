@@ -355,6 +355,89 @@ def test_a_final_pr_closed_without_merging_is_stuck_and_retry_opens_it_again(tmp
     asyncio.run(main())
 
 
+async def _final_pr_ready(h: Any, clone: Clone, a: int, b: int):
+    """Both sub-PRs merged, the final PR open and its review run succeeded (the reviewers approved)."""
+    merge_sub(h, clone, a)
+    merge_sub(h, clone, b)
+    assert await integration.advance(h.rt, UMBRELLA) == "merging"
+    rec = h.record(UMBRELLA)
+    rec.status = "succeeded"
+    save_record(h.paths, rec)
+    h.rt.index.upsert(rec)
+    return h.gh.find_pr(BRANCH), rec
+
+
+def test_the_board_gives_the_final_review_run_to_the_umbrella_card_only_while_merging(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        final = h.gh.find_pr(BRANCH)
+        board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+        card = next(c for c in board.cards if c.number == UMBRELLA)
+        assert card.run is not None and card.run.pr.number == final.number
+        # a review run of a normal ticket changes nothing about its card
+        card_a = next(c for c in board.cards if c.number == a)
+        assert card_a.run is not None and card_a.run.kind != "review"
+        # not in `merging`: the review run is ignored again
+        st = integration.state(h.engine, UMBRELLA)
+        integration.save_state(h.engine, UMBRELLA, {**st, "phase": "subs"})
+        board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+        assert next(c for c in board.cards if c.number == UMBRELLA).run is None
+        # a review run of another PR is ignored too
+        integration.save_state(h.engine, UMBRELLA, {**st, "pr": final.number + 100})
+        board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+        assert next(c for c in board.cards if c.number == UMBRELLA).run is None
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def _run_line(h: Any, **rules: Any) -> merge_manager.MergeOutcome:
+    home = open_home()
+    save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+    merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(auto_authors=["octocat"], **rules))
+    result = merge_manager.run(h.project, h.engine, h.rt, "default")
+    return next(o for o in result.outcomes if o.number == UMBRELLA)
+
+
+def test_the_merge_line_takes_the_final_pr_and_the_umbrella_then_closes(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        final, _ = await _final_pr_ready(h, Clone(h), a, b)
+        out = await asyncio.to_thread(_run_line, h, levels={"low": "auto"})
+        assert out.pr == final.number and out.outcome == "merging"
+        await wait_for(lambda: h.gh.get_pr(final.number).state == "merged")
+        await wait_for(lambda: not h.rt._stages)  # noqa: SLF001
+        assert await integration.advance(h.rt, UMBRELLA) == "done"
+        assert all(h.gh.get_issue(n).state == "closed" for n in (a, b))
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_review_mark_gates_the_final_pr(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        final, rec = await _final_pr_ready(h, Clone(h), a, b)
+        rec.risk = rec.risk.model_copy(update={"level": "high"})
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
+        assert out.pr == final.number and out.outcome == "needs_review"
+        assert h.gh.get_pr(final.number).state == "open"
+        await asyncio.to_thread(merge_manager.mark_reviewed, h.engine, h.gh, UMBRELLA, "default")
+        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
+        assert out.outcome == "merging"
+        await wait_for(lambda: h.gh.get_pr(final.number).state == "merged")
+        await wait_for(lambda: not h.rt._stages)  # noqa: SLF001
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 # -- closing ---------------------------------------------------------------------------------------
 
 
