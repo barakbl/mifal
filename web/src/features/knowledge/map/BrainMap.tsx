@@ -274,6 +274,11 @@ export function BrainMapView() {
             : q.isError ? (
               <div className="grid h-full place-items-center p-4">
                 <LoadError title="Could not load the brain map" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} testId="map-error" />
+                {scope === 'whole' && (
+                  <button type="button" data-testid="map-error-repo-only" className="mt-2 text-sm underline" onClick={() => setWhole(false)}>
+                    Show this repo only
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid h-full place-items-center p-4">

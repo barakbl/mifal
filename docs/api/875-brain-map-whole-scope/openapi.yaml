@@ -26,9 +26,15 @@ paths:
                 properties:
                   repo: {type: string}
                   scope: {type: string, enum: [repo, whole], default: repo}
-                  notes: {type: array, items: {type: object}}
+                  notes: {type: array, items: {type: object, description: 'Each note also carries health, paths and pending.'}}
                   links: {type: array, items: {type: object}}
                   positions: {type: object}
+                  together:
+                    description: Used-together pairs (#872 edges). Kept in both scopes; the planned removal (d1) was dropped.
+                    type: array
+                    items:
+                      type: object
+                      properties: {a: {type: string}, b: {type: string}, weight: {type: integer}}
               example:
                 repo: acme/app
                 scope: whole
