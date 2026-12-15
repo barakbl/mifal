@@ -371,6 +371,8 @@ export interface SplitProposal {
   paused: boolean
   workflows: string[]
   default_workflow: string | null
+  /** the workflows among `workflows` whose active version has no Spec review (#940) */
+  no_spec_review?: string[]
   /** the demo's screen -> screen transitions (empty for a design of one screen) */
   flows: Flow[]
   flows_note: string

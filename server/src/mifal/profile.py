@@ -513,6 +513,54 @@ def migrate_ci_node(project: Project, store: WorkflowStore) -> list[str]:
     return notes
 
 
+SPEC_NODE_NOTE = "Added the Spec review step (#940)"
+
+
+def workflows_without_spec_review(store: WorkflowStore, ids: list[str]) -> list[str]:
+    """The workflows among `ids` whose active version (else the latest) has no node running `agent-spec.md` (#940)."""
+    from .runtime.spec_review import has_spec_review
+
+    out: list[str] = []
+    for wf_id in ids:
+        try:
+            base = store.active(wf_id) or store.latest(wf_id)
+        except Exception as exc:  # noqa: BLE001 - one broken workflow must not hide the others
+            log.warning("spec review check: could not read %s: %s", wf_id, exc)
+            continue
+        if base is not None and not has_spec_review(base.graph):
+            out.append(wf_id)
+    return out
+
+
+def add_spec_review(project: Project, store: WorkflowStore, wf_id: str) -> tuple[int, bool]:
+    """Add the Spec review step to the workflow as a new version (active when the base was; the editor draft is kept).
+    `(version, changed)`; `changed` is False when the step is there already. `ValueError` for a graph that has not the
+    dev template's shape (`templates.add_spec_node`). The agent file is written when the repo has none."""
+    from .initialize import write_missing_seed_agents
+    from .templates import add_spec_node
+
+    meta = store.meta(wf_id)
+    base = store.active(wf_id) if meta.active_version else None
+    base = base or store.latest(wf_id)
+    if base is None:
+        raise ValueError(f"workflow {wf_id} has no version")
+    graph = add_spec_node(base.graph)
+    if graph is None:
+        from .runtime.spec_review import has_spec_review
+
+        if has_spec_review(base.graph):
+            return base.version, False
+        raise ValueError("this workflow is not shaped like the dev template (no Run tests step wired to an All reviews join)")
+    write_missing_seed_agents(project)
+    draft = store.draft(wf_id)
+    new = store.publish(wf_id, graph, note=SPEC_NODE_NOTE)  # publishing clears the editor draft: keep it
+    if draft is not None:
+        store.put_draft(wf_id, draft[0])
+    if meta.active_version == base.version:
+        store.set_active(wf_id, new.version)
+    return new.version, True
+
+
 def migrate_contract_node(project: Project, store: WorkflowStore) -> list[str]:
     """Dev workflows get the "Contract tests" step after Run tests as a new version (#624), as `migrate_ci_node` does for
     CI: only a graph with the dev template's shape changes (`templates.add_contract_node`); drafts and old versions stay.

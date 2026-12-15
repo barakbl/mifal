@@ -32,7 +32,7 @@ from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
-from .initialize import seed_repo
+from .initialize import seed_repo, write_missing_seed_agents
 from .old_layout import old_layout_problem
 from .repo_base import base_branch_of, refresh_staleness
 from .runtime.bus import EventBus, ScopedBus
@@ -409,6 +409,11 @@ class Hub:
         self._contexts[row.id] = ctx
         self._states[row.id] = ("ok", None)
         if ctx.runtime is not None:
+            try:  # #940: a built-in agent added after the repo was set up reaches it (write-if-absent)
+                for name in await self._io(write_missing_seed_agents, ctx.project):
+                    log.info("repo %s: wrote the built-in agent %s", row.id, name, extra={"repo": row.id})
+            except Exception:  # a failed write never keeps the runtime from starting
+                log.exception("repo %s: could not write the missing built-in agents", row.id, extra={"repo": row.id})
             await self._migrate_phase6(ctx)
             try:
                 await ctx.runtime.start()

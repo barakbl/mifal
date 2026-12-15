@@ -894,6 +894,7 @@ class RunExecutor:
                     await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
+            self._warn_without_spec_review()
             self._prefetch_baselines()
             await self._reverify()
             await self._apply_labels(on_start(trigger_label(self.workflow), final_label(self.workflow)))
@@ -905,6 +906,19 @@ class RunExecutor:
         r.started_at = now_iso()
         self._event("run.started", f"Run {r.seq} started")
         self._save()
+
+    def _warn_without_spec_review(self) -> None:
+        """#940: a design ticket on a workflow with no Spec review is never compared with the design: say so."""
+        from .design_state import DESIGN_MARKER_RE
+        from .spec_review import SPEC_WARNING, has_spec_review
+
+        r = self.record
+        if self._issue is None or self.workflow is None or DESIGN_MARKER_RE.search(self._issue.body or "") is None:
+            return
+        if has_spec_review(self.workflow) or SPEC_WARNING in r.warnings:
+            return
+        r.warnings.append(SPEC_WARNING)
+        self._event("warning", SPEC_WARNING)
 
     def _begin_resumed(self) -> None:
         r = self.record

@@ -493,6 +493,17 @@ export function useProposeSplit(number: number, option: string) {
   })
 }
 
+/** #940: add the Spec review step to a workflow (a new version, active when the old one was). */
+export function useAddSpecReview() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation<{ version: number; changed: boolean }, Error, string>({
+    mutationFn: (workflow) => api.addSpecReview(repo, workflow),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repo', repo] }),
+    onError: (e) => toast.error('Could not add the Spec review', { description: errText(e) }),
+  })
+}
+
 /** Create the docs PR and the tickets; the run ends when everything exists (the answer says what is missing otherwise). */
 export function useFinishDesign(number: number) {
   const repo = useRepoId()

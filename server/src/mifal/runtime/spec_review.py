@@ -18,6 +18,9 @@ from ..schemas import Finding, SpecRow, VerdictOutput
 from .design_wiring import _GAPS_RE, _tests_text
 
 SPEC_AGENT = "agent-spec.md"
+SPEC_WARNING = (
+    "This workflow has no Spec review: the result will not be compared with the design (docs/workflows.md, Spec review)."
+)
 #: the Run tests step gets this folder (`MIFAL_SPEC_SHOTS_DIR`): `<screen>--<state>/<viewport>-<theme>.png` + index.json
 SHOTS_DIR = "spec-shots"
 SHOTS_ENV = "MIFAL_SPEC_SHOTS_DIR"
@@ -37,6 +40,11 @@ class Req:
     id: str
     text: str
     verify: str = "screenshot"
+
+
+def has_spec_review(graph: Any) -> bool:
+    """Whether a node of the workflow graph runs the Spec review agent."""
+    return any(n.type == "agent" and is_spec_agent(getattr(n, "agent", None)) for n in graph.nodes)
 
 
 def is_spec_agent(agent: str | None) -> bool:

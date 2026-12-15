@@ -278,6 +278,10 @@ export function RunHeader({
         <p data-testid="run-merge-summary" className="text-sm font-medium break-words text-status-fail-text">{merge.summary}</p>
       )}
 
+      {(r.warnings ?? []).map((w) => (
+        <p key={w} role="status" data-testid="run-warning" className="rounded-lg bg-status-warn/10 px-3 py-2 text-sm break-words text-status-warn-text">{w}</p>
+      ))}
+
       <RunStory story={story} lead={outcome} onGotoStep={onGotoStep} />
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">

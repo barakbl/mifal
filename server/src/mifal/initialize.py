@@ -115,6 +115,18 @@ GITIGNORE_LINES = ("workflows/*/.draft.yaml", ".backup/")
 CONFIG_HEADER = "# mifal per-repo config. `runtime:` holds overrides of the global settings (see Settings).\n"
 
 
+def write_missing_seed_agents(project: Project) -> list[str]:
+    """Write the built-in agents the repo does not have yet (#940), so an agent added after the repo was set up reaches it.
+    Write-if-absent only: an existing file is never changed. Returns the names written."""
+    project.agents_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, text in _seed_files("agents"):
+        if not (project.agents_dir / name).exists():
+            _write_if_absent(project.agents_dir / name, text)
+            written.append(name)
+    return written
+
+
 def seed_repo(project: Project) -> list[str]:
     """Idempotently create the `.mifal/` layout, DB tables and built-in agents/checks/default workflow.
     Returns human notes for what was created (empty when everything was already there)."""
@@ -134,8 +146,7 @@ def seed_repo(project: Project) -> list[str]:
     _write_if_absent(project.mifal_dir / ".gitignore", GITIGNORE)
     ensure_gitignore(project)
 
-    for name, text in _seed_files("agents"):
-        _write_if_absent(project.agents_dir / name, text)
+    write_missing_seed_agents(project)
     for name, text in _seed_files("checks"):
         _write_if_absent(project.checks_dir / name, text, executable=True)
     notes += refresh_seed_agents(project)

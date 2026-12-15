@@ -446,3 +446,57 @@ def test_an_accept_as_is_made_during_the_check_is_not_overwritten_and_opens_no_t
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def _one_screen_design(h: Harness) -> None:
+    folder = h.root / "docs" / "design" / REF
+    folder.mkdir(parents=True)
+    (folder / "screenshots").mkdir()
+    (folder / "screenshots" / "index.json").write_text("[]")
+
+
+def test_design_ref_of_accepts_screenshots_without_flows(tmp_path):
+    h = make(tmp_path, design=False)
+    assert da.design_ref_of(h.rt, "Design: #12\n") is None
+    _one_screen_design(h)
+    assert da.design_ref_of(h.rt, "Design: #12\n") == REF
+    assert load_map(h.root, REF) == []
+
+
+def test_a_design_without_flows_is_checked_on_its_screenshots_only(tmp_path):
+    async def main():
+        h = make(tmp_path, design=False)
+        _one_screen_design(h)
+        seen: list = []
+        da.WALKER, da.REVIEWER = walker(set(), seen), reviewer([])
+        _, u = await last_child_closes(h)
+        await wait_for(lambda: h.gh.get_issue(u).state == "closed")
+        assert [ctx.flows for ctx in seen] == [[]]
+        assert da.state(h.rt, u)["status"] == da.PASSED
+        text = next(c for c in comments(h, u) if da.ACCEPTANCE_MARKER in c)
+        assert "No flow map: only the 1 screenshot(s)" in text
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_an_umbrella_that_is_not_checked_says_why_once_and_closes(tmp_path):
+    async def main():
+        h = make(tmp_path, design=False)
+        _, u = await last_child_closes(h)
+        assert h.gh.get_issue(u).state == "closed"
+        said = [c for c in comments(h, u) if da.NOT_CHECKED_MARKER in c]
+        assert len(said) == 1 and "no `docs/design/12-*` folder" in said[0]
+        await h.rt.sync_now()
+        assert len([c for c in comments(h, u) if da.NOT_CHECKED_MARKER in c]) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_an_umbrella_with_the_setting_off_says_so_and_a_plain_one_says_nothing(tmp_path):
+    h = make(tmp_path)
+    assert da.unchecked_reason(h.rt, "Design: #12\n", False) == "design acceptance is off in the settings"
+    assert da.unchecked_reason(h.rt, "Design: #12\n", True) is None
+    assert da.unchecked_reason(h.rt, "Design: #13\n", True) is not None
+    assert da.unchecked_reason(h.rt, "no marker", False) is None
