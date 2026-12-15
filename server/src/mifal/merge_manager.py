@@ -265,8 +265,13 @@ def _write_mark(engine: Engine, number: int, mark: dict[str, Any] | None) -> Non
 
 def latest_run(engine: Engine, number: int, workflow_id: str) -> RunRow | None:
     """The task's latest run on this board, by the board's rule (a rerun of the reviews doesn't count)."""
+    from .runtime import integration
+
+    st = integration.state(engine, number)  # an integrated umbrella in `merging`: its final PR's review run counts
+    final_pr = int(st["pr"]) if integration.phase_of(engine, number) == "merging" and st.get("pr") else None
     with Session(engine) as s:
-        rows = list(s.exec(select(RunRow).where(RunRow.issue_number == number, col(RunRow.kind) != "review")).all())
+        rows = list(s.exec(select(RunRow).where(RunRow.issue_number == number)).all())
+    rows = [r for r in rows if r.kind != "review" or (final_pr is not None and r.pr_number == final_pr)]
     rows = [r for r in rows if r.workflow_id in (None, workflow_id)]
     return max(rows, key=lambda r: r.seq) if rows else None
 
