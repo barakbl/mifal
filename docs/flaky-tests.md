@@ -177,6 +177,8 @@ occurrences, a log excerpt when there is one, the CI links and this document. It
 runs only when no other Ready task waits and never ahead of a person's tickets (`IssueRow.low_priority`; the scheduler
 and the board sort low-priority tasks last). Later flakes add a comment to the open ticket instead of opening another.
 When the ticket's PR merges the test's state becomes `fixed`.
+The "Not done?" check skips test-only fixes of flaky tests (a ticket with the `mifal:flaky-fix` marker, or the old
+"Fix flaky test" title): the fix is in the test itself. An empty diff still stops there.
 
 ### Quarantine
 

@@ -58,6 +58,16 @@ def marker_of(test_id: str) -> str:
     return MARKER.format(test_id.replace("--", "- -").replace(">", "&gt;"))
 
 
+def is_fix_ticket(title: str, body: str) -> bool:
+    """Is this a flaky-test fix ticket (any test id)? The marker comment in the body, or the title shape of tickets
+    from before the marker."""
+    if MARKER.split("{}")[0] in (body or ""):
+        return True
+    prefix, suffix = FIX_TITLE.split("{}")
+    t = (title or "").strip()
+    return t.startswith(prefix) and t.endswith(suffix) and len(t) > len(prefix) + len(suffix)
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
