@@ -7,14 +7,14 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import {
-  CameraIcon, CircleAlertIcon, ExpandIcon, GitCompareIcon, MonitorIcon, PaletteIcon,
+  CameraIcon, ExpandIcon, GitCompareIcon, MonitorIcon, PaletteIcon,
   RotateCcwIcon, CheckCircle2Icon, Columns2Icon, Loader2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { OverflowMenu } from './OverflowMenu'
 import { BriefChangedNote, RebuildButtons, RebuildDialog } from './RebuildOptions'
 import { rovingTabs } from './roving'
-import type { Pin, PlannedOption, StudioJob, StudioState } from '@/lib/api/types'
+import type { Pin, PlannedOption, StudioState } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { formatCost } from '@/lib/format-run'
 import { CompareView } from './CompareView'
@@ -33,11 +33,12 @@ import { ScreensList } from './ScreensList'
 import { UnreachedBox } from './UnreachedBox'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
-import { applyPreview, briefScreenStates, demoHash, focusSearch } from './pins'
+import { applyPreview, askDesignerText, briefScreenStates, demoHash, focusSearch } from './pins'
 import { FocusScreensList } from './FocusScreensList'
 import { useDemoBridge } from './useDemoBridge'
 import { compareDefault, latestVersion, nextVersion, versionLabel, VERSION_SELECT_CLASS } from './versions'
 import { landedLine, Working } from './Working'
+import { Failed, JobsList } from './JobParts'
 
 type View = 'demo' | 'shots'
 
@@ -50,16 +51,6 @@ function EmptyCard({ children }: { children: React.ReactNode }) {
         <PaletteIcon className="mx-auto size-6 text-muted-foreground" aria-hidden />
         {children}
       </div>
-    </div>
-  )
-}
-
-function Failed({ job, onRetry, retrying, retryLabel }: { job: StudioJob; onRetry: () => void; retrying: boolean; retryLabel: string }) {
-  return (
-    <div role="alert" data-testid="design-job-failed" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-3 text-sm text-status-fail-text">
-      <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">Job {job.id} ({job.kind}) failed{job.error ? `: ${job.error}` : ''}. It cost {formatCost(job.cost_usd)}.</span>
-      <Button variant="outline" size="sm" className="max-md:h-11" disabled={retrying} onClick={onRetry} data-testid="design-job-retry">{retryLabel}</Button>
     </div>
   )
 }
@@ -97,26 +88,6 @@ function OptionPending({ number, state, option, parked }: { number: number; stat
         </EmptyCard>
       )}
     </div>
-  )
-}
-
-function JobsList({ jobs }: { jobs: StudioJob[] }) {
-  const mine = jobs.filter((j) => j.option)
-  if (mine.length === 0) return null
-  return (
-    <details data-testid="design-jobs" className="rounded-xl border bg-card p-3 text-sm">
-      <summary className="cursor-pointer font-medium max-md:py-2">Jobs and costs ({mine.length})</summary>
-      <ul className="mt-2 space-y-1">
-        {mine.map((j) => (
-          <li key={j.id} data-testid={`job-${j.id}`} className="flex flex-wrap items-center gap-x-3 text-xs">
-            <span className="font-mono">{j.id}</span>
-            <span>{j.kind}{j.version ? ` → ${j.version}` : ''}</span>
-            <span className={j.status === 'failed' ? 'text-status-fail-text' : 'text-muted-foreground'}>{j.status}</span>
-            <span className="ml-auto tabular-nums">{j.status === 'running' ? `up to ${formatCost(j.cap_usd)}` : formatCost(j.cost_usd)}</span>
-          </li>
-        ))}
-      </ul>
-    </details>
   )
 }
 
@@ -351,12 +322,6 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
       <JobsList jobs={state.jobs} />
     </div>
   )
-}
-
-/** The chat message that asks the designer to make every screen and state open from its link (the build defect). */
-function askDesignerText(unreached: string[]): string {
-  const which = unreached.length > 0 ? ` Not reached now: ${unreached.join(', ')}.` : ''
-  return `Make every screen and state of the brief open from the URL hash, as #screen=<slug>&state=<slug> (slugs are the lower-case, dash-separated names in the brief), and keep the state switcher marked data-mifal-scaffold.${which}`
 }
 
 export function Canvas({ number, state }: { number: number; state: StudioState }) {

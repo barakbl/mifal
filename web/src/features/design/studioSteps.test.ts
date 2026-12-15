@@ -29,6 +29,12 @@ describe('deriveSteps', () => {
     expect(state({ ...ready, openChanges: 1 }).refine).toBe('current')
     expect(state({ ...ready, busy: true }).build).toBe('current')
   })
+  it('an Apply job keeps Refine current and open: only a build job takes the Build step back', () => {
+    const apply = state({ ...ready, busy: true, building: false })
+    expect(apply.build).toBe('done')
+    expect(apply.refine).toBe('current')
+    expect(state({ ...ready, busy: true, building: true }).build).toBe('current')
+  })
   it('a not started step says what unlocks it, Finish is never locked', () => {
     const steps = deriveSteps(base)
     expect(steps.find((s) => s.id === 'build')?.locked).toBe('Plan the options first.')

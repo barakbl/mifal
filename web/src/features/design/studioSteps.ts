@@ -24,6 +24,8 @@ export interface StudioInput {
   hasOption: boolean
   /** a build or apply job is running */
   busy: boolean
+  /** a build job is running: an Apply does not take the Build step back (Refine shows its progress). Defaults to `busy`. */
+  building?: boolean
   /** approved or not-needed screens, and all screens */
   screensDone: number
   screensTotal: number
@@ -51,7 +53,7 @@ export function deriveSteps(i: StudioInput): StepInfo[] {
   const complete: Record<Exclude<StepId, 'finish'>, boolean> = {
     brief: i.briefApproved,
     options: i.planned,
-    build: i.built > 0 && !i.busy,
+    build: i.built > 0 && !(i.building ?? i.busy),
     refine: i.hasOption && i.openChanges === 0 && !i.busy,
     approve: i.screensTotal > 0 && i.screensDone >= i.screensTotal,
   }

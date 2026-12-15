@@ -1,5 +1,5 @@
 // The Approve step's grid: one card per screen, built from the screens list and the finish gate (pure, no fetching).
-import type { FinishGate, ScreenStatus, ScreensState } from '@/lib/api/types'
+import type { FinishGate, ReviewBadgeName, ScreenStatus, ScreensState } from '@/lib/api/types'
 
 export type CardFilter = 'all' | 'to-approve' | 'reopened' | 'no-shot' | 'not-needed'
 export type CardKind = 'to-approve' | 'reopened' | 'no-shot' | 'not-needed' | 'approved'
@@ -16,6 +16,8 @@ export interface ScreenCard {
   file: string | null
   version: string
   missing: MissingShot[]
+  /** the review badge of the screen (null: not reviewed) */
+  review: ReviewBadgeName | null
 }
 
 const REOPENED = /^changed by (v\d+)/i
@@ -36,7 +38,7 @@ export function cardsOf(screens: ScreensState | undefined, gate: FinishGate | un
     const shot = s.states.find((x) => x.reached && x.file) ?? null
     return {
       screen: s.screen, kind, reopenedBy: by, reason: s.reason, openItems: s.open_items,
-      file: shot?.file ?? null, version: s.version || screens?.version || '', missing: mine,
+      file: shot?.file ?? null, version: s.version || screens?.version || '', missing: mine, review: s.review ?? null,
     }
   })
 }

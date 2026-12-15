@@ -302,3 +302,19 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     hooks = item.config.pluginmanager.hook
     hooks.pytest_timeout_cancel_timer(item=item)
     hooks.pytest_timeout_set_timer(item=item, settings=settings)
+
+
+@pytest.fixture
+def real_auto_review() -> None:
+    """Ask for this fixture to keep the design studio's automatic review after an Apply (tests/test_design_settings.py)."""
+
+
+@pytest.fixture(autouse=True)
+def _no_auto_review(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review after an Apply starts reviewers by itself: the other design tests count jobs and versions, so it is off
+    unless the test asks for `real_auto_review`."""
+    if "real_auto_review" in request.fixturenames:
+        return
+    from mifal import design_auto_review as aur
+
+    monkeypatch.setattr(aur, "start_if_on", lambda *_a, **_k: None)

@@ -37,6 +37,8 @@ SHOT_OVERRIDES_JSON = "shot-overrides.json"
 APPROVALS_JSON = "approvals.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
+#: {auto_review: bool}: the design's settings (schemas/design_settings.py)
+SETTINGS_JSON = "settings.json"
 
 #: what a demo may hold (the same types the server serves) and how big it may get
 DEMO_EXTENSIONS = (".html", ".css", ".js", ".svg", ".png", ".json", ".woff2")

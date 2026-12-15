@@ -284,6 +284,7 @@ export interface ScreenStatus {
   version: string
   states: ScreenStateShots[]
   open_items: number
+  review?: import('./design-review').ReviewBadgeName | null; reviewed_in?: string
 }
 export interface ScreensState { screens: ScreenStatus[]; version: string }
 /** The answer to one open question of the brief: text, or "Coder decides" with an optional constraint. */
@@ -291,7 +292,7 @@ export interface AnswerItem { question: string; answer: string; coder_decides: b
 export interface SaveAnswersRequest { answers: AnswerItem[] }
 export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
-export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState }
+export interface ReviewState { review: ReviewInfo | null; findings: Pin[]; gate: FinishGate; shots: ShotsState; auto?: boolean }
 export type DecisionAction = 'approve' | 'reject' | 'carry' | 'reopen'
 export interface DecisionRequest { action: DecisionAction; reason?: string }
 export interface BulkDecisionRequest { action: DecisionAction; pin_ids: string[]; reason?: string }
@@ -319,7 +320,6 @@ export interface DesignProfileState {
 }
 
 // -- finish: split editor, docs PR, tickets (design_finish.py) ------------------------------------------------
-
 export interface SplitScreen { screen: string; state: string }
 export type FlowKind = 'navigate' | 'open' | 'back' | 'queue'
 /** One transition of the demo (`flows.json`): clicking `from.element` on `from` leads to `to`. */

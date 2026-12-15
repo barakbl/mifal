@@ -24,6 +24,7 @@ import { OpenQuestions } from './OpenQuestions'
 import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
+import { RefineStep } from './RefineStep'
 import { OptionCards } from './OptionCards'
 import { FinishDialog } from './FinishDialog'
 import { FinishPopup, type FinishState } from './FinishPopup'
@@ -196,6 +197,7 @@ export default function DesignStudioPage() {
   const builtIds = (s?.options ?? []).filter((o) => o.versions.length > 0).map((o) => o.id)
   const picked = plan.data?.picked ?? null
   const gateOption = picked && builtIds.includes(picked) ? picked : builtIds.length === 1 ? builtIds[0] : null
+  const planned = plan.data?.rounds.flatMap((r) => r.options).find((o) => o.id === gateOption)
   const needsPick = builtIds.length > 1 && gateOption === null && !plan.isPending
   const noUi = brief.data?.has_ui === false
   const planNow = plan.data ?? planFromState(s?.options ?? [])
@@ -219,6 +221,7 @@ export default function DesignStudioPage() {
     failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
     hasOption: gateOption !== null,
     busy: s?.jobs.some((j) => j.status === 'running') ?? false,
+    building: s?.jobs.some((j) => j.status === 'running' && j.kind === 'build') ?? false,
     screensDone: screens.filter((x) => x.status === 'approved' || x.status === 'not needed').length,
     screensTotal: screens.length,
     noShot: gateQ.data?.missing_shots?.length ?? 0,
@@ -335,7 +338,11 @@ export default function DesignStudioPage() {
                 number={number} state={s} options={roundOptions} picked={roundOptions.some((o) => o.id === picked) ? picked : null}
                 picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')} briefChanged={plan.data?.brief_changed === true}
               />
-            ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && <Canvas number={number} state={s} />
+            ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && (
+              shellOn && shown === 'refine' && gateOption !== null && latest !== ''
+                ? <RefineStep number={number} state={s} option={gateOption} name={planned?.name} direction={planned?.direction} versions={s.options.find((o) => o.id === gateOption)?.versions ?? []} onGo={goStep} />
+                : <Canvas number={number} state={s} />
+            )
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
           {shellOn && s && (

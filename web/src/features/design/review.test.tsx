@@ -162,7 +162,6 @@ describe('the review', () => {
     expect(screen.getByTestId('pin-p2')).toHaveTextContent('Blocking')
     expect(screen.getByTestId('pin-where-p2')).toHaveTextContent('Main screen · Empty · 360')
     expect(screen.getByTestId('pin-text-p1')).toHaveTextContent('finding p1')
-    expect(screen.getByTestId('review-gate-blocked')).toHaveTextContent('2 findings not decided yet')
     await userEvent.click(screen.getByTestId('approve-p2'))
     await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'approve' }))
   })
@@ -313,8 +312,6 @@ describe('deciding without twenty dialogs (#500)', () => {
     m.getDesignReview.mockResolvedValue({ ...state, review: { ...state.review!, id: 'r3', findings: 2, bumped: 1, dropped: 0, previous: 'r2' } })
     renderPage()
     expect(await screen.findByTestId('review-round')).toHaveTextContent('Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided')
-    expect(screen.getByTestId('review-gate-ok')).toBeInTheDocument()
-    expect(screen.getByTestId('review-gate-carried')).toHaveTextContent('5 non-blocking findings will be carried into the dev tickets')
   })
 
   it('lists the build warnings apart from the findings and offers a retake or a fix by the designer', async () => {

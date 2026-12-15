@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, HttpError, qk } from '@/lib/api/client'
+import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
   PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan,
@@ -293,6 +293,32 @@ export function useStartReview(number: number, option: string, version: string) 
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
     },
     onError: (e) => toast.error('Could not start the review', { description: errText(e) }),
+  })
+}
+
+/** The "Auto review" switch: a review starts by itself after each Apply. Stored per design; every review answer carries it. */
+export function useSetAutoReview(number: number, option: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api.putDesignSettings(repo, number, { auto_review: on }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] }),
+    onError: (e) => toast.error('Could not change the review setting', { description: errText(e) }),
+  })
+}
+
+/** Does the version's demo open? A plain GET of its page: a 404 or 500 is "the demo did not load" (the frame cannot say). */
+export function useDemoLoads(number: number, option: string, version: string, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<boolean>({
+    queryKey: [...qk.review(repo, number, option, version).slice(0, -1), 'demo-loads'],
+    queryFn: async () => {
+      const res = await fetch(designUrl(repo, number, option, version), { credentials: 'same-origin' })
+      return res.ok
+    },
+    enabled,
+    retry: false,
+    staleTime: 30_000,
   })
 }
 
