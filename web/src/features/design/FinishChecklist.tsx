@@ -9,7 +9,7 @@ export function FinishChecklist({ items, hrefFor }: { items: ChecklistItem[]; hr
   const missing = items.filter((i) => !i.done)
   const [open, setOpen] = useState(false)
   return (
-    <aside aria-label="Before Finish" data-testid="finish-checklist" data-tour="missing" data-complete={missing.length === 0} className="rounded-xl border bg-card md:sticky md:top-20">
+    <aside aria-label="Before Finish" data-testid="finish-checklist" data-tour="missing" data-complete={missing.length === 0} className="rounded-xl border bg-card">
       <button
         type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         className="flex min-h-11 w-full items-center gap-2 px-3.5 py-2.5 text-left md:pointer-events-none"

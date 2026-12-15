@@ -196,11 +196,10 @@ describe('a built demo', () => {
     await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
   })
 
-  it('shows an empty changes list that points to the focus view, and has no chat here, and Apply is disabled with its hint', async () => {
+  it('shows an empty changes list that points to the focus view, and Apply is disabled with its hint', async () => {
     two()
     renderPage()
     expect(await screen.findByTestId('pins-empty')).toHaveTextContent('full screen')
-    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
     expect(screen.getByTestId('apply-changes')).toBeDisabled()
     expect(screen.getByTestId('apply-hint')).toHaveTextContent('Approve changes on the list')
     expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()

@@ -34,9 +34,8 @@ test.describe('design focus view', () => {
 
     // the studio page is the overview: a link opens the focus view in a new tab
     await page.goto(rp(`/design/${ISSUE}`))
-    await expect(page.getByTestId('screens-list')).toContainText('Main screen · Error')
-    await expect(page.getByTestId('chat-panel')).toHaveCount(0)
-    await expect(page.getByTestId('apply-changes')).toHaveCount(0)
+    await expect(page.locator('section[data-testid="screens-list"]')).toContainText('Main screen · Error')
+    await expect(page.getByTestId('chat-dock')).toBeVisible()
     const [tab] = await Promise.all([context.waitForEvent('page'), page.getByTestId('open-focus').click()])
     await tab.waitForLoadState()
     await expect(tab).toHaveURL(/\/design\/61\/view\?option=a&version=v1$/)
