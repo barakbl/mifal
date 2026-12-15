@@ -123,6 +123,35 @@ describe('ModelEffortSheet', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
+  it('keeps Confirm disabled while the price is loading and enabled once it arrives', async () => {
+    let resolve: (e: ModelEstimate) => void = () => {}
+    m.getModelEstimate.mockReturnValue(new Promise<ModelEstimate>((r) => { resolve = r }))
+    renderApp(<ModelEffortSheet number={7} open onOpenChange={() => {}} />, at)
+    const model = await screen.findByRole('slider', { name: 'Model' })
+    model.focus()
+    await userEvent.keyboard('{End}')
+    await userEvent.click(screen.getByTestId('model-save'))
+    expect(await screen.findByTestId('model-confirm-ok')).toBeDisabled()
+    act(() => resolve(HISTORY))
+    await waitFor(() => expect(screen.getByTestId('model-confirm-ok')).toBeEnabled())
+  })
+
+  it('keeps Confirm enabled when the price fails, with a Retry that asks again', async () => {
+    m.getModelEstimate.mockRejectedValue(new Error('boom'))
+    renderApp(<ModelEffortSheet number={7} open onOpenChange={() => {}} />, at)
+    const model = await screen.findByRole('slider', { name: 'Model' })
+    model.focus()
+    await userEvent.keyboard('{End}')
+    await userEvent.click(screen.getByTestId('model-save'))
+    const retry = await screen.findByTestId('model-estimate-retry')
+    expect(screen.getByTestId('model-confirm-ok')).toBeEnabled()
+    const calls = m.getModelEstimate.mock.calls.length
+    m.getModelEstimate.mockResolvedValue(HISTORY)
+    await userEvent.click(retry)
+    await waitFor(() => expect(m.getModelEstimate.mock.calls.length).toBeGreaterThan(calls))
+    await waitFor(() => expect(screen.getByTestId('model-confirm-estimate')).toHaveTextContent('Coder ≈ $0.90'))
+  })
+
   it('says so when the price comes from the price ratio, and when the change is cheaper', async () => {
     m.getIssueModel.mockResolvedValue({ ...DEFAULT, model: 'opus', effective_model: 'opus', effective_effort: 'high', effort: 'high' })
     m.getModelEstimate.mockResolvedValue({ from_usd: 4.5, to_usd: 0.9, basis: 'price_ratio', from_samples: 2, to_samples: 0, cheaper: true })

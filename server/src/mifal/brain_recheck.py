@@ -255,6 +255,20 @@ def queue_no_evidence(engine: Engine, vault: Vault, repo: str, now: datetime | N
     return queued
 
 
+def enqueue_manual(engine: Engine, note_id: str) -> bool:
+    """"Re-check now" in the map panel: queue the note with the reason `manual`. False when it already waits."""
+    with Session(engine) as s:
+        made = _queue(s, note_id, "manual", None, [])
+        s.commit()
+    return made
+
+
+def queue_position(engine: Engine, note_id: str) -> int:
+    """1-based place of the note in the queue (0 when it is not queued)."""
+    ids = [d.note_id for d in due(engine, limit=10_000)]
+    return ids.index(note_id) + 1 if note_id in ids else 0
+
+
 def open_note_ids(engine: Engine) -> set[str]:
     with Session(engine) as s:
         return {r.note_id for r in s.exec(select(BrainRecheck).where(BrainRecheck.done_at == None)).all()}  # noqa: E711

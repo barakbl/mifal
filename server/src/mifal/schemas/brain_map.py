@@ -60,3 +60,59 @@ class BrainMapPositionsRequest(BaseModel):
     """Note id → position to save, or null to forget it (reset the layout)."""
 
     positions: dict[str, BrainMapPosition | None] = Field(max_length=_POSITIONS_MAX)
+
+
+class BrainNoteUse(BaseModel):
+    """One agent step that was shown, inlined, opened or cited the note."""
+
+    ticket: str = ""
+    run: str = ""
+    step: str = ""
+    role: str = ""
+    how: str = "opened"  # shown | inlined | opened | cited
+    at: str | None = None
+
+
+class BrainNoteVersion(BaseModel):
+    commit: str
+    date: str = ""
+    msg: str = ""
+    diff: str = ""
+
+
+class BrainNoteRecheck(BaseModel):
+    date: str = ""
+    result: str = ""  # confirmed | rewrite | retire
+    reason: str = ""  # paths | evidence | command | no-evidence | manual
+    commit: str | None = None
+
+
+class BrainNoteRelated(BaseModel):
+    id: str
+    title: str = ""
+    weight: int = 1
+    label: str = ""
+
+
+class BrainNoteDetail(BaseModel):
+    """Everything the map's side panel shows for one note (docs/brain.md, Map side panel)."""
+
+    note: BrainMapNote
+    body_md: str = ""
+    why: str = ""
+    solves: str = ""
+    trigger: str = ""
+    evidence: list[str] = Field(default_factory=list)
+    runs: int = 0
+    paths: list[str] = Field(default_factory=list)
+    pending: str | None = None  # added | modified | deleted
+    uses: list[BrainNoteUse] = Field(default_factory=list)
+    history: list[BrainNoteVersion] = Field(default_factory=list)
+    log: list[str] = Field(default_factory=list)
+    rechecks: list[BrainNoteRecheck] = Field(default_factory=list)
+    links_out: list[BrainMapLink] = Field(default_factory=list)
+    links_in: list[BrainMapLink] = Field(default_factory=list)
+    broken: list[str] = Field(default_factory=list)
+    together: list[BrainNoteRelated] = Field(default_factory=list)
+    same_source: list[BrainNoteRelated] = Field(default_factory=list)
+    same_paths: list[BrainNoteRelated] = Field(default_factory=list)

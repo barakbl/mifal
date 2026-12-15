@@ -404,7 +404,19 @@ def test_the_walker_kills_an_app_that_ignores_sigterm(tmp_path, monkeypatch):
     asyncio.run(main())
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
-        os.killpg(pid, 0)  # the whole group is gone, `sleep` included
+        os.kill(pid, 0)  # the shell was killed and reaped by the walker
+
+    # The orphaned `sleep` is killed too, but stays a zombie (still in the group) until init reaps it,
+    # which can take a moment: poll with a deadline.
+    end = time.monotonic() + 10
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            break  # the whole group is gone, `sleep` included
+        if time.monotonic() >= end:
+            pytest.fail("the app's process group is still alive")
+        time.sleep(0.05)
 
 
 def test_an_accept_as_is_made_during_the_check_is_not_overwritten_and_opens_no_ticket(tmp_path):

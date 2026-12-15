@@ -15,8 +15,8 @@ export function HopsControl({ hops, onHops, className }: { hops: Hops; onHops: (
 }
 
 /** Focus mode on desktop: where you are (Map › repo › type › note), how far to look and the way back. */
-export function FocusBar({ note, whole, shown, hops, onHops, onExit }: {
-  note: BrainMapNote; whole: boolean; shown: number; hops: Hops; onHops: (h: Hops) => void; onExit: () => void
+export function FocusBar({ note, whole, shown, hops, onHops, onExit, onOpen }: {
+  note: BrainMapNote; whole: boolean; shown: number; hops: Hops; onHops: (h: Hops) => void; onExit: () => void; onOpen?: () => void
 }) {
   return (
     <div
@@ -37,6 +37,7 @@ export function FocusBar({ note, whole, shown, hops, onHops, onExit }: {
       </Breadcrumb>
       <HopsControl hops={hops} onHops={onHops} className="w-fit" />
       <span className="text-xs text-muted-foreground" data-testid="focus-count">{shown} note{shown === 1 ? '' : 's'} in reach</span>
+      {onOpen && <Button variant="outline" size="sm" className="h-8" onClick={onOpen} data-testid="focus-open">Open note</Button>}
       <Button variant="ghost" size="sm" className="h-8 gap-1" onClick={onExit} data-testid="focus-exit"><XIcon /> Exit focus</Button>
     </div>
   )

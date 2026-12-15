@@ -30,7 +30,7 @@ function LinkList({ title, notes, onPick }: { title: string; notes: BrainMapNote
 
 /** Phone: tapping a box opens this bottom sheet (focus mode on a small screen). The map stays usable behind it, a swipe
  *  down or Esc closes it and ends focus. */
-export function NoteSheet({ note, whole, outgoing, incoming, hops, onHops, onFocus, onExit }: {
+export function NoteSheet({ note, whole, outgoing, incoming, hops, onHops, onFocus, onExit, onOpen }: {
   note: BrainMapNote | null
   whole: boolean
   outgoing: BrainMapNote[]
@@ -39,6 +39,7 @@ export function NoteSheet({ note, whole, outgoing, incoming, hops, onHops, onFoc
   onHops: (h: Hops) => void
   onFocus: (id: string) => void
   onExit: () => void
+  onOpen?: () => void
 }) {
   const health = note ? healthOf(note) : []
   const used = note ? usageOf(note) : 0
@@ -64,6 +65,7 @@ export function NoteSheet({ note, whole, outgoing, incoming, hops, onHops, onFoc
             </div>
             <div className="flex items-center gap-2">
               <HopsControl hops={hops} onHops={onHops} className="min-w-0 flex-1" />
+              {onOpen && <Button variant="outline" size="sm" className="h-9" onClick={onOpen} data-testid="sheet-open">Open note</Button>}
               <Button variant="outline" size="sm" className="h-9 gap-1" onClick={onExit} data-testid="sheet-exit"><XIcon /> Exit focus</Button>
             </div>
             <LinkList title="Links to" notes={outgoing} onPick={onFocus} />

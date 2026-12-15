@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, brain_map, brain_map_edges, brain_map_whole, brain_recheck
+from .. import brain, brain_index, brain_map, brain_map_edges, brain_map_whole, brain_note, brain_recheck
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
@@ -20,6 +20,7 @@ from ..schemas import (
     BrainMapPositionsRequest,
     BrainMapTogether,
     BrainNote,
+    BrainNoteDetail,
     BrainPending,
     BrainRemoveRequest,
     BrainRetiredNote,
@@ -179,6 +180,37 @@ async def put_map_positions(body: BrainMapPositionsRequest, request: Request) ->
         return await asyncio.to_thread(brain_map.save_positions, ctx.project, repo, body.positions)
     except ValueError as exc:
         raise ApiError(422, str(exc), "too_many_positions") from exc
+
+
+@router.post("/notes/{note_id:path}/recheck", status_code=202)
+async def recheck_note(note_id: str, request: Request) -> dict[str, bool | int]:
+    """"Re-check now": queue the note for the librarian's re-check (reason `manual`). Idempotent while one is open."""
+    ctx = ctx_of(request)
+    repo = repo_name(ctx)
+    if not repo or not brain_note.valid_id(note_id) or not (note_id.startswith(f"repos/{repo}/") or note_id.startswith("topics/")):
+        raise ApiError(404, f"{note_id} is not a note of this repo", "not_found")
+    vault = vault_of(ctx)
+    if not (vault.path / ".git").exists() or not any(n.id == note_id for n in await asyncio.to_thread(brain_index.list_notes, vault)):
+        raise ApiError(404, f"{note_id} is not a note of this repo", "not_found")
+    queued = await asyncio.to_thread(brain_recheck.enqueue_manual, ctx.engine, note_id)
+    position = await asyncio.to_thread(brain_recheck.queue_position, ctx.engine, note_id)
+    ctx.bus.brain()
+    return {"queued": queued, "position": position}
+
+
+@router.get("/notes/{note_id:path}")
+async def get_note(note_id: str, request: Request) -> BrainNoteDetail:
+    """One note for the map's side panel. Read-only."""
+    ctx = ctx_of(request)
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    found = None
+    if repo and (vault.path / ".git").exists():
+        found = await asyncio.to_thread(
+            brain_note.detail, vault, repo, note_id, lambda ns: _with_use(ctx, ns), ctx.engine, RuntimePaths(ctx.project).root,
+        )
+    if found is None:
+        raise ApiError(404, f"{note_id} is not in the vault", "not_found")
+    return found
 
 
 @router.get("/search")

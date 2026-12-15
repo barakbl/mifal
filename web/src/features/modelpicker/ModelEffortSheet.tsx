@@ -48,7 +48,12 @@ function SheetBody({ number, data, tip, onClose }: { number: number; data: Issue
         </p>
         <div className="flex flex-col gap-1 rounded-lg bg-muted/60 p-3 text-sm" data-testid="model-confirm-estimate" aria-live="polite">
           {est.isPending && <span className="text-muted-foreground">Estimating the price…</span>}
-          {est.isError && <span className="text-muted-foreground">The price estimate is not available.</span>}
+          {est.isError && (
+            <span className="text-muted-foreground">
+              The price estimate is not available.{' '}
+              <button type="button" className="underline underline-offset-2" data-testid="model-estimate-retry" onClick={() => { void est.refetch() }}>Retry</button>
+            </span>
+          )}
           {est.data && estimateLines(est.data, from, to).map((l) => <span key={l}>{l}</span>)}
         </div>
         <p className="text-xs text-muted-foreground">{APPLIES_NEXT} It covers the Coder and all its fix rounds; the Planner and the reviewers keep their models.</p>
@@ -56,7 +61,7 @@ function SheetBody({ number, data, tip, onClose }: { number: number; data: Issue
           <Button variant="outline" className="max-md:h-11" data-testid="model-confirm-back" onClick={() => setConfirming(false)}>Back</Button>
           <Button
             className="max-md:h-11"
-            disabled={set.isPending}
+            disabled={set.isPending || est.isPending}
             data-testid="model-confirm-ok"
             onClick={() => set.mutate({ model, effort }, { onSuccess: onClose })}
           >

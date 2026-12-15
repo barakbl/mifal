@@ -20,7 +20,8 @@ import { NO_FILTERS, filtersOn, healthMap, passes, type Filters } from './health
 import { MapToolbar } from './MapToolbar'
 import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
-import { ClusterNode, NoteNode } from './NoteNode'
+import { ClusterNode, NoteNode, OpenNote, SelectedNote } from './NoteNode'
+import { NotePanel } from './NotePanel'
 import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf, repoOf } from './style'
 import './map.css'
 
@@ -94,7 +95,7 @@ function Canvas({ map, kinds, focus, onNote }: { map: BrainMapData; kinds: Reado
 }
 
 /** The map once it has notes: search, filters and edge toggles over the canvas. */
-function MapLoaded({ map, whole, onWhole }: { map: BrainMapData; whole: boolean; onWhole: (on: boolean) => void }) {
+function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapData; whole: boolean; onWhole: (on: boolean) => void; selected: string | null; onSelect: (id: string | null) => void }) {
   const rf = useReactFlow()
   const phone = useIsMobile()
   const [focus, setFocus] = useState<Focus | null>(null)
@@ -169,11 +170,15 @@ function MapLoaded({ map, whole, onWhole }: { map: BrainMapData; whole: boolean;
       />
       <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] max-md:order-4 md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
         <ArrowDefs />
-        <MapDecor.Provider value={decor}>
-          <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} />
-        </MapDecor.Provider>
+        <SelectedNote.Provider value={selected}>
+          <OpenNote.Provider value={onSelect}>
+            <MapDecor.Provider value={decor}>
+              <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} />
+            </MapDecor.Provider>
+          </OpenNote.Provider>
+        </SelectedNote.Provider>
         {focused && !phone && reach && (
-          <FocusBar note={focused} whole={whole} shown={reach.ids.size} hops={focus!.hops} onHops={(h) => focusOn(focused.id, h)} onExit={exitFocus} />
+          <FocusBar note={focused} whole={whole} shown={reach.ids.size} hops={focus!.hops} onHops={(h) => focusOn(focused.id, h)} onExit={exitFocus} onOpen={() => onSelect(focused.id)} />
         )}
         {hidden && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center p-4">
@@ -188,7 +193,7 @@ function MapLoaded({ map, whole, onWhole }: { map: BrainMapData; whole: boolean;
       {phone && (
         <NoteSheet
           note={focused} whole={whole} outgoing={sheetLinks.out} incoming={sheetLinks.inc} hops={focus?.hops ?? 1}
-          onHops={(h) => focus && focusOn(focus.id, h)} onFocus={(id) => focusOn(id)} onExit={exitFocus}
+          onHops={(h) => focus && focusOn(focus.id, h)} onFocus={(id) => focusOn(id)} onExit={exitFocus} onOpen={() => focus && onSelect(focus.id)}
         />
       )}
     </>
@@ -242,11 +247,26 @@ export function BrainMapView() {
   const q = useBrainMap(true, scope)
   const map = q.data
   const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
+  const selected = params.get('note')
+  const select = useCallback((id: string | null) => {
+    setParams((p) => {
+      const next = new URLSearchParams(p)
+      if (id) next.set('note', id)
+      else next.delete('note')
+      return next
+    })
+  }, [setParams])
+  const close = useCallback(() => {
+    const id = selected
+    select(null)
+    // the box that opened the panel gets the focus back
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="map-note"][data-id="${CSS.escape(id)}"]`)?.focus())
+  }, [selected, select])
   return (
     <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
       {map && !empty && !q.isError ? (
         <ReactFlowProvider>
-          <MapLoaded key={`${map.repo}:${scope}`} map={map} whole={scope === 'whole'} onWhole={setWhole} />
+          <MapLoaded key={`${map.repo}:${scope}`} map={map} whole={scope === 'whole'} onWhole={setWhole} selected={selected} onSelect={select} />
         </ReactFlowProvider>
       ) : (
         <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
@@ -268,6 +288,7 @@ export function BrainMapView() {
             )}
         </div>
       )}
+      <NotePanel noteId={map && !empty ? selected : null} onSelect={select} onClose={close} />
     </section>
   )
 }

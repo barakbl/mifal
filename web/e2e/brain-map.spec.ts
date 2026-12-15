@@ -167,6 +167,7 @@ const zoomIn = async (page: Page, times: number) => {
 /** The fixture with health flags on notes, by their place in the list (0 is the hub). */
 function flagged(count: number, flags: Record<number, string[]>) {
   const data = fixture(count)
+  for (const n of data.notes) n.health = [] // only the flags given here count
   for (const [i, health] of Object.entries(flags)) data.notes[Number(i)].health = health
   return data
 }
@@ -350,7 +351,10 @@ test.describe('brain map', () => {
     await expect(notes(page).first()).toBeVisible()
     await expect(page.getByTestId('knowledge-map').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     await notes(page).first().click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // a click focuses the box (#875); "Open note" opens the side panel (#873): it has no edit controls, and neither is a write
+    await page.getByTestId('focus-open').click()
+    await expect(page.getByTestId('note-panel')).toBeVisible()
+    await expect(page.getByTestId('note-panel').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     expect(stub.calls.filter((m) => m !== 'GET')).toEqual([])
   })
 
@@ -478,7 +482,7 @@ test.describe('brain map', () => {
   })
 
   test('R8 map, one repo, all healthy: no health counts', async ({ page }) => {
-    await stubMap(page, fixture(12))
+    await stubMap(page, flagged(12, {}))
     await openMap(page)
     await expect(notes(page)).toHaveCount(13)
     await expect(page.getByTestId('health-ok')).toContainText('All 12 notes healthy')
@@ -487,7 +491,7 @@ test.describe('brain map', () => {
   })
 
   test('R11 health strip, all healthy', async ({ page }) => {
-    await stubMap(page, fixture(12))
+    await stubMap(page, flagged(12, {}))
     await openMap(page)
     const strip = page.getByTestId('health-strip')
     await expect(strip).toContainText('acme/app')
@@ -515,10 +519,10 @@ test.describe('brain map', () => {
     const stale = page.getByTestId('health-stale')
     await stale.click()
     await expect(stale).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(10) // 13 boxes, 2 stale, the hub stays
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(11) // 13 boxes, 2 stale (the hub has no flag, so it dims too)
     await expect(page.locator('[data-testid="map-note"][data-health~="stale"]:not([data-dimmed])')).toHaveCount(2)
     await page.getByTestId('health-pending').click() // any of the chosen
-    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(8)
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(9)
     await expect(page.getByText('any of these')).toBeVisible()
     await page.getByTestId('health-pending').click()
     await shoot(page, ['R10'], 'filter-active', () => refit(page), STRIP)

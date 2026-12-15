@@ -332,7 +332,9 @@ It is read-only; editing and retiring stay in the pending-diff flow.
   counters of §11) plus the `topics/` notes they link to; each has a `cluster` (its type folder: hub, how-to-run, gotcha,
   convention, decision, topic, note). `links` come from the index (`src` is the linking note, `dst` is `?target` and
   `broken: true` when the link does not resolve). `?scope=whole` (default `repo`) answers with the notes of every repo and
-  the shared topics, `scope: "whole"` and no positions: the web draws each repo as a cluster (Whole brain toggle).
+  the shared topics, `scope: "whole"` and no positions: the web draws each repo as a cluster (Whole brain toggle). The
+  response keeps `together` (the used-together edges of #872 read it), so the planned removal (d1) was dropped: the change
+  is additive (`scope` field and query param), not breaking.
 - `PUT /api/repos/{repo}/brain/map/positions` `{positions: {noteId: {x, y} | null}}` merges dragged box positions (`null`
   forgets one). They are kept per repo, on the server, in `<repo>/.mifal/runtime/brain-map.json` (git-ignored, written
   atomically, at most 2000 per repo, finite numbers within ±1e6); the vault is never written. Ids that are no longer notes
@@ -354,6 +356,22 @@ It is read-only; editing and retiring stay in the pending-diff flow.
   links (always on), same run (shared `sources`, dashed), same code paths (shared evidence files, dotted) and used together
   (notes opened in the same step, solid, thicker with more steps). `GET /brain/map` adds `paths` and `pending` to each note
   and `together` (`{a, b, weight}`, the 2000 heaviest pairs, read from the step folders' `brain.json`).
+
+### Map side panel (issue #873)
+
+Clicking a box (or Enter / Space on a focused one) opens a panel for that note: a right slide-in on desktop, a bottom sheet
+below 768 px. The note is kept in the URL (`?view=map&note=<id>`), so a reload or a shared link reopens it. Tabs: Overview,
+Usage, History, Links; "Read the full note" shows the rendered text. The panel is read-only: editing stays in the pending diff.
+
+- `GET /api/repos/{repo}/brain/notes/{id}` answers `BrainNoteDetail` (`schemas/brain_map.py`, built by `brain_note.py`): the
+  note, its text and frontmatter (`why`, `solves`, `trigger`, `evidence`, `paths`), a `pending` flag, `uses` (one row per
+  step folder whose `brain.json` lists the note, newest first, at most 50; ticket, run and step come from the folder path,
+  the time from the file), `history` (the last 20 git versions with their diff, each cut at 20 000 characters), the repo's
+  `log.md` lines that mention it, the answered re-checks, links out and in, broken links, and the related notes (used
+  together = in the same `opened` or `cited` list, same source run, same code paths). Nothing is written. An id that is not a
+  note of this repo (or a topic), or that holds `..`, is a 404 `not_found`.
+- `POST …/notes/{id}/recheck` (202) queues the note with the reason `manual` (`brain_recheck.enqueue_manual`) and answers
+  `{queued, position}`; `queued` is false when the note already waits. The librarian drains it like any other re-check.
 
 ## 10. Migration
 
