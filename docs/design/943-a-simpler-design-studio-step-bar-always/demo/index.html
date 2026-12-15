@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design Studio · Saved searches on the board</title>
+  <link rel="stylesheet" href="design-profile.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="root"></div>
+
+  <nav data-mifal-scaffold id="state-switcher" class="switcher" aria-label="Demo states">
+    <button type="button" class="switcher-toggle" id="switcher-toggle" aria-expanded="false">States</button>
+    <div class="switcher-panel" id="switcher-panel" hidden>
+      <label>Screen <select id="switcher-screen"></select></label>
+      <label>State <select id="switcher-state"></select></label>
+    </div>
+  </nav>
+
+  <script src="/api/design-kit/kit.js"></script>
+  <script src="/api/design-kit/icons.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

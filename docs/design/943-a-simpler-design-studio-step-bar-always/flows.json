@@ -1,0 +1,92 @@
+[
+ {
+  "id": "f1",
+  "from": {
+   "screen": "Studio shell with stepper",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "cl-item"
+   }
+  },
+  "to": {
+   "screen": "Brief",
+   "state": "question skipped"
+  },
+  "kind": "navigate",
+  "ambiguous": false,
+  "note": ""
+ },
+ {
+  "id": "f2",
+  "from": {
+   "screen": "Brief",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "cl-item"
+   }
+  },
+  "to": {
+   "screen": "Approve screens",
+   "state": "grid with Approve all"
+  },
+  "kind": "navigate",
+  "ambiguous": false,
+  "note": ""
+ },
+ {
+  "id": "f3",
+  "from": {
+   "screen": "Options",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "cl-item"
+   }
+  },
+  "to": {
+   "screen": "Approve screens",
+   "state": "grid with Approve all"
+  },
+  "kind": "navigate",
+  "ambiguous": false,
+  "note": ""
+ },
+ {
+  "id": "f4",
+  "from": {
+   "screen": "Refine",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "cl-item"
+   }
+  },
+  "to": {
+   "screen": "Brief",
+   "state": "question skipped"
+  },
+  "kind": "navigate",
+  "ambiguous": false,
+  "note": ""
+ },
+ {
+  "id": "f5",
+  "from": {
+   "screen": "Chat dock",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "cl-item"
+   }
+  },
+  "to": {
+   "screen": "Brief",
+   "state": "question skipped"
+  },
+  "kind": "navigate",
+  "ambiguous": false,
+  "note": ""
+ }
+]
