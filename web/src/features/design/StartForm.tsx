@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
+import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { DEFAULT_OPTIONS, MAX_OPTIONS } from './options'
 import { pickedCount, setPickedCount } from './questions'
 
@@ -26,7 +27,7 @@ export function StartForm({ number, title, onTitle, description, onDescription, 
   const ready = description.trim().length > 0 && title.trim().length > 0
   const pick = (n: number) => { setCount(n); setPickedCount(number, n) }
   return (
-    <section id="start-form" aria-label="Start a design" data-testid="brief-start" className="space-y-4 rounded-xl border bg-card p-3.5 sm:p-4 lg:col-span-2">
+    <section id="start-form" aria-label="Start a design" data-testid="brief-start" className="space-y-4 rounded-xl border bg-card p-3.5 max-md:mb-16 sm:p-4 lg:col-span-2">
       <div className="space-y-1.5">
         <label htmlFor="brief-title" className="text-sm font-medium">Feature</label>
         <Input id="brief-title" data-testid="brief-title" value={title} maxLength={300} onChange={(e) => onTitle(e.target.value)} className="max-md:h-11" />
@@ -80,7 +81,7 @@ export function StartForm({ number, title, onTitle, description, onDescription, 
         </div>
       </div>
       {error && <p role="alert" data-testid="brief-error-line" className="text-sm text-status-fail-text">{error}</p>}
-      <div className="sticky bottom-0 -mx-3.5 flex flex-wrap items-center justify-end gap-2 border-t bg-card/95 px-3.5 py-2.5 backdrop-blur sm:-mx-4 sm:px-4 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
+      <div className={cn(ABOVE_TAB_BAR, 'sticky bottom-0 -mx-3.5 flex flex-wrap items-center justify-end gap-2 border-t bg-card/95 px-3.5 py-2.5 backdrop-blur sm:-mx-4 sm:px-4 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0')}>
         {!description.trim() && <span data-testid="start-hint" className="mr-auto text-xs text-muted-foreground">Describe the idea to start.</span>}
         {description.trim() && !title.trim() && <span data-testid="brief-grill-hint" className="mr-auto text-xs text-muted-foreground">Name the feature to start.</span>}
         {onCancel && <Button type="button" variant="ghost" onClick={onCancel} className="max-md:min-h-11">Cancel</Button>}

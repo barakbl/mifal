@@ -70,6 +70,16 @@ function record(entry: { requirement: string; screen: string; state: string; vie
 }
 
 /** The page as it is now: 360 and desktop, light and dark. */
+/** On a phone the Start brief button must sit above the fixed bottom tab bar, not behind it. */
+async function expectAboveTabBar(page: Page) {
+  const vp = page.viewportSize()!
+  if (vp.width >= 768) return
+  await expect(page.getByTestId('start-go')).toBeInViewport()
+  const go = await page.getByTestId('start-go').boundingBox()
+  expect(go, 'start-go is laid out').not.toBeNull()
+  expect(go!.y + go!.height, 'start-go clear of the tab bar').toBeLessThanOrEqual(vp.height - 56)
+}
+
 async function shoot(page: Page, requirement: string, screen: string, state: string, ready: () => Promise<void>, fullPage = true) {
   for (const v of VIEWPORTS) {
     for (const theme of THEMES) {
@@ -100,7 +110,7 @@ test.describe('start and brief', () => {
     await page.goto(rp(BRIEF_URL))
     await expect(page.getByTestId('start-hint')).toHaveText('Describe the idea to start.')
     await expect(page.getByTestId('start-go')).toBeDisabled()
-    await shoot(page, 'R7', 'start', 'empty', async () => { await expect(page.getByTestId('brief-start')).toBeVisible() })
+    await shoot(page, 'R7', 'start', 'empty', async () => { await expect(page.getByTestId('brief-start')).toBeVisible(); await expectAboveTabBar(page) })
   })
 
   test('R8 start: filled', async ({ page }) => {
@@ -110,7 +120,7 @@ test.describe('start and brief', () => {
     await expect(page.getByTestId('start-go')).toBeEnabled()
     await expect(page.getByTestId('grill-full')).toHaveAttribute('aria-pressed', 'true')
     await page.getByTestId('count-3').click()
-    await shoot(page, 'R8', 'start', 'filled', async () => { await expect(page.getByTestId('start-go')).toBeVisible() })
+    await shoot(page, 'R8', 'start', 'filled', async () => { await expect(page.getByTestId('start-go')).toBeVisible(); await expectAboveTabBar(page) })
   })
 
   test('skip questions: every open question becomes Designer decides', async ({ page }) => {
