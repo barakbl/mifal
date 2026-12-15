@@ -48,6 +48,8 @@ export interface InspectorSuggestion {
   /** the manager event of the approval: its Undo */
   event_id: number | null
   undone: boolean
+  /** run as one: the repo's CI would not run on PRs into the integration branch (#954) */
+  ci_warning?: string | null
 }
 
 /** What a sub-ticket's card shows while a suggestion waits: "Inspector suggests pause" / "…re-plan", linking to the umbrella run. */

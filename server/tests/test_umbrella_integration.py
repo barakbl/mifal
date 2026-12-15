@@ -111,6 +111,42 @@ def test_approving_the_proposal_switches_the_mode_and_creates_the_branch_and_und
     asyncio.run(main())
 
 
+def _workflow(h: Any, branches: str) -> None:
+    d = h.project.root / ".github" / "workflows"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "ci.yml").write_text(f"on:\n  pull_request:\n    branches: {branches}\n")
+
+
+def test_the_proposal_warns_when_ci_would_not_run_on_the_umbrella_branch(tmp_path):
+    async def main():
+        h, (a, b) = await prepared(tmp_path)
+        _workflow(h, "[main]")
+        record = h.rt.create_umbrella_run(UMBRELLA, "default", [a, b])
+        await inspector_apply.propose_action(h.rt, record, proposal(), "tightly coupled")
+        (problem,) = [p for p in store.list_problems(h.engine) if p.kind == "inspector"]
+        warning = f"CI won't run on PRs into {BRANCH}: add it to the pull_request branches of ci.yml"
+        assert store.data_of(problem)["ci_warning"] == warning
+        (event,) = store.events_of(h.engine, problem_key=problem.key, kinds=["decision"])
+        data = store.data_of(event)
+        assert warning in data["analysis"] and warning in data["options"][0]["why"]
+
+    asyncio.run(main())
+
+
+def test_the_proposal_has_no_warning_when_ci_runs_on_the_umbrella_branch(tmp_path):
+    async def main():
+        h, (a, b) = await prepared(tmp_path)
+        _workflow(h, "[main, 'mifal/umbrella-*']")
+        record = h.rt.create_umbrella_run(UMBRELLA, "default", [a, b])
+        await inspector_apply.propose_action(h.rt, record, proposal(), "tightly coupled")
+        (problem,) = [p for p in store.list_problems(h.engine) if p.kind == "inspector"]
+        assert "ci_warning" not in store.data_of(problem)
+        (event,) = store.events_of(h.engine, problem_key=problem.key, kinds=["decision"])
+        assert "CI won't run" not in store.data_of(event)["analysis"]
+
+    asyncio.run(main())
+
+
 def test_off_level_drops_the_proposal(tmp_path):
     async def main():
         from test_inspector_actions import set_level

@@ -261,3 +261,13 @@ def test_no_ci_reasons_name_a_non_main_base_before_the_draft_guess():
     assert why.index("not `main`") < why.index("draft")
     on_main = SimpleNamespace(base="main", draft=True, mergeable=True, mergeable_state="clean")
     assert "targets" not in _no_ci_reasons(on_main, [], "main")
+
+
+def test_no_ci_reasons_give_the_uncovered_base_as_the_only_reason():
+    from types import SimpleNamespace
+
+    from mifal.runtime.ci_node import _no_ci_reasons
+
+    pr = SimpleNamespace(base="mifal/umbrella-951", draft=True, mergeable=True, mergeable_state="clean")
+    note = "`ci.yml` runs on pull requests to `main` only; this PR targets `mifal/umbrella-951`"
+    assert _no_ci_reasons(pr, [], "main", note) == ": " + note

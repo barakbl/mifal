@@ -115,6 +115,8 @@ class InspectorSuggestion(BaseModel):
     #: the manager event of the approval, for Undo
     event_id: int | None = None
     undone: bool = False
+    #: run as one: the repo's CI would not run on PRs into the integration branch (#954)
+    ci_warning: str | None = None
 
 
 class InspectorView(BaseModel):

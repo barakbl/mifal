@@ -160,6 +160,7 @@ def _suggestions(ctx: RepoContext, umbrella: int) -> list[InspectorSuggestion]:
             cause=str(detail.get("cause") or ""), reason=str(detail.get("reason") or ""),
             evidence=[str(e) for e in evidence] if isinstance(evidence, list) else [], at=row.first_seen,
             state="waiting" if row.state == "waiting_owner" else "dismissed" if row.state == "ignored" else "approved",
+            ci_warning=str(detail["ci_warning"]) if detail.get("ci_warning") else None,
         )
         if item.state == "approved":
             for e in store.events_of(ctx.engine, problem_key=row.key, kinds=["owner_choice", "action"]):

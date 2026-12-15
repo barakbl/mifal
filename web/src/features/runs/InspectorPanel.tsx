@@ -43,6 +43,11 @@ function SuggestionCard({
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.tone}`}>{st.label}</span>
       </div>
       <p className="break-words" data-testid="inspector-suggestion-reason">{s.reason}</p>
+      {s.ci_warning && s.state === 'waiting' && (
+        <p className="break-words text-xs font-medium text-status-warn-text" data-testid="inspector-suggestion-ci-warning">
+          {s.ci_warning}
+        </p>
+      )}
       <p className="text-xs break-words text-muted-foreground" data-testid="inspector-suggestion-evidence">
         Evidence: {s.evidence.length > 0 ? s.evidence.join(', ') : 'none'}.{s.result && ` ${s.result}`}
       </p>

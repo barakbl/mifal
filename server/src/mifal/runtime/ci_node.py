@@ -20,6 +20,7 @@ from .. import flaky
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
+from . import ci_triggers
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .paths import RESULT_JSON, issue_branch
@@ -423,6 +424,7 @@ async def _wait(
     conflict_checked = False  # git found no conflict although GitHub reports one (stale): not asked again for this head
     failed_before: dict[str, int] = {}  # tests that failed before the re-run of this head
     flaky_ = _Flaky()
+    uncovered: str | None = None  # no pull_request workflow runs for the PR's base (#954); read once the PR is known
     unread = [0]  # polls in a row where the CI report could not be read
     settle: tuple[frozenset[tuple[str, str, str]], float] | None = None  # (state before the re-run, when it was asked)
     while True:
@@ -460,10 +462,17 @@ async def _wait(
             conflict_checked = True
         if not sel and not silent and _clock() - started >= no_checks_min * 60.0:
             silent = True
-            why = f"No CI started on {short} after {no_checks_min} min" + _no_ci_reasons(pr, checks, r.base_branch)
+            if r.worktree is not None:
+                uncovered = ci_triggers.uncovered_note(
+                    ci_triggers.pr_workflows(env.project.root / r.worktree / ".github" / "workflows"), pr.base or r.base_branch or "main",
+                )
+            why = f"No CI started on {short} after {no_checks_min} min" + _no_ci_reasons(pr, checks, r.base_branch, uncovered)
             step.summary = why
             ex._event("warning", why, step=step.id, pr=number)
             ex._save(step)
+            if uncovered and not merge_ci.run_id_of(checks)[0]:
+                step.failure_category = "environment"  # waiting longer cannot help: the workflows do not run for this base
+                return _fail(ex, step, why, head, [], {})
         settled = sel and all(c.state != "pending" for c in sel)
         if settled and settle is not None and _snapshot(sel) == settle[0] and _clock() - settle[1] < _RERUN_SETTLE_S:
             settled = False  # the re-run has not shown up in the checks yet
@@ -481,7 +490,7 @@ async def _wait(
                 why = f"No CI check started on {short} within {minutes} minutes"
                 if not merge_ci.run_id_of(checks)[0]:
                     step.failure_category = "environment"
-                    why += _no_ci_reasons(pr, checks, r.base_branch) or ": the repo has no CI that runs on pull requests"
+                    why += _no_ci_reasons(pr, checks, r.base_branch, uncovered) or ": the repo has no CI that runs on pull requests"
             else:
                 why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
             return _fail(ex, step, why, head, [], {})
@@ -505,8 +514,11 @@ async def _pr_conflicts(ex: "RunExecutor", base: str) -> list[str]:
         return list(await _call(git.merge_conflicts, f"origin/{base}", f"origin/{branch}", env.project.root / r.worktree))
 
 
-def _no_ci_reasons(pr: Any, checks: list[GhCheck], base: str | None = None) -> str:
-    """The usual reasons that no check starts, as a suffix for the "no CI" messages."""
+def _no_ci_reasons(pr: Any, checks: list[GhCheck], base: str | None = None, uncovered: str | None = None) -> str:
+    """The usual reasons that no check starts, as a suffix for the "no CI" messages. `uncovered`: no pull_request
+    workflow runs for the PR's base (`ci_triggers.uncovered_note`): that is the reason, the guesses are dropped."""
+    if uncovered:
+        return ": " + uncovered
     reasons = []
     if base and getattr(pr, "base", None) and pr.base != base:
         reasons.append(f"the PR targets `{pr.base}`, not `{base}`; the workflows may only run for PRs to `{base}`")
