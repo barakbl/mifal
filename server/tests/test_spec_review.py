@@ -444,3 +444,13 @@ def test_screenshots_a_test_wrote_to_the_fallback_folder_are_copied_into_the_run
     assert spec_review.copy_fallback_shots(wt, run_dir) is True
     assert [s["requirements"] for s in spec_review.built_shots(run_dir)] == [["R1"]]
     assert spec_review.copy_fallback_shots(wt, run_dir) is False  # the run already has its index
+
+
+def test_effective_verdict_approves_when_only_screenshot_not_run_findings_are_open() -> None:
+    from mifal.runtime.executor import _effective_verdict
+
+    tagged = Finding(severity="should_fix", summary=f"[R1] no shot {spec_review.NOT_RUN_MARK}", detail="x")
+    v = verdict(findings=[tagged]).model_copy(update={"verdict": "request_changes"})
+    assert _effective_verdict(v) == "approve"
+    real = Finding(severity="should_fix", summary="[R2] real", detail="x")
+    assert _effective_verdict(v.model_copy(update={"findings": [tagged, real]})) == "request_changes"

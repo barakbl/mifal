@@ -521,6 +521,8 @@ def _effective_verdict(v: VerdictOutput) -> str:
     """Findings decide the verdict: any blocking or should-fix finding means `request_changes`."""
     if any(f.severity in ("blocking", "should_fix") and not spec_review.exempt_finding(f) for f in v.findings):
         return "request_changes"
+    if any(spec_review.exempt_finding(f) for f in v.findings):
+        return "approve"  # only "screenshot tests not run" findings are open: the Coder cannot fix them (#953)
     return v.verdict
 
 
