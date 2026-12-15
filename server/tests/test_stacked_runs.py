@@ -5,6 +5,7 @@ Real git with a bare origin, FakeGitHub, scripted agents."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -1085,7 +1086,13 @@ def test_the_targeted_tests_after_a_rebase_wait_for_free_disk(tmp_path, monkeypa
         reasons = ["Waiting for free disk: 0.1 GB free, 5 GB needed"]
         polls: list[int] = []
 
+        # The runtime's own scheduler also calls disk.low; only the stacker's call (made from this
+        # task, after the flag is set) may consume the reason and be counted.
+        mine = contextvars.ContextVar("mine", default=False)
+
         def low(path, need):
+            if not mine.get():
+                return None
             polls.append(1)
             return reasons.pop(0) if reasons else None
 
@@ -1100,6 +1107,7 @@ def test_the_targeted_tests_after_a_rebase_wait_for_free_disk(tmp_path, monkeypa
         monkeypatch.setattr(checks_runner, "run_shell", shell)
         try:
             rec = h.record(3)  # one lookup: the event lands in this seq's file
+            mine.set(True)
             assert await Stacker._targeted_failure(h.rt.stack, rec, "origin/main") is None
             assert len(polls) == 2 and len(ran) == 1
             msgs = [e["message"] for e in h.events(3, rec.seq)]
