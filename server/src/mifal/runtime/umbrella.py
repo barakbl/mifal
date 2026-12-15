@@ -303,8 +303,10 @@ async def _maybe_close(rt: Runtime, gh: GitHub, umbrella, subs: list[GhSubIssue]
         row = s.get(IssueRow, umbrella.number)
         if row is not None:
             row.tracking = False
+            row.state = "closed"  # now, not at the next sync: the card must not fall back to Backlog
             s.add(row)
         s.commit()
+    rt.bus.board()
     await rt.finish_umbrella_run(umbrella.number)
 
 

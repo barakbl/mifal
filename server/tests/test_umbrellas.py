@@ -301,6 +301,55 @@ def test_the_umbrella_closes_once_with_one_summary_when_the_last_sub_ticket_clos
     asyncio.run(main())
 
 
+def test_a_closed_umbrella_leaves_the_board_at_once_not_at_the_next_sync(tmp_path):
+    from mifal.board import build_board
+    from mifal.runtime import umbrella as umbrella_mod
+
+    async def main():
+        h = make(tmp_path)
+        a = h.issue("a", labels=())
+        u = checklist_umbrella(h, [a])
+        await h.rt.start()
+        await h.rt.sync_now()
+        h.rt.create_umbrella_run(u, "default", [a])
+        h.gh.close_issue(a)
+        subs = h.gh.list_sub_issues(u)
+        await umbrella_mod._maybe_close(h.rt, h.gh, h.gh.get_issue(u), subs)  # no sync pass after it
+        assert h.gh.get_issue(u).state == "closed" and row(h, u).state == "closed" and not row(h, u).tracking
+        board = build_board(h.project, h.engine, h.rt, "default")
+        assert u not in [c.number for c in board.cards if c.column == "backlog"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_an_open_umbrella_that_stopped_tracking_is_not_a_backlog_card_but_a_plain_ticket_is(tmp_path):
+    from mifal.board import build_board
+
+    async def main():
+        h = make(tmp_path)
+        a = h.issue("a", labels=())
+        u = checklist_umbrella(h, [a])
+        plain = h.issue("plain", labels=())
+        await h.rt.start()
+        await h.rt.sync_now()
+        h.rt.create_umbrella_run(u, "default", [a])
+        with Session(h.engine) as s:
+            r = s.get(IssueRow, u)
+            r.tracking = False
+            s.add(r)
+            p = s.get(IssueRow, plain)
+            p.workflow_id = "default"
+            s.add(p)
+            s.commit()
+        cards = build_board(h.project, h.engine, h.rt, "default").cards
+        assert u not in [c.number for c in cards if c.column == "backlog"]
+        assert plain in [c.number for c in cards if c.column == "backlog"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_reopened_umbrella_is_not_closed_again_until_a_sub_ticket_changes(tmp_path):
     async def main():
         h = make(tmp_path)

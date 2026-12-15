@@ -564,4 +564,11 @@ async def _phase_closing(rt: Runtime, number: int, st: dict[str, Any]) -> str:
             await asyncio.to_thread(gh.create_comment, sub, body)
         if detail.state == "open":
             await asyncio.to_thread(gh.close_issue, sub, None, "completed")
+            with Session(rt.engine) as s:
+                sub_row = s.get(IssueRow, sub)
+                if sub_row is not None:
+                    sub_row.state = "closed"
+                    s.add(sub_row)
+                s.commit()
+    rt.bus.board()
     return _set_phase(rt, number, st, "done", final_pr=final.number, final_url=final.url)
