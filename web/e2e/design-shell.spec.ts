@@ -208,7 +208,10 @@ test.describe('studio shell', () => {
     await expect(page.getByTestId('next-title')).toContainText('Wait')
     await expect(page.getByTestId('budget-live')).toContainText('steps')
     await shoot(page, 'R59', 'budget', 'job-running-against-the-budget', async () => { await expect(page.getByTestId('design-budget')).toBeVisible() })
-    await shoot(page, 'R60', 'refine', 'option-directions-and-build', async () => { await expect(page.getByTestId('option-title').first()).toBeVisible() })
+    await shoot(page, 'R60', 'refine', 'option-directions-and-build', async () => { await expect(page.getByTestId('option-cards')).toBeVisible() })
+    // Refine is locked while a job runs: the Canvas panels are shown once it is idle
+    await stub(page, BUILT)
+    await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await shoot(page, 'R61', 'refine', 'changes-list', async () => { await expect(page.getByTestId('changes-panel')).toBeVisible() })
     await shoot(page, 'R62', 'refine', 'versions', async () => { await expect(page.getByTestId('version-select')).toBeVisible() })
   })

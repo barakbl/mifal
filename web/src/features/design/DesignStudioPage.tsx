@@ -20,12 +20,14 @@ import { OpenQuestions } from './OpenQuestions'
 import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
+import { OptionCards } from './OptionCards'
 import { FinishDialog } from './FinishDialog'
 import { FinishPopup, type FinishState } from './FinishPopup'
 import { ApproveGrid } from './ApproveGrid'
 import { Tour, TourButton } from './Tour'
 import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
-import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, usePins, useScreens } from './hooks'
+import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, usePickOption, usePins, useScreens } from './hooks'
+import { activeOptions, optionJobState, planFromState } from './options'
 import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
 import { FinishChecklist } from './FinishChecklist'
 import { StudioStepper } from './StudioStepper'
@@ -157,6 +159,9 @@ export default function DesignStudioPage() {
   const gateOption = picked && builtIds.includes(picked) ? picked : builtIds.length === 1 ? builtIds[0] : null
   const needsPick = builtIds.length > 1 && gateOption === null && !plan.isPending
   const noUi = brief.data?.has_ui === false
+  const planNow = plan.data ?? planFromState(s?.options ?? [])
+  const roundOptions = activeOptions(planNow)
+  const pick = usePickOption(number)
   // the shell: what the step bar and the checklist show comes from the queries the panels already use (same keys: no extra requests)
   const [params] = useSearchParams()
   const { hash } = useLocation()
@@ -172,6 +177,7 @@ export default function DesignStudioPage() {
     openQuestions: unansweredCount(brief.data?.markdown ?? ''),
     planned: (plan.data?.rounds.length ?? 0) > 0 || builtIds.length > 0,
     built: builtIds.length,
+    failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
     hasOption: gateOption !== null,
     busy: s?.jobs.some((j) => j.status === 'running') ?? false,
     screensDone: screens.filter((x) => x.status === 'approved' || x.status === 'not needed').length,
@@ -194,6 +200,8 @@ export default function DesignStudioPage() {
     const t = window.setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' }), 0)
     return () => window.clearTimeout(t)
   }, [hash, shown])
+  // Options and Build once directions exist: a card per option; Canvas keeps the rest
+  const showCards = shellOn && roundOptions.length > 0 && (shown === 'options' || shown === 'build')
   if (!valid) return <NotFound />
   if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
   return (
@@ -283,6 +291,11 @@ export default function DesignStudioPage() {
                 <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
                 <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
               </div>
+            ) : s && showCards ? (
+              <OptionCards
+                number={number} state={s} options={roundOptions} picked={roundOptions.some((o) => o.id === picked) ? picked : null}
+                picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')} briefChanged={plan.data?.brief_changed === true}
+              />
             ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && <Canvas number={number} state={s} />
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
