@@ -479,8 +479,9 @@ applies) needs a shot that reached it (any viewport or theme), once the screensh
 handling), and per state **Override…** with a one-line reason (e.g. "not needed"):
 `PUT .../options/a/shot-overrides` `{screen, state, reason}` (422 for an empty reason or a state that is not in the brief) and
 `POST .../shot-overrides/clear` take it back; both return the gate. Overrides live in `design/shot-overrides.json`
-(`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The button and
-its blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
+(`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The Finish button is never greyed out;
+it opens the Finish popup, which lists the gate's blockers with inline fixes and hands over to the split editor (next section)
+once none are left (see "Approve screens, the Finish popup and the tour (#950)"). The server checks the gate again.
 
 **Open questions block Finish** (#605). The gate has `open_questions` (the count) and a blocker "N open questions are
 unanswered": every item of the brief's `## Open questions` needs an entry under `## Answers` (see "Spec and requirement
@@ -700,8 +701,8 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
   failure. A screen a later version changed shows "Reopened by vN". A state the demo did not reach takes a reason
   (Override) or goes back to Refine. A not-needed screen shows why.
 - **Finish** is never greyed out. It opens a popup that lists only what is missing, each item with its fix inline: the
-  running job (Finish starts when it ends), open questions, screens to approve, states with no screenshot, open changes.
-  "Use the recommended choices and finish" approves the unapproved screens; everything else is left to the Coder. When
+  running job (you can finish when it ends), open questions, screens to approve, states with no screenshot, open changes.
+  "Use the recommended choices and finish" approves the unapproved screens only; what else is missing is listed as "still needed" and stays in the fixes list, because the server gate blocks on it. When
   nothing is missing the popup hands over to the split (tickets, requirements with their owners, the docs PR) and ends with
   the links.
 - **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key

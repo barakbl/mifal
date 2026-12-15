@@ -114,7 +114,7 @@ describe('FinishPopup', () => {
 
   it('blocks Finish while a job runs and says so', async () => {
     popup(gate(), { briefApproved: true, openQuestions: 0, busy: true })
-    expect(await screen.findByTestId('fix-job')).toHaveTextContent('Finish starts when it ends')
+    expect(await screen.findByTestId('fix-job')).toHaveTextContent('You can finish when it ends')
     expect(screen.getByTestId('finish-recommended')).toBeDisabled()
   })
 

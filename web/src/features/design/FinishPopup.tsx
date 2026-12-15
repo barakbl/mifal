@@ -95,12 +95,23 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + missingShots.length + open_.length
   // what the server blocks on that none of the rows above explains
   const other = (gate?.blockers ?? []).filter(() => known === 0)
+  // what recommended choices cannot settle (only screens are decided), so the user stays in the fixes
+  const still = [
+    ...(state.busy ? ['a running job'] : []),
+    ...(state.briefApproved ? [] : ['the brief to approve']),
+    ...(state.openQuestions > 0 ? [plural(state.openQuestions, 'open question', 'open questions')] : []),
+    ...(missingShots.length > 0 ? [plural(missingShots.length, 'state with no screenshot', 'states with no screenshot')] : []),
+    ...(open_.length > 0 ? [plural(open_.length, 'open change', 'open changes')] : []),
+    ...other,
+  ]
 
   if (stage === 'split') {
     return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} />
   }
   const approveAndFinish = async () => {
-    if (await many.run(toApprove.map((c) => c.screen))) setStage('split')
+    if (!(await many.run(toApprove.map((c) => c.screen)))) return
+    // never go to the split with a known blocker: the fixes list shows what is left
+    setStage(still.length === 0 ? 'split' : 'fixes')
   }
   const go = (step: StepId, anchor?: string) => { onOpenChange(false); onGo(step, anchor) }
   return (
@@ -117,7 +128,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             <ul className="space-y-2" data-testid="fix-list">
               {state.busy && (
                 <Row id="job" title="A job is running">
-                  <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2Icon className="size-4 animate-spin" aria-hidden /> Finish starts when it ends.</p>
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2Icon className="size-4 animate-spin" aria-hidden /> You can finish when it ends. This window updates by itself.</p>
                 </Row>
               )}
               {!state.briefApproved && (
@@ -175,7 +186,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               {clear ? (
                 <Button className="max-md:h-11" data-testid="finish-continue" onClick={() => setStage('split')}>Continue to tickets</Button>
               ) : (
-                <DisabledReason reason={state.busy ? 'A job is running. Finish starts when it ends.' : null}>
+                <DisabledReason reason={state.busy ? 'A job is running. You can finish when it ends. This window updates by itself.' : null}>
                   <Button className="max-md:h-11" data-testid="finish-recommended" disabled={state.busy} onClick={() => setStage('recommended')}>
                     <SparklesIcon /> Use the recommended choices and finish
                   </Button>
@@ -191,7 +202,9 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             </DialogHeader>
             <ul data-testid="recommended-list" className="space-y-1.5 text-sm">
               <li>{toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')}: ${toApprove.map((c) => c.screen).join(', ')}.` : 'All screens are approved already.'}</li>
-              <li>Everything else is left to the Coder: open questions, states with no screenshot and open changes go into the tickets as notes.</li>
+              {still.length > 0 && (
+                <li data-testid="recommended-still">Still needed from you before you can finish: {still.join(', ')}. Fix them in the list; they are not decided for you.</li>
+              )}
             </ul>
             <p data-testid="recommended-cost" className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
               Drafting the split takes a minute or two and counts against the design budget.
@@ -199,9 +212,9 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved. Nothing else was changed.</p>}
             <DialogFooter className="max-md:flex-col">
               <Button variant="outline" className="max-md:h-11" disabled={many.running} onClick={() => setStage('fixes')}>Back</Button>
-              <Button className="max-md:h-11" data-testid="finish-recommended-go" disabled={many.running || state.busy} onClick={() => void approveAndFinish()}>
+              <Button className="max-md:h-11" data-testid="finish-recommended-go" disabled={many.running || state.busy} onClick={() => void (toApprove.length === 0 && still.length > 0 ? setStage('fixes') : approveAndFinish())}>
                 {many.running && <Loader2Icon className="animate-spin" />}
-                {toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')} and finish` : 'Finish'}
+                {toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')}${still.length === 0 ? ' and finish' : ''}` : still.length === 0 ? 'Finish' : 'Back to the list'}
               </Button>
             </DialogFooter>
           </>
