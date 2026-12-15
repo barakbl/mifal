@@ -653,6 +653,14 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         issues = list(session.exec(select(IssueRow)).all())
         run_rows = list(session.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None))).all())
 
+    final_pr: dict[int, int] = {}  # integrated umbrella in `merging` -> its final PR: that review run joins the merge line
+    if load_settings(project).umbrellas:
+        from .runtime import integration
+
+        for u in integration.integrated_umbrellas(engine):
+            st = integration.state(engine, u)
+            if st.get("phase") == "merging" and st.get("pr"):
+                final_pr[u] = int(st["pr"])
     latest: dict[int, RunRow] = {}
     latest_verify: dict[int, RunRow] = {}
     held_seq: dict[int, int] = {}  # issue -> seq of its newest run cancelled before it started (a Backlog hold)
@@ -668,8 +676,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 if n not in latest_verify or r.seq > latest_verify[n].seq:
                     latest_verify[n] = r
             continue
-        if r.kind == "review":
-            continue  # a rerun of the reviews changes nothing about the card
+        if r.kind == "review" and not (n in final_pr and r.pr_number == final_pr[n]):
+            continue  # a rerun of the reviews changes nothing about the card (but an umbrella's final PR joins the line)
         if is_withdrawn_feedback(r.kind, r.status, r.started_at):
             continue  # a feedback run cancelled before it started: the card is as it was
         if r.workflow_id not in (None, workflow_id):
@@ -717,6 +725,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     for issue in issues:
         labels: list[str] = json.loads(issue.labels_json)
         mine = issue.workflow_id == workflow_id
+        if not mine and issue.workflow_id is None and issue.number in final_pr and issue.number in latest:
+            mine = True  # an umbrella has no workflow of its own: its final PR's review run puts it on this board
         if issue.workflow_id is not None and not mine:
             continue  # claimed by another workflow
         row = latest.get(issue.number) if mine else None
