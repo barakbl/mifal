@@ -12,7 +12,8 @@ from test_merge_manager import merge, merge_on, seed, state_of  # noqa: F401  (m
 
 from mifal import risk_diff
 from mifal.db import RunRow
-from mifal.schemas import DiffFile, Risk, RiskRules
+from mifal.runtime.runindex import RunIndex, save_record
+from mifal.schemas import DiffFile, PrRef, Risk, RiskRules
 from mifal.vcs.git import GitCli
 
 RULES = RiskRules()
@@ -262,14 +263,20 @@ def merged_run(live, number: int, risk: str, *, stored: str | None, merged_ago_d
     from datetime import datetime, timedelta, timezone
 
     pr = seed(live, number, risk)
+    merged_at = (datetime.now(timezone.utc) - timedelta(days=merged_ago_days)).isoformat(timespec="seconds")
     with Session(ctx_of(live).engine) as s:
         row = s.exec(select(RunRow).where(RunRow.ticket == str(number))).one()
         row.pr_state = "merged"
-        row.pr_merged_at = (datetime.now(timezone.utc) - timedelta(days=merged_ago_days)).isoformat(timespec="seconds")
+        row.pr_merged_at = merged_at
         if stored:
             row.risk_diff_json = risk_diff.score([f(stored)], RULES).model_dump_json()
         s.add(row)
         s.commit()
+    # the run's record holds the PR state too: a later write of the record re-indexes from it
+    index = RunIndex(ctx_of(live).project, ctx_of(live).engine)
+    record = index.load(str(number), 1)
+    record.pr = PrRef(number=pr, url=f"https://x/pull/{pr}", state="merged", merged_at=merged_at)
+    save_record(index.paths, record)
     return pr
 
 

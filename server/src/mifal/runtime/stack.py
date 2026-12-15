@@ -460,6 +460,13 @@ class Stacker:
         env = {**allowed, **check_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
                "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
         timeout_s = load_settings(rt.project).limits.check_timeout_s
+        need = load_settings(rt.project).min_free_disk_gb
+        told: str | None = None
+        while (reason := disk.low(rt.project.root, need)) is not None:  # not on a nearly full disk, like the merge stage
+            if reason != told:
+                told = reason
+                self._event(rec, "info", reason)
+            await asyncio.sleep(disk.WAIT_POLL_S)
         with disk.bounded_pytest_temp(rt.paths.ticket_dir(rec.ticket), env) as temp_env:  # #359
             env = {**env, **temp_env}
             for cmd in commands:

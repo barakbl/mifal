@@ -28,6 +28,17 @@ def fake(live):
     return ctx_of(live).runtime.ports.github
 
 
+def write_run_json(live, number: int, seq: int, status: str = "succeeded", replaced=None) -> None:
+    """The run's record on disk: the merge gate reads it (a record it cannot read holds the PR for review)."""
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.schemas import RunRecord
+
+    path = RuntimePaths(ctx_of(live).project).run_json(str(number), seq)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status=status, created_at="t", replaced=replaced)
+    path.write_text(rec.model_dump_json(), encoding="utf-8")
+
+
 def seed(live, number: int, risk: str | None, *, status: str = "succeeded", author: str | None = ME) -> int:
     """A task on the default board (opened by `author`) with a finished run and an open PR; returns the PR number."""
     ctx = ctx_of(live)
@@ -47,6 +58,7 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
                 s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
                              pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
                 s.commit()
+            write_run_json(live, number, 1, status)
             break
         except IntegrityError:
             if attempt == 2:
@@ -1127,14 +1139,9 @@ def test_wait_for_checks_round_trips(live):
 
 
 def write_replaced(live, number: int, pr: int, seq: int = 1) -> None:
-    from mifal.runtime.paths import RuntimePaths
-    from mifal.schemas import ReplacedPr, RunRecord
+    from mifal.schemas import ReplacedPr
 
-    path = RuntimePaths(ctx_of(live).project).run_json(str(number), seq)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status="succeeded", created_at="t",
-                    replaced=ReplacedPr(pr=pr, old_head="a" * 40, new_head="b" * 40))
-    path.write_text(rec.model_dump_json(), encoding="utf-8")
+    write_run_json(live, number, seq, replaced=ReplacedPr(pr=pr, old_head="a" * 40, new_head="b" * 40))
 
 
 def test_a_replaced_pr_head_is_not_auto_merged_at_low_risk(live):
@@ -1157,6 +1164,33 @@ def test_a_replaced_pr_head_merges_once_a_person_reviewed_it(live):
 def test_a_run_that_did_not_replace_its_pr_still_auto_merges_at_low_risk(live):
     pr = seed(live, 72, "low")
     assert merge(live, 72) == {72: "merged"} and state_of(live, pr) == "merged"
+
+
+def test_a_run_record_that_cannot_be_read_holds_the_pr_for_review(live):
+    pr = seed(live, 73, "low")
+    ctx_of(live).project.root.joinpath(".mifal/runtime/73/runs/1/run.json").write_text("{not json", encoding="utf-8")
+    out = outcome_of(live, 73)
+    assert out["outcome"] == "needs_review" and "could not read run 1 of #73" in out["detail"]
+    assert state_of(live, pr) == "open"
+
+
+def add_run(live, number: int, seq: int, pr: int) -> None:
+    with Session(ctx_of(live).engine) as s:
+        s.add(RunRow(ticket=str(number), seq=seq, kind="issue", status="succeeded", issue_number=number, pr_number=pr,
+                     risk_json='{"level": "low", "note": ""}', workflow_id="default"))
+        s.commit()
+    write_run_json(live, number, seq)
+
+
+def test_a_later_run_on_a_replaced_pr_still_waits_for_review(live):
+    pr = seed(live, 74, "low")
+    write_replaced(live, 74, pr)  # run 1 replaced the head
+    add_run(live, 74, 2, pr)  # run 2 continued on the branch: its record has no note
+    out = outcome_of(live, 74)
+    assert out["outcome"] == "needs_review"
+    assert out["detail"] == f"PR #{pr} was replaced by run 1: review before merging"
+    live.post(f"{R}/issues/74/reviewed", json={"reviewed": True})
+    assert merge(live, 74) == {74: "merged"}
 
 
 # ---- a draft PR of a succeeded run is undrafted by the merge manager (#634) ----------------------

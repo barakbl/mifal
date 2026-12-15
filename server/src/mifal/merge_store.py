@@ -250,6 +250,13 @@ def ci_state(engine: Engine, number: int, head: str) -> dict[str, Any]:
             "commented": row.commented, "warned_time": row.warned_time}
 
 
+def ci_feedback_total(engine: Engine, number: int) -> int:
+    """The automatic Coder feedback runs sent for this task across all its heads (a Coder commit is a new head)."""
+    with Session(engine) as s:
+        rows = s.exec(select(CiRecoveryRow.feedback).where(CiRecoveryRow.ticket == number)).all()
+    return sum(int(r or 0) for r in rows)
+
+
 def save_ci_state(engine: Engine, number: int, st: dict[str, Any]) -> None:
     with Session(engine) as s:
         _upsert(s, CiRecoveryRow, {
