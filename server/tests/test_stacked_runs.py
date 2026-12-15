@@ -1099,9 +1099,11 @@ def test_the_targeted_tests_after_a_rebase_wait_for_free_disk(tmp_path, monkeypa
         monkeypatch.setattr(disk, "low", low)
         monkeypatch.setattr(checks_runner, "run_shell", shell)
         try:
-            assert await Stacker._targeted_failure(h.rt.stack, h.record(3), "origin/main") is None
+            rec = h.record(3)  # one lookup: the event lands in this seq's file
+            assert await Stacker._targeted_failure(h.rt.stack, rec, "origin/main") is None
             assert len(polls) == 2 and len(ran) == 1
-            assert any("Waiting for free disk" in e["message"] for e in h.events(3, h.paths.list_seqs("3")[-1]))
+            msgs = [e["message"] for e in h.events(3, rec.seq)]
+            assert any("Waiting for free disk" in m for m in msgs), msgs
         finally:
             monkeypatch.undo()
             await h.rt.stop()
