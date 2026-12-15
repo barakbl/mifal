@@ -1,0 +1,814 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Studio shell with stepper: step not started",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "step not started",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Studio shell with stepper: step current",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "step current",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Studio shell with stepper: step done",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "step done",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Studio shell with stepper: step has something missing (with count)",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "step has something missing (with count)",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Studio shell with stepper: jump back to a done step",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "jump back to a done step",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Studio shell with stepper: phone layout",
+      "kind": "state",
+      "screen": "Studio shell with stepper",
+      "state": "phone layout",
+      "source": "brief: Screens (Studio shell with stepper)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Start: empty",
+      "kind": "state",
+      "screen": "Start",
+      "state": "empty",
+      "source": "brief: Screens (Start)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Start: filled",
+      "kind": "state",
+      "screen": "Start",
+      "state": "filled",
+      "source": "brief: Screens (Start)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Brief: draft",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "draft",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Brief: approved",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "approved",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Brief: edited after approval",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "edited after approval",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Brief: question answered",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "question answered",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Brief: question designer decides",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "question designer decides",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Brief: question skipped",
+      "kind": "state",
+      "screen": "Brief",
+      "state": "question skipped",
+      "source": "brief: Screens (Brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Options: proposing directions",
+      "kind": "state",
+      "screen": "Options",
+      "state": "proposing directions",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Options: directions to edit",
+      "kind": "state",
+      "screen": "Options",
+      "state": "directions to edit",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "Options: building with progress and cost",
+      "kind": "state",
+      "screen": "Options",
+      "state": "building with progress and cost",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "Options: built (side by side on desktop, tabs on phone)",
+      "kind": "state",
+      "screen": "Options",
+      "state": "built (side by side on desktop, tabs on phone)",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "Options: picked",
+      "kind": "state",
+      "screen": "Options",
+      "state": "picked",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "Options: build failed",
+      "kind": "state",
+      "screen": "Options",
+      "state": "build failed",
+      "source": "brief: Screens (Options)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "Refine: demo with inspector",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "demo with inspector",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Refine: changes list empty",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "changes list empty",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "Refine: changes list with items",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "changes list with items",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "Refine: applying",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "applying",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "Refine: applied",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "applied",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R26",
+      "text": "Refine: applied but unverified",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "applied but unverified",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R27",
+      "text": "Refine: job running while you keep working",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "job running while you keep working",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R28",
+      "text": "Refine: demo did not load",
+      "kind": "state",
+      "screen": "Refine",
+      "state": "demo did not load",
+      "source": "brief: Screens (Refine)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R29",
+      "text": "Chat dock: empty with example prompts",
+      "kind": "state",
+      "screen": "Chat dock",
+      "state": "empty with example prompts",
+      "source": "brief: Screens (Chat dock)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R30",
+      "text": "Chat dock: answering",
+      "kind": "state",
+      "screen": "Chat dock",
+      "state": "answering",
+      "source": "brief: Screens (Chat dock)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R31",
+      "text": "Chat dock: answer with suggested change",
+      "kind": "state",
+      "screen": "Chat dock",
+      "state": "answer with suggested change",
+      "source": "brief: Screens (Chat dock)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R32",
+      "text": "Chat dock: collapsed to a tab (desktop)",
+      "kind": "state",
+      "screen": "Chat dock",
+      "state": "collapsed to a tab (desktop)",
+      "source": "brief: Screens (Chat dock)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R33",
+      "text": "Chat dock: bottom sheet (phone)",
+      "kind": "state",
+      "screen": "Chat dock",
+      "state": "bottom sheet (phone)",
+      "source": "brief: Screens (Chat dock)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R34",
+      "text": "Review: auto review running",
+      "kind": "state",
+      "screen": "Review",
+      "state": "auto review running",
+      "source": "brief: Screens (Review)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R35",
+      "text": "Review: findings in the changes list",
+      "kind": "state",
+      "screen": "Review",
+      "state": "findings in the changes list",
+      "source": "brief: Screens (Review)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R36",
+      "text": "Review: per-screen badge: reviewed, changed since last review, clean",
+      "kind": "state",
+      "screen": "Review",
+      "state": "per-screen badge: reviewed, changed since last review, clean",
+      "source": "brief: Screens (Review)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R37",
+      "text": "Review: another round not needed",
+      "kind": "state",
+      "screen": "Review",
+      "state": "another round not needed",
+      "source": "brief: Screens (Review)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R38",
+      "text": "Review: review turned off",
+      "kind": "state",
+      "screen": "Review",
+      "state": "review turned off",
+      "source": "brief: Screens (Review)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R39",
+      "text": "Approve screens: grid with Approve all",
+      "kind": "state",
+      "screen": "Approve screens",
+      "state": "grid with Approve all",
+      "source": "brief: Screens (Approve screens)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R40",
+      "text": "Approve screens: screen reopened by a later version",
+      "kind": "state",
+      "screen": "Approve screens",
+      "state": "screen reopened by a later version",
+      "source": "brief: Screens (Approve screens)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R41",
+      "text": "Approve screens: state not reached",
+      "kind": "state",
+      "screen": "Approve screens",
+      "state": "state not reached",
+      "source": "brief: Screens (Approve screens)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R42",
+      "text": "Approve screens: not needed",
+      "kind": "state",
+      "screen": "Approve screens",
+      "state": "not needed",
+      "source": "brief: Screens (Approve screens)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R43",
+      "text": "Finish checklist: all done",
+      "kind": "state",
+      "screen": "Finish checklist",
+      "state": "all done",
+      "source": "brief: Screens (Finish checklist)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R44",
+      "text": "Finish checklist: some missing",
+      "kind": "state",
+      "screen": "Finish checklist",
+      "state": "some missing",
+      "source": "brief: Screens (Finish checklist)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R45",
+      "text": "Finish popup: missing items with inline fixes",
+      "kind": "state",
+      "screen": "Finish popup",
+      "state": "missing items with inline fixes",
+      "source": "brief: Screens (Finish popup)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R46",
+      "text": "Finish popup: use the recommended choices",
+      "kind": "state",
+      "screen": "Finish popup",
+      "state": "use the recommended choices",
+      "source": "brief: Screens (Finish popup)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R47",
+      "text": "Finish popup: splitting into tickets (tickets, requirements with owners, docs PR)",
+      "kind": "state",
+      "screen": "Finish popup",
+      "state": "splitting into tickets (tickets, requirements with owners, docs PR)",
+      "source": "brief: Screens (Finish popup)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R48",
+      "text": "Finish popup: done (links to PR, umbrella and tickets)",
+      "kind": "state",
+      "screen": "Finish popup",
+      "state": "done (links to PR, umbrella and tickets)",
+      "source": "brief: Screens (Finish popup)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R49",
+      "text": "Budget: near the cap",
+      "kind": "state",
+      "screen": "Budget",
+      "state": "near the cap",
+      "source": "brief: Screens (Budget)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R50",
+      "text": "Budget: paused at the cap with Raise budget",
+      "kind": "state",
+      "screen": "Budget",
+      "state": "paused at the cap with Raise budget",
+      "source": "brief: Screens (Budget)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R51",
+      "text": "First-run tour: each tour step",
+      "kind": "state",
+      "screen": "First-run tour",
+      "state": "each tour step",
+      "source": "brief: Screens (First-run tour)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R52",
+      "text": "First-run tour: skipped",
+      "kind": "state",
+      "screen": "First-run tour",
+      "state": "skipped",
+      "source": "brief: Screens (First-run tour)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R53",
+      "text": "Errors: job failed",
+      "kind": "state",
+      "screen": "Errors",
+      "state": "job failed",
+      "source": "brief: Screens (Errors)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R54",
+      "text": "Errors: budget ran out",
+      "kind": "state",
+      "screen": "Errors",
+      "state": "budget ran out",
+      "source": "brief: Screens (Errors)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R55",
+      "text": "Errors: demo did not load",
+      "kind": "state",
+      "screen": "Errors",
+      "state": "demo did not load",
+      "source": "brief: Screens (Errors)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R56",
+      "text": "Current step and the one next action",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R57",
+      "text": "Finish checklist: brief approved, questions, screens approved x/y, states with no screenshot, open changes",
+      "kind": "data",
+      "screen": "Finish checklist",
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R58",
+      "text": "Per-screen status and review badge",
+      "kind": "data",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R59",
+      "text": "Job phase, live steps, elapsed time and cost against the run budget",
+      "kind": "data",
+      "screen": "Budget",
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R60",
+      "text": "Option directions (name and one sentence), build cost and progress",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R61",
+      "text": "Changes list items with source, status and self-check result",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R62",
+      "text": "Versions with compare and restore",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R63",
+      "text": "Requirements (R1 to R70) with owners, proposed tickets, docs PR and umbrella links",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #8",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R64",
+      "text": "Use the current mifal look (shell, components, colours, type: the design profile); only layout, flow and guidance change",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R65",
+      "text": "Desktop first; on a phone you can follow progress, answer questions, use the chat, approve screens and finish",
+      "kind": "constraint",
+      "screen": "Approve screens",
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T6",
+      "verify": "e2e"
+    },
+    {
+      "id": "R66",
+      "text": "Stepper is not a strict wizard: free jumps back to done steps",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R67",
+      "text": "Finish is never greyed out; with missing items it opens a popup that fixes each item inline",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R68",
+      "text": "\"Use the recommended choices and finish\" approves all unapproved screens, as recommended",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R69",
+      "text": "Chat dock is a right-side panel on desktop, open by default and collapsible to a tab, the same on the studio page and the focus view; bottom sheet on a phone",
+      "kind": "constraint",
+      "screen": "Chat dock",
+      "state": null,
+      "source": "brief: Constraints #6",
+      "ticket": "T5",
+      "verify": "e2e"
+    },
+    {
+      "id": "R70",
+      "text": "Finish never requires a review; review runs automatically after each Apply by default and can be switched off",
+      "kind": "constraint",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Constraints #7",
+      "ticket": "T4",
+      "verify": "e2e"
+    },
+    {
+      "id": "R71",
+      "text": "\"Skip questions (designer decides)\" turns every open question into \"Designer decides\"; they can be answered later inline up to Finish",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #8",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R72",
+      "text": "Every disabled control says why and what unlocks it; tooltips only for icon-only buttons, jargon and costs/status badges",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #9",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R73",
+      "text": "Empty-state guidance on every step",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #10",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R74",
+      "text": "Keep today's API where possible; a new endpoint is named in the ticket that adds it",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #11",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R75",
+      "text": "Demos use realistic fake data",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #12",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R76",
+      "text": "At Finish, split into build tickets under an umbrella, each shipping something usable in an order that works alone",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #13",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R77",
+      "text": "Studio shell with stepper · cl-item → Brief",
+      "kind": "flow",
+      "screen": "Studio shell with stepper",
+      "state": null,
+      "source": "flow f1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R78",
+      "text": "Brief · cl-item → Approve screens",
+      "kind": "flow",
+      "screen": "Brief",
+      "state": null,
+      "source": "flow f2",
+      "ticket": "T2",
+      "verify": "e2e"
+    },
+    {
+      "id": "R79",
+      "text": "Options · cl-item → Approve screens",
+      "kind": "flow",
+      "screen": "Options",
+      "state": null,
+      "source": "flow f3",
+      "ticket": "T3",
+      "verify": "e2e"
+    },
+    {
+      "id": "R80",
+      "text": "Refine · cl-item → Brief",
+      "kind": "flow",
+      "screen": "Refine",
+      "state": null,
+      "source": "flow f4",
+      "ticket": "T4",
+      "verify": "e2e"
+    },
+    {
+      "id": "R81",
+      "text": "Chat dock · cl-item → Brief",
+      "kind": "flow",
+      "screen": "Chat dock",
+      "state": null,
+      "source": "flow f5",
+      "ticket": "T5",
+      "verify": "e2e"
+    }
+  ]
+}

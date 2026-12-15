@@ -1,0 +1,1085 @@
+{
+ "status": "ok",
+ "shots": [
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step not started",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-not-started.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step current",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-current.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step done",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step has something missing (with count)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-has-something-missing.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "jump back to a done step",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--jump-back-to-a-done-step.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "phone layout",
+   "viewport": "360",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--phone-layout.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step not started",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-not-started.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step current",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-current.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step done",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step has something missing (with count)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-has-something-missing.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "jump back to a done step",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--jump-back-to-a-done-step.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "phone layout",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--phone-layout.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step not started",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-not-started.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step current",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-current.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step done",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step has something missing (with count)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--step-has-something-missing.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "jump back to a done step",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--jump-back-to-a-done-step.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "phone layout",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "studio-shell-with-stepper--phone-layout.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step not started",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-not-started.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step current",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-current.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step done",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-done.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "step has something missing (with count)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--step-has-something-missing.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "jump back to a done step",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--jump-back-to-a-done-step.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Studio shell with stepper",
+   "state": "phone layout",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "studio-shell-with-stepper--phone-layout.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "light",
+   "file": "start--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "filled",
+   "viewport": "360",
+   "theme": "light",
+   "file": "start--filled.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "start--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "filled",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "start--filled.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "start--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "filled",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "start--filled.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "start--empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Start",
+   "state": "filled",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "start--filled.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "draft",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--draft.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "approved",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--approved.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "edited after approval",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--edited-after-approval.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question answered",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--question-answered.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question designer decides",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--question-designer-decides.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question skipped",
+   "viewport": "360",
+   "theme": "light",
+   "file": "brief--question-skipped.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "draft",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--draft.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "approved",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--approved.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "edited after approval",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--edited-after-approval.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question answered",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--question-answered.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question designer decides",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--question-designer-decides.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question skipped",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "brief--question-skipped.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "draft",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--draft.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "approved",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--approved.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "edited after approval",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--edited-after-approval.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question answered",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--question-answered.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question designer decides",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--question-designer-decides.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question skipped",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "brief--question-skipped.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "draft",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--draft.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "approved",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--approved.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "edited after approval",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--edited-after-approval.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question answered",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--question-answered.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question designer decides",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--question-designer-decides.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Brief",
+   "state": "question skipped",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "brief--question-skipped.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "proposing directions",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--proposing-directions.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "directions to edit",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--directions-to-edit.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "building with progress and cost",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--building-with-progress-and-cost.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "built (side by side on desktop, tabs on phone)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--built.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "picked",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--picked.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "build failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "options--build-failed.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "proposing directions",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--proposing-directions.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "directions to edit",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--directions-to-edit.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "building with progress and cost",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--building-with-progress-and-cost.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "built (side by side on desktop, tabs on phone)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--built.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "picked",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--picked.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "build failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "options--build-failed.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "proposing directions",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--proposing-directions.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "directions to edit",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--directions-to-edit.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "building with progress and cost",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--building-with-progress-and-cost.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "built (side by side on desktop, tabs on phone)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--built.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "picked",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--picked.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "build failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "options--build-failed.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "proposing directions",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--proposing-directions.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "directions to edit",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--directions-to-edit.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "building with progress and cost",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--building-with-progress-and-cost.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "built (side by side on desktop, tabs on phone)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--built.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "picked",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--picked.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Options",
+   "state": "build failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "options--build-failed.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo with inspector",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--demo-with-inspector.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list empty",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--changes-list-empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list with items",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--changes-list-with-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applying",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--applying.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied but unverified",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--applied-but-unverified.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "job running while you keep working",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--job-running-while-you-keep-working.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo did not load",
+   "viewport": "360",
+   "theme": "light",
+   "file": "refine--demo-did-not-load.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo with inspector",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--demo-with-inspector.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list empty",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--changes-list-empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list with items",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--changes-list-with-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applying",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--applying.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied but unverified",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--applied-but-unverified.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "job running while you keep working",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--job-running-while-you-keep-working.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo did not load",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "refine--demo-did-not-load.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo with inspector",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--demo-with-inspector.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list empty",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--changes-list-empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list with items",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--changes-list-with-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applying",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--applying.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied but unverified",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--applied-but-unverified.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "job running while you keep working",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--job-running-while-you-keep-working.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo did not load",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "refine--demo-did-not-load.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo with inspector",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--demo-with-inspector.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list empty",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--changes-list-empty.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "changes list with items",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--changes-list-with-items.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applying",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--applying.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--applied.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "applied but unverified",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--applied-but-unverified.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "job running while you keep working",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--job-running-while-you-keep-working.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Refine",
+   "state": "demo did not load",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "refine--demo-did-not-load.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "empty with example prompts",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat-dock--empty-with-example-prompts.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "answering",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat-dock--answering.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "empty with example prompts",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat-dock--empty-with-example-prompts.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "answering",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat-dock--answering.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "empty with example prompts",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat-dock--empty-with-example-prompts.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "answering",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat-dock--answering.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "empty with example prompts",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat-dock--empty-with-example-prompts.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat dock",
+   "state": "answering",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat-dock--answering.png",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}
