@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
+from .. import flaky
 from ..schemas.stubs import Handoff
 
 #: how the person's reply maps to what the run does next
@@ -101,7 +102,7 @@ def detect(
     pr_body: str, files: list[str] | None, issue_body: str = "",
 ) -> list[str]:
     """The reasons the run looks unfinished (empty = it is not). `files` None = the diff is unknown. Doubts
-    (`handoff.unsure`) never park; a deviation parks only when it names a criterion or an item of the ticket."""
+    (`handoff.unsure`) never park; a test-only change of a flaky-test fix ticket is the fix, not "nothing fixed"; a deviation parks only when it names a criterion or an item of the ticket."""
     reasons: list[str] = []
     if handoff is not None:  # 1: a Coder deviation that touches the ask
         for d in handoff.deviations:
@@ -114,6 +115,8 @@ def detect(
     if said:
         reasons.append(f"A criterion does not apply or is not met: \"{said}\"")
     tests_only = files is not None and all(is_test_or_doc(f) for f in files)
+    if tests_only and files and flaky.is_fix_ticket(title, issue_body):
+        tests_only = False  # a flaky test is fixed in the test itself; only an empty diff is "nothing done"
     asks_fix = _FIX_TICKET.search(" ".join([title or "", *labels])) is not None
     if asks_fix and tests_only:  # 3
         reasons.append("The ticket asks for a fix, but the change only touches tests and docs")

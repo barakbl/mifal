@@ -115,6 +115,29 @@ def test_a_nothing_to_fix_branch_the_coder_took_parks():
     assert run(title="Update the page", plan_md=plan, files=["tests/t.py"]) != []  # taken: only tests changed
 
 
+def test_a_flaky_test_fix_may_touch_only_tests_but_an_empty_diff_is_nothing_done():
+    from mifal import flaky
+
+    marked = flaky.marker_of("tests/a.py::t")
+    title = flaky.FIX_TITLE.format("tests/a.py::t")
+    assert run(title=title, issue_body=marked, files=["tests/test_a.py"]) == []
+    assert run(title=title, issue_body="no marker", files=["tests/test_a.py"]) == []  # old title only
+    assert run(title="Update the page", issue_body=marked, files=["tests/test_a.py"]) == []
+    plan = "Not reproducible locally."
+    assert run(title=title, issue_body=marked, plan_md=plan, files=["tests/test_a.py"]) == []
+    assert nothing_fixed(run(title=title, issue_body=marked, files=[]))
+    assert "only touches tests" in run(title="Fix the X bug", issue_body="x", files=["tests/test_a.py"])[0]
+
+
+def test_is_fix_ticket():
+    from mifal import flaky
+
+    assert flaky.is_fix_ticket("x", flaky.marker_of("a::b"))
+    assert flaky.is_fix_ticket(flaky.FIX_TITLE.format("a::b"), "")
+    assert not flaky.is_fix_ticket("Fix the X bug", "body")
+    assert not flaky.is_fix_ticket("Fix flaky test ``", "")
+
+
 def test_what_counts_as_a_test_or_a_doc():
     for p in ("tests/a.py", "server/tests/a.py", "test_a.py", "a_test.go", "web/src/a.test.tsx", "web/e2e/a.ts",
               "docs/a.md", "README.md", "server/__tests__/a.js", "conftest.py"):
