@@ -359,6 +359,7 @@ class MergeStage:
     async def _rules(self) -> Any:
         if self.viewer is None:
             self.viewer = await self._gh(mm.viewer_login, self.hub)
+            mm.cache_viewer(self.engine, self.viewer)
         return mm.get_rules(self.engine, self.req.workflow_id, self.viewer)
 
     async def _fetch_retrying(self, branch: str, retry: bool) -> None:

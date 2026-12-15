@@ -27,11 +27,12 @@ def _failed_step(rec: RunRecord):
 
 def _check_passed(rec: RunRecord, kind: str) -> bool | None:
     """Did the run's `kind` check pass on the head? None when it never ran to an answer."""
-    states = [st.status for st in rec.steps if st.node_type == "check" and st.check_kind == kind]
-    if "failed" in states:
-        return False
-    if "succeeded" in states:
-        return True
+    steps = sorted((st for st in rec.steps if st.node_type == "check" and st.check_kind == kind), key=lambda s: s.index)
+    for st in reversed(steps):  # a loop reruns the check: the last answer counts
+        if st.status == "failed":
+            return False
+        if st.status == "succeeded":
+            return True
     return None
 
 

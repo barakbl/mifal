@@ -8,8 +8,9 @@ import pytest
 from api_helpers import R, ctx_of
 from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
-from test_merge_manager import merge, merge_on, seed, state_of  # noqa: F401  (merge_on: autouse fixture)
+from test_merge_manager import ME, merge, merge_on, seed, state_of  # noqa: F401  (merge_on: autouse fixture)
 
+from mifal import merge_manager as mm
 from mifal import risk_diff
 from mifal.db import RunRow
 from mifal.runtime.runindex import RunIndex, save_record
@@ -233,6 +234,7 @@ def test_enforce_leaves_a_low_diff_alone(live):
 
 def test_the_attention_list_follows_the_mode(live):
     seed(live, 23, "low")
+    mm.cache_viewer(ctx_of(live).engine, ME)  # the account mifal runs as, read by the sync: it is the default auto author
     store_diff(live, 23, ".github/workflows/ci.yml")
 
     def bucket() -> str:

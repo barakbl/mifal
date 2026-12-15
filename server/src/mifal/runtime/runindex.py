@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import Engine, func, or_
 from sqlmodel import Session, col, delete, select
@@ -84,6 +86,32 @@ def is_cancelled_unstarted(kind: str, status: str, started_at: object) -> bool:
     """An issue run cancelled before it started (a queued ticket held in Backlog): it never did anything, so it does
     not decide the card's column. The record stays for history."""
     return kind == "issue" and status == "cancelled" and not started_at
+
+
+def latest_runs(rows: Iterable[RunRow], issues: Mapping[int, Any]) -> dict[int, RunRow]:
+    """Issue number -> its latest run, over the open `issues` (number -> row with `workflow_id`). The board's rule: a
+    withdrawn feedback run is skipped, so is a run of another workflow than the issue's, and a run older than the newest
+    cancelled-unstarted run (a retry held in Backlog) is dropped with it."""
+    latest: dict[int, RunRow] = {}
+    held_seq: dict[int, int] = {}
+    for r in rows:
+        number = r.issue_number
+        issue = issues.get(number) if number is not None else None
+        if number is None or issue is None:
+            continue
+        if is_withdrawn_feedback(r.kind, r.status, r.started_at):
+            continue
+        if issue.workflow_id is not None and r.workflow_id not in (None, issue.workflow_id):
+            continue  # a run from before the issue was moved to this workflow
+        if is_cancelled_unstarted(r.kind, r.status, r.started_at):
+            held_seq[number] = max(held_seq.get(number, 0), r.seq)
+            continue
+        if number not in latest or r.seq > latest[number].seq:
+            latest[number] = r
+    for number, seq in held_seq.items():
+        if number in latest and latest[number].seq < seq:
+            del latest[number]  # held after that run: the old failure does not decide the card
+    return latest
 
 
 def _iso_dt(ts: str | None) -> datetime | None:

@@ -420,7 +420,7 @@ def test_bad_input_is_422(client):
 
 
 #: 26 measured, with slack for a statement or two more; far below the 2000 rows, so a query per run fails it
-STATEMENT_BOUND = 36  # +1 per repo for the orphaned-stub attention query (#651)
+STATEMENT_BOUND = 40  # +1 per repo for the orphaned-stub attention query (#651), +2 per repo for the cached viewer and stuck umbrellas (#891)
 
 
 def _seed_thirty_days(a, b, now):

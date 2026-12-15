@@ -71,6 +71,15 @@ def test_open_findings_stay_open() -> None:
     assert "3 findings still open" in story[-2].text
 
 
+def test_a_run_that_never_has_a_pr_does_not_say_it_finished_without_one() -> None:
+    steps = [_step(1, "Check", "check"), _step(2, "End", "end")]
+    for kind in ("verify", "review"):
+        story = build_story(_record(steps, kind=kind, pr=None))
+        assert not any("without a pull request" in s.text for s in story)
+    story = build_story(_record(steps, pr=None))  # an issue run still says it
+    assert story[-1].text == "Finished without a pull request."
+
+
 def test_failed_run_names_step_and_reason() -> None:
     rec = _record([_step(1, "Planner", role="planner"), _step(2, "Coder", role="coder", status="failed")],
                   status="failed", pr=None, error=RunError(reason="step_error", message="Claude ran out of turns", step="02-coder"))

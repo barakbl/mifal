@@ -177,10 +177,54 @@ def test_needs_review_when_merge_is_off_and_when_marked_it_goes(client, ctx, mon
 def test_low_risk_pr_of_a_trusted_author_merges_by_itself(client, ctx, monkeypatch):
     merge_on(monkeypatch)
     issue(ctx, 13)
+    mm.cache_viewer(ctx.engine, "owner")  # the account mifal runs as, read by the sync
     run(ctx, 13, 1, "succeeded", finished=ago(5), pr=41, risk="low")
     assert items(client, "needs_review") == []  # no saved author list: the issue is the viewer's
     mm.set_rules(ctx.engine, "default", mm.get_rules(ctx.engine, "default").model_copy(update={"auto_authors": ["x"]}))
     assert [i["issue_number"] for i in items(client, "needs_review")] == [13]  # "owner" is not on the list
+
+
+def test_an_unsaved_author_list_trusts_only_the_viewer(client, ctx, monkeypatch):
+    merge_on(monkeypatch)
+    mm.cache_viewer(ctx.engine, "mifal-bot")
+    issue(ctx, 30, author="someone-else")
+    run(ctx, 30, 1, "succeeded", finished=ago(5), pr=41, risk="low")
+    issue(ctx, 31, author="mifal-bot")
+    run(ctx, 31, 1, "succeeded", finished=ago(5), pr=42, risk="low")
+    assert [i["issue_number"] for i in items(client, "needs_review")] == [30]  # the foreign author waits for the owner
+
+
+def test_an_unsaved_author_list_without_a_known_viewer_asks_the_owner(client, ctx, monkeypatch):
+    merge_on(monkeypatch)
+    issue(ctx, 32, author="someone-else")
+    run(ctx, 32, 1, "succeeded", finished=ago(5), pr=41, risk="low")
+    assert [i["issue_number"] for i in items(client, "needs_review")] == [32]
+
+
+def test_a_held_retry_raises_no_run_failed_item(client, ctx):
+    issue(ctx, 33)
+    run(ctx, 33, 1, "failed", finished=ago(50), error="step_error")
+    held = run(ctx, 33, 2, "cancelled", finished=ago(40))
+    held.started_at = None  # cancelled before it started: the retry was moved to Backlog
+    save_record(RuntimePaths(ctx.project), held)
+    RunIndex(ctx.project, ctx.engine).upsert(held)
+    assert items(client, "run_failed") == []
+    from mifal.runtime.manager.detect import _latest_runs
+
+    assert _latest_runs(ctx.engine) == {}
+
+
+def test_a_stuck_umbrella_is_an_item_linking_the_run_page(client, ctx):
+    from mifal.runtime import integration
+
+    issue(ctx, 34)
+    run(ctx, 34, 1, "succeeded", finished=ago(50))
+    integration.save_state(ctx.engine, 34, {"mode": integration.INTEGRATED, "phase": "stuck", "failure": "tests red"})
+    integration.save_state(ctx.engine, 35, {"mode": integration.INTEGRATED, "phase": "checks"})
+    [item] = items(client, "umbrella_stuck")
+    assert item["issue_number"] == 34 and item["link"] == "/r/test/runs/34/1" and "tests red" in item["summary"]
+    integration.save_state(ctx.engine, 34, {"mode": integration.INTEGRATED, "phase": "done"})
+    assert items(client, "umbrella_stuck") == []
 
 
 def test_merge_failed_item_and_gone_when_merged(client, ctx, monkeypatch):

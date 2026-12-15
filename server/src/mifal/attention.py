@@ -22,9 +22,9 @@ from . import merge_manager as mm
 from . import risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
-from .runtime.runindex import RunIndex, is_cancelled_unstarted, is_review_run, is_withdrawn_feedback
+from .runtime import integration
+from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules
-from .settings import get_setting
 
 if TYPE_CHECKING:
     from .hub import Hub, RepoContext
@@ -53,17 +53,15 @@ class MergeView:
         self.marks = mm.review_marks(ctx.engine) if self.on else {}
         self.states = mm.merge_states(ctx.engine) if self.on else {}
         self.stages = mm.stage_records(ctx.engine) if self.on else {}
-        self._rules: dict[str | None, tuple[MergeRules, bool]] = {}
+        self.viewer = mm.cached_viewer(ctx.engine)  # the account mifal runs as; None until the sync has read it
+        self._rules: dict[str | None, MergeRules] = {}
         self.risk_mode = mm.get_risk_rules(ctx.engine).mode  # enforce: the merge rules use the stricter level
 
-    def rules(self, workflow_id: str | None) -> tuple[MergeRules, bool]:
-        """The board's rules, and whether its `auto_authors` list was ever saved. An unsaved list defaults to the
-        GitHub account mifal runs as, which only GitHub can say: it is read as "the issue's author is that account"."""
+    def rules(self, workflow_id: str | None) -> MergeRules:
+        """The board's rules. `auto_authors` that were never saved default to the GitHub account mifal runs as (cached
+        by the sync): with no cached account nobody is trusted, so the PR waits for the owner."""
         if workflow_id not in self._rules:
-            rules = mm.get_rules(self.engine, workflow_id or "")
-            raw = get_setting(self.engine, mm.rules_key(workflow_id or ""))
-            saved = isinstance(raw, dict) and "auto_authors" in raw
-            self._rules[workflow_id] = (rules, saved)
+            self._rules[workflow_id] = mm.get_rules(self.engine, workflow_id or "", self.viewer)
         return self._rules[workflow_id]
 
     def stage(self, number: int, run_seq: int) -> tuple[str | None, dict[str, Any] | None]:
@@ -87,13 +85,12 @@ class MergeView:
             return "merging"
         if mm.mark_matches_run(self.marks.get(number), pr, run_seq):
             return "merging"  # marked: the merge manager merges it
-        rules, saved = self.rules(workflow_id)
+        rules = self.rules(workflow_id)
         level = _risk_level(risk_json)
         if self.risk_mode == "enforce":
             level = risk_diff.merge_level(_Level(level if risk_json else None), risk_diff.diff_risk_from_json(risk_diff_json), "enforce")
         if rules.levels.get(level, "review") == "auto":  # type: ignore[call-overload]
-            trusted = mm.may_auto_merge(rules, author) if saved or rules.auto_authors else True
-            if trusted:
+            if mm.may_auto_merge(rules, author):
                 return "merging"
         return "needs_review"
 
@@ -149,18 +146,10 @@ def _latest_runs(ctx: RepoContext) -> tuple[dict[int, tuple[RunRow, str | None]]
         rows = s.exec(
             select(RunRow).where(col(RunRow.issue_number).is_not(None), RunRow.kind != "verify")
         ).all()
-    latest: dict[int, tuple[RunRow, str | None]] = {}
-    for r in rows:
-        number = r.issue_number
-        issue = issues.get(number) if number is not None else None
-        if number is None or issue is None:
-            continue
-        if is_withdrawn_feedback(r.kind, r.status, r.started_at) or is_cancelled_unstarted(r.kind, r.status, r.started_at):
-            continue
-        if issue.workflow_id is not None and r.workflow_id not in (None, issue.workflow_id):
-            continue  # a run from before the issue was moved to this workflow
-        if number not in latest or r.seq > latest[number][0].seq:
-            latest[number] = (r, "waiting" if is_review_run(r.status, r.started_at) else r.status)
+    latest = {
+        n: (r, "waiting" if is_review_run(r.status, r.started_at) else r.status)
+        for n, r in latest_runs(rows, issues).items()
+    }
     return latest, issues
 
 
@@ -216,6 +205,29 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
                     id=_id("needs_review", ctx.id, number, run.pr_number, run.seq, head), kind="needs_review",
                     since=run.finished_at, summary=why, action="mark_reviewed", link=board_link, **base,
                 ))
+    return out
+
+
+def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over)."""
+    stuck = [n for n in integration.integrated_umbrellas(ctx.engine) if integration.phase_of(ctx.engine, n) == "stuck"]
+    if not stuck:
+        return []
+    with Session(ctx.engine) as s:
+        issues = {n: s.get(IssueRow, n) for n in stuck}
+    out: list[AttentionItem] = []
+    for number in stuck:
+        issue = issues[number]
+        failure = str(integration.state(ctx.engine, number).get("failure") or "").strip()
+        run = ctx.runtime.index.latest_for_issue(number) if ctx.runtime is not None else None
+        wf = issue.workflow_id if issue is not None else None
+        link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")
+        out.append(AttentionItem(
+            id=_id("umbrella_stuck", ctx.id, number, hashlib.sha1(failure.encode()).hexdigest()[:8]), kind="umbrella_stuck",
+            repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
+            run_seq=run.seq if run is not None else None, summary=f"Umbrella #{number} is stuck" + (f": {failure}" if failure else ""),
+            action="open_board", link=link,
+        ))
     return out
 
 
@@ -534,7 +546,7 @@ def build_repo(
     `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
     displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
-    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
                       ("base_red", lambda: _base_red_items(ctx, name)),

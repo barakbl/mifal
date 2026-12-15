@@ -113,6 +113,15 @@ class Syncer:
         self._pass = 0
         self._read_pass: dict[int, int] = {}
 
+    def _cache_viewer(self, login: str | None) -> None:
+        """Keep the account mifal runs as for the attention list, which makes no GitHub call."""
+        from .. import merge_manager as mm
+
+        try:
+            mm.cache_viewer(self.rt.engine, login)
+        except Exception:  # noqa: BLE001 - a cache write must not stop the sync
+            log.exception("sync: could not cache the GitHub account")
+
     def _may_touch(self, number: int) -> bool:
         return self.rt.sync_may_touch(number, self._started)
 
@@ -588,6 +597,7 @@ class Syncer:
         allowed = list(settings.auto_take_authors)
         if not allowed and unowned and free > 0:  # no list: only the GitHub account mifal acts as
             viewer = (await asyncio.to_thread(gh.repo)).viewer_login
+            self._cache_viewer(viewer)
             allowed = [viewer] if viewer else []
         unowned.sort(key=lambda item: (ready_since.get(item[0].number, float("inf")), item[0].number))
         for issue, workflow_id in unowned:
@@ -627,6 +637,7 @@ class Syncer:
         from .engine import WorkflowInactive
 
         viewer = (await asyncio.to_thread(gh.repo)).viewer_login
+        self._cache_viewer(viewer)
         prs = await asyncio.to_thread(gh.list_prs, "mifal/issue-", "open")
         self._record_pr_states(prs)
         self._pr_seen = {n: u for n, u in self._pr_seen.items() if n in {p.number for p in prs}}
