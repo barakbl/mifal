@@ -95,4 +95,18 @@ describe('OptionCards', () => {
     await userEvent.click(screen.getByTestId('option-refine'))
     expect(onRefine).toHaveBeenCalled()
   })
+  it('a built option whose later change failed keeps its demo and says the change failed', () => {
+    mount(state([job({ option: 'a' }), job({ id: 'f', option: 'a', kind: 'apply', status: 'failed', error: 'boom' })], ['a']))
+    expect(screen.getByTestId('option-card-a')).toHaveTextContent('The last change failed')
+    expect(screen.getByTestId('option-card-a')).not.toHaveTextContent('No demo')
+  })
+  it('keeps "Rebuild options from brief" and the brief-changed notice', () => {
+    const s = state(['a', 'b'].map((o) => job({ id: o, option: o })), ['a', 'b'])
+    const { unmount } = mount(s)
+    expect(screen.getByTestId('rebuild-options')).toBeInTheDocument()
+    expect(screen.queryByTestId('brief-changed-note')).toBeNull()
+    unmount()
+    mount(s, null, { briefChanged: true })
+    expect(screen.getByTestId('brief-changed-note')).toBeInTheDocument()
+  })
 })

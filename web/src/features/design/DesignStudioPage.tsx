@@ -294,7 +294,7 @@ export default function DesignStudioPage() {
             ) : s && showCards ? (
               <OptionCards
                 number={number} state={s} options={roundOptions} picked={roundOptions.some((o) => o.id === picked) ? picked : null}
-                picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')}
+                picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')} briefChanged={plan.data?.brief_changed === true}
               />
             ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && <Canvas number={number} state={s} />
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}

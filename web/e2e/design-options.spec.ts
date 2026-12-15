@@ -93,7 +93,7 @@ const job = (id: string, option: string, over: Record<string, unknown> = {}) => 
   cost_usd: 1.2, cap_usd: 1.6, num_turns: 12, prompt_file: null, output_file: null, error: null, option, version: 'v1', phase: 'done', ...over,
 })
 const builtOn = (ids: string[]) => ids.map((id) => ({ id, versions: ['v1'] }))
-const SCREENS = [screenOf('Board', 'approved'), screenOf('Save dialog', 'unreviewed')]
+const SCREENS = [screenOf('Board', 'approved'), screenOf('Save dialog', 'not reviewed')]
 const ALL_BUILT: Scenario = {
   studio: { options: builtOn(['a', 'b', 'c']), jobs: [job('j1', 'a'), job('j2', 'b'), job('j3', 'c')] }, plan: plan3(), screens: SCREENS,
 }
@@ -152,6 +152,7 @@ test.describe('options step', () => {
       for (const id of ['a', 'b', 'c']) await expect(page.getByTestId(`option-card-${id}`)).toBeVisible({ visible: wide || id === 'a' })
       await expect(page.getByTestId('tab-b')).toBeVisible({ visible: !wide })
     })
+    await page.setViewportSize({ width: 360, height: 780 })
     await page.getByTestId('tab-b').click()
     await expect(page.getByTestId('option-card-b')).toBeVisible()
     await expect(page.getByTestId('option-card-a')).toBeHidden()
@@ -189,7 +190,7 @@ test.describe('options step', () => {
   })
 
   test('R79 Options · cl-item → Approve screens', async ({ page }) => {
-    await stub(page, ALL_BUILT)
+    await stub(page, { ...ALL_BUILT, plan: plan3('b') }) // Approve needs a picked option
     await page.setViewportSize({ width: 1280, height: 860 })
     await page.goto(rp(`/design/${ISSUE}?step=options`))
     await expect(page.getByTestId('option-cards')).toBeVisible()

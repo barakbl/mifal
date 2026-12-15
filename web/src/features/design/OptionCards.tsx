@@ -11,6 +11,7 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { DemoFrame } from './DemoFrame'
 import { useBuildOption } from './hooks'
+import { BriefChangedNote, RebuildButtons, RebuildDialog } from './RebuildOptions'
 import { buildProgress, buildTotals, failedJob, liveBuild, optionCardStatus, optionLabel, type OptionCardStatus } from './options'
 import { focusSearch } from './pins'
 import { latestVersion } from './versions'
@@ -79,8 +80,8 @@ function Card({ number, state, option, status, picked, hasPick, parked, picking,
       )}
       {status === 'failed' && failed && (
         <div role="alert" className="space-y-2 rounded-lg border border-status-fail-text/30 p-2.5 text-xs text-status-fail-text">
-          <p className="flex items-start gap-1.5"><CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden /><span className="font-medium">No demo: the build stopped{failed.error ? `. ${failed.error}` : ''}</span></p>
-          <p className="text-muted-foreground">Nothing was charged past {formatCost(failed.cost_usd)}. The other options are not affected.</p>
+          <p className="flex items-start gap-1.5"><CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden /><span className="font-medium">{version ? 'The last change failed' : 'No demo: the build stopped'}{failed.error ? `. ${failed.error}` : ''}</span></p>
+          <p className="text-muted-foreground">This build cost {formatCost(failed.cost_usd)} before it stopped. The other options are not affected.</p>
           {parked && !state.paused && (
             <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`option-retry-${option.id}`} disabled={build.isPending} onClick={() => build.mutate()}>
               <RotateCcwIcon /> Retry · ~{formatCost(failed.cap_usd)}
@@ -122,8 +123,8 @@ function Card({ number, state, option, status, picked, hasPick, parked, picking,
   )
 }
 
-export function OptionCards({ number, state, options, picked, picking, onPick, onRefine }: {
-  number: number; state: StudioState; options: PlannedOption[]; picked: string | null; picking: boolean
+export function OptionCards({ number, state, options, picked, picking, onPick, onRefine, briefChanged = false }: {
+  briefChanged?: boolean; number: number; state: StudioState; options: PlannedOption[]; picked: string | null; picking: boolean
   onPick: (id: string) => void; onRefine: () => void
 }) {
   const parked = state.status === 'waiting'
@@ -134,12 +135,19 @@ export function OptionCards({ number, state, options, picked, picking, onPick, o
   })
   const ids = options.map((o) => o.id)
   const [sel, setSel] = useState<string | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
   const current = ids.includes(sel ?? '') ? (sel as string) : (picked && ids.includes(picked) ? picked : ids[0])
   const buildingNow = statuses.includes('building') || statuses.includes('waiting')
   const totals = buildTotals(state.jobs, ids)
   const run = state.budget_usd
+  const canRebuild = parked && !state.jobs.some((j) => j.status === 'running' && j.option)
   return (
     <div className="space-y-3" data-testid="option-cards">
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <RebuildButtons briefChanged={briefChanged} canRebuild={canRebuild} onOpen={() => setRebuilding(true)} testId="cards-more-actions" />
+      </div>
+      <BriefChangedNote show={briefChanged && canRebuild} />
+      <RebuildDialog number={number} state={state} open={rebuilding} onOpenChange={setRebuilding} onStarted={() => { setRebuilding(false); setSel(null) }} />
       {buildingNow && (
         <p role="status" data-testid="build-totals" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card p-3 text-xs text-muted-foreground tabular-nums">
           <Loader2Icon className="size-3.5 animate-spin text-brand" aria-hidden />
