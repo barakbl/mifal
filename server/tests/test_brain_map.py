@@ -171,3 +171,21 @@ def test_map_route_lists_together_pairs(live: TestClient) -> None:  # noqa: F811
     (d / "brain.json").write_text(json.dumps({"opened": [a, c, "repos/elsewhere/x"]}))
     got = live.get(f"{R}/brain/map").json()["together"]
     assert got == [{"a": c, "b": a, "weight": 1}]
+
+
+def test_whole_scope_has_every_repo_and_no_positions(live: TestClient) -> None:  # noqa: F811
+    name = _seed(live)
+    live.put(f"{R}/brain/map/positions", json={"positions": {f"repos/{name}/gotchas/a": {"x": 1, "y": 2}}})
+    body = live.get(f"{R}/brain/map", params={"scope": "whole"}).json()
+    ids = {n["id"] for n in body["notes"]}
+    assert body["scope"] == "whole"
+    assert body["positions"] == {}
+    assert {f"repos/{name}/gotchas/a", "repos/other/repo/gotchas/z", "topics/shared", "topics/unlinked"} <= ids
+    assert any(link["src"] == f"repos/{name}/gotchas/a" and link["dst"] == "topics/shared" for link in body["links"])
+    one = live.get(f"{R}/brain/map").json()
+    assert one["scope"] == "repo"
+    assert "repos/other/repo/gotchas/z" not in {n["id"] for n in one["notes"]}
+
+
+def test_a_bad_scope_is_refused(live: TestClient) -> None:  # noqa: F811
+    assert live.get(f"{R}/brain/map", params={"scope": "nope"}).status_code == 422

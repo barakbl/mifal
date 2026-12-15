@@ -33,3 +33,16 @@ export type Lod = 0 | 1 | 2 | 3
 export const lodOf = (zoom: number): Lod => (zoom >= 0.6 ? 0 : zoom >= 0.3 ? 1 : zoom >= 0.2 ? 2 : 3)
 /** Above this many links, they are not drawn when zoomed far out. */
 export const MANY_EDGES = 600
+
+/** The label of the notes that belong to no repo (`topics/…`) in the whole-brain map. */
+export const SHARED_REPO = 'Shared topics'
+const REPO_PATH = /^repos\/([^/]+\/[^/]+)\//
+
+/** The repo a note belongs to: from its path (`repos/<owner>/<name>/…`), else the shared topics. */
+export function repoOf(n: Pick<BrainMapNote, 'id' | 'repos'>): string {
+  return REPO_PATH.exec(n.id)?.[1] ?? SHARED_REPO
+}
+
+/** Repo colours of the whole-brain map: `--map-repo-0..5` (map.css, light and dark). */
+export const REPO_COLORS = 6
+export const repoColor = (i: number) => `var(--map-repo-${i % REPO_COLORS})`

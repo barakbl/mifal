@@ -5,12 +5,14 @@
   --map-decision: #4d7c0f; --map-topic: #be185d; --map-note: #71717a;
   --map-warn: #d97706; --map-bad: #dc2626; --map-ok: #15803d; --map-ok-bg: #dcfce7;
   --map-edge-source: #0369a1; --map-edge-paths: #b45309; --map-edge-together: #7c3aed;
+  --map-repo-0: #0369a1; --map-repo-1: #b45309; --map-repo-2: #0f766e; --map-repo-3: #be185d; --map-repo-4: #6d28d9; --map-repo-5: #52525b;
 }
 .dark .brain-map {
   --map-hub: #d4d4d8; --map-how-to-run: #2dd4bf; --map-gotcha: #a78bfa; --map-convention: #38bdf8;
   --map-decision: #a3e635; --map-topic: #f472b6; --map-note: #a1a1aa;
   --map-warn: #fbbf24; --map-bad: #f87171; --map-ok: #4ade80; --map-ok-bg: #14532d66;
   --map-edge-source: #38bdf8; --map-edge-paths: #fbbf24; --map-edge-together: #a78bfa;
+  --map-repo-0: #38bdf8; --map-repo-1: #fbbf24; --map-repo-2: #2dd4bf; --map-repo-3: #f472b6; --map-repo-4: #a78bfa; --map-repo-5: #a1a1aa;
 }
 .brain-map .react-flow {
   --xy-background-color: transparent;
@@ -20,3 +22,6 @@
 }
 .brain-map .react-flow__node { transition: none; }
 .brain-map .react-flow__node:focus-visible > div { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* the map is touch-first: the canvas takes pinch and drag itself, the page does not scroll under a finger on it */
+.brain-map .react-flow { touch-action: none; }

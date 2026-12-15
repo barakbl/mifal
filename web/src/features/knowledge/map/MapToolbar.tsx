@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ListFilterIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { Switch } from '@/components/ui/switch'
 import type { BrainMapNote } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -89,7 +90,16 @@ function Check({ label, checked, onChange, lead }: { label: string; checked: boo
 
 const flip = <T,>(set: ReadonlySet<T>, v: T): Set<T> => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); return n }
 
-function FiltersPopover({ notes, filters, onChange, shown, total }: { notes: BrainMapNote[]; filters: Filters; onChange: (f: Filters) => void; shown: number; total: number }) {
+function WholeSwitch({ whole, onWhole, className }: { whole: boolean; onWhole: (on: boolean) => void; className?: string }) {
+  return (
+    <label className={cn('flex min-h-9 cursor-pointer items-center gap-2 text-sm max-md:min-h-11', className)}>
+      <Switch checked={whole} onCheckedChange={onWhole} aria-label="Whole brain" data-testid="map-whole" />
+      <span>Whole brain</span>
+    </label>
+  )
+}
+
+function FiltersPopover({ notes, filters, onChange, shown, total, phone, whole, onWhole }: { notes: BrainMapNote[]; filters: Filters; onChange: (f: Filters) => void; shown: number; total: number; phone: boolean; whole: boolean; onWhole: (on: boolean) => void }) {
   const types = CLUSTERS.filter((c) => c !== 'hub' && notes.some((n) => clusterOf(n) === c))
   const repos = [...new Set(notes.flatMap((n) => n.repos))].sort()
   const count = filters.types.size + filters.health.size + filters.repos.size
@@ -100,7 +110,8 @@ function FiltersPopover({ notes, filters, onChange, shown, total }: { notes: Bra
       >
         <ListFilterIcon /> Filters{count > 0 && <span className="tabular-nums">{count}</span>}
       </PopoverTrigger>
-      <PopoverContent align="start" className="max-h-[70dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto p-3" aria-label="Filters">
+      <PopoverContent align="start" className="max-h-[min(70dvh,var(--available-height,70dvh))] w-80 max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto p-3" aria-label="Filters">
+        {phone && <WholeSwitch whole={whole} onWhole={onWhole} className="border-b pb-2" />}
         <section>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Type</h3>
           {types.map((c: Cluster) => (
@@ -148,11 +159,15 @@ export interface MapToolbarProps {
   onFilters: (f: Filters) => void
   edges: ReadonlySet<EdgeKind>
   onEdge: (k: EdgeKind) => void
+  /** the Whole brain toggle: every repo as a cluster */
+  whole: boolean
+  onWhole: (on: boolean) => void
   shown: number
   total: number
 }
 
 export function MapToolbar(p: MapToolbarProps) {
+  const phone = useIsMobile()
   const [open, setOpen] = useState(false)
   const [idx, setIdx] = useState(0)
   const input = useRef<HTMLInputElement>(null)
@@ -187,9 +202,9 @@ export function MapToolbar(p: MapToolbarProps) {
   }
 
   return (
-    <div className="grid gap-2" data-testid="map-toolbar">
+    <div className="grid gap-2 max-md:order-1" data-testid="map-toolbar">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 basis-56">
+        <div className="relative min-w-0 flex-1 basis-56 max-md:basis-28">
           <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             ref={input}
@@ -247,8 +262,9 @@ export function MapToolbar(p: MapToolbarProps) {
             </div>
           )}
         </div>
-        <FiltersPopover notes={p.notes} filters={p.filters} onChange={p.onFilters} shown={p.shown} total={p.total} />
+        <FiltersPopover notes={p.notes} filters={p.filters} onChange={p.onFilters} shown={p.shown} total={p.total} phone={phone} whole={p.whole} onWhole={p.onWhole} />
         <EdgesPopover edges={p.edges} onToggle={p.onEdge} />
+        {!phone && <WholeSwitch whole={p.whole} onWhole={p.onWhole} className="px-1" />}
       </div>
       <EdgeChips edges={p.edges} onToggle={p.onEdge} />
       {(chips.length > 0 || on) && (

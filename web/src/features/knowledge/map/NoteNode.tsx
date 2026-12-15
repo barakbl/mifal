@@ -3,13 +3,14 @@ import { MapDecor } from './decor'
 import { Handle, Position, useReactFlow, useViewportStore, type Node, type NodeProps } from '@xyflow/react'
 import { cn } from '@/lib/utils'
 import type { BrainMapNote } from '@/lib/api/types'
-import { BOX, CLUSTER_LABEL, clusterColor, clusterOf, usageOf, type BoxSize } from './style'
+import { BOX, CLUSTER_LABEL, clusterColor, clusterOf, repoColor, usageOf, type BoxSize } from './style'
 import { useSaveMapPositions } from '../hooks'
 import { HEALTH_BY_KEY, healthOf } from './health'
 import { useLod } from './useLod'
 
 export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
-export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number }
+/** A label over a block: a type (repo scope), or in the whole-brain scope a repo (`label`) or one of its types (`level` type). */
+export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number; label?: string; color?: number; level?: 'repo' | 'type' }
 
 /** The id of the note whose panel is open, so its box can show it. */
 export const SelectedNote = createContext<string | null>(null)
@@ -37,7 +38,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
     e.preventDefault()
     e.stopPropagation()
     const cur = rf.getNode(note.id)
-    if (!cur) return
+    if (!cur || cur.draggable === false) return // the whole-brain map is not movable
     const step = e.shiftKey ? 50 : 10
     const pos = { x: Math.round(cur.position.x + d[0] * step), y: Math.round(cur.position.y + d[1] * step) }
     rf.updateNode(note.id, { position: pos })
@@ -62,6 +63,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       data-hit={decor?.hit ? '' : undefined}
       data-dim={decor?.dim ? '' : undefined}
       data-active={decor?.active ? '' : undefined}
+      data-focus={decor?.focus}
       data-selected={selected || undefined}
       role="group"
       tabIndex={0}
@@ -69,7 +71,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       aria-label={`${note.title}, ${CLUSTER_LABEL[cluster]}, used ${used} ${used === 1 ? 'time' : 'times'}${health.map((k) => `, ${HEALTH_BY_KEY[k]?.long ?? k}`).join('')}`}
       style={{ width: w, height: h, ['--tc' as string]: clusterColor(cluster) }}
       className={cn(
-        'relative cursor-grab overflow-hidden transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm active:cursor-grabbing',
+        'relative cursor-pointer overflow-hidden transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-lg border bg-card text-card-foreground shadow-sm min-h-11',
         lod >= 2 ? 'border-transparent bg-[var(--tc)]' : 'border-l-[5px] border-l-[var(--tc)]',
         selected && 'outline-2 outline-offset-2 outline-primary',
         note.is_hub && lod < 2 && 'ring-2 ring-[var(--tc)]/40',
@@ -79,6 +81,7 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
         decor?.dim && '!opacity-15 saturate-50',
         decor?.hit && 'ring-[3px] ring-[var(--tc)] ring-offset-2 ring-offset-background shadow-lg',
         decor?.active && 'ring-4',
+        decor?.focus === 'self' && 'ring-4 ring-[var(--tc)] ring-offset-2 ring-offset-background shadow-lg',
       )}
     >
       {/* the edges need a handle on each box to find it; they are drawn box edge to box edge, so these are not shown */}
@@ -115,12 +118,13 @@ function ClusterNodeImpl({ data }: NodeProps<Node<ClusterNodeData>>) {
     <div
       data-testid="map-cluster"
       data-cluster={data.cluster}
-      style={{ ['--tc' as string]: clusterColor(data.cluster), fontSize: px }}
+      data-level={data.level}
+      style={{ ['--tc' as string]: data.label ? repoColor(data.color ?? 0) : clusterColor(data.cluster), fontSize: data.level === 'repo' ? px * 1.5 : px }}
       className="pointer-events-none flex h-full items-end overflow-visible"
     >
       <span className="inline-flex items-center gap-[0.5em] whitespace-nowrap rounded-full border bg-background/90 px-[0.8em] py-[0.25em] font-semibold shadow-sm">
         <span className="size-[0.8em] rounded-full bg-[var(--tc)]" />
-        {CLUSTER_LABEL[data.cluster]}
+        {data.label ?? CLUSTER_LABEL[data.cluster]}
         <span className="font-normal tabular-nums text-muted-foreground">{data.count}</span>
       </span>
     </div>

@@ -331,7 +331,10 @@ It is read-only; editing and retiring stay in the pending-diff flow.
 - `GET /api/repos/{repo}/brain/map` → `{repo, notes, links, positions}`. `notes` are the repo's merged notes (with the usage
   counters of §11) plus the `topics/` notes they link to; each has a `cluster` (its type folder: hub, how-to-run, gotcha,
   convention, decision, topic, note). `links` come from the index (`src` is the linking note, `dst` is `?target` and
-  `broken: true` when the link does not resolve).
+  `broken: true` when the link does not resolve). `?scope=whole` (default `repo`) answers with the notes of every repo and
+  the shared topics, `scope: "whole"` and no positions: the web draws each repo as a cluster (Whole brain toggle). The
+  response keeps `together` (the used-together edges of #872 read it), so the planned removal (d1) was dropped: the change
+  is additive (`scope` field and query param), not breaking.
 - `PUT /api/repos/{repo}/brain/map/positions` `{positions: {noteId: {x, y} | null}}` merges dragged box positions (`null`
   forgets one). They are kept per repo, on the server, in `<repo>/.mifal/runtime/brain-map.json` (git-ignored, written
   atomically, at most 2000 per repo, finite numbers within ±1e6); the vault is never written. Ids that are no longer notes

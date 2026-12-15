@@ -44,7 +44,7 @@ export function HealthStrip({ repo, notes, filters, onToggle, onClear }: {
       role="group"
       aria-label="Note health"
       data-testid="health-strip"
-      className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 text-xs [scrollbar-width:thin]"
+      className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 text-xs [scrollbar-width:thin] max-md:order-2"
     >
       <span className="shrink-0 font-medium text-muted-foreground">{repo}</span>
       {issues === 0 && filters.size === 0 ? (

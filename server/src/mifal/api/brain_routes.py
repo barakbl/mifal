@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, brain_map, brain_map_edges, brain_note, brain_recheck
+from .. import brain, brain_index, brain_map, brain_map_edges, brain_map_whole, brain_note, brain_recheck
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
@@ -136,8 +136,9 @@ async def get_notes(request: Request) -> list[BrainNote]:
 
 
 @router.get("/map")
-async def get_map(request: Request) -> BrainMap:
-    """One repo's notes (plus the topics they link to), their links and the saved box positions. Read-only."""
+async def get_map(request: Request, scope: Annotated[Literal["repo", "whole"], Query()] = "repo") -> BrainMap:
+    """One repo's notes (plus the topics they link to), their links and the saved box positions, or with
+    `scope=whole` the notes of every repo (no positions). Read-only."""
     ctx = ctx_of(request)
     vault, repo = vault_of(ctx), repo_name(ctx)
     if not repo or not (vault.path / ".git").exists():
@@ -157,6 +158,10 @@ async def get_map(request: Request) -> BrainMap:
             log.warning("could not read the pending notes: %s", exc)
             return set()
 
+    if scope == "whole":
+        return await asyncio.to_thread(
+            lambda: brain_map_whole.build_whole(vault, repo, lambda ns: _with_use(ctx, ns), pending_ids(), together),
+        )
     return await asyncio.to_thread(
         lambda: brain_map.build(
             vault, repo, lambda ns: _with_use(ctx, ns), brain_map.load_positions(ctx.project, repo), pending_ids(), together,

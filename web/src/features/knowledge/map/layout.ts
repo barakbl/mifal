@@ -1,4 +1,5 @@
 import type { BrainMapNote, BrainMapPosition } from '@/lib/api/types'
+import { placeOnRing } from './ring'
 import { BOX, CLUSTERS, boxSize, clusterOf, type BoxSize, type Cluster } from './style'
 
 const CELL_W = 280
@@ -42,23 +43,7 @@ export function layoutMap(notes: BrainMapNote[], saved: Record<string, BrainMapP
     const h = rows * CELL_H + LABEL_H
     return { c, cols, w, h }
   })
-  const k = dims.length
-  const angles = dims.map((_, i) => -Math.PI / 2 + (2 * Math.PI * i) / k)
-  const hubBox = BOX[3]
-  /** how far a rectangle reaches from its centre along a direction */
-  const reach = (w: number, h: number, a: number) => Math.min(w / 2 / (Math.abs(Math.cos(a)) || 1e-9), h / 2 / (Math.abs(Math.sin(a)) || 1e-9))
-  // the nearest ring that clears the hub, then pushed out until no two blocks (and the hub) touch
-  let ring = 0
-  dims.forEach((d, i) => { ring = Math.max(ring, (hub ? reach(hubBox.w, hubBox.h, angles[i]) : 0) + reach(d.w, d.h, angles[i]) + GAP) })
-  const centres = (r: number) => dims.map((_, i) => (k === 1 ? { x: r, y: 0 } : { x: Math.cos(angles[i]) * r, y: Math.sin(angles[i]) * r }))
-  const clear = (r: number) => {
-    const c = centres(r)
-    const rects = dims.map((d, i) => ({ x: c[i].x - d.w / 2 - GAP / 2, y: c[i].y - d.h / 2 - GAP / 2, w: d.w + GAP, h: d.h + GAP }))
-    if (hub) rects.push({ x: -hubBox.w / 2 - GAP / 2, y: -hubBox.h / 2 - GAP / 2, w: hubBox.w + GAP, h: hubBox.h + GAP })
-    return rects.every((a, i) => rects.every((b, j) => i >= j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y))
-  }
-  for (let i = 0; i < 200 && !clear(ring); i++) ring *= 1.05
-  const placed = centres(ring)
+  const placed = placeOnRing(dims, GAP, hub ? BOX[3] : undefined)
   const blocks: ClusterBlock[] = []
   dims.forEach((d, i) => {
     const { x: cx, y: cy } = placed[i]
