@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from engine_stubs import wait_for
+from sqlmodel import Session
 from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
 
 from sqlmodel import Session
@@ -16,6 +17,7 @@ from sqlmodel import Session
 from mifal import board as board_mod
 from mifal.db import IssueRow
 from mifal import merge_manager
+from mifal.db import IssueRow
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime import inspector, integration
 from mifal.runtime.manager import apply, inspector_apply, store
@@ -257,6 +259,48 @@ def test_the_final_pr_opens_only_when_every_sub_ticket_merged_and_takes_the_high
         assert integration.final_branch(h.engine, UMBRELLA) == BRANCH
         assert await integration.advance(h.rt, UMBRELLA) == "merging"  # repeating changes nothing
         assert len(h.paths.list_seqs(str(UMBRELLA))) == len({*h.paths.list_seqs(str(UMBRELLA))})
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_board_puts_the_umbrella_where_its_final_stage_is_and_counts_the_subs_in_the_branch(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        with Session(h.engine) as session:  # what "Ready" on the umbrella does: claim it and mark it Tracking
+            row = session.get(IssueRow, UMBRELLA)
+            row.workflow_id, row.tracking = "default", True
+            session.add(row)
+            session.commit()
+
+        def umbrella_card():
+            board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+            return next(c for c in board.cards if c.number == UMBRELLA), board
+
+        card, board = umbrella_card()
+        tracking_column = card.column
+        assert card.tracking and card.umbrella_phase == "subs" and card.final_pr is None
+        assert tracking_column not in ("done", "failed")
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        card, _ = umbrella_card()
+        assert (card.branch_done, card.branch_total) == (2, 2) and card.column == tracking_column
+        assert {t.number: t.stack_state for t in card.sub_tickets} == {a: "in_branch", b: "in_branch"}
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        final = h.gh.find_pr(BRANCH)
+        card, _ = umbrella_card()
+        assert card.column == "done" and card.merge_group in ("line", "blocked")
+        assert card.final_pr.number == final.number and card.final_pr.url == final.url
+        assert card.final_pr.state in ("waiting_ci", "merging", "needs_review", "ci_failed")
+        assert (card.branch_done, card.branch_total) == (2, 2)
+        st = integration.state(h.engine, UMBRELLA)
+        integration.save_state(h.engine, UMBRELLA, {**st, "phase": "stuck"})
+        card, _ = umbrella_card()
+        assert card.column == "failed" and card.final_pr.state == "stuck"
+        integration.save_state(h.engine, UMBRELLA, {**st, "phase": "closing"})
+        card, _ = umbrella_card()
+        assert card.column == "done" and card.merge_group and card.final_pr.state == "merged"
         await h.rt.stop()
 
     asyncio.run(main())

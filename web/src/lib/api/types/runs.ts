@@ -239,7 +239,7 @@ export interface StackHold {
 }
 /** stacked umbrellas: the state chip of one sub-ticket */
 export type StackState =
-  | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'merged'
+  | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'in_branch' | 'merged'
   | 'paused' | 'closed_not_planned'
 /** one sub-ticket of an umbrella; `blocked_by` are its sibling blockers (the first is its parent in the stack tree) */
 export interface SubTicket {
@@ -340,4 +340,16 @@ export interface StepProgressData {
   running_since: string | null
   /** when `done` or `failed` last changed */
   last_move_at: string | null
+}
+
+/** run as one: the state of an integrated umbrella's final PR */
+export type FinalPrState = 'waiting_ci' | 'ci_failed' | 'needs_review' | 'merging' | 'merged' | 'stuck' | 'closed'
+/** run as one: the final PR of an integrated umbrella; the CI counts are null until known */
+export interface FinalPr {
+  number: number
+  url?: string | null
+  state: FinalPrState
+  ci_done?: number | null
+  ci_total?: number | null
+  branch?: string | null
 }

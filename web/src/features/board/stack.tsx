@@ -2,7 +2,7 @@ import { Hint } from '@/components/hint'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BanIcon, CheckCheckIcon, Loader2Icon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitMergeIcon, HourglassIcon,
+  BanIcon, CheckCheckIcon, Loader2Icon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitBranchIcon, GitMergeIcon, HourglassIcon,
   MoreHorizontalIcon, PauseCircleIcon, RefreshCwIcon, RotateCcwIcon, ScanSearchIcon, ArrowUpFromLineIcon, XIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -16,7 +16,7 @@ import { ConfirmSheet } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { api, qk } from '@/lib/api/client'
-import type { CardSuggestion, StackHold, StackState, SubTicket } from '@/lib/api/types'
+import type { CardSuggestion, FinalPr, StackHold, StackState, SubTicket } from '@/lib/api/types'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -29,6 +29,7 @@ export const STACK_STATE: Record<StackState, { label: string; icon: LucideIcon; 
   coding: { label: 'Coding', icon: CodeIcon, tone: 'bg-status-active/12 text-status-active-text ring-status-active/25' },
   in_review: { label: 'In review', icon: ScanSearchIcon, tone: 'bg-brand/10 text-brand ring-brand/25' },
   restacking: { label: 'Restacking', icon: RefreshCwIcon, tone: 'bg-status-active/12 text-status-active-text ring-status-active/25' },
+  in_branch: { label: 'In branch', icon: GitBranchIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   ready_to_merge: { label: 'Ready to merge', icon: CheckCheckIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   merged: { label: 'Merged', icon: GitMergeIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   paused: { label: 'Paused', icon: PauseCircleIcon, tone: 'bg-status-fail/8 text-status-fail-text ring-status-fail/25' },
@@ -136,22 +137,25 @@ export function StackTree({ subTickets, onOpen }: { subTickets: SubTicket[]; onO
 /** "2/3 merged" with a thin bar. */
 export function StackProgress({ subTickets }: { subTickets: SubTicket[] }) {
   const total = subTickets.length
-  const merged = subTickets.filter((t) => t.stack_state === 'merged').length
+  // run as one: a sub-ticket merged into the integration branch counts, and the count reads "in branch" until the final PR merges
+  const inBranch = subTickets.some((t) => t.stack_state === 'in_branch')
+  const merged = subTickets.filter((t) => t.stack_state === 'merged' || t.stack_state === 'in_branch').length
+  const word = inBranch ? 'in branch' : 'merged'
   if (total === 0) return null
   return (
     <div data-testid="stack-progress" className="flex items-center gap-2 text-[11px] text-muted-foreground">
       <div
         role="progressbar"
-        aria-label="Sub-tickets merged"
+        aria-label={`Sub-tickets ${word}`}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={merged}
-        aria-valuetext={`${merged} of ${total} merged`}
+        aria-valuetext={`${merged} of ${total} ${word}`}
         className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
       >
         <div className="h-full rounded-full bg-status-ok transition-[width] motion-reduce:transition-none" style={{ width: `${(merged / total) * 100}%` }} />
       </div>
-      <span className="tabular-nums">{merged}/{total} merged</span>
+      <span className="tabular-nums">{merged}/{total} {word}</span>
     </div>
   )
 }
@@ -348,15 +352,49 @@ export function UmbrellaModeBadge({
 }: { cardNumber: number; branch?: string | null; phase?: string | null; link?: string | null }) {
   const inRouter = useInRouterContext()
   const detail = phase ? PHASE_TEXT[phase] ?? phase : null
-  const cls = 'inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px font-medium text-brand ring-1 ring-brand/20 ring-inset'
+  const cls = 'inline-flex max-w-full min-w-0 items-center gap-1 rounded-2xl bg-brand/10 px-1.5 py-px font-medium text-brand ring-1 ring-brand/20 ring-inset'
   const text = `Run as one${branch ? ` on ${branch}` : ''}${detail ? `: ${detail}` : ''}`
-  const body = (<><ArrowUpFromLineIcon className="size-3 shrink-0" aria-hidden /> <span className="min-w-0 truncate" title={text}>{text}</span></>)
+  const body = (<><ArrowUpFromLineIcon className="size-3 shrink-0" aria-hidden /> <span className="min-w-0 break-words whitespace-normal" title={text}>{text}</span></>)
   return (
     <div data-testid={`umbrella-mode-${cardNumber}`} className="flex px-3 pb-3 text-xs">
       {phase === 'stuck' && link && inRouter ? (
         <Link to={link} aria-label={`${text}: open the umbrella run`} className={`${cls} underline-offset-2 hover:underline max-md:min-h-8`}>{body}</Link>
       ) : (
         <span className={cls}>{body}</span>
+      )}
+    </div>
+  )
+}
+
+const FINAL_PR_TEXT: Record<FinalPr['state'], string> = {
+  waiting_ci: 'merges when green', ci_failed: 'CI failed, fixing', needs_review: 'needs your mark', merging: 'merging',
+  merged: 'merged', stuck: 'final checks need you', closed: 'closed without merging',
+}
+
+/** Run as one: the final PR of an integrated umbrella as a row: "Final PR #964 · CI 6/10 · merges when green". */
+export function FinalPrRow({ pr, repo, number }: { pr: FinalPr; repo?: string | null; number: number }) {
+  const qc = useQueryClient()
+  const retry = useMutation({
+    mutationFn: () => api.retryIntegration(repo as string, number),
+    onSuccess: (r) => { toast.success(r.message || 'Checking again'); void qc.invalidateQueries({ queryKey: ['repo', repo] }) },
+    onError: (e) => toast.error('Could not check again', { description: e instanceof Error ? e.message : String(e) }),
+  })
+  const ci = pr.ci_total ? ` · CI ${pr.ci_done ?? 0}/${pr.ci_total}` : ''
+  const label = <>Final PR #{pr.number}</>
+  return (
+    <div data-testid={`final-pr-${number}`} data-state={pr.state} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-3 text-xs">
+      <span className="min-w-0 break-words">
+        {pr.url ? (
+          <a href={pr.url} target="_blank" rel="noreferrer noopener" aria-label={`Final PR #${pr.number} on GitHub`}
+            className="inline-flex items-center font-medium text-brand underline-offset-2 hover:underline max-md:min-h-11">{label}</a>
+        ) : <span className="font-medium">{label}</span>}
+        {ci}{' · '}{FINAL_PR_TEXT[pr.state]}
+      </span>
+      {(pr.state === 'stuck' || pr.state === 'closed') && repo && (
+        <Button size="sm" variant="outline" className="max-md:h-11" disabled={retry.isPending} onClick={() => retry.mutate()}
+          data-testid={`final-pr-retry-${number}`}>
+          <RefreshCwIcon aria-hidden /> Check again
+        </Button>
       )}
     </div>
   )
