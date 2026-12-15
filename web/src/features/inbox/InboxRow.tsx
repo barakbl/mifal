@@ -105,7 +105,7 @@ function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { it
             {mine(o.index) && <LoaderCircleIcon aria-hidden className="animate-spin" />}
             {o.label}
           </Button>
-          {o.unable && <span data-testid="manager-unable" title={o.unable} className="w-fit shrink-0 rounded border border-status-fail/40 px-1.5 py-0.5 text-xs font-medium text-status-fail-text">Unable</span>}
+          {o.unable && <span data-testid="manager-unable" className="w-fit shrink-0 rounded border border-status-fail/40 px-1.5 py-0.5 text-xs font-medium text-status-fail-text">Unable</span>}
           {o.why && <span data-testid="manager-why" className="text-xs text-muted-foreground">{o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}</span>}
         </div>
       ))}
