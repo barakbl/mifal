@@ -4,7 +4,8 @@ After Run tests it pushes the branch, opens the PR as a draft when there is none
 pushed commit. Green is `pass`. A red run is read like the merge stage reads it (`merge_ci.read_report`): when every failing
 test is known flaky, or no test failed at all (setup, timeout, runner), the failed jobs are re-run once per commit. Anything
 else is `fail`, with the failing tests and their messages in the step's result, so the Coder gets them like a local Run
-tests failure. The step takes no CPU slot: it only waits."""
+tests failure. The step takes no CPU slot: it only waits. A run still stacked on an open blocker pushes and passes without
+waiting: its PR targets the blocker's branch, where no workflow runs (#922)."""
 
 from __future__ import annotations
 
@@ -116,6 +117,14 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
                 ex._event("info", f"Retargeted PR #{number} onto {r.base_branch}", pr=number)
     if number is None:
         raise RunFailure("github_error", "The GitHub CI step has no PR to wait on")
+    if r.stack_on is not None and r.kind in ("issue", "feedback"):
+        # The PR targets the blocker's branch: the repo's workflows run for PRs to the base branch, so no check would
+        # ever start. CI runs in the merge turn, once the PR is on the base branch (#922).
+        step.summary = f"Stacked on #{r.stack_on}: CI is not run while stacked; it runs after the PR moves onto the base branch"
+        step.ci_heads = [local_head]
+        ex._event("info", step.summary, step=step.id, pr=number)
+        ex._save()
+        return "pass"
     ex._save()
 
     head = await _pr_head(ex, step, number, local_head, _clock() + minutes * 60.0)
@@ -425,7 +434,7 @@ async def _wait(
             conflict_checked = True
         if not sel and not silent and _clock() - started >= no_checks_min * 60.0:
             silent = True
-            why = f"No CI started on {short} after {no_checks_min} min" + _no_ci_reasons(pr, checks)
+            why = f"No CI started on {short} after {no_checks_min} min" + _no_ci_reasons(pr, checks, r.base_branch)
             step.summary = why
             ex._event("warning", why, step=step.id, pr=number)
             ex._save(step)
@@ -446,7 +455,7 @@ async def _wait(
                 why = f"No CI check started on {short} within {minutes} minutes"
                 if not merge_ci.run_id_of(checks)[0]:
                     step.failure_category = "environment"
-                    why += _no_ci_reasons(pr, checks) or ": the repo has no CI that runs on pull requests"
+                    why += _no_ci_reasons(pr, checks, r.base_branch) or ": the repo has no CI that runs on pull requests"
             else:
                 why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
             return _fail(ex, step, why, head, [], {})
@@ -470,9 +479,11 @@ async def _pr_conflicts(ex: "RunExecutor", base: str) -> list[str]:
         return list(await _call(git.merge_conflicts, f"origin/{base}", f"origin/{branch}", env.project.root / r.worktree))
 
 
-def _no_ci_reasons(pr: Any, checks: list[GhCheck]) -> str:
+def _no_ci_reasons(pr: Any, checks: list[GhCheck], base: str | None = None) -> str:
     """The usual reasons that no check starts, as a suffix for the "no CI" messages."""
     reasons = []
+    if base and getattr(pr, "base", None) and pr.base != base:
+        reasons.append(f"the PR targets `{pr.base}`, not `{base}`; the workflows may only run for PRs to `{base}`")
     if pr.mergeable is False or pr.mergeable_state == "dirty":
         reasons.append("the PR conflicts with its base")
     if pr.draft:

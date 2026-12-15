@@ -357,7 +357,24 @@ class GhCliGitHub:
         return self._pr(self._get(self._repo_path(f"pulls/{number}")))
 
     def update_pr_base(self, number: int, base: str) -> None:
-        self._run("PATCH", self._repo_path(f"pulls/{number}"), {"base": base})
+        path = self._repo_path(f"pulls/{number}")
+        self._run("PATCH", path, {"base": base})
+        # A base change fires only `edited`, which starts no `pull_request` workflow, and the rebase push before it
+        # ran while the PR still targeted the blocker's branch (#922). `reopened` does start them, so the PR's CI runs
+        # for the new base in the merge turn.
+        # The base is already changed, so a failed close is only a missed CI trigger: leave the PR open.
+        try:
+            self._run("PATCH", path, {"state": "closed"})
+        except GitHubError as e:
+            _log.warning("PR #%s retargeted to %s but not closed to re-trigger CI: %s", number, base, e)
+            return
+        try:
+            self._run("PATCH", path, {"state": "open"})
+        except GitHubError:
+            try:  # one retry: a PR left closed is not found or merged
+                self._run("PATCH", path, {"state": "open"})
+            except GitHubError as e:
+                raise GitHubError(f"PR #{number} was retargeted to {base} but is now closed and needs reopening: {e}") from e
 
     def update_pr_body(self, number: int, body: str) -> None:
         self._run("PATCH", self._repo_path(f"pulls/{number}"), {"body": body})
