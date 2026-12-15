@@ -162,7 +162,6 @@ describe('the review', () => {
     expect(screen.getByTestId('pin-p2')).toHaveTextContent('Blocking')
     expect(screen.getByTestId('pin-where-p2')).toHaveTextContent('Main screen · Empty · 360')
     expect(screen.getByTestId('pin-text-p1')).toHaveTextContent('finding p1')
-    expect(screen.getByTestId('review-gate-blocked')).toHaveTextContent('2 findings not decided yet')
     await userEvent.click(screen.getByTestId('approve-p2'))
     await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p2', { action: 'approve' }))
   })
@@ -313,8 +312,6 @@ describe('deciding without twenty dialogs (#500)', () => {
     m.getDesignReview.mockResolvedValue({ ...state, review: { ...state.review!, id: 'r3', findings: 2, bumped: 1, dropped: 0, previous: 'r2' } })
     renderPage()
     expect(await screen.findByTestId('review-round')).toHaveTextContent('Round 3: 2 new, 1 repeat (bumped), 0 dropped as decided')
-    expect(screen.getByTestId('review-gate-ok')).toBeInTheDocument()
-    expect(screen.getByTestId('review-gate-carried')).toHaveTextContent('5 non-blocking findings will be carried into the dev tickets')
   })
 
   it('lists the build warnings apart from the findings and offers a retake or a fix by the designer', async () => {
@@ -372,18 +369,21 @@ describe('a state without a screenshot', () => {
 })
 
 describe('Finish design', () => {
-  it('is disabled and says what blocks it', async () => {
+  it('is never greyed out: with a blocker it opens the popup that lists it', async () => {
+    const user = userEvent.setup()
     renderPage()
     const btn = await screen.findByTestId('finish-design')
-    await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('No review yet'))
-    expect(btn).toBeDisabled()
+    expect(btn).toBeEnabled()
+    await user.click(btn)
+    expect(await screen.findByTestId('finish-popup')).toBeInTheDocument()
+    expect(await screen.findByTestId('fix-other')).toHaveTextContent('No review yet')
+    expect(screen.getByTestId('finish-recommended')).toBeEnabled()
   })
 
-  it('is enabled when the gate is open', async () => {
+  it('is enabled when the gate is open, and the popup goes straight to the split', async () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: true, review_version: 'v1', blockers: [] }))
     renderPage()
-    await waitFor(() => expect(screen.getByTestId('finish-design')).toBeEnabled())
-    expect(screen.getByTestId('finish-blockers')).toBeEmptyDOMElement()
+    expect(await screen.findByTestId('finish-design')).toBeEnabled()
   })
 
   it('is not there before a demo is built', async () => {

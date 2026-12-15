@@ -28,6 +28,9 @@ class ScreenStatus(BaseModel):
     version: str = ""
     states: list[ScreenStateShots] = Field(default_factory=list)
     open_items: int = 0
+    #: the review badge: `reviewed` (findings), `clean` (nothing found), `changed` (an Apply touched it after its last review)
+    review: Literal["reviewed", "changed", "clean"] | None = None
+    reviewed_in: str = ""
 
 
 class ScreensState(BaseModel):

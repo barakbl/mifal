@@ -1,7 +1,8 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { CircleAlertIcon, FlagIcon, Loader2Icon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { SiteHeader } from '@/components/site-header'
@@ -10,70 +11,34 @@ import {
 } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { HttpError, qk } from '@/lib/api/client'
-import type { StudioState } from '@/lib/api/types'
-import { formatCost } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
-import { cn } from '@/lib/utils'
+import type { ChatMessage, Pin, ScreensState } from '@/lib/api/types'
 import { BriefPanel } from './BriefPanel'
+import { ChatDock } from './ChatDock'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { ChatPanel } from './ChatPanel'
+import { contextBadges, promptsFor } from './chatContext'
 import { OpenQuestions } from './OpenQuestions'
 import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
+import { RefineStep } from './RefineStep'
+import { OptionCards } from './OptionCards'
 import { FinishDialog } from './FinishDialog'
-import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, useRaiseBudget } from './hooks'
+import { FinishPopup, type FinishState } from './FinishPopup'
+import { ApproveGrid } from './ApproveGrid'
+import { Tour, TourButton } from './Tour'
+import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
+import { useAddSuggestion, useBrief, useCloseDesign, useDesign, useDesignChat, useFinishGate, useOptionsPlan, usePickOption, usePins, useScreens, useSendChat } from './hooks'
+import { activeOptions, optionJobState, planFromState } from './options'
+import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
+import { FinishChecklist } from './FinishChecklist'
+import { StudioStepper } from './StudioStepper'
+import { STEPS, checklistItems, deriveSteps, nextAction, shownStep, type ChecklistItem, type StepId, type StudioInput } from './studioSteps'
 
-/** What the budget meter shows: share used (0..1), and the tone it is drawn in. */
-export function budgetMeter(s: Pick<StudioState, 'budget_usd' | 'spent_usd' | 'paused'>): { share: number; tone: 'ok' | 'warn' | 'fail' } {
-  const share = s.budget_usd > 0 ? Math.min(1, s.spent_usd / s.budget_usd) : 1
-  return { share, tone: s.paused ? 'fail' : share >= 0.8 ? 'warn' : 'ok' }
-}
-
-const TONE: Record<'ok' | 'warn' | 'fail', string> = {
-  ok: 'bg-status-ok', warn: 'bg-status-warn', fail: 'bg-status-fail',
-}
-
-function RaiseBudgetDialog({ open, onOpenChange, number, current }: {
-  open: boolean; onOpenChange: (o: boolean) => void; number: number; current: number
-}) {
-  const raise = useRaiseBudget(number)
-  const [value, setValue] = useState(String(current + 10))
-  const usd = Number(value)
-  const valid = Number.isFinite(usd) && usd > current
-  return (
-    <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (o) setValue(String(current + 10)) }}>
-      <DialogContent data-testid="raise-budget-dialog">
-        <DialogHeader>
-          <DialogTitle>Raise the run budget</DialogTitle>
-          <DialogDescription>
-            Studio jobs are counted against it. It is now {formatCost(current)}; the new budget replaces it and can only be higher.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="budget-usd" className="text-sm font-medium">New budget (USD)</label>
-          <Input
-            id="budget-usd" data-testid="budget-input" type="number" inputMode="decimal" min={current} step="1"
-            value={value} onChange={(e) => { setValue(e.target.value); raise.reset() }} className="max-md:h-11"
-          />
-          {raise.isError && (
-            <p role="alert" className="text-sm text-status-fail">{raise.error instanceof Error ? raise.error.message : 'Could not raise the budget'}</p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button
-            className="max-md:h-11" data-testid="budget-confirm" disabled={!valid || raise.isPending}
-            onClick={() => raise.mutate(usd, { onSuccess: () => onOpenChange(false) })}
-          >
-            Raise budget
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
+export { budgetMeter } from './BudgetBar'
 
 function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
   open: boolean; onOpenChange: (o: boolean) => void; number: number; onClosed: () => void
@@ -100,41 +65,38 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
 }
 
 /**
- * "Finish design": enabled only when the latest version has a complete review and every blocking finding is decided (the
- * server's finish gate; non-blocking ones are carried into the tickets, and the count is shown under the button). What blocks it is listed under the button. It opens the split editor (FinishDialog).
+ * "Finish design": never greyed out. It opens the Finish popup, which lists what the server's finish gate still wants (each
+ * with its fix inline) and, once nothing is missing, the split editor (FinishDialog). Non-blocking findings are carried into the tickets.
  */
-function FinishDesign({ number, option, open, setOpen, onDone }: {
-  number: number; option: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+function FinishDesign({ number, option, version, open, setOpen, onDone, screens, pins, state, onGo }: {
+  number: number; option: string; version: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+  screens: ScreensState | undefined; pins: Pin[]; state: FinishState; onGo: (step: StepId, anchor?: string) => void
 }) {
   const gate = useFinishGate(number, option)
   const can = gate.data?.can_finish === true
-  const blockers = gate.data?.blockers ?? []
-  // a refetch while the button is off, on first load or right after a decision (which invalidates the gate query): say so
-  // instead of showing stale blockers as if final. The silent 5 s poll is not shown, so the header does not blink.
+  // a refetch on first load or right after a decision (which invalidates the gate query): say so instead of showing a
+  // stale answer as if final. The silent 5 s poll is not shown, so the header does not blink.
   const qc = useQueryClient()
   const repo = useRepoId()
   const invalidated = qc.getQueryState(qk.finishGate(repo, number, option))?.isInvalidated === true
   const checking = gate.isFetching && !can && (gate.isLoading || invalidated)
   return (
     <div className="max-md:w-full">
-      <Button
-        className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-busy={checking} aria-describedby="finish-blockers"
-        onClick={() => setOpen(true)}
-      >
+      <Button className="max-md:h-11 max-md:w-full" data-testid="finish-design" aria-busy={checking} onClick={() => setOpen(true)}>
         <FlagIcon /> Finish design
       </Button>
       <p role="status" data-testid="finish-checking" hidden={!checking} className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
         {checking && <><Loader2Icon className="size-3 animate-spin" aria-hidden />Checking…</>}
       </p>
-      <ul id="finish-blockers" data-testid="finish-blockers" className={`mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64${checking ? ' opacity-50' : ''}`}>
-        {!can && blockers.map((b) => <li key={b}>{b}</li>)}
-      </ul>
       {can && (gate.data?.carried ?? 0) > 0 && (
         <p data-testid="finish-carried" className="mt-1 text-xs text-muted-foreground md:max-w-64">
           {gate.data?.carried} non-blocking finding{gate.data?.carried === 1 ? '' : 's'} will be carried into the tickets.
         </p>
       )}
-      <FinishDialog open={open} onOpenChange={setOpen} number={number} option={option} onDone={onDone} />
+      <FinishPopup
+        open={open} onOpenChange={setOpen} number={number} option={option} version={version} gate={gate.data} screens={screens} pins={pins}
+        state={state} onGo={onGo} onDone={onDone}
+      />
     </div>
   )
 }
@@ -153,11 +115,57 @@ function SplitIntoTickets({ number, approved, unanswered, open, setOpen, onDone 
         <p data-testid="finish-blockers" className="mt-1 text-sm text-status-warn-text md:max-w-64">
           <a href="#open-questions" data-testid="finish-blockers-link" className="underline underline-offset-2">
             {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered
-          </a>: answer each, or set it to &quot;Coder decides&quot;.
+          </a>: answer each, or set it to &quot;Designer decides&quot;.
         </p>
       )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
     </div>
+  )
+}
+
+/** Which step this is and what it is for: the guidance that stands in for an empty step. */
+function StepHeading({ step }: { step: StepId }) {
+  const n = STEPS.findIndex((x) => x.id === step)
+  return (
+    <header data-testid="step-guide" className="space-y-0.5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Step {n + 1} · {STEPS[n].title}</p>
+      <p className="text-sm text-muted-foreground">{STEPS[n].guide}</p>
+    </header>
+  )
+}
+
+/**
+ * The chat dock of the studio: on every step. The chat is about one version of an option, so before one is built (Brief,
+ * Options) the dock shows its example prompts with the input off and says why.
+ */
+function StudioChat({ number, option, version, step, screen, state, busy, needsPick }: {
+  number: number; option: string | null; version: string; step: StepId; screen: string; state: string; busy: boolean; needsPick: boolean
+}) {
+  const has = option !== null && version !== ''
+  const chat = useDesignChat(number, option ?? '', version, has)
+  const send = useSendChat(number, option ?? '', version)
+  const addSuggestion = useAddSuggestion(number, option ?? '', version)
+  const mobile = useIsMobile()
+  const messages = chat.data?.messages ?? []
+  const add = (m: ChatMessage, i: number, text: string) => {
+    const sg = m.suggestions?.[i]
+    if (!sg) return
+    addSuggestion.mutate({
+      selector: sg.selector ?? '', rx: 0.5, ry: 0.5, text, source: 'chat', screen: sg.screen, state: sg.state, viewport: mobile ? '360' : 'desktop',
+      from_suggestion: { message: m.id, index: i },
+    }, { onSuccess: () => toast.success('Added to the changes list') })
+  }
+  return (
+    <ChatDock badges={contextBadges({ step, screen, state })} messageCount={messages.length} className="rounded-xl border bg-card p-2.5">
+      <ChatPanel
+        className="border-0 p-0 [&_[role=log]]:max-h-[35dvh]"
+        messages={messages} loading={has && chat.isPending} error={chat.isError ? (chat.error instanceof Error ? chat.error.message : 'Could not load the chat') : null}
+        editable={has && !busy && !needsPick} sending={send.isPending} paused={chat.data?.paused ?? false}
+        blocked={needsPick ? 'needsPick' : has ? undefined : 'noVersion'} prompts={promptsFor(step)}
+        onSend={(text, done) => send.mutate({ text }, { onSuccess: done })}
+        onAddSuggestion={add} addingSuggestion={addSuggestion.isPending}
+      />
+    </ChatDock>
   )
 }
 
@@ -170,26 +178,78 @@ export default function DesignStudioPage() {
   const design = useDesign(number, valid)
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
+  const [tourNew, setTourNew] = useState(() => !tourSeen())
+  const endTour = useCallback((how: 'done' | 'skipped') => {
+    setTourOpen(false)
+    setTourNew(false)
+    markTourSeen(how)
+    if (how === 'skipped') toast(TOUR_SKIPPED_TOAST)
+  }, [])
   // finishing ends the run, so the page stops being "parked": the dialog with its result (the docs PR, the tickets) stays up
   const [finishing, setFinishing] = useState(false)
   const brief = useBrief(number, valid && design.data?.status === 'waiting')
   const plan = useOptionsPlan(number, valid && design.data?.status === 'waiting')
   usePageTitle(valid ? [`#${number} design`, design.data?.stage ?? null] : ['Not found'])
-  if (!valid) return <NotFound />
-  if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
   const s = design.data
-  const meter = s ? budgetMeter(s) : null
   const parked = s?.status === 'waiting'
   // Finish works on the picked option (with several options in the round), else on the only one that has a version
   const builtIds = (s?.options ?? []).filter((o) => o.versions.length > 0).map((o) => o.id)
   const picked = plan.data?.picked ?? null
   const gateOption = picked && builtIds.includes(picked) ? picked : builtIds.length === 1 ? builtIds[0] : null
+  const planned = plan.data?.rounds.flatMap((r) => r.options).find((o) => o.id === gateOption)
   const needsPick = builtIds.length > 1 && gateOption === null && !plan.isPending
   const noUi = brief.data?.has_ui === false
+  const planNow = plan.data ?? planFromState(s?.options ?? [])
+  const roundOptions = activeOptions(planNow)
+  const pick = usePickOption(number)
+  // the shell: what the step bar and the checklist show comes from the queries the panels already use (same keys: no extra requests)
+  const [params] = useSearchParams()
+  const { hash } = useLocation()
+  const latest = s?.options.find((o) => o.id === gateOption)?.versions.at(-1) ?? ''
+  const shell = parked && gateOption !== null
+  const shellOn = parked && !noUi
+  const screensQ = useScreens(number, gateOption ?? '', shell)
+  const gateQ = useFinishGate(number, gateOption ?? '', shell)
+  const pinsQ = usePins(number, gateOption ?? '', latest, shell && latest !== '')
+  const screens = screensQ.data?.screens ?? []
+  const input: StudioInput = {
+    briefApproved: brief.data?.approved === true,
+    openQuestions: unansweredCount(brief.data?.markdown ?? ''),
+    planned: (plan.data?.rounds.length ?? 0) > 0 || builtIds.length > 0,
+    built: builtIds.length,
+    failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
+    hasOption: gateOption !== null,
+    busy: s?.jobs.some((j) => j.status === 'running') ?? false,
+    building: s?.jobs.some((j) => j.status === 'running' && j.kind === 'build') ?? false,
+    screensDone: screens.filter((x) => x.status === 'approved' || x.status === 'not needed').length,
+    screensTotal: screens.length,
+    noShot: gateQ.data?.missing_shots?.length ?? 0,
+    openChanges: (pinsQ.data ?? []).filter((x) => x.status === 'proposed' || x.status === 'approved').length,
+  }
+  const steps = deriveSteps(input)
+  const asked = params.get('step')
+  const shown: StepId = shownStep(steps, asked)
+  const goStep = (id: StepId, anchor?: string) => {
+    const next = new URLSearchParams(params)
+    next.set('step', id)
+    navigate({ search: `?${next.toString()}`, hash: anchor ? `#${anchor}` : '' })
+  }
+  const itemHref = (it: ChecklistItem) => `?step=${it.step}${it.anchor ? `#${it.anchor}` : ''}`
+  // an item that links to a part of a step: scroll there once the step has rendered
+  useEffect(() => {
+    if (!hash) return
+    const t = window.setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' }), 0)
+    return () => window.clearTimeout(t)
+  }, [hash, shown])
+  // Options and Build once directions exist: a card per option; Canvas keeps the rest
+  const showCards = shellOn && roundOptions.length > 0 && (shown === 'options' || shown === 'build')
+  if (!valid) return <NotFound />
+  if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />
-      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 max-md:pb-20 sm:px-6">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem><BreadcrumbLink render={<Link to={repoPath(repo)} />}>Board</BreadcrumbLink></BreadcrumbItem>
@@ -206,6 +266,7 @@ export default function DesignStudioPage() {
               {s ? (parked ? `Stage: ${s.stage}` : `Run ${s.status}`) : design.isError ? 'Could not load' : 'Loading…'}
             </p>
           </div>
+          {parked && shellOn && <TourButton highlighted={tourNew} onClick={() => setTourOpen(true)} />}
           {parked && (
             <Button variant="outline" className="max-md:hidden" data-testid="close-design" onClick={() => setClosing(true)}>
               <XIcon /> Close design
@@ -221,7 +282,11 @@ export default function DesignStudioPage() {
             />
           )}
           {(parked || finishing) && !noUi && gateOption && (
-            <FinishDesign number={number} option={gateOption} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+            <FinishDesign
+              number={number} option={gateOption} version={latest} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))}
+              screens={screensQ.data} pins={pinsQ.data ?? []} onGo={goStep}
+              state={{ briefApproved: input.briefApproved, openQuestions: input.openQuestions, busy: input.busy }}
+            />
           )}
           {parked && !noUi && needsPick && (
             <div className="max-md:w-full">
@@ -236,69 +301,62 @@ export default function DesignStudioPage() {
           )}
         </div>
 
-        {s && meter && (
-          <div
-            data-testid="budget-chip" role="status" aria-label="Run budget"
-            className="sticky top-14 z-20 -mx-4 flex items-center gap-2 border-b bg-background/90 px-4 py-1.5 text-xs backdrop-blur md:hidden"
-          >
-            <WalletIcon className="size-3.5 text-muted-foreground" aria-hidden />
-            <span className="tabular-nums">{formatCost(s.spent_usd)} of {formatCost(s.budget_usd)}</span>
-            <span className={cn('size-2 rounded-full', TONE[meter.tone])} aria-hidden />
-            {s.paused && <span className="font-medium text-status-fail-text">Paused</span>}
-            {s.jobs.some((j) => j.status === 'running') && (
-              <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground"><Loader2Icon className="size-3 animate-spin text-brand" aria-hidden /> Working</span>
-            )}
-          </div>
+        {s && <BudgetBar s={s} parked={parked} onRaise={() => setRaising(true)} />}
+
+        {s && shellOn && (
+          <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={gateOption !== null ? () => setFinishing(true) : undefined} />
         )}
 
-        {s && meter && (
-          <section
-            aria-label="Run budget" data-testid="design-budget"
-            className={cn('rounded-xl border bg-card p-3.5 sm:p-4', s.jobs.some((j) => j.status === 'running') && 'md:sticky md:top-14 md:z-20')}
-          >
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <WalletIcon className="size-4 text-muted-foreground" aria-hidden />
-              <p className="text-sm font-medium tabular-nums" data-testid="budget-text">
-                {formatCost(s.spent_usd)} of {formatCost(s.budget_usd)}
-              </p>
-              <span className="text-xs text-muted-foreground tabular-nums">{s.jobs.length} {s.jobs.length === 1 ? 'job' : 'jobs'}</span>
-              {parked && (
-                <Button variant="outline" size="sm" className="ml-auto max-md:hidden" data-testid="raise-budget" onClick={() => setRaising(true)}>
-                  Raise budget
-                </Button>
-              )}
-            </div>
-            <div
-              role="progressbar" aria-label="Run budget used" aria-valuemin={0} aria-valuemax={s.budget_usd} aria-valuenow={s.spent_usd}
-              className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted"
-            >
-              <div className={cn('h-full rounded-full transition-[width]', TONE[meter.tone])} style={{ width: `${Math.round(meter.share * 100)}%` }} />
-            </div>
-            {s.paused && parked && (
-              <p role="alert" data-testid="design-paused" className="mt-2.5 flex items-start gap-2 text-sm text-status-fail-text">
-                <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-                The run budget is used up, so the studio is paused. Raise it to go on.
+        <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_19rem]' : 'space-y-4'}>
+          <div className="min-w-0 space-y-4 max-md:order-2">
+            {shellOn && <StepHeading step={shown} />}
+            {parked && (!shellOn || shown === 'brief') && (
+              <div className="grid items-start gap-4 lg:grid-cols-2">
+                <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />
+                <OpenQuestions number={number} />
+              </div>
+            )}
+            {shellOn && shown === 'finish' && (
+              <p data-testid="finish-guide" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                Use <strong className="font-medium text-foreground">Finish design</strong> at any time. The popup lists what is still missing and fixes it right there.
               </p>
             )}
-            {s.paused && parked && (
-              <Button className="mt-2.5 w-full md:hidden max-md:h-11" data-testid="raise-budget-inline" onClick={() => setRaising(true)}>
-                <WalletIcon /> Raise budget
-              </Button>
+            {shellOn && shown === 'approve' && gateOption !== null && (
+              <ApproveGrid
+                number={number} option={gateOption} version={latest} editable={!input.busy} lockedReason={input.busy ? 'A job is running. Wait for it to finish.' : null}
+                onRefine={() => goStep('refine')}
+              />
             )}
-          </section>
-        )}
-
-        {parked && <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />}
-        {parked && <OpenQuestions number={number} />}
-
-        {!s && design.isError ? (
-          <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
-            <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
-            <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
+            {!s && design.isError ? (
+              <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
+                <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
+                <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
+              </div>
+            ) : s && showCards ? (
+              <OptionCards
+                number={number} state={s} options={roundOptions} picked={roundOptions.some((o) => o.id === picked) ? picked : null}
+                picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')} briefChanged={plan.data?.brief_changed === true}
+              />
+            ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && (
+              shellOn && shown === 'refine' && gateOption !== null && latest !== ''
+                ? <RefineStep number={number} state={s} option={gateOption} name={planned?.name} direction={planned?.direction} versions={s.options.find((o) => o.id === gateOption)?.versions ?? []} onGo={goStep} />
+                : <Canvas number={number} state={s} />
+            )
+              : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
-        ) : s ? <Canvas number={number} state={s} /> : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
+          {shellOn && s && (
+            <div className="space-y-4 max-md:order-1 md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto">
+              <FinishChecklist items={checklistItems(input)} hrefFor={itemHref} />
+              <StudioChat
+                number={number} option={gateOption} version={latest} step={shown} screen={params.get('screen') ?? ''} state={params.get('state') ?? ''}
+                busy={input.busy} needsPick={needsPick}
+              />
+            </div>
+          )}
+        </div>
       </main>
+      <Tour open={tourOpen} onClose={endTour} />
       {s && <RaiseBudgetDialog open={raising} onOpenChange={setRaising} number={number} current={s.budget_usd} />}
       <CloseDesignDialog open={closing} onOpenChange={setClosing} number={number} onClosed={() => navigate(repoPath(repo))} />
     </div>

@@ -479,8 +479,9 @@ applies) needs a shot that reached it (any viewport or theme), once the screensh
 handling), and per state **Override…** with a one-line reason (e.g. "not needed"):
 `PUT .../options/a/shot-overrides` `{screen, state, reason}` (422 for an empty reason or a state that is not in the brief) and
 `POST .../shot-overrides/clear` take it back; both return the gate. Overrides live in `design/shot-overrides.json`
-(`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The button and
-its blockers are on the studio page; the button opens the split editor (next section). The server checks the gate again.
+(`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The Finish button is never greyed out;
+it opens the Finish popup, which lists the gate's blockers with inline fixes and hands over to the split editor (next section)
+once none are left (see "Approve screens, the Finish popup and the tour (#950)"). The server checks the gate again.
 
 **Open questions block Finish** (#605). The gate has `open_questions` (the count) and a blocker "N open questions are
 unanswered": every item of the brief's `## Open questions` needs an entry under `## Answers` (see "Spec and requirement
@@ -666,7 +667,86 @@ ends, and only the selected tab is in the Tab order. Dialogs close with Escape; 
 The e2e test `web/e2e/design-studio.spec.ts` walks the happy path with the fake agent (brief, two options, versions, pin, chat,
 apply, review, finish) and then repeats the layout checks at 360 px.
 
+## The studio shell: step bar, checklist and budget (#945)
+
+The studio page is a shell around the panels. It adds no endpoint (R74): everything below is derived from the queries the page
+already runs (`useDesign`, `useBrief`, `useOptionsPlan`, `useScreens`, `useFinishGate`, pins of the latest version).
+`studioSteps.ts` holds the pure logic; `StudioStepper`, `FinishChecklist` and `BudgetBar` draw it.
+
+- **Step bar**: Brief, Options, Build, Refine, Approve, Finish. The first step that is not complete is *current*, the ones before it
+  are *done* (a done step keeps an amber count of what is still missing in it, e.g. open questions), the rest are *not started*.
+  Complete means: brief approved; directions planned; an option built and no job running; an option picked with no open change;
+  every screen approved or not needed. A done or current step can be opened at any time (`?step=` in the URL, so Back and reload
+  work), so it is not a wizard. A step not started says what unlocks it (visible on desktop, on tap on a phone); Finish is never
+  locked. The "Next" card names the one next action and jumps to its step when you are elsewhere.
+- **Content**: Brief shows the brief and the open questions; Options and Build show the directions (`OptionsSetup` before a round, `OptionCards` after, see below); Refine and Approve host today's `Canvas` / `ApproveGrid`; Finish keeps the existing Finish button. Each step starts with one line of guidance.
+- **Before Finish**: always visible (a sticky column on desktop, a fold under the bar on a phone). Items: brief approved, open
+  questions, screens approved x/y, states with no screenshot, open changes. Each is an `a[data-action="nav"].cl-item` link to the
+  step (and anchor, e.g. `#open-questions`) where it is fixed. All done reads "Everything is ready to finish".
+- **Budget**: the card and the phone chip show the cost against the run budget. From 80 % it warns "Nearly at the cap"; at the cap
+  the studio is paused and "Raise budget" stays visible (inline button on a phone).
+
+The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and takes the screenshots of these states.
+
 ## Applied, unverified; the ticket in the feature grill (#687)
 
 - When the designer reports a change `applied` but the self-check names no after-shot that matches (screen and state by slug, viewport `360` or `"360"`, theme in any case), the change becomes **applied, unverified** with a reason, not `approved`. Apply does not send it again and the Finish gate does not count it. **Verify / Apply again** on the changes list sets it back to `approved`. The pass's own answer and the settled outcome of each item are saved in `jobs/<id>/selfcheck/output.json` and on the job.
 - The feature grill gets the issue body as its own section, "The ticket as written", and "What should it do?" starts from it (cut to 20,000 characters, and the box says so). Decisions written in the ticket are constraints: they go in the brief's Constraints / Out of scope.
+
+## Approve screens, the Finish popup and the tour (#950)
+
+- **Approve** shows a card per screen with its screenshot. Filters: All, To approve, Reopened, No screenshot, Not needed.
+  "Approve all (n ticked)" approves the ticked screens one after the other (one `approve` call each) and stops at the first
+  failure. A screen a later version changed shows "Reopened by vN". A state the demo did not reach takes a reason
+  (Override) or goes back to Refine. A not-needed screen shows why.
+- **Finish** is never greyed out. It opens a popup that lists only what is missing, each item with its fix inline: the
+  running job (you can finish when it ends), open questions, screens to approve, states with no screenshot, open changes.
+  "Use the recommended choices and finish" approves the unapproved screens only; what else is missing is listed as "still needed" and stays in the fixes list, because the server gate blocks on it. When
+  nothing is missing the popup hands over to the split (tickets, requirements with their owners, the docs PR) and ends with
+  the links.
+- **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key
+  `mifal.design.tour`). It has four steps, can be skipped (Escape too) and replayed at any time.
+
+## Refine and the automatic review (#948)
+
+The Refine step is one column: the next action, the job that runs (or its failure, or "The budget ran out"), the demo with its bar
+(screen, state, version, Inspect, full screen), the changes list with the Apply row, then the Review and Versions cards.
+
+- **Demo that does not load.** The step fetches the version's page; a 404 or 500 shows "The demo did not load" with Reload, Restore of the
+  version before and "Ask the designer to fix it". The changes list and the versions stay usable.
+- **Changes list.** Each item shows its source (you, chat, review, brief) and status. While an Apply runs, the changes it was sent say
+  *Applying* and the ones added since say *Next round*. An applied change that passed its self-check says *Applied · checked*; one the
+  check could not confirm says *Applied, unverified*.
+- **Auto review.** `GET/PUT /issues/{n}/design/settings` holds `{auto_review}` (default `true`, stored in `design/settings.json`). When on, an
+  **Apply** that ends starts a review of its new version (after the retake of the approved screens' shots). A build or a restore never
+  does, and an Apply never fails because its review could not start (a busy option or an exhausted budget only logs). The review answer
+  carries `auto`, and the Refine card has the "Auto review" switch.
+- **Finish never requires a review**, with the switch on or off. The Finish gate looks at approvals, not at reviews.
+- **Per-screen badge.** `ScreenStatus.review` is `reviewed` (the newest review that covered the screen raised a finding on it), `clean`
+  (it covered the screen and found nothing) or `changed` (an applied change touched the screen in a version after that review);
+  `reviewed_in` is the review's version. It shows in the Review card, the screens list and the Approve grid.
+
+## The chat dock (#949)
+
+One chat dock (`ChatDock.tsx`) serves the studio page and the focus view. On a desktop it is a right-side panel, open by default and
+collapsible to a tab on the screen edge (the choice is kept in `localStorage`, `mifal.design.chatCollapsed` on the studio page, `mifal.design.focusChatCollapsed` on the focus view, where the tab reads "Chat and changes" and shows the changes count).
+On a phone it is a "Chat" button that opens a bottom sheet (the focus view keeps its own "Chat and changes" sheet). A row of badges says
+what the chat knows: the step, `screen · state` and the inspected element. An empty chat shows example prompts for the step; while the
+agent answers a three-dot bubble shows; a suggested change has a header, "Add to changes" and "Edit first". Nothing joins the changes
+list without the click. The chat endpoints are per option version, so before an option is built (Brief, Options) the dock shows the
+prompts with the input off: "Chat opens once an option is built." The Finish checklist items (`a.cl-item[data-action="nav"]`) still
+open their step, for example the Brief.
+
+## Options and Build step content
+
+With the shell on, the Options and Build steps show the directions as cards (`OptionCards.tsx`). Before a round exists the
+Options step is the editable directions (`OptionsSetup`), with a "Proposing N directions from the brief" row while the
+propose job runs. Once a round exists each option has a card with a status chip (Built, Building, Waiting, Build failed):
+a progress bar and cost of cap while building, the demo, its cost and "Open full screen" when built, the error and
+"Retry · ~$cap" when failed (the other options are unaffected), "Pick this" and, after a pick, "Refine". Desktop shows the
+cards side by side; a phone shows one at a time with tabs. The demo's "Stop builds" and "Drop this option" are not built:
+there is no endpoint for them.
+
+Deviation from the planned split (d2: cards on Build only): once a round exists the cards show on both Options and Build, so a
+person who comes back to Options sees the directions and their state. The cards keep "Rebuild options from brief" and the
+"brief changed" notice (`RebuildOptions.tsx`, shared with `Canvas`). Earlier rounds stay in `Canvas` (Refine step).

@@ -1,0 +1,68 @@
+// The Approve step's grid: one card per screen, built from the screens list and the finish gate (pure, no fetching).
+import type { FinishGate, ReviewBadgeName, ScreenStatus, ScreensState } from '@/lib/api/types'
+
+export type CardFilter = 'all' | 'to-approve' | 'reopened' | 'no-shot' | 'not-needed'
+export type CardKind = 'to-approve' | 'reopened' | 'no-shot' | 'not-needed' | 'approved'
+
+export interface MissingShot { screen: string; state: string; why: string }
+export interface ScreenCard {
+  screen: string
+  kind: CardKind
+  /** the later version that reopened the screen ("v3"), when it was */
+  reopenedBy: string | null
+  reason: string
+  openItems: number
+  /** the first reached state with a screenshot, and the version it comes from */
+  file: string | null
+  version: string
+  missing: MissingShot[]
+  /** the review badge of the screen (null: not reviewed) */
+  review: ReviewBadgeName | null
+}
+
+const REOPENED = /^changed by (v\d+)/i
+
+export function reopenedBy(s: Pick<ScreenStatus, 'reason' | 'status'>): string | null {
+  if (s.status === 'approved' || s.status === 'not needed') return null
+  return REOPENED.exec(s.reason)?.[1] ?? null
+}
+
+/** What a card is, first match wins: not needed and approved are settled; then no screenshot, reopened, else to approve. */
+export function cardsOf(screens: ScreensState | undefined, gate: FinishGate | undefined): ScreenCard[] {
+  const missing = gate?.missing_shots ?? []
+  return (screens?.screens ?? []).map((s) => {
+    const mine = missing.filter((m) => m.screen === s.screen)
+    const by = reopenedBy(s)
+    const kind: CardKind = s.status === 'not needed' ? 'not-needed' : s.status === 'approved' ? 'approved'
+      : mine.length > 0 ? 'no-shot' : by ? 'reopened' : 'to-approve'
+    const shot = s.states.find((x) => x.reached && x.file) ?? null
+    return {
+      screen: s.screen, kind, reopenedBy: by, reason: s.reason, openItems: s.open_items,
+      file: shot?.file ?? null, version: s.version || screens?.version || '', missing: mine, review: s.review ?? null,
+    }
+  })
+}
+
+/** Cards that can be approved in one go: not yet approved, with a screenshot for every state. */
+export const approvable = (c: ScreenCard) => c.kind === 'to-approve' || c.kind === 'reopened'
+
+export function matches(c: ScreenCard, f: CardFilter): boolean {
+  switch (f) {
+    case 'all': return true
+    case 'to-approve': return c.kind === 'to-approve' || c.kind === 'reopened' || c.kind === 'no-shot'
+    case 'reopened': return c.reopenedBy !== null
+    case 'no-shot': return c.kind === 'no-shot'
+    case 'not-needed': return c.kind === 'not-needed'
+  }
+}
+
+export function filterCounts(cards: ScreenCard[]): Record<CardFilter, number> {
+  const out: Record<CardFilter, number> = { all: 0, 'to-approve': 0, reopened: 0, 'no-shot': 0, 'not-needed': 0 }
+  for (const f of Object.keys(out) as CardFilter[]) out[f] = cards.filter((c) => matches(c, f)).length
+  return out
+}
+
+/** The screens to approve: the approvable cards whose tick is on (a tick is on unless it was turned off). */
+export function toApprove(cards: ScreenCard[], off: ReadonlySet<string>): string[] {
+  return cards.filter((c) => approvable(c) && !off.has(c.screen)).map((c) => c.screen)
+}

@@ -114,8 +114,7 @@ test.describe('design studio', () => {
 
     // the brief's open question blocks Finish until it is answered (or left to the coder)
     await expect(page.getByTestId('open-questions')).toBeVisible()
-    await expect(page.getByTestId('finish-design')).toBeDisabled()
-    await expect(page.getByTestId('finish-blockers')).toContainText('open question', { timeout: 30_000 })
+    await expect(page.getByTestId('finish-design')).toBeEnabled() // never greyed out: its popup lists what is missing
     await expectTouchSized(page, ['question-answer-0', 'question-coder-label-0', 'question-save-0'])
     await page.getByTestId('question-coder-0').check()
     await page.getByTestId('question-constraint-0').fill('Only the owner edits')

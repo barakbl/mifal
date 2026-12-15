@@ -28,8 +28,9 @@ from ..schemas import (
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
-    DirectionsProposal, DirectionsRequest, JobTracePage, OptionsPlan, StartOptionsRequest,
+    DirectionsProposal, DirectionsRequest, JobTracePage, OptionsPlan, StartOptionsRequest, DesignSettings, DesignSettingsPatch,
 )
+from ..design_auto_review import read_settings, write_settings
 from ..studio import Studio, StudioBudgetExceeded, StudioError
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -136,6 +137,32 @@ def get_job_trace(
         raise HTTPException(404, f"no job {job_id}")
     finished = job.status != "running" and job.phase in ("done", "failed")
     return job_trace_page(design_state.job_dir(studio.paths.design_dir(record.ticket, record.seq), job_id), offset, limit, finished, tail)
+
+
+@router.get("/issues/{number}/design/settings")
+def get_settings(number: IssueParam, request: Request) -> DesignSettings:
+    try:
+        builder = _builder(request)
+        return read_settings(builder._design(builder._record(number)))
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.put("/issues/{number}/design/settings")
+def put_settings(number: IssueParam, body: DesignSettingsPatch, request: Request) -> DesignSettings:
+    """The automatic review after each Apply (default on). Finish never needs a review either way."""
+    try:
+        builder = _builder(request)
+        record = builder._record(number)
+        design = builder._design(record)
+        settings = read_settings(design)
+        if body.auto_review is not None:
+            settings = settings.model_copy(update={"auto_review": body.auto_review})
+        write_settings(design, settings)
+        builder.studio.bus.run(record.ticket, record.seq)
+        return settings
+    except StudioError as exc:
+        raise _api_error(exc) from exc
 
 
 @router.get("/issues/{number}/design/brief")

@@ -51,11 +51,11 @@ const result = (over: Partial<FinishResult> = {}): FinishResult => ({
   ], ...over,
 })
 
-function renderPage() {
+function renderPage(path = '/r/test/design/9') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/r/test/design/9']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} />
           <Route path="/r/:repo" element={<p>board</p>} />
@@ -260,13 +260,14 @@ describe('the busy states', () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 finding is undecided.'] }))
     fake()
     const client = renderPage()
-    await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 finding is undecided.'))
-    expect(screen.getByTestId('finish-checking')).not.toBeVisible()
+    await waitFor(() => expect(m.getFinishGate).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('finish-checking')).not.toBeVisible())
     const poll = deferred<FinishGate>()
     m.getFinishGate.mockReturnValue(poll.promise)
     // the silent 5 s poll does not blink the header
+    const before = m.getFinishGate.mock.calls.length
     act(() => { vi.advanceTimersByTime(5000) })
-    await waitFor(() => expect(m.getFinishGate).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(m.getFinishGate.mock.calls.length).toBeGreaterThan(before))
     expect(screen.getByTestId('finish-checking')).not.toBeVisible()
     await act(async () => { poll.resolve(gate({ can_finish: false, blockers: ['1 finding is undecided.'] })) })
     // a decision invalidates the gate query: now it says so
@@ -513,12 +514,11 @@ describe('the open questions', () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 open question is unanswered: answer each, or set it to "Coder decides".'], open_questions: 1 }))
     m.saveAnswers = vi.fn().mockResolvedValue(brief({ markdown: md }))
     const user = userEvent.setup()
-    renderPage()
+    renderPage('/r/test/design/9?step=brief')
     expect(await screen.findByTestId('open-questions-left')).toHaveTextContent('1 unanswered')
-    expect(screen.getByTestId('finish-design')).toBeDisabled()
-    expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 open question is unanswered')
-    expect(screen.getByTestId('question-done-1')).toBeInTheDocument()
-    expect(screen.getByTestId('question-coder-1')).toBeChecked()
+    expect(screen.getByTestId('finish-design')).toBeEnabled()
+    expect(screen.getByTestId('question-badge-1')).toHaveTextContent('Designer decides')
+    expect(screen.getByTestId('question-badge-0')).toHaveTextContent('Open')
     expect(screen.getByTestId('question-constraint-1')).toHaveValue('10 s')
     expect(screen.getByTestId('question-save-0')).toBeDisabled() // nothing to save yet
     await user.type(screen.getByTestId('question-answer-0'), 'From GitHub labels')
@@ -533,14 +533,35 @@ describe('the open questions', () => {
     m.getBrief.mockResolvedValue(brief({ markdown: '# T\n\n## Open questions\n- Which label source?\n' }))
     m.saveAnswers = vi.fn().mockResolvedValue(brief())
     const user = userEvent.setup()
-    renderPage()
+    renderPage('/r/test/design/9?step=brief')
     await user.click(await screen.findByTestId('question-coder-0'))
-    await user.type(screen.getByTestId('question-constraint-0'), 'keep it simple')
-    await user.click(screen.getByTestId('question-save-0'))
+    await waitFor(() => expect(m.saveAnswers).toHaveBeenCalled())
+    expect(m.saveAnswers.mock.calls[0][2].answers[0]).toEqual({
+      question: 'Which label source?', answer: '', coder_decides: true, constraint: '',
+    })
+  })
+
+  it('keeps the optional constraint of a Designer decides answer', async () => {
+    m.getBrief.mockResolvedValue(brief({ markdown: '# T\n\n## Open questions\n- Which label source?\n\n## Answers\n- Which label source? → Coder decides\n' }))
+    m.saveAnswers = vi.fn().mockResolvedValue(brief())
+    const user = userEvent.setup()
+    renderPage('/r/test/design/9?step=brief')
+    await user.type(await screen.findByTestId('question-constraint-0'), 'keep it simple')
+    await user.click(screen.getByTestId('question-constraint-save-0'))
     await waitFor(() => expect(m.saveAnswers).toHaveBeenCalled())
     expect(m.saveAnswers.mock.calls[0][2].answers[0]).toEqual({
       question: 'Which label source?', answer: '', coder_decides: true, constraint: 'keep it simple',
     })
+  })
+
+  it('answers a question of a draft brief, and "Skip for now" keeps it open', async () => {
+    m.getBrief.mockResolvedValue(brief({ approved: false, markdown: '# T\n\n## Open questions\n- Which label source?\n' }))
+    const user = userEvent.setup()
+    renderPage('/r/test/design/9?step=brief')
+    expect(await screen.findByTestId('question-badge-0')).toHaveTextContent('Open')
+    await user.click(screen.getByTestId('question-skip-0'))
+    expect(screen.getByTestId('question-badge-0')).toHaveTextContent('Skipped for now')
+    expect(screen.getByTestId('open-questions-left')).toHaveTextContent('1 unanswered')
   })
 
   it('shows nothing for a brief with no open questions', async () => {

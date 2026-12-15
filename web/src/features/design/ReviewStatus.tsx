@@ -10,7 +10,7 @@ import type { FinishGate, ReviewState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { NOTHING_CHANGED, roundLine } from './pins'
 
-function MissingShots({
+export function MissingShots({
   gate, editable, busy, retaking, asking, asked, paused, onRetake, onAskDesigner, onOverride,
 }: {
   gate: FinishGate; editable: boolean; busy: boolean; retaking: boolean; asking: boolean; asked: boolean; paused: boolean
@@ -81,6 +81,33 @@ function MissingShots({
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  )
+}
+
+/** "About the demo build, not the design": mifal's own warnings and the states no screenshot reached, with a retake or a fix by the designer. */
+export function ReviewWarnings({ warnings, unreachedNames, editable, paused, retaking, asking, asked, onRetake, onAskDesigner }: {
+  warnings: string[]; unreachedNames: string[]; editable: boolean; paused: boolean; retaking: boolean; asking: boolean; asked: boolean
+  onRetake: () => void; onAskDesigner: (unreached: string[]) => void
+}) {
+  if (warnings.length === 0 && unreachedNames.length === 0) return null
+  return (
+    <div data-testid="review-warnings" className="space-y-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
+      <p className="flex items-center gap-2 font-medium"><TriangleAlertIcon className="size-4 shrink-0" aria-hidden /> About the demo build, not the design</p>
+      <ul className="list-disc space-y-0.5 break-words pl-5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+        {warnings.map((w) => <li key={w}>{w}</li>)}
+        {unreachedNames.length > 0 && warnings.every((w) => !unreachedNames.some((n) => w.includes(n))) && (
+          <li>The demo did not show {unreachedNames.join(', ')} from its link.</li>
+        )}
+      </ul>
+      {editable && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="retake-shots" disabled={retaking} onClick={onRetake}>Retake screenshots</Button>
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="ask-designer" disabled={asking || asked || paused} onClick={() => onAskDesigner(unreachedNames)}>
+            {asked ? 'Asked the designer' : 'Ask the designer to fix the links'}
+          </Button>
+        </div>
       )}
     </div>
   )
@@ -177,25 +204,10 @@ export function ReviewStatus({
           {Object.entries(review.summaries).filter(([, t]) => t).map(([who, text]) => (
             <p key={who} className="text-xs text-muted-foreground"><span className="font-medium">{who === 'ux' ? 'UX' : 'UI'}:</span> {text}</p>
           ))}
-          {(warnings.length > 0 || unreached.length > 0) && (
-            <div data-testid="review-warnings" className="space-y-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
-              <p className="flex items-center gap-2 font-medium"><TriangleAlertIcon className="size-4 shrink-0" aria-hidden /> About the demo build, not the design</p>
-              <ul className="list-disc space-y-0.5 break-words pl-5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                {warnings.map((w) => <li key={w}>{w}</li>)}
-                {unreachedNames.length > 0 && warnings.every((w) => !unreachedNames.some((n) => w.includes(n))) && (
-                  <li>The demo did not show {unreachedNames.join(', ')} from its link.</li>
-                )}
-              </ul>
-              {editable && (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="retake-shots" disabled={retaking} onClick={onRetake}>Retake screenshots</Button>
-                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="ask-designer" disabled={asking || asked || paused} onClick={() => onAskDesigner(unreachedNames)}>
-                    {asked ? 'Asked the designer' : 'Ask the designer to fix the links'}
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          <ReviewWarnings
+            warnings={warnings} unreachedNames={unreachedNames} editable={editable} paused={paused} retaking={retaking} asking={asking} asked={asked}
+            onRetake={onRetake} onAskDesigner={onAskDesigner}
+          />
         </div>
       )}
       {state && !running && onOverride && (

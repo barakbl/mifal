@@ -1,0 +1,225 @@
+// The Finish popup (#950): never blocked. It lists only what is missing, each with its fix inline, offers the recommended
+// choices (approve the screens, the Coder decides the rest), and once nothing is missing hands over to FinishDialog,
+// which splits into tickets and ends with the links.
+import { useEffect, useState } from 'react'
+import { CheckCircle2Icon, Loader2Icon, SparklesIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { DisabledReason } from '@/components/hint'
+import type { FinishGate, Pin, ScreensState } from '@/lib/api/types'
+import { approvable, cardsOf } from './approveModel'
+import { FinishDialog } from './FinishDialog'
+import { useDecideFindings, useShotOverride } from './hooks'
+import { OpenQuestions } from './OpenQuestions'
+import type { StepId } from './studioSteps'
+import { useApproveMany } from './useApproveMany'
+
+export interface FinishState {
+  briefApproved: boolean
+  openQuestions: number
+  busy: boolean
+}
+
+/** Nothing is missing: the gate lets Finish through and no job runs. */
+export const isClear = (gate: FinishGate | undefined, busy: boolean) => gate?.can_finish === true && !busy
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+function Row({ id, title, children }: { id: string; title: string; children?: React.ReactNode }) {
+  return (
+    <li data-testid={`fix-${id}`} className="space-y-2 rounded-lg border p-3">
+      <p className="text-sm font-medium">{title}</p>
+      {children}
+    </li>
+  )
+}
+
+function MissingShotFix({ number, option, version, shots }: {
+  number: number; option: string; version: string; shots: NonNullable<FinishGate['missing_shots']>
+}) {
+  const override = useShotOverride(number, option, version)
+  const [reasons, setReasons] = useState<Record<string, string>>({})
+  return (
+    <ul className="space-y-2">
+      {shots.map((m) => {
+        const key = `${m.screen} · ${m.state}`
+        const reason = (reasons[key] ?? '').trim()
+        return (
+          <li key={key} className="space-y-1.5">
+            <p className="break-words text-sm [overflow-wrap:anywhere]">{m.screen} · {m.state}</p>
+            <Input
+              value={reasons[key] ?? ''} maxLength={500} placeholder="Why it needs no screenshot" aria-label={`Reason for ${key}`}
+              onChange={(e) => setReasons((r) => ({ ...r, [key]: e.target.value }))} data-testid="fix-shot-reason" className="max-md:h-11"
+            />
+            <DisabledReason reason={reason === '' ? 'Say why it needs no screenshot.' : null}>
+              <Button
+                size="sm" variant="outline" className="max-md:h-11" data-testid="fix-shot-override" disabled={reason === '' || override.isPending}
+                onClick={() => override.mutate({ body: { screen: m.screen, state: m.state, reason } })}
+              >
+                Override
+              </Button>
+            </DisabledReason>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+export function FinishPopup({ open, onOpenChange, number, option, version, gate, screens, pins, state, onGo, onDone }: {
+  open: boolean; onOpenChange: (o: boolean) => void; number: number; option: string
+  /** the latest version */
+  version: string
+  gate: FinishGate | undefined; screens: ScreensState | undefined; pins: Pin[]
+  state: FinishState
+  /** open a step of the studio (the popup closes) */
+  onGo: (step: StepId, anchor?: string) => void
+  onDone: () => void
+}) {
+  const [stage, setStage] = useState<'fixes' | 'recommended' | 'split'>('fixes')
+  const many = useApproveMany(number, option)
+  const decide = useDecideFindings(number, option, version)
+  const clear = isClear(gate, state.busy)
+  // opening with nothing missing goes straight to the split; closing resets
+  useEffect(() => {
+    if (!open) setStage('fixes')
+    else if (clear) setStage((s) => (s === 'fixes' ? 'split' : s))
+  }, [open, clear])
+
+  const cards = cardsOf(screens, gate)
+  const toApprove = cards.filter(approvable)
+  const missingShots = gate?.missing_shots ?? []
+  const proposed = pins.filter((p) => p.status === 'proposed')
+  const open_ = pins.filter((p) => p.status === 'proposed' || p.status === 'approved')
+  const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + missingShots.length + open_.length
+  // what the server blocks on that none of the rows above explains
+  const other = (gate?.blockers ?? []).filter(() => known === 0)
+  // what recommended choices cannot settle (only screens are decided), so the user stays in the fixes
+  const still = [
+    ...(state.busy ? ['a running job'] : []),
+    ...(state.briefApproved ? [] : ['the brief to approve']),
+    ...(state.openQuestions > 0 ? [plural(state.openQuestions, 'open question', 'open questions')] : []),
+    ...(missingShots.length > 0 ? [plural(missingShots.length, 'state with no screenshot', 'states with no screenshot')] : []),
+    ...(open_.length > 0 ? [plural(open_.length, 'open change', 'open changes')] : []),
+    ...other,
+  ]
+
+  if (stage === 'split') {
+    return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} />
+  }
+  const approveAndFinish = async () => {
+    if (!(await many.run(toApprove.map((c) => c.screen)))) return
+    // never go to the split with a known blocker: the fixes list shows what is left
+    setStage(still.length === 0 ? 'split' : 'fixes')
+  }
+  const go = (step: StepId, anchor?: string) => { onOpenChange(false); onGo(step, anchor) }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="finish-popup" className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        {stage === 'fixes' ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>{clear ? 'Ready to finish' : 'Before you finish'}</DialogTitle>
+              <DialogDescription>
+                {clear ? 'Nothing is missing.' : 'Fix each item here, or use the recommended choices. Nothing is lost if you close this.'}
+              </DialogDescription>
+            </DialogHeader>
+            <ul className="space-y-2" data-testid="fix-list">
+              {state.busy && (
+                <Row id="job" title="A job is running">
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2Icon className="size-4 animate-spin" aria-hidden /> You can finish when it ends. This window updates by itself.</p>
+                </Row>
+              )}
+              {!state.briefApproved && (
+                <Row id="brief" title="The brief is not approved">
+                  <Button size="sm" variant="outline" className="max-md:h-11" data-testid="fix-brief" onClick={() => go('brief', 'brief')}>Open the brief</Button>
+                </Row>
+              )}
+              {state.briefApproved && state.openQuestions > 0 && (
+                <Row id="questions" title={plural(state.openQuestions, 'open question', 'open questions')}>
+                  <OpenQuestions number={number} />
+                </Row>
+              )}
+              {toApprove.length > 0 && (
+                <Row id="screens" title={`${plural(toApprove.length, 'screen', 'screens')} to approve`}>
+                  <p className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{toApprove.map((c) => c.screen).join(', ')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <DisabledReason reason={state.busy ? 'A job is running. Wait for it to finish.' : null}>
+                      <Button
+                        size="sm" variant="outline" className="max-md:h-11" data-testid="fix-approve-screens" disabled={state.busy || many.running}
+                        onClick={() => void many.run(toApprove.map((c) => c.screen))}
+                      >
+                        {many.running ? <Loader2Icon className="animate-spin" /> : <CheckCircle2Icon />} Approve {toApprove.length}
+                      </Button>
+                    </DisabledReason>
+                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('approve')}>Look at them first</Button>
+                  </div>
+                  {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved.</p>}
+                </Row>
+              )}
+              {missingShots.length > 0 && (
+                <Row id="shots" title={`${plural(missingShots.length, 'state', 'states')} with no screenshot`}>
+                  <MissingShotFix number={number} option={option} version={version} shots={missingShots} />
+                  <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('refine')}>Fix in Refine</Button>
+                </Row>
+              )}
+              {open_.length > 0 && (
+                <Row id="changes" title={plural(open_.length, 'open change', 'open changes')}>
+                  <div className="flex flex-wrap gap-2">
+                    <DisabledReason reason={proposed.length === 0 ? 'Only changes still to decide can be handed to the Coder.' : state.busy ? 'A job is running. Wait for it to finish.' : null}>
+                      <Button
+                        size="sm" variant="outline" className="max-md:h-11" data-testid="fix-changes-coder" disabled={proposed.length === 0 || state.busy || decide.isPending}
+                        onClick={() => decide.mutate({ action: 'carry', pin_ids: proposed.map((p) => p.id) })}
+                      >
+                        Coder decides
+                      </Button>
+                    </DisabledReason>
+                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('refine')}>Open in Refine</Button>
+                  </div>
+                </Row>
+              )}
+              {other.length > 0 && other.map((b) => <Row key={b} id="other" title={b} />)}
+            </ul>
+            <DialogFooter className="max-md:flex-col">
+              <Button variant="outline" className="max-md:h-11" data-testid="finish-not-yet" onClick={() => onOpenChange(false)}>Not yet</Button>
+              {clear ? (
+                <Button className="max-md:h-11" data-testid="finish-continue" onClick={() => setStage('split')}>Continue to tickets</Button>
+              ) : (
+                <DisabledReason reason={state.busy ? 'A job is running. You can finish when it ends. This window updates by itself.' : null}>
+                  <Button className="max-md:h-11" data-testid="finish-recommended" disabled={state.busy} onClick={() => setStage('recommended')}>
+                    <SparklesIcon /> Use the recommended choices and finish
+                  </Button>
+                </DisabledReason>
+              )}
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Recommended choices</DialogTitle>
+              <DialogDescription>Here is what will be decided for you. You can still edit the tickets before they are created.</DialogDescription>
+            </DialogHeader>
+            <ul data-testid="recommended-list" className="space-y-1.5 text-sm">
+              <li>{toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')}: ${toApprove.map((c) => c.screen).join(', ')}.` : 'All screens are approved already.'}</li>
+              {still.length > 0 && (
+                <li data-testid="recommended-still">Still needed from you before you can finish: {still.join(', ')}. Fix them in the list; they are not decided for you.</li>
+              )}
+            </ul>
+            <p data-testid="recommended-cost" className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              Drafting the split takes a minute or two and counts against the design budget.
+            </p>
+            {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved. Nothing else was changed.</p>}
+            <DialogFooter className="max-md:flex-col">
+              <Button variant="outline" className="max-md:h-11" disabled={many.running} onClick={() => setStage('fixes')}>Back</Button>
+              <Button className="max-md:h-11" data-testid="finish-recommended-go" disabled={many.running || state.busy} onClick={() => void (toApprove.length === 0 && still.length > 0 ? setStage('fixes') : approveAndFinish())}>
+                {many.running && <Loader2Icon className="animate-spin" />}
+                {toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')}${still.length === 0 ? ' and finish' : ''}` : still.length === 0 ? 'Finish' : 'Back to the list'}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
