@@ -40,7 +40,7 @@ export function StudioStepper({ steps, shown, next, onSelect, onFinish }: {
   const nextStep = steps.find((s) => s.id === next.step)
   const elsewhere = current !== undefined && current.id !== shown
   return (
-    <section aria-label="Design steps" data-testid="studio-stepper" className="rounded-xl border bg-card">
+    <section aria-label="Design steps" data-testid="studio-stepper" data-tour="steps" className="rounded-xl border bg-card">
       <p className="px-3.5 pt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground md:hidden" data-testid="step-counter">
         Step {at + 1} of {steps.length} · {steps[at].title}
       </p>
@@ -84,7 +84,7 @@ export function StudioStepper({ steps, shown, next, onSelect, onFinish }: {
         </ol>
       </nav>
       <p role="status" data-testid="step-why" hidden={why === null} className="px-3.5 pb-2.5 text-sm text-muted-foreground">{why}</p>
-      <div data-testid="next-action" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t bg-brand/8 px-3.5 py-3">
+      <div data-testid="next-action" data-tour="next" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl border-t bg-brand/8 px-3.5 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-brand">Next</p>
           <p className="font-medium" data-testid="next-title">{next.title}</p>

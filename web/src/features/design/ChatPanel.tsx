@@ -68,7 +68,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   }
   const { onKeyDown: composerKeys } = useComposerKeys(() => submit())
   return (
-    <section aria-label="Chat" data-testid="chat-panel" className={cn('space-y-2.5 rounded-xl border bg-card p-3.5', className)}>
+    <section aria-label="Chat" data-testid="chat-panel" data-tour="chat" className={cn('space-y-2.5 rounded-xl border bg-card p-3.5', className)}>
       <h2 className="flex items-center gap-2 text-sm font-semibold"><MessageSquareIcon className="size-4 text-muted-foreground" aria-hidden /> Chat</h2>
       <div className="max-h-72 space-y-2 overflow-y-auto" role="log" aria-live="polite">
         {error ? <p role="alert" className="text-sm text-status-fail-text">{error}</p>

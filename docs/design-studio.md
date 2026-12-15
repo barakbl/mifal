@@ -692,3 +692,17 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
 
 - When the designer reports a change `applied` but the self-check names no after-shot that matches (screen and state by slug, viewport `360` or `"360"`, theme in any case), the change becomes **applied, unverified** with a reason, not `approved`. Apply does not send it again and the Finish gate does not count it. **Verify / Apply again** on the changes list sets it back to `approved`. The pass's own answer and the settled outcome of each item are saved in `jobs/<id>/selfcheck/output.json` and on the job.
 - The feature grill gets the issue body as its own section, "The ticket as written", and "What should it do?" starts from it (cut to 20,000 characters, and the box says so). Decisions written in the ticket are constraints: they go in the brief's Constraints / Out of scope.
+
+## Approve screens, the Finish popup and the tour (#950)
+
+- **Approve** shows a card per screen with its screenshot. Filters: All, To approve, Reopened, No screenshot, Not needed.
+  "Approve all (n ticked)" approves the ticked screens one after the other (one `approve` call each) and stops at the first
+  failure. A screen a later version changed shows "Reopened by vN". A state the demo did not reach takes a reason
+  (Override) or goes back to Refine. A not-needed screen shows why.
+- **Finish** is never greyed out. It opens a popup that lists only what is missing, each item with its fix inline: the
+  running job (Finish starts when it ends), open questions, screens to approve, states with no screenshot, open changes.
+  "Use the recommended choices and finish" approves the unapproved screens; everything else is left to the Coder. When
+  nothing is missing the popup hands over to the split (tickets, requirements with their owners, the docs PR) and ends with
+  the links.
+- **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key
+  `mifal.design.tour`). It has four steps, can be skipped (Escape too) and replayed at any time.

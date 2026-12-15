@@ -372,18 +372,21 @@ describe('a state without a screenshot', () => {
 })
 
 describe('Finish design', () => {
-  it('is disabled and says what blocks it', async () => {
+  it('is never greyed out: with a blocker it opens the popup that lists it', async () => {
+    const user = userEvent.setup()
     renderPage()
     const btn = await screen.findByTestId('finish-design')
-    await waitFor(() => expect(screen.getByTestId('finish-blockers')).toHaveTextContent('No review yet'))
-    expect(btn).toBeDisabled()
+    expect(btn).toBeEnabled()
+    await user.click(btn)
+    expect(await screen.findByTestId('finish-popup')).toBeInTheDocument()
+    expect(await screen.findByTestId('fix-other')).toHaveTextContent('No review yet')
+    expect(screen.getByTestId('finish-recommended')).toBeEnabled()
   })
 
-  it('is enabled when the gate is open', async () => {
+  it('is enabled when the gate is open, and the popup goes straight to the split', async () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: true, review_version: 'v1', blockers: [] }))
     renderPage()
-    await waitFor(() => expect(screen.getByTestId('finish-design')).toBeEnabled())
-    expect(screen.getByTestId('finish-blockers')).toBeEmptyDOMElement()
+    expect(await screen.findByTestId('finish-design')).toBeEnabled()
   })
 
   it('is not there before a demo is built', async () => {

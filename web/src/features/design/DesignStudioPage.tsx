@@ -1,5 +1,6 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { CircleAlertIcon, FlagIcon, Loader2Icon, PaletteIcon, WalletIcon, XIcon } from 'lucide-react'
@@ -13,12 +14,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { usePageTitle } from '@/hooks/use-page-title'
 import { HttpError, qk } from '@/lib/api/client'
 import { repoPath, useRepoId } from '@/lib/repo'
+import type { Pin, ScreensState } from '@/lib/api/types'
 import { BriefPanel } from './BriefPanel'
 import { OpenQuestions } from './OpenQuestions'
 import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { FinishDialog } from './FinishDialog'
+import { FinishPopup, type FinishState } from './FinishPopup'
+import { ApproveGrid } from './ApproveGrid'
+import { Tour, TourButton } from './Tour'
+import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
 import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, usePins, useScreens } from './hooks'
 import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
 import { FinishChecklist } from './FinishChecklist'
@@ -52,41 +58,38 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
 }
 
 /**
- * "Finish design": enabled only when the latest version has a complete review and every blocking finding is decided (the
- * server's finish gate; non-blocking ones are carried into the tickets, and the count is shown under the button). What blocks it is listed under the button. It opens the split editor (FinishDialog).
+ * "Finish design": never greyed out. It opens the Finish popup, which lists what the server's finish gate still wants (each
+ * with its fix inline) and, once nothing is missing, the split editor (FinishDialog). Non-blocking findings are carried into the tickets.
  */
-function FinishDesign({ number, option, open, setOpen, onDone }: {
-  number: number; option: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+function FinishDesign({ number, option, version, open, setOpen, onDone, screens, pins, state, onGo }: {
+  number: number; option: string; version: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
+  screens: ScreensState | undefined; pins: Pin[]; state: FinishState; onGo: (step: StepId, anchor?: string) => void
 }) {
   const gate = useFinishGate(number, option)
   const can = gate.data?.can_finish === true
-  const blockers = gate.data?.blockers ?? []
-  // a refetch while the button is off, on first load or right after a decision (which invalidates the gate query): say so
-  // instead of showing stale blockers as if final. The silent 5 s poll is not shown, so the header does not blink.
+  // a refetch on first load or right after a decision (which invalidates the gate query): say so instead of showing a
+  // stale answer as if final. The silent 5 s poll is not shown, so the header does not blink.
   const qc = useQueryClient()
   const repo = useRepoId()
   const invalidated = qc.getQueryState(qk.finishGate(repo, number, option))?.isInvalidated === true
   const checking = gate.isFetching && !can && (gate.isLoading || invalidated)
   return (
     <div className="max-md:w-full">
-      <Button
-        className="max-md:h-11 max-md:w-full" data-testid="finish-design" disabled={!can} aria-busy={checking} aria-describedby="finish-blockers"
-        onClick={() => setOpen(true)}
-      >
+      <Button className="max-md:h-11 max-md:w-full" data-testid="finish-design" aria-busy={checking} onClick={() => setOpen(true)}>
         <FlagIcon /> Finish design
       </Button>
       <p role="status" data-testid="finish-checking" hidden={!checking} className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
         {checking && <><Loader2Icon className="size-3 animate-spin" aria-hidden />Checking…</>}
       </p>
-      <ul id="finish-blockers" data-testid="finish-blockers" className={`mt-1 space-y-0.5 text-xs text-muted-foreground md:max-w-64${checking ? ' opacity-50' : ''}`}>
-        {!can && blockers.map((b) => <li key={b}>{b}</li>)}
-      </ul>
       {can && (gate.data?.carried ?? 0) > 0 && (
         <p data-testid="finish-carried" className="mt-1 text-xs text-muted-foreground md:max-w-64">
           {gate.data?.carried} non-blocking finding{gate.data?.carried === 1 ? '' : 's'} will be carried into the tickets.
         </p>
       )}
-      <FinishDialog open={open} onOpenChange={setOpen} number={number} option={option} onDone={onDone} />
+      <FinishPopup
+        open={open} onOpenChange={setOpen} number={number} option={option} version={version} gate={gate.data} screens={screens} pins={pins}
+        state={state} onGo={onGo} onDone={onDone}
+      />
     </div>
   )
 }
@@ -133,6 +136,14 @@ export default function DesignStudioPage() {
   const design = useDesign(number, valid)
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
+  const [tourNew, setTourNew] = useState(() => !tourSeen())
+  const endTour = useCallback((how: 'done' | 'skipped') => {
+    setTourOpen(false)
+    setTourNew(false)
+    markTourSeen(how)
+    if (how === 'skipped') toast(TOUR_SKIPPED_TOAST)
+  }, [])
   // finishing ends the run, so the page stops being "parked": the dialog with its result (the docs PR, the tickets) stays up
   const [finishing, setFinishing] = useState(false)
   const brief = useBrief(number, valid && design.data?.status === 'waiting')
@@ -205,6 +216,7 @@ export default function DesignStudioPage() {
               {s ? (parked ? `Stage: ${s.stage}` : `Run ${s.status}`) : design.isError ? 'Could not load' : 'Loading…'}
             </p>
           </div>
+          {parked && shellOn && <TourButton highlighted={tourNew} onClick={() => setTourOpen(true)} />}
           {parked && (
             <Button variant="outline" className="max-md:hidden" data-testid="close-design" onClick={() => setClosing(true)}>
               <XIcon /> Close design
@@ -220,7 +232,11 @@ export default function DesignStudioPage() {
             />
           )}
           {(parked || finishing) && !noUi && gateOption && (
-            <FinishDesign number={number} option={gateOption} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+            <FinishDesign
+              number={number} option={gateOption} version={latest} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))}
+              screens={screensQ.data} pins={pinsQ.data ?? []} onGo={goStep}
+              state={{ briefApproved: input.briefApproved, openQuestions: input.openQuestions, busy: input.busy }}
+            />
           )}
           {parked && !noUi && needsPick && (
             <div className="max-md:w-full">
@@ -238,7 +254,7 @@ export default function DesignStudioPage() {
         {s && <BudgetBar s={s} parked={parked} onRaise={() => setRaising(true)} />}
 
         {s && shellOn && (
-          <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={gateOption !== null && gateQ.data?.can_finish === true ? () => setFinishing(true) : undefined} />
+          <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={gateOption !== null ? () => setFinishing(true) : undefined} />
         )}
 
         <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem]' : 'space-y-4'}>
@@ -246,12 +262,17 @@ export default function DesignStudioPage() {
             {shellOn && <StepHeading step={shown} />}
             {parked && (!shellOn || shown === 'brief') && <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />}
             {parked && (!shellOn || shown === 'brief') && <OpenQuestions number={number} />}
-            {/* stub: the Finish popup that fixes each missing item inline (R63, R67, R68, R76) waits on #950 */}
             {/* stub: "Skip questions (designer decides)" (R71) waits on the Brief step ticket (#946) */}
             {shellOn && shown === 'finish' && (
               <p data-testid="finish-guide" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-                Use <strong className="font-medium text-foreground">Finish design</strong> when the list is clear. Anything still missing can be fixed from its link.
+                Use <strong className="font-medium text-foreground">Finish design</strong> at any time. The popup lists what is still missing and fixes it right there.
               </p>
+            )}
+            {shellOn && shown === 'approve' && gateOption !== null && (
+              <ApproveGrid
+                number={number} option={gateOption} version={latest} editable={!input.busy} lockedReason={input.busy ? 'A job is running. Wait for it to finish.' : null}
+                onRefine={() => goStep('refine')}
+              />
             )}
             {!s && design.isError ? (
               <div role="alert" data-testid="design-error" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-4 text-sm text-status-fail-text">
@@ -269,6 +290,7 @@ export default function DesignStudioPage() {
           )}
         </div>
       </main>
+      <Tour open={tourOpen} onClose={endTour} />
       {s && <RaiseBudgetDialog open={raising} onOpenChange={setRaising} number={number} current={s.budget_usd} />}
       <CloseDesignDialog open={closing} onOpenChange={setClosing} number={number} onClosed={() => navigate(repoPath(repo))} />
     </div>
