@@ -91,7 +91,9 @@ export function StudioStepper({ steps, shown, next, onSelect, onFinish }: {
           <p className="text-sm text-muted-foreground">{next.hint}</p>
         </div>
         {next.step === 'finish' ? (
-          onFinish && <Button className="max-md:h-11 max-md:w-full" data-testid="next-go" onClick={onFinish}><FlagIcon /> Finish design</Button>
+          onFinish
+            ? <Button className="max-md:h-11 max-md:w-full" data-testid="next-go" onClick={onFinish}><FlagIcon /> Finish design</Button>
+            : <p data-testid="next-blocked" className="text-sm text-muted-foreground">Finish is not ready yet: the server still lists blockers under the Finish button.</p>
         ) : elsewhere && nextStep ? (
           <Button className="max-md:h-11 max-md:w-full" data-testid="next-go" onClick={() => onSelect(next.step)}>Go to {nextStep.title}</Button>
         ) : null}

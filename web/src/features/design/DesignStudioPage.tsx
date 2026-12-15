@@ -238,7 +238,7 @@ export default function DesignStudioPage() {
         {s && <BudgetBar s={s} parked={parked} onRaise={() => setRaising(true)} />}
 
         {s && shellOn && (
-          <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={() => setFinishing(true)} />
+          <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={gateOption !== null && gateQ.data?.can_finish === true ? () => setFinishing(true) : undefined} />
         )}
 
         <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem]' : 'space-y-4'}>
@@ -246,6 +246,8 @@ export default function DesignStudioPage() {
             {shellOn && <StepHeading step={shown} />}
             {parked && (!shellOn || shown === 'brief') && <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />}
             {parked && (!shellOn || shown === 'brief') && <OpenQuestions number={number} />}
+            {/* stub: the Finish popup that fixes each missing item inline (R63, R67, R68, R76) waits on #950 */}
+            {/* stub: "Skip questions (designer decides)" (R71) waits on the Brief step ticket (#946) */}
             {shellOn && shown === 'finish' && (
               <p data-testid="finish-guide" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 Use <strong className="font-medium text-foreground">Finish design</strong> when the list is clear. Anything still missing can be fixed from its link.

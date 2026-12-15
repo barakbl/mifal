@@ -40,3 +40,13 @@ describe('StudioStepper', () => {
     expect(onSelect).toHaveBeenCalledWith('build')
   })
 })
+
+describe('StudioStepper finish gate', () => {
+  it('shows why Finish is not offered when no onFinish is given', () => {
+    const input = { briefApproved: true, openQuestions: 0, planned: true, built: 1, hasOption: true, busy: false, screensDone: 1, screensTotal: 1, noShot: 0, openChanges: 0 }
+    const steps = deriveSteps(input)
+    render(<StudioStepper steps={steps} shown="finish" next={nextAction(steps, input)} onSelect={() => {}} />)
+    expect(screen.queryByTestId('next-go')).toBeNull()
+    expect(screen.getByTestId('next-blocked')).toBeTruthy()
+  })
+})
