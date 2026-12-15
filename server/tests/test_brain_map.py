@@ -118,3 +118,56 @@ def test_health_flags_per_note(live: TestClient) -> None:  # noqa: F811
     assert _health(base.model_copy(update={"updated": edge}), set(), set(), today) == ["new"]
     assert _health(base.model_copy(update={"updated": (today - timedelta(days=NEW_DAYS + 1)).isoformat()}), set(), set(), today) == []
     assert _health(base.model_copy(update={"updated": "not-a-date"}), set(), set(), today) == []
+
+
+def test_map_notes_carry_cited_code_paths_and_the_pending_flag(live: TestClient) -> None:  # noqa: F811
+    from mifal import brain
+    from mifal.api import brain_routes
+
+    name = _seed(live)
+    vault = brain.Vault(brain.brain_dir(None))
+    vault.ensure_pending()
+    rel = f"repos/{name}/gotchas/a.md"
+    (vault.worktree / rel).write_text(brain.make_note(
+        {"repos": [name], "sources": [], "type": "gotcha", "evidence": ["server/src/mifal/brain.py:12", "server/src/mifal/brain.py:99", "`uv run pytest`"]},
+        "# Gotcha A\n\nbody changed",
+    ))
+    vault.commit_pending("edit")
+    assert brain_routes.repo_name(ctx_of(live)) == name
+    ids = {n["id"]: n for n in live.get(f"{R}/brain/map").json()["notes"]}
+    a = ids[f"repos/{name}/gotchas/a"]
+    assert a["pending"] is True and ids[f"repos/{name}/conventions/c"]["pending"] is False
+    assert ids[f"repos/{name}/conventions/c"]["paths"] == []
+
+
+def test_together_pairs_count_the_steps_that_opened_both_notes(tmp_path) -> None:  # noqa: ANN001
+    import json
+
+    from mifal import brain_map_edges
+
+    def step(n: int, opened: list[str]) -> None:
+        d = tmp_path / "wf" / "runs" / str(n) / "steps" / "01-coder"
+        d.mkdir(parents=True)
+        (d / "brain.json").write_text(json.dumps({"opened": opened}))
+
+    step(1, ["a", "b", "outside"])
+    step(2, ["b", "a", "c"])
+    step(3, ["c"])
+    (tmp_path / "wf" / "runs" / "4" / "steps" / "01-x").mkdir(parents=True)  # no brain.json
+    got = [(t.a, t.b, t.weight) for t in brain_map_edges.together_pairs(tmp_path, {"a", "b", "c"})]
+    assert got == [("a", "b", 2), ("a", "c", 1), ("b", "c", 1)]
+    assert len(brain_map_edges.together_pairs(tmp_path, {"a", "b", "c"}, limit=1)) == 1
+
+
+def test_map_route_lists_together_pairs(live: TestClient) -> None:  # noqa: F811
+    import json
+
+    from mifal.runtime.paths import RuntimePaths
+
+    name = _seed(live)
+    d = RuntimePaths(ctx_of(live).project).root / "wf" / "runs" / "1" / "steps" / "01-coder"
+    d.mkdir(parents=True)
+    a, c = f"repos/{name}/gotchas/a", f"repos/{name}/conventions/c"
+    (d / "brain.json").write_text(json.dumps({"opened": [a, c, "repos/elsewhere/x"]}))
+    got = live.get(f"{R}/brain/map").json()["together"]
+    assert got == [{"a": c, "b": a, "weight": 1}]

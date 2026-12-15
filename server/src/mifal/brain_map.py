@@ -12,10 +12,10 @@ from datetime import date, timedelta
 from collections.abc import Callable
 from pathlib import Path
 
-from . import brain_index
+from . import brain_index, brain_map_edges
 from .brain import Vault
 from .config import Project
-from .schemas import BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainNote
+from .schemas import BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainMapTogether, BrainNote
 _POSITIONS_MAX = 2000  # mirrors schemas.brain_map
 
 log = logging.getLogger("mifal.brain_map")
@@ -74,7 +74,10 @@ def _box(note: BrainNote, broken_srcs: frozenset[str] | set[str] = frozenset(), 
     return BrainMapNote(**data, cluster=cluster, is_hub=cluster == "hub", is_topic=cluster == "topic", health=health)
 
 
-def build(vault: Vault, repo: str, with_use: Callable[[list[BrainNote]], list[BrainNote]], saved: dict[str, BrainMapPosition]) -> BrainMap:
+def build(
+    vault: Vault, repo: str, with_use: Callable[[list[BrainNote]], list[BrainNote]], saved: dict[str, BrainMapPosition],
+    pending_ids: set[str] | None = None, together: Callable[[set[str]], list[BrainMapTogether]] | None = None,
+) -> BrainMap:
     """The repo's notes plus the topics they link to, the links written in those notes and the saved positions of
     the notes that still exist."""
     notes = brain_index.list_notes(vault, repo)
@@ -87,15 +90,19 @@ def build(vault: Vault, repo: str, with_use: Callable[[list[BrainNote]], list[Br
     notes = with_use(notes)
     map_links = [BrainMapLink(src=s, dst=d, broken=d.startswith("?") or d not in ids) for s, d in links]
     broken_srcs = {link.src for link in map_links if link.broken}
-    try:
-        pending_ids = {n.id for n in vault.pending(repo).notes}
-    except Exception:  # the pending diff is a git call: the map still loads without the markers
-        log.warning("could not read the pending diff for the brain map", exc_info=True)
-        pending_ids = set()
+    if pending_ids is None:
+        try:
+            pending_ids = {n.id for n in vault.pending(repo).notes}
+        except Exception:  # the pending diff is a git call: the map still loads without the markers
+            log.warning("could not read the pending diff for the brain map", exc_info=True)
+            pending_ids = set()
     today = date.today()
+    paths = brain_map_edges.note_paths(vault, notes)
+    boxes = [_box(n, broken_srcs, pending_ids, today).model_copy(update={"paths": paths.get(n.id, []), "pending": n.id in pending_ids}) for n in notes]
     return BrainMap(
         repo=repo,
-        notes=[_box(n, broken_srcs, pending_ids, today) for n in notes],
+        notes=boxes,
+        together=together(ids) if together else [],
         links=map_links,
         positions={k: v for k, v in saved.items() if k in ids},
     )
