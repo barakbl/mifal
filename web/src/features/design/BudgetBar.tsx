@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { StudioState } from '@/lib/api/types'
-import { formatCost } from '@/lib/format-run'
+import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { useRaiseBudget } from './hooks'
 
@@ -60,6 +60,25 @@ export function RaiseBudgetDialog({ open, onOpenChange, number, current }: {
 }
 
 
+const PHASE: Record<string, string> = {
+  starting: 'Starting', working: 'Working', selfcheck: 'Checking its own work', screenshots: 'Taking screenshots', done: 'Done', failed: 'Failed',
+}
+
+/** The running job: its phase, live steps (turns) and elapsed time. */
+function LiveJob({ job }: { job: StudioState['jobs'][number] }) {
+  const now = useNow(true)
+  const elapsed = elapsedMs(job.started_at, null, now)
+  return (
+    <p data-testid="budget-live" className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+      <Loader2Icon className="size-3.5 animate-spin text-brand" aria-hidden />
+      <span>{PHASE[job.phase ?? 'working'] ?? 'Working'}</span>
+      {job.num_turns != null && <span>{job.num_turns} {job.num_turns === 1 ? 'step' : 'steps'}</span>}
+      {elapsed != null && <span>{formatDuration(elapsed)} elapsed</span>}
+      <span>{formatCost(job.cost_usd)} of {formatCost(job.cap_usd)} for this job</span>
+    </p>
+  )
+}
+
 export function BudgetBar({ s, parked, onRaise }: { s: StudioState; parked: boolean; onRaise: () => void }) {
   const meter = budgetMeter(s)
   const running = s.jobs.some((j) => j.status === 'running')
@@ -102,6 +121,7 @@ export function BudgetBar({ s, parked, onRaise }: { s: StudioState; parked: bool
         >
           <div className={cn('h-full rounded-full transition-[width]', TONE[meter.tone])} style={{ width: `${Math.round(meter.share * 100)}%` }} />
         </div>
+        {running && <LiveJob job={s.jobs.find((j) => j.status === 'running')!} />}
         {near && (
           <p data-testid="design-near-cap" className="mt-2.5 flex items-start gap-2 text-sm text-status-warn-text">
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />

@@ -206,7 +206,7 @@ test.describe('studio shell', () => {
     await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await expect(page.getByTestId('design-budget')).toContainText('of $5.00')
     await expect(page.getByTestId('next-title')).toContainText('Wait')
-    // R59 stub: the job phase, live steps and elapsed time of the budget display belong to the build-progress ticket; the cost against the cap is shown here
+    await expect(page.getByTestId('budget-live')).toContainText('steps')
     await shoot(page, 'R59', 'budget', 'job-running-against-the-budget', async () => { await expect(page.getByTestId('design-budget')).toBeVisible() })
     await shoot(page, 'R60', 'refine', 'option-directions-and-build', async () => { await expect(page.getByTestId('option-title').first()).toBeVisible() })
     await shoot(page, 'R61', 'refine', 'changes-list', async () => { await expect(page.getByTestId('changes-panel')).toBeVisible() })
