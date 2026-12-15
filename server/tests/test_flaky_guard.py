@@ -249,7 +249,10 @@ def test_a_hold_alone_says_how_many_are_held_and_pushes_the_attention_bus(engine
 
 
 def test_open_due_passes_on_change_to_the_hold(engine):
-    seed_due(engine, "t::x")
+    # open_due reads the real clock, so the flakes are recorded at the real now, not at T0 (they age out of the window)
+    for i in range(flaky.FLAKES_FOR_TICKET):
+        flaky.record_flake(engine, "t::x", pr=None, head=f"h{i}", run_url="", source="retry",
+                           now=datetime.now(timezone.utc), excerpt=TEXT)
     for _ in range(flaky.MAX_TICKETS_PER_HOUR):
         flaky_guard.ticket_opened(engine)
     pushed: list[int] = []
