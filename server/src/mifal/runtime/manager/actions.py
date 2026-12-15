@@ -748,7 +748,7 @@ _CATALOG = [
     _a("stop_processes", NoParams, "stop the processes the step left running on its own (re-parented, burning CPU). Only for "
        "a runaway_process problem; the agent's own tool call is not touched.", _stop_processes,
        no_undo="a stopped process cannot be started again"),
-    _a("park", NoParams, "move the ticket to its workflow's Backlog. This CANCELS the active run: finished work and approvals are thrown away, and Undo or moving it back to Ready queues a new run from the Planner. Not for a run that only waits (CI, another ticket): offer `wait`, or let the step end and `resume` later. The option's why must say the run is cancelled.", _park, _undo_park),
+    _a("park", NoParams, "move the ticket to its workflow's Backlog. This CANCELS the active run: finished work and approvals are thrown away, and Undo or moving it back to Ready queues a new run from the Planner. Not for a run that only waits (CI, another ticket): offer `wait`, or let the step end and pick the run up again later. The option's why must say the run is cancelled.", _park, _undo_park),
     _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_ready, _undo_reorder_ready),
     _a("reorder_merge_line", BeforeParams, 'move the PR in the merge line (params: {"before": <ticket number, or null '
