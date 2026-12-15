@@ -40,7 +40,7 @@ from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
-from .roles import DENIED_TOOLS
+from .roles import DENIED_TOOLS, builtin_tools
 from . import web_access as _web
 from .web_access import WebAccess
 
@@ -949,6 +949,8 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         cwd=str(req.cwd),
         model=req.model,
         allowed_tools=list(req.tools),
+        # only the role's built-in tool definitions reach the model (#924); permissions are unchanged
+        tools=builtin_tools(req.tools),
         disallowed_tools=list(req.disallowed_tools if req.disallowed_tools is not None else DENIED_TOOLS),
         permission_mode="dontAsk",
         max_buffer_size=MAX_BUFFER_BYTES,

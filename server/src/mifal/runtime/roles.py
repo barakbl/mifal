@@ -94,6 +94,24 @@ def can_search(tools: list[str]) -> bool:
     return "Bash" in tools or brain_search_tool() in tools
 
 
+_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def builtin_tools(tools: list[str]) -> list[str]:
+    """The built-in Claude Code tool names behind a permission list, for `ClaudeAgentOptions.tools`.
+
+    `allowed_tools` is only a permission list: the model still gets the definitions of all ~25 built-in tools (about
+    12k tokens of hidden context). `tools=` limits what is sent. `Bash(git log:*)` becomes `Bash`; MCP tools
+    (`mcp__*`) are not built-ins and are left out; order is kept and duplicates dropped."""
+    names: list[str] = []
+    for t in tools:
+        m = _TOOL_NAME.match(t.split("(", 1)[0].strip())
+        name = m.group(0) if m else None
+        if name and not name.startswith("mcp__") and name not in names:
+            names.append(name)
+    return names
+
+
 def tools_for(
     role: AgentRole, meta: AgentMeta | None, allow_curl: bool = False, brain: bool = False, web: WebAccess | None = None,
 ) -> list[str]:
