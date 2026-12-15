@@ -12,12 +12,10 @@ from engine_stubs import wait_for
 from sqlmodel import Session
 from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
 
-from sqlmodel import Session
 
 from mifal import board as board_mod
 from mifal.db import IssueRow
 from mifal import merge_manager
-from mifal.db import IssueRow
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime import inspector, integration
 from mifal.runtime.ports import GhCheck
@@ -415,7 +413,10 @@ async def _final_pr_ready(h: Any, clone: Clone, a: int, b: int):
     """Both sub-PRs merged, the final PR open and its review run succeeded (the reviewers approved)."""
     merge_sub(h, clone, a)
     merge_sub(h, clone, b)
+    await idle(h)  # a pass a sync spawned must not write the record or the phase after the edits below
     assert await integration.advance(h.rt, UMBRELLA) == "merging"
+    await idle(h)
+    assert integration.phase_of(h.engine, UMBRELLA) == "merging"
     rec = h.record(UMBRELLA)
     rec.status = "succeeded"
     save_record(h.paths, rec)

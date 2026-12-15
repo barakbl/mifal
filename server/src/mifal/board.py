@@ -1024,7 +1024,7 @@ def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]
         card.branch_done = sum(1 for t in subs if t.stack_state in ("in_branch", "merged"))
         st = integrated.get(card.number, {})
         phase = card.umbrella_phase or "subs"
-        if phase in ("subs",) or not st.get("pr"):
+        if phase == "subs" or not st.get("pr"):
             continue
         card.final_pr = FinalPr(
             number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, st.get("ci_state")),  # type: ignore[arg-type]
