@@ -417,11 +417,23 @@ async def _final_pr_ready(h: Any, clone: Clone, a: int, b: int):
     assert await integration.advance(h.rt, UMBRELLA) == "merging"
     await idle(h)
     assert integration.phase_of(h.engine, UMBRELLA) == "merging"
-    rec = h.record(UMBRELLA)
-    rec.status = "succeeded"
-    save_record(h.paths, rec)
-    h.rt.index.upsert(rec)
+    rec = _edit_runs(h, status="succeeded")
     return h.gh.find_pr(BRANCH), rec
+
+
+def _edit_runs(h: Any, **fields: Any):
+    """Write `fields` into every run record of the umbrella (record and index), whichever run the board picks as the
+    card's run, and return the newest. A pass the live runtime starts later cannot then see a different run."""
+    rec = None
+    for seq in h.paths.list_seqs(str(UMBRELLA)):
+        rec = h.rt.index.load(str(UMBRELLA), seq)
+        for key, value in fields.items():
+            if key == "risk":
+                value = rec.risk.model_copy(update=value) if rec.risk else value
+            setattr(rec, key, value)
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+    return rec
 
 
 def test_the_board_gives_the_final_review_run_to_the_umbrella_card_only_while_merging(tmp_path):
@@ -482,9 +494,9 @@ def test_the_review_mark_gates_the_final_pr(tmp_path):
     async def main():
         h, (a, b) = await integrated_run(tmp_path)
         final, rec = await _final_pr_ready(h, Clone(h), a, b)
-        rec.risk = rec.risk.model_copy(update={"level": "high"})
-        save_record(h.paths, rec)
-        h.rt.index.upsert(rec)
+        card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == UMBRELLA)
+        assert card.run is not None and card.run.seq == rec.seq, f"the card's run is not the one edited: {card.run}"
+        _edit_runs(h, risk={"level": "high"})
         out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
         assert out.pr == final.number and out.outcome == "needs_review"
         assert h.gh.get_pr(final.number).state == "open"
