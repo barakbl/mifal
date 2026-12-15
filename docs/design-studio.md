@@ -707,3 +707,14 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
   the links.
 - **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key
   `mifal.design.tour`). It has four steps, can be skipped (Escape too) and replayed at any time.
+
+## The chat dock (#949)
+
+One chat dock (`ChatDock.tsx`) serves the studio page and the focus view. On a desktop it is a right-side panel, open by default and
+collapsible to a tab on the screen edge (the choice is kept in `localStorage`, `mifal.design.chatCollapsed`, and is shared by both pages).
+On a phone it is a "Chat" button that opens a bottom sheet (the focus view keeps its own "Chat and changes" sheet). A row of badges says
+what the chat knows: the step, `screen · state` and the inspected element. An empty chat shows example prompts for the step; while the
+agent answers a three-dot bubble shows; a suggested change has a header, "Add to changes" and "Edit first". Nothing joins the changes
+list without the click. The chat endpoints are per option version, so before an option is built (Brief, Options) the dock shows the
+prompts with the input off: "Chat opens once an option is built." The Finish checklist items (`a.cl-item[data-action="nav"]`) still
+open their step, for example the Brief.

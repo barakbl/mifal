@@ -19,7 +19,9 @@ import type { ChatMessage, Pin } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ChangesPanel } from './ChangesPanel'
+import { ChatDock } from './ChatDock'
 import { ChatPanel } from './ChatPanel'
+import { contextBadges, promptsFor } from './chatContext'
 import { DemoFrame } from './DemoFrame'
 import { ApplyBox, applyHint, FocusPanel, type PanelTab } from './FocusPanel'
 import {
@@ -136,6 +138,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const [focusId, setFocusId] = useState<string | null>(null)
   const [tab, setTab] = useState<PanelTab>('chat')
   const [sheet, setSheet] = useState(false)
+  const [openChat, setOpenChat] = useState(0) // bumped to open a collapsed dock
   const [areaRef, area] = useSize<HTMLDivElement>()
 
   // the URL is the state: a change writes it (replacing the entry, so Back leaves the view)
@@ -181,7 +184,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const ask = (text: string) => {
     if (!picked) return
     const el = element(picked.click)
-    send.mutate({ text, element: el }, { onSuccess: () => { setPicked(null); setTab('chat'); if (phone) setSheet(true) } })
+    send.mutate({ text, element: el }, { onSuccess: () => { setPicked(null); setTab('chat'); setOpenChat((n) => n + 1); if (phone) setSheet(true) } })
   }
   const request = (text: string) => {
     if (!picked) return
@@ -208,6 +211,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
       messages={chatQ.data?.messages ?? []} loading={chatQ.isPending} error={chatQ.isError ? errorText(chatQ.error, 'Could not load the chat') : null}
       editable={editable} sending={send.isPending} paused={chatQ.data?.paused ?? false}
       blocked={needsPick ? 'needsPick' : archived ? 'archived' : undefined}
+      prompts={promptsFor('refine')}
       bringChoices={bring} onSend={(text, done, from) => send.mutate({ text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: done })}
       onAddSuggestion={addSuggestionFrom} addingSuggestion={addSuggestion.isPending}
     />
@@ -334,7 +338,14 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
             <p className="absolute left-2 top-2 rounded-md bg-card/90 px-2 py-1 text-xs text-muted-foreground shadow">Older version: only {latest} can be changed.</p>
           )}
         </div>
-        {!phone && <aside className="flex w-[26rem] shrink-0 flex-col border-l p-3" data-testid="focus-side">{panel}</aside>}
+        {!phone && (
+          <ChatDock
+            testId="focus-side" phone="none" openKey={openChat} messageCount={chatQ.data?.messages.length ?? 0} className="w-[26rem] shrink-0 border-l p-3"
+            badges={contextBadges({ step: 'refine', screen: params.screen, state: params.state, element: picked?.click.label || picked?.click.selector })}
+          >
+            {panel}
+          </ChatDock>
+        )}
       </div>
 
       {phone && (
