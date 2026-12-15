@@ -60,7 +60,7 @@ const RESULT = {
   umbrella: { number: 964, url: 'https://github.com/acme/board/issues/964' }, umbrella_error: null, notes_written: 2, closed: true, errors: [],
 }
 
-interface Scenario { brief?: string; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[] }
+interface Scenario { brief?: string; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[]; approvals?: string[]; finishBodies?: Record<string, unknown>[] }
 
 /** Answers every studio request of the issue from `s`. Approving a screen changes it, like the server. */
 async function stub(page: Page, s: Scenario = {}) {
@@ -77,12 +77,16 @@ async function stub(page: Page, s: Scenario = {}) {
     if (route.request().method() === 'POST') {
       if (p.endsWith('/screens/approve')) {
         const { screen } = route.request().postDataJSON() as { screen: string }
+        s.approvals?.push(screen)
         for (const x of screens) if (x.screen === screen) x.status = 'approved'
         approved = screens.every((x) => x.status === 'approved' || x.status === 'not needed')
         return json({ screens, version: 'v2' })
       }
       if (p === '/split/propose') return json(PROPOSAL)
-      if (p === '/finish') return json(RESULT)
+      if (p === '/finish') {
+        s.finishBodies?.push(route.request().postDataJSON() as Record<string, unknown>)
+        return json(RESULT)
+      }
       return route.fulfill({ status: 405, json: { detail: 'stubbed' } })
     }
     if (p === '') return json(studio({ jobs: s.jobs ?? [] }))
@@ -170,7 +174,7 @@ test.describe('approve, finish and tour', () => {
     await shoot(page, 'R42', 'approve-screens', 'not-needed', async () => { await expect(page.getByTestId('card-reason')).toBeVisible() })
   })
 
-  test('R45 finish popup: missing items with inline fixes', async ({ page }) => {
+  test('R45 R67 finish popup: missing items with inline fixes, Finish never greyed', async ({ page }) => {
     await stub(page, { brief: OPEN_Q, gate: { missing_shots: MISSING, open_questions: 1 } })
     await page.goto(rp(APPROVE))
     await expect(page.getByTestId('finish-design')).toBeEnabled()
@@ -178,11 +182,18 @@ test.describe('approve, finish and tour', () => {
     await expect(page.getByTestId('fix-screens')).toBeVisible()
     await expect(page.getByTestId('fix-shots')).toBeVisible()
     await expect(page.getByTestId('fix-questions')).toBeVisible()
+    // R67: a fix is made in place, with no navigation
+    const url = page.url()
+    await expect(page.getByTestId('fix-shot-override')).toBeDisabled()
+    await page.getByTestId('fix-shot-reason').fill('Only a server refusal shows it')
+    await expect(page.getByTestId('fix-shot-override')).toBeEnabled()
+    expect(page.url()).toBe(url)
     await shoot(page, 'R45', 'finish-popup', 'missing-items-with-inline-fixes', async () => { await expect(page.getByTestId('finish-popup')).toBeVisible() }, false)
   })
 
-  test('R46 finish popup: use the recommended choices', async ({ page }) => {
-    await stub(page, { gate: { missing_shots: MISSING } })
+  test('R46 R68 finish popup: use the recommended choices', async ({ page }) => {
+    const approvals: string[] = []
+    await stub(page, { gate: { missing_shots: MISSING }, approvals })
     await page.goto(rp(APPROVE))
     await page.getByTestId('finish-design').click()
     await page.getByTestId('finish-recommended').click()
@@ -190,8 +201,20 @@ test.describe('approve, finish and tour', () => {
     await shoot(page, 'R46', 'finish-popup', 'use-the-recommended-choices', async () => { await expect(page.getByTestId('recommended-list')).toBeVisible() }, false)
   })
 
-  test('R47 R48 finish popup: splitting into tickets, then done with the links', async ({ page }) => {
-    await stub(page, { screens: SCREENS.map((x) => screenOf(x.screen, x.status === 'not needed' ? 'not needed' : 'approved')), gate: { can_finish: true } })
+  test('R68 finish popup: the recommended choices approve every open screen, then the split opens', async ({ page }) => {
+    const approvals: string[] = []
+    await stub(page, { gate: { unapproved: SCREENS.slice(0, 4).map((x) => x.screen) }, approvals })
+    await page.goto(rp(APPROVE))
+    await page.getByTestId('finish-design').click()
+    await page.getByTestId('finish-recommended').click()
+    await page.getByTestId('finish-recommended-go').click()
+    await expect(page.getByTestId('finish-dialog')).toBeVisible()
+    expect([...approvals].sort()).toEqual(['Board', 'Board with saved searches', 'Manage saved searches', 'Save dialog'])
+  })
+
+  test('R47 R48 R63 R76 finish popup: splitting into tickets, then done with the links', async ({ page }) => {
+    const finishBodies: Record<string, unknown>[] = []
+    await stub(page, { finishBodies, screens: SCREENS.map((x) => screenOf(x.screen, x.status === 'not needed' ? 'not needed' : 'approved')), gate: { can_finish: true } })
     await page.goto(rp(`/design/${ISSUE}`))
     await page.getByTestId('finish-design').click()
     const dialog = page.getByTestId('finish-dialog')
@@ -199,9 +222,23 @@ test.describe('approve, finish and tour', () => {
     await expect(dialog.getByTestId('split-requirements')).toBeVisible()
     await expect(dialog.getByTestId('split-docs-pr')).toBeVisible()
     await shoot(page, 'R47', 'finish-popup', 'splitting-into-tickets', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
+    // R63: every requirement has an owner; the umbrella and the docs PR are set here
+    for (const id of ['R1', 'R2', 'R3']) {
+      await expect(dialog.getByTestId(`requirement-${id}`)).toBeVisible()
+      await expect(dialog.getByTestId(`requirement-owner-${id}`)).toBeVisible()
+    }
+    await expect(dialog.getByTestId('split-umbrella')).toHaveValue('Saved searches on the board')
+    await shoot(page, 'R63', 'finish-popup', 'requirements-with-owners', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
+    // R76: the second ticket waits for the first
+    await expect(dialog.getByTestId('split-order-1')).toBeVisible()
+    await expect(dialog.getByTestId('split-order-2')).toContainText('after the ones above')
     await dialog.getByTestId('finish-create').click()
     await expect(dialog.getByTestId('finish-result')).toContainText('The design is finished')
     await expect(dialog.getByTestId('finish-result').getByRole('link', { name: /961/ })).toHaveAttribute('href', RESULT.pr.url)
+    expect(finishBodies).toHaveLength(1)
+    expect(finishBodies[0].umbrella_title).toBe('Saved searches on the board')
+    const tickets = finishBodies[0].tickets as { key: string; blocked_by: string[] }[]
+    expect(tickets.find((t) => t.key === 't2')?.blocked_by).toEqual(['t1'])
     await shoot(page, 'R48', 'finish-popup', 'done', async () => { await expect(dialog.getByTestId('finish-result')).toBeVisible() }, false)
   })
 
