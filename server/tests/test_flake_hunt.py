@@ -9,7 +9,8 @@ from pathlib import Path
 from engine_stubs import Harness
 
 from mifal import flake_hunt, flaky
-from mifal.runtime.ports import GhWorkflowRun
+from mifal import merge_manager as mm
+from mifal.runtime.ports import GhWorkflowRun, GitHubError
 
 DATA = Path(__file__).parent / "data"
 FAILED = (DATA / "junit_double_fail.xml").read_text()  # tests/test_b.py::test_bad failed
@@ -70,5 +71,21 @@ def test_a_run_without_reports_and_an_unreadable_report_are_skipped(tmp_path) ->
         seed(h, 11, "a" * 40, plain="not xml")
         assert await flake_hunt.ingest(h.rt) == []
         assert flaky.get(h.engine, BAD) is None
+
+    run(main())
+
+
+def test_a_repo_without_the_workflow_gives_nothing_and_a_warning(tmp_path, caplog, monkeypatch) -> None:
+    def missing(*a, **k):
+        raise GitHubError("GitHub returned HTTP 404 for GET actions/workflows/flake-hunt.yml/runs: Not Found")
+
+    async def main():
+        h = Harness(tmp_path)
+        monkeypatch.setattr(h.gh, "list_workflow_runs", missing)
+        with caplog.at_level("WARNING", logger="mifal.flaky"):
+            assert await flake_hunt.ingest(h.rt) == []
+        assert not [r for r in caplog.records if r.exc_info]
+        assert any("cannot list" in r.getMessage() for r in caplog.records)
+        assert mm.get_setting(h.engine, flake_hunt.STATE_KEY, None) is None
 
     run(main())

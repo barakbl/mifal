@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 from collections import OrderedDict, deque
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -338,7 +339,8 @@ class HttpTransport:
     # -- requests
 
     def _send(self, method: str, url: str, path: str, body: Any, etag: str | None) -> httpx.Response:
-        """One request; a dropped connection is retried once, a 401 re-reads the token and retries once."""
+        """One request; a dropped connection is retried once (GET/HEAD always, a write only when the connect failed), a
+        401 re-reads the token and retries once."""
         refreshed = False
         dropped = False
         while True:
@@ -353,9 +355,14 @@ class HttpTransport:
             try:
                 resp = self._client.request(method, url, headers=headers, json=body)
             except httpx.TimeoutException as e:
+                if isinstance(e, httpx.ConnectTimeout) and not dropped:  # never reached GitHub: safe for any method
+                    dropped = True
+                    continue
                 raise GitHubError(f"GitHub request timed out after {self._timeout:g}s ({method} {path})") from e
             except httpx.TransportError as e:
-                if dropped:
+                # a write that may have reached GitHub is not repeated; only a failed connect is safe to retry
+                safe = method in ("GET", "HEAD") or isinstance(e, httpx.ConnectError)
+                if dropped or not safe:
                     raise GitHubError(f"GitHub request failed ({method} {path}): {type(e).__name__}: {e}") from e
                 dropped = True
                 continue
@@ -391,9 +398,28 @@ class HttpTransport:
                     reset_at = datetime.fromtimestamp(int(resp.headers["x-ratelimit-reset"]), timezone.utc)
                 elif retry_after and retry_after.isdigit():
                     reset_at = datetime.now(timezone.utc) + timedelta(seconds=int(retry_after))
+                if reset_at is None:
+                    reset_at = self._core_reset() or datetime.now(timezone.utc) + timedelta(seconds=60)
                 return GitHubRateLimited(
                     f"GitHub rate limit exceeded ({method} {path}): {message or 'rate limit'}", reset_at)
         return api_error(status, message, method, path)
+
+    def _core_reset(self) -> datetime | None:
+        """When the REST quota refills, if it is used up (`GET rate_limit` does not count against it). None when quota
+        is left or the call fails. Not sent through `_send`, so it cannot recurse."""
+        try:
+            resp = self._client.get(f"{self._base}/rate_limit", headers={
+                "Authorization": f"Bearer {self._get_token(refresh=False)}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": _API_VERSION,
+                "User-Agent": "mifal",
+            })
+            core = resp.json()["resources"]["core"]
+            if resp.status_code != 200 or int(core["remaining"]) > 0:
+                return None
+            return datetime.fromtimestamp(int(core["reset"]), timezone.utc)
+        except (httpx.HTTPError, GitHubError, ValueError, KeyError, TypeError):
+            return None
 
     def _retry_after(self, resp: httpx.Response) -> float | None:
         """Seconds to wait when this is a short secondary limit (Retry-After within the cap), else None."""
@@ -412,7 +438,7 @@ class HttpTransport:
         while True:
             resp = self._send(method, url, path, body, cached.etag if cached else None)
             if resp.status_code == 304 and cached is not None:
-                return cached.data, cached.next_url
+                return deepcopy(cached.data), cached.next_url
             if resp.status_code >= 400:
                 wait = None if waited else self._retry_after(resp)
                 if wait is not None:
@@ -435,7 +461,7 @@ class HttpTransport:
         if method == "GET":
             etag = resp.headers.get("etag")
             if etag:
-                self._cache_put(url, _Cached(etag, data, next_url, len(resp.content)))
+                self._cache_put(url, _Cached(etag, deepcopy(data), next_url, len(resp.content)))
             else:
                 self._cache_drop(url)
         return data, next_url

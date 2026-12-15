@@ -236,6 +236,63 @@ def test_dropped_connection_twice_raises(server):
     assert len(server.requests) == 2
 
 
+def test_a_write_is_not_retried_after_a_dropped_connection(server):
+    server.routes[("POST", "/x")] = lambda h: (200, {}, "DROP")
+    with pytest.raises(GitHubError, match=r"GitHub request failed \(POST x\)"):
+        make(server).request("POST", "x", {"a": 1})
+    assert len(server.requests) == 1
+
+
+def test_a_write_is_retried_when_the_connection_was_never_made() -> None:
+    import socket
+
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    t = HttpTransport(f"http://127.0.0.1:{port}", token_source=lambda: TOKEN, sleep=lambda s: None)
+    sent: list[str] = []
+    real = t._client.request
+
+    def spy(*a, **k):
+        sent.append(a[0])
+        return real(*a, **k)
+
+    t._client.request = spy  # type: ignore[method-assign]
+    with pytest.raises(GitHubError):
+        t.request("POST", "x", {})
+    assert sent == ["POST", "POST"]
+
+
+def test_rate_limit_without_headers_looks_up_the_reset(server):
+    server.routes[("GET", "/x")] = lambda h: (403, {}, {"message": "API rate limit exceeded"})
+    server.routes[("GET", "/rate_limit")] = lambda h: (
+        200, {}, {"resources": {"core": {"remaining": 0, "reset": 1900000000}}})
+    with pytest.raises(GitHubRateLimited) as e:
+        make(server).request("GET", "x")
+    assert e.value.reset_at is not None and int(e.value.reset_at.timestamp()) == 1900000000
+
+
+def test_rate_limit_without_headers_and_with_quota_left_still_has_a_reset(server):
+    server.routes[("GET", "/x")] = lambda h: (403, {}, {"message": "secondary rate limit"})
+    server.routes[("GET", "/rate_limit")] = lambda h: (
+        200, {}, {"resources": {"core": {"remaining": 10, "reset": 1900000000}}})
+    with pytest.raises(GitHubRateLimited) as e:
+        make(server).request("GET", "x")
+    assert e.value.reset_at is not None
+
+
+def test_mutating_a_result_leaves_the_cache_intact(server):
+    state = {"etag": '"a"', "body": {"items": [1, 2]}}
+    server.routes[("GET", "/x")] = etag_route(state)
+    t = make(server)
+    first = t.request("GET", "x")  # a 200: stored
+    first["items"].append(99)
+    second = t.request("GET", "x")  # a 304: served from the cache
+    assert second == {"items": [1, 2]}
+    second["items"].clear()
+    assert t.request("GET", "x") == {"items": [1, 2]}
+
+
 def test_401_rereads_token_once(server):
     tokens = iter(["old_token_value_1", "new_token_value_2"])
 

@@ -63,3 +63,27 @@ def test_still_a_draft_after_the_call_counts_as_a_failed_try(waits, monkeypatch)
     with pytest.raises(GitHubError, match="still a draft"):
         undraft_mod.undraft(fake, n)
     assert waits == [5.0, 15.0]
+
+
+def test_a_not_a_draft_error_after_a_read_back_failure_is_success(waits):
+    fake, n = draft_pr()
+    fake.mark_pr_ready(n)  # an earlier try worked; only its read-back failed
+    fake.fail_next("mark_pr_ready", GitHubError("Pull request is not a draft"))
+    undraft_mod.undraft(fake, n)
+    assert not fake.get_pr(n).draft
+    assert waits == []
+
+
+def test_a_cannot_error_on_a_pr_still_in_draft_is_raised(waits):
+    fake, n = draft_pr()
+    fake.fail_next("mark_pr_ready", GitHubError("Pull request is not a draft"))
+    with pytest.raises(GitHubError, match="not a draft"):
+        undraft_mod.undraft(fake, n)
+
+
+def test_a_transient_message_with_a_loose_word_is_still_retried(waits):
+    fake, n = draft_pr()
+    fake.fail_next("mark_pr_ready", GitHubGraphQLError("GraphQL: connection closed by peer, not found upstream"))
+    undraft_mod.undraft(fake, n)
+    assert not fake.get_pr(n).draft
+    assert waits == [5.0]

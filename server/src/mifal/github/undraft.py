@@ -10,7 +10,11 @@ from ..runtime.ports import GitHub, GitHubError, GitHubGraphQLError, GitHubRateL
 #: waits before the 2nd and 3rd try (3 tries over about 20 s)
 DELAYS_S = (5.0, 15.0)
 #: an error that says the PR cannot be undrafted: asking again will not help
-_CANNOT_RE = re.compile(r"closed|merged|not a draft|already (ready|marked)|not found|HTTP 404|HTTP 403|HTTP 401", re.IGNORECASE)
+_CANNOT_RE = re.compile(
+    r"\bis (already )?(closed|merged)\b|\bnot a draft\b|\balready (ready|marked)\b|could not resolve to a pullrequest"
+    r"|\bHTTP (404|403|401)\b",
+    re.IGNORECASE,
+)
 _sleep = time.sleep  # a module attribute so tests run without real waits
 
 
@@ -37,6 +41,12 @@ def undraft(gh: GitHub, number: int, *, retry: bool = True) -> None:
             last = GitHubError(f"pull request #{number} is still a draft after marking it ready")
         except GitHubError as exc:
             if not _retryable(exc):
+                # an earlier try may have marked it ready and failed only on the read-back
+                try:
+                    if not gh.get_pr(number).draft:
+                        return
+                except GitHubError:
+                    pass
                 raise
             last = exc
     assert last is not None
