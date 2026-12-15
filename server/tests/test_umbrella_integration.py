@@ -456,7 +456,10 @@ def _run_line(h: Any, **rules: Any) -> merge_manager.MergeOutcome:
     save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
     merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(auto_authors=["octocat"], **rules))
     result = merge_manager.run(h.project, h.engine, h.rt, "default")
-    return next(o for o in result.outcomes if o.number == UMBRELLA)
+    found = [o for o in result.outcomes if o.number == UMBRELLA]
+    # a bare `next()` here ended in "StopIteration interacts badly with generators" inside to_thread: say what came back
+    assert found, f"the merge run has no outcome for the umbrella #{UMBRELLA}: {result.outcomes}"
+    return found[0]
 
 
 def test_the_merge_line_takes_the_final_pr_and_the_umbrella_then_closes(tmp_path):
