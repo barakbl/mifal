@@ -441,6 +441,8 @@ class ReviewState(BaseModel):
     findings: list[Pin] = Field(default_factory=list)
     gate: FinishGate = Field(default_factory=FinishGate)
     shots: ShotsState = Field(default_factory=ShotsState)
+    #: the design's setting: a review starts by itself after each Apply
+    auto: bool = True
 
 
 _ACTIONS = {"accept": "approve", "dismiss": "reject", "defer": "carry"}

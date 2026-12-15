@@ -9,6 +9,7 @@ import { DisabledReason } from '@/components/hint'
 import type { ScreenStatus, ScreenStatusName, ScreensState } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { ApproveDialog } from './ApproveDialog'
+import { ReviewBadge } from './ReviewBadge'
 
 const LABEL: Record<ScreenStatusName, { text: string; tone: string; icon: typeof CircleDashedIcon }> = {
   'not reviewed': { text: 'Not reviewed', tone: 'text-muted-foreground', icon: CircleDashedIcon },
@@ -51,6 +52,7 @@ export function ScreensList({
             <li key={s.screen} data-testid="screen-row" data-status={s.status} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <span className="min-w-0 flex-1 break-words font-medium [overflow-wrap:anywhere]">{s.screen}</span>
               <Badge variant="outline" data-testid="screen-status" className={cn('gap-1', l.tone)}><Icon className="size-3" aria-hidden /> {l.text}</Badge>
+              <ReviewBadge review={s.review} />
               {s.status === 'approved' ? (
                 <DisabledReason reason={!editable ? lockedReason : busy ? 'Saving the last change…' : null}>
                   <Button variant="ghost" size="sm" className="max-md:h-11" data-testid="screen-reopen" disabled={!editable || busy} onClick={() => onReopen(s.screen)}>

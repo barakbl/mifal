@@ -3,6 +3,7 @@
 One module per feature; import every name from `mifal.schemas`, not the submodule.
 """
 
+from .design_settings import DesignSettings, DesignSettingsPatch
 from .dashboard_tips import DashTipGroup, DashTipRun
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
@@ -192,6 +193,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "DesignSettings", "DesignSettingsPatch",
     "PhoneRouteShots", "PhoneShotPair", "PhoneShots", "PhoneSkip", "PhoneState",
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
     "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",

@@ -202,3 +202,9 @@ export function boxAnchor(
   const top = below + size.height <= page.height ? below : above >= 0 ? above : clamp(below, 0, page.height - size.height)
   return { left: clamp(left, 8, Math.max(8, page.width - size.width - 8)), top: Math.max(0, top) }
 }
+
+/** The chat message that asks the designer to make every screen and state of the brief open from its link (the build defect). */
+export function askDesignerText(unreached: string[]): string {
+  const which = unreached.length > 0 ? ` Not reached now: ${unreached.join(', ')}.` : ''
+  return `Make every screen and state of the brief open from the URL hash, as #screen=<slug>&state=<slug> (slugs are the lower-case, dash-separated names in the brief), and keep the state switcher marked data-mifal-scaffold.${which}`
+}

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from . import design_approvals as da
+from . import design_auto_review as aur
 from . import design_changes as dc
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
@@ -402,6 +403,7 @@ class DesignReview:
         return ReviewState(
             review=ReviewInfo(**latest) if latest is not None else None, findings=findings,
             gate=self._gate(record, design, option), shots=self._shots_of(record, design, option, version),
+            auto=aur.read_settings(design).auto_review,
         )
 
     # -- the finish gate ----------------------------------------------------------------------------
@@ -482,10 +484,12 @@ class DesignReview:
     def _screen_list(self, design: Path, option: str, version: str, record: RunRecord) -> list[Any]:
         shots = self._shots_of(record, design, option, version)
         index = read_index(design, option, version)
-        return da.screen_list(
+        screens = da.screen_list(
             design, option, self._brief_for(design, option, version), index if shots.status != "running" else {},
             self.shot_overrides(design, option), self._any_done_review(design, option),
         )
+        aur.badges(design, option, screens)
+        return screens
 
     def screens(self, number: int, option: str) -> ScreensState:
         record = self.b._sweep(self.b._record(number))

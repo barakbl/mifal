@@ -5,7 +5,10 @@
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { Hint } from '@/components/hint'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CheckIcon, CornerDownRightIcon, CrosshairIcon, ListChecksIcon, PauseIcon, RepeatIcon, Undo2Icon, XIcon } from 'lucide-react'
+import {
+  CheckIcon, ClockIcon, CornerDownRightIcon, CrosshairIcon, EyeIcon, FileTextIcon, ListChecksIcon, Loader2Icon, MapPinIcon, MessageSquareIcon, PauseIcon, RepeatIcon,
+  Undo2Icon, XIcon,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -22,6 +25,20 @@ const CHIP: Record<Pin['status'], string> = {
   applied: 'bg-status-ok/15 text-status-ok-text',
   rejected: 'bg-muted text-muted-foreground',
   carried: 'bg-muted text-muted-foreground',
+}
+
+const SOURCE_ICON: Record<Pin['source'], typeof MapPinIcon> = { you: MapPinIcon, chat: MessageSquareIcon, ui: EyeIcon, ux: EyeIcon, brief: FileTextIcon }
+
+/** What the status chip says while an Apply runs (the design's words): the changes that were sent are applying, a change added
+ *  after the job started waits for the next round; after it, a change that passed its self-check says so. */
+function chipOf(pin: Pin, job: { startedAt: string } | null): { text: string; title?: string; icon?: typeof ClockIcon; spin?: boolean } | null {
+  if (pin.status === 'approved' && job) {
+    return Date.parse(pin.created_at) > Date.parse(job.startedAt)
+      ? { text: 'Next round', title: 'Added while a job runs: goes into the next Apply', icon: ClockIcon }
+      : { text: 'Applying', icon: Loader2Icon, spin: true }
+  }
+  if (pin.status === 'applied' && !pin.unverified) return { text: 'Applied · checked', title: 'Self-check passed: the change was found at its state' }
+  return null
 }
 
 export const SEVERITY_CHIP: Record<FindingSeverity, string> = {
@@ -84,12 +101,14 @@ function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
   )
 }
 
-function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, bringLabel, onSelect, onFocus, onJump, onDecide, onHold }: {
+function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, bringLabel, job, onSelect, onFocus, onJump, onDecide, onHold }: {
   pin: Pin; index: number; focused: boolean; editable: boolean; busy: boolean; selected: boolean
   /** the status filter shows only carried or only rejected changes: they can be ticked, to undo them together */
   canSelectUndo: boolean
   /** the name of the option an idea is brought over from, when the change asks for one */
   bringLabel?: string
+  /** an Apply is running: its start */
+  job: { startedAt: string } | null
   onSelect: (on: boolean) => void; onFocus: () => void; onJump: () => void
   onDecide: (action: DecisionAction, reason?: string) => void; onHold: (status: 'approved' | 'proposed') => void
 }) {
@@ -121,7 +140,10 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
         >
           {index + 1}
         </button>
-        <span data-testid={`pin-source-${pin.id}`} className="font-medium text-muted-foreground">{SOURCE_LABEL[pin.source]}</span>
+        <span data-testid={`pin-source-${pin.id}`} className="flex items-center gap-1 font-medium text-muted-foreground">
+          {(() => { const Icon = SOURCE_ICON[pin.source]; return <Icon className="size-3.5" aria-hidden /> })()}
+          {SOURCE_LABEL[pin.source]}
+        </span>
         {pin.severity && <span className={cn('rounded-full px-2 py-0.5 font-medium', SEVERITY_CHIP[pin.severity])}>{SEVERITY_LABEL[pin.severity]}</span>}
         {bumps > 0 && (
           <span data-testid={`pin-bumps-${pin.id}`} className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground">
@@ -129,9 +151,12 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
           </span>
         )}
         {!(pin.status === 'applied' && pin.unverified) && (
-          <span className={cn('ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium', CHIP[pin.status])} data-testid={`pin-status-${pin.id}`}>
-            {STATUS_LABEL[pin.status]}
-          </span>
+          <Hint text={chipOf(pin, job)?.title ?? ''}>
+            <span className={cn('ml-auto flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium', CHIP[pin.status])} data-testid={`pin-status-${pin.id}`}>
+              {(() => { const c = chipOf(pin, job); const Icon = c?.icon; return Icon ? <Icon className={cn('size-3', c?.spin && 'animate-spin')} aria-hidden /> : null })()}
+              {chipOf(pin, job)?.text ?? STATUS_LABEL[pin.status]}
+            </span>
+          </Hint>
         )}
       </div>
       {(where || pin.version) && (
@@ -249,7 +274,7 @@ function Select({ id, label, value, options, onChange }: {
 
 export function ChangesPanel({
   pins, loading, error, editable, draft, saving, focused, deciding, onFocus, onJump, onSaveDraft, onCancelDraft, onHold, onDecide, onBulk,
-  bringChoices = [], blocked, children,
+  bringChoices = [], blocked, job = null, empty, foot, children,
 }: {
   pins: Pin[]; loading: boolean; error: string | null
   /** changes can be added and decided only on the version you can still change (the latest one) */
@@ -263,6 +288,12 @@ export function ChangesPanel({
   bringChoices?: { id: string; label: string }[]
   /** why nothing can be changed here, when it is not just an old version */
   blocked?: 'needsPick' | 'archived'
+  /** an Apply is running (its start): the approved changes say Applying, the ones added since say Next round */
+  job?: { startedAt: string } | null
+  /** replaces the empty-list line (the Refine step says what to do first) */
+  empty?: ReactNode
+  /** under the list: the Apply row */
+  foot?: ReactNode
   /** the review controls, above the list */
   children?: ReactNode
 }) {
@@ -309,9 +340,9 @@ export function ChangesPanel({
       ) : loading ? (
         <div className="h-10 animate-pulse rounded-lg bg-muted/50" aria-busy="true" />
       ) : pins.length === 0 && !draft ? (
-        <p data-testid="pins-empty" className="text-sm text-muted-foreground">
+        (empty ?? <p data-testid="pins-empty" className="text-sm text-muted-foreground">
           {editable ? 'No changes yet. Open the demo full screen and pick an element, or run a review.' : blocked === 'needsPick' ? 'No changes yet. Pick this option to change it.' : blocked === 'archived' ? 'No changes. Earlier round: view only.' : 'No changes on this version.'}
-        </p>
+        </p>)
       ) : (
         <>
           {pins.length > 1 && (
@@ -352,7 +383,7 @@ export function ChangesPanel({
             {shown.map((p) => (
               <Item
                 key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding} canSelectUndo={undoFilter}
-                bringLabel={p.bring_from ? bringChoices.find((c) => c.id === p.bring_from?.option)?.label : undefined}
+                bringLabel={p.bring_from ? bringChoices.find((c) => c.id === p.bring_from?.option)?.label : undefined} job={job}
                 selected={selected.includes(p.id)} onSelect={(on) => toggle(p.id, on)} onFocus={() => onFocus(p.id)} onJump={() => onJump(p)}
                 onDecide={(action, reason) => onDecide(p, action, reason)} onHold={(status) => onHold(p, status)}
               />
@@ -361,6 +392,7 @@ export function ChangesPanel({
           {editable && selected.length > 0 && <BulkBar count={selected.length} undo={undoing} busy={deciding} onClear={() => setPicked([])} onBulk={bulk} />}
         </>
       )}
+      {foot}
     </section>
   )
 }

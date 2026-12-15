@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { type CardFilter, type ScreenCard, approvable, cardsOf, filterCounts, matches, toApprove } from './approveModel'
 import { useFinishGate, useScreenApproval, useScreens, useShotOverride } from './hooks'
 import { useApproveMany } from './useApproveMany'
+import { ReviewBadge } from './ReviewBadge'
 
 const FILTERS: { id: CardFilter; label: string }[] = [
   { id: 'all', label: 'All' }, { id: 'to-approve', label: 'To approve' }, { id: 'reopened', label: 'Reopened' },
@@ -154,6 +155,7 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
                 {c.kind === 'approved' && <Badge variant="outline" className="gap-1 text-status-ok-text"><CheckCircle2Icon className="size-3" aria-hidden /> Approved</Badge>}
                 {c.kind === 'not-needed' && <Badge variant="outline" className="gap-1 text-muted-foreground"><CircleSlashIcon className="size-3" aria-hidden /> Not needed</Badge>}
                 {c.kind === 'no-shot' && <Badge variant="outline" data-testid="badge-noshot" className="gap-1 text-status-warn-text"><ImageOffIcon className="size-3" aria-hidden /> No screenshot</Badge>}
+                <ReviewBadge review={c.review} />
                 {c.reopenedBy && <Badge variant="outline" data-testid="badge-reopened" className="gap-1 text-status-warn-text"><RotateCcwIcon className="size-3" aria-hidden /> Reopened by {c.reopenedBy}</Badge>}
               </div>
               {c.reopenedBy && (

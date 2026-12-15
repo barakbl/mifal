@@ -27,6 +27,7 @@ from typing import Any
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from . import design_approvals as da
+from . import design_auto_review as aur
 from . import design_changes as dc
 from . import design_selfcheck as sc
 from . import design_shots as dc_shots
@@ -877,6 +878,7 @@ class DesignBuilder:
         finally:
             shutil.rmtree(stage, ignore_errors=True)
             _ACTIVE.discard(key)
+            self._after_job(record, key)
 
     # -- a finished job becomes a version --------------------------------------------------------------
 
@@ -912,6 +914,8 @@ class DesignBuilder:
             what = "; ".join(f"{c['id']} {' '.join(str(c.get('text', '')).split())[:60]}" for c in done_items[:5]) or ("the change request" if kind == "apply" else "a rebuild")
             da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, version))  # the gate says so at once
             _spawn(self._retake(record, design, option, version, brief, what))
+        if kind == "apply":  # the automatic review starts when the job is over (design_auto_review.py)
+            aur.DUE[(record.ticket, record.seq, job.id)] = (option, version)
         self.studio.bus.run(record.ticket, record.seq)
 
     async def _retake(self, record: RunRecord, design: Path, option: str, version: str, brief: Any, what: str) -> None:
@@ -922,7 +926,21 @@ class DesignBuilder:
             log.exception("design: comparing the approved screens of %s/%s failed", option, version)
         finally:
             da.SHOTS_ACTIVE.discard((record.ticket, record.seq, option, version))
+            if (record.ticket, record.seq, option, version) in aur.AFTER_SHOTS:
+                aur.AFTER_SHOTS.discard((record.ticket, record.seq, option, version))
+                aur.start_if_on(self, record, option, version)
             self.studio.bus.run(record.ticket, record.seq)
+
+    def _after_job(self, record: RunRecord, key: tuple[str, int, str]) -> None:
+        """The job is over: an Apply's automatic review starts now, or after the retake of the approved screens."""
+        due = aur.DUE.pop(key, None)
+        if due is None:
+            return
+        shots = (record.ticket, record.seq, *due)
+        if shots in da.SHOTS_ACTIVE:
+            aur.AFTER_SHOTS.add(shots)
+        else:
+            aur.start_if_on(self, record, *due)
 
     def _write_meta(self, design: Path, option: str, version: str, meta: dict[str, Any]) -> None:
         data = self._meta(design)

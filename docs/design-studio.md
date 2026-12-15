@@ -707,3 +707,22 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
   the links.
 - **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key
   `mifal.design.tour`). It has four steps, can be skipped (Escape too) and replayed at any time.
+
+## Refine and the automatic review (#948)
+
+The Refine step is one column: the next action, the job that runs (or its failure, or "The budget ran out"), the demo with its bar
+(screen, state, version, Inspect, full screen), the changes list with the Apply row, then the Review and Versions cards.
+
+- **Demo that does not load.** The step fetches the version's page; a 404 or 500 shows "The demo did not load" with Reload, Restore of the
+  version before and "Ask the designer to fix it". The changes list and the versions stay usable.
+- **Changes list.** Each item shows its source (you, chat, review, brief) and status. While an Apply runs, the changes it was sent say
+  *Applying* and the ones added since say *Next round*. An applied change that passed its self-check says *Applied · checked*; one the
+  check could not confirm says *Applied, unverified*.
+- **Auto review.** `GET/PUT /issues/{n}/design/settings` holds `{auto_review}` (default `true`, stored in `design/settings.json`). When on, an
+  **Apply** that ends starts a review of its new version (after the retake of the approved screens' shots). A build or a restore never
+  does, and an Apply never fails because its review could not start (a busy option or an exhausted budget only logs). The review answer
+  carries `auto`, and the Refine card has the "Auto review" switch.
+- **Finish never requires a review**, with the switch on or off. The Finish gate looks at approvals, not at reviews.
+- **Per-screen badge.** `ScreenStatus.review` is `reviewed` (the newest review that covered the screen raised a finding on it), `clean`
+  (it covered the screen and found nothing) or `changed` (an applied change touched the screen in a version after that review);
+  `reviewed_in` is the review's version. It shows in the Review card, the screens list and the Approve grid.
