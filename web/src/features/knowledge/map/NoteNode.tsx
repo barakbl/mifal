@@ -17,11 +17,6 @@ export const SelectedNote = createContext<string | null>(null)
 /** What a box does when it is opened from the keyboard (Enter or Space). */
 export const OpenNote = createContext<(id: string) => void>(() => undefined)
 
-/** The id of the note whose panel is open, so its box can show it. */
-export const SelectedNote = createContext<string | null>(null)
-/** What a box does when it is opened from the keyboard (Enter or Space). */
-export const OpenNote = createContext<(id: string) => void>(() => undefined)
-
 const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
