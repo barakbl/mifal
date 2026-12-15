@@ -10,6 +10,7 @@ DB-only: state lives in the repo's settings table; the clock is a parameter so t
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -19,6 +20,9 @@ from . import flaky
 from .settings import get_setting, set_setting
 
 log = logging.getLogger("mifal.flaky")
+
+# The burst log and the ticket counter are read-modify-writes of one setting each; callers run on several threads (#880).
+_LOCK = threading.Lock()
 
 NOTICE_KEY = "flaky_env_notice"  # {"id", "at", "text", "count"}
 BURST_LOG_KEY = "flaky_burst_log"  # [{"at", "run", "id"}] of the local flakes of the last 30 minutes (#726)
@@ -74,11 +78,12 @@ def current_notice(engine: Engine, now: datetime | None = None) -> dict[str, Any
 def _log_local(engine: Engine, run: str, ids: list[str], now: datetime) -> tuple[int, int]:
     """Log `ids` of `run` and return (distinct tests of this run, distinct tests of all local sources) in the last 30
     minutes, so a burst split across calls or steps adds up."""
-    raw = get_setting(engine, BURST_LOG_KEY, [])
-    kept = [e for e in raw if isinstance(e, dict) and (w := _when(e.get("at"))) is not None
-            and now - w < flaky.BURST_WINDOW] if isinstance(raw, list) else []
-    kept += [{"at": now.isoformat(), "run": run, "id": i} for i in ids]
-    set_setting(engine, BURST_LOG_KEY, kept)
+    with _LOCK:
+        raw = get_setting(engine, BURST_LOG_KEY, [])
+        kept = [e for e in raw if isinstance(e, dict) and (w := _when(e.get("at"))) is not None
+                and now - w < flaky.BURST_WINDOW] if isinstance(raw, list) else []
+        kept += [{"at": now.isoformat(), "run": run, "id": i} for i in ids]
+        set_setting(engine, BURST_LOG_KEY, kept)
     in_run = {e.get("id") for e in kept if run and e.get("run") == run}
     return len(in_run), len({e.get("id") for e in kept})
 
@@ -127,7 +132,27 @@ def _recent_tickets(engine: Engine, now: datetime) -> list[str]:
 
 def ticket_opened(engine: Engine, now: datetime | None = None) -> None:
     now = now or _now()
-    set_setting(engine, BURST_KEY, [*_recent_tickets(engine, now), now.isoformat()])
+    with _LOCK:
+        set_setting(engine, BURST_KEY, [*_recent_tickets(engine, now), now.isoformat()])
+
+
+def claim_burst(engine: Engine, now: datetime | None = None) -> bool:
+    """Take one of the hour's fix-ticket slots, check and count in one step. False when the limit is used up."""
+    now = now or _now()
+    with _LOCK:
+        recent = _recent_tickets(engine, now)
+        if len(recent) >= flaky.MAX_TICKETS_PER_HOUR:
+            return False
+        set_setting(engine, BURST_KEY, [*recent, now.isoformat()])
+        return True
+
+
+def ticket_released(engine: Engine, now: datetime | None = None) -> None:
+    """Give back a slot taken by `claim_burst` (the ticket was not opened): drops the newest entry."""
+    now = now or _now()
+    with _LOCK:
+        recent = _recent_tickets(engine, now)
+        set_setting(engine, BURST_KEY, recent[:-1])
 
 
 def burst_full(engine: Engine, now: datetime | None = None) -> bool:

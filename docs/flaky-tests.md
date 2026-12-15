@@ -125,7 +125,8 @@ retry and rerun, the main rerun, the Tests step and Repair, the nightly hunt) no
 
 - **Overloaded run.** More than 10 flakes at once (`OVERLOAD_RETRIES`), a full-disk or timeout error, or more than 5 flakes
   with no failure text (`EMPTY_TEXT_SUSPECT`) is an environment problem. Nothing is recorded and no ticket opens. One
-  `warning` event says what was ignored (the count, the source, the commit and the first error).
+  `warning` event says what was ignored (the count, the source, the commit and the first error). A CI scan passes the
+  last 4000 characters of the failed jobs' log as the error, so a full disk in that log trips it too (#880).
 - **One notice for the owner**, an `environment` attention item: "A base run on `abc1234` had 140 tests fail and then pass:
   treated as an environment problem, not flakes. Check the machine (open files, disk, load)." A second trip within an hour
   updates the same notice instead of adding another; it is shown for 24 hours.
@@ -137,7 +138,8 @@ retry and rerun, the main rerun, the Tests step and Repair, the nightly hunt) no
   (`RUN_BURST`), across calls and steps, or more than 20 distinct tests from **all local sources** (`WINDOW_BURST`), is an
   environment problem too: the same handling (nothing recorded, one `warning` event, the one notice). Twelve tests from
   twelve different runs in a day trip nothing. A call that trips is still logged, so the next call of the burst trips too.
-- **Burst limit.** At most 3 fix tickets (`MAX_TICKETS_PER_HOUR`) open per hour per repo. A test that is due beyond that
+- **Burst limit.** The ticket is counted when it is claimed (before it exists, under a lock) and given back if it is not
+  opened (#880). At most 3 fix tickets (`MAX_TICKETS_PER_HOUR`) open per hour per repo. A test that is due beyond that
   stays due and is held; the same notice is raised. The next flake of it after the hour opens it.
 
 ### Local flakes and the known-flaky rerun
