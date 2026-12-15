@@ -218,6 +218,23 @@ describe('RepoSettingsPage', () => {
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).tests_in).toBe('local')
   })
 
+  it('warns when GitHub CI only is chosen but no CI was detected', async () => {
+    m.getRepoSettings.mockResolvedValue({ ...view(overrides), tests_in_default: 'local', tests_in_reason: 'this repo has no CI' })
+    renderPage()
+    const trigger = await screen.findByTestId('settings-tests-in')
+    const row = screen.getByTestId('row-tests-in')
+    expect(within(row).queryByTestId('tests-in-no-ci-warning')).not.toBeInTheDocument() // the default is local: no warning
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'GitHub CI only' }))
+    expect(within(row).getByTestId('tests-in-no-ci-warning')).toHaveTextContent('No CI was detected, so no tests run before merge.')
+  })
+
+  it('does not warn about GitHub CI only when CI was detected', async () => {
+    renderPage()
+    const row = await screen.findByTestId('row-tests-in')
+    expect(within(row).queryByTestId('tests-in-no-ci-warning')).not.toBeInTheDocument()
+  })
+
   it('has a Local tests row: picks Near the change, shows Overridden, saves it and resets to null', async () => {
     m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
     renderPage()

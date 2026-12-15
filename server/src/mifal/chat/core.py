@@ -19,7 +19,7 @@ from .. import skills as skills_mod
 from ..db import IssueRow
 from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
-from ..runtime.engine import WorkflowInactive
+from ..runtime.engine import MoveRefused, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunRecord, RunSummary
 from ..settings import get_setting, set_setting
@@ -38,7 +38,7 @@ HELP = """mifal chat: tap the buttons of /start, or use the commands:
 /status - tasks of the chosen repo
 /status <n> - one task's latest run
 /new <title> - create and start a task (extra lines become the description)
-/retry <n> - retry a failed task (resume); `/retry <n> scratch` starts over
+/retry <n> - retry a failed task (resume); `/retry <n> scratch` starts over (add `confirm` to replace an open PR's work)
 /merge [n] - check PRs for conflicts and merge them (all tasks, or one; when the merge manager is on)
 /reviewed <n> - mark a task as reviewed so its PR can merge
 /help - this text"""
@@ -181,6 +181,11 @@ class ChatController:
                 elif arg:  # the next plain message after "Answer" is the answer, after a confirmation
                     return await notify.take_text(self, msg, answering, arg)
             expired = ""
+            if cmd in ("start", "menu"):
+                if skill_session.get(self.hub.home, msg.service, msg.user_id) is None and skill_session.take_expired(
+                    self.hub.home, msg.service, msg.user_id
+                ):
+                    return await self._menu(msg, EXPIRED_NOTE)
             if not cmd and arg:  # free text only means something inside a skill session (otherwise: the menu)
                 session = skill_session.get(self.hub.home, msg.service, msg.user_id)
                 if session is not None:
@@ -683,6 +688,10 @@ class ChatController:
             title, text = f"🔁 Retry #{number}", await self._retry(msg, f"{number}")
         elif act == "s":
             title, text = f"♻️ Restart #{number}", await self._retry(msg, f"{number} scratch")
+            if text.startswith("This replaces the work"):
+                extra = [Button("♻️ Yes, replace it", f"a:{number}:S")]
+        elif act == "S":
+            title, text = f"♻️ Restart #{number}", await self._retry(msg, f"{number} scratch confirm")
         elif act == "v":
             title, text = f"👀 Review #{number}", await self._reviewed(msg, str(number), hint=False)
             if "marked as reviewed" in text:
@@ -757,22 +766,32 @@ class ChatController:
 
     async def _retry(self, msg: IncomingMessage, arg: str) -> str:
         parts = arg.split()
-        if not parts or len(parts) > 2:
-            return "Usage: /retry <n> [scratch]"
+        usage = "Usage: /retry <n> [scratch [confirm]]"
+        if not parts or len(parts) > 3:
+            return usage
         number = _number(parts[0])
         mode = "resume"
-        if len(parts) == 2:
+        confirm = False
+        if len(parts) >= 2:
             if parts[1].lower() not in ("scratch", "resume"):
-                return "Usage: /retry <n> [scratch]"
+                return usage
             mode = parts[1].lower()
-        return await self._retry_in(self._ctx(msg), number, mode)
+        if len(parts) == 3:
+            if parts[2].lower() != "confirm" or mode != "scratch":
+                return usage
+            confirm = True
+        return await self._retry_in(self._ctx(msg), number, mode, confirm)
 
     @staticmethod
-    async def _retry_in(ctx: RepoContext, number: int, mode: str) -> str:
+    async def _retry_in(ctx: RepoContext, number: int, mode: str, confirm: bool = False) -> str:
         if ctx.runtime is None:
             return f"{ctx.id}: the runtime is disabled."
         try:
-            run = await ctx.runtime.retry_issue(number, mode)  # type: ignore[arg-type]
+            run = await ctx.runtime.retry_issue(number, mode, confirm_replace=confirm)  # type: ignore[arg-type]
+        except MoveRefused as exc:
+            if exc.code == "replaces_pr":
+                return f"{exc}. Send /retry {number} scratch confirm to replace it."
+            return str(exc)
         except LookupError as exc:
             return str(exc) or f"#{number} has no run to retry."
         except ValueError as exc:  # includes WorkflowInactive
