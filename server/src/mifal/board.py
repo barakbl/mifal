@@ -803,11 +803,6 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             column_id = "done"
             final_state = _final_pr_state(final_phase, integrated[issue.number].get("ci_state"))
             group = "merged" if final_state == "merged" else "blocked" if final_state in ("ci_failed", "needs_review") else "line"
-            if issue.number not in line:  # a numbered place, last in the line of the base branch
-                base = load_settings(project).base_branch or next((e["base"] for e in line.values()), "")
-                ahead = [n for n, e in line.items() if e.get("base") == base]
-                if final_state != "merged":
-                    line[issue.number] = {"pos": len(ahead) + 1, "after": ahead[-1] if ahead else None, "base": base}
         elif final_phase == "stuck":
             column_id = column_id if column_id == "review" else "failed"  # Check again is on the card
         elif tracking:

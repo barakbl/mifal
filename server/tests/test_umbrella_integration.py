@@ -292,7 +292,12 @@ def test_the_board_puts_the_umbrella_where_its_final_stage_is_and_counts_the_sub
         assert card.column == "done" and card.merge_group in ("line", "blocked")
         assert card.final_pr.number == final.number and card.final_pr.url == final.url
         assert card.final_pr.state == "waiting_ci" and not card.final_pr.ci_total
-        assert card.merge_line_pos  # a numbered place in the line of the base branch
+        assert not card.merge_line_pos  # still waiting for CI: the merge line gives no place yet
+        home = open_home(h.project.home)
+        save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+        merge_manager.line_join(h.engine, UMBRELLA, "main")  # what the merge line's pass does once the final PR is eligible
+        card, _ = umbrella_card()
+        assert card.merge_line_pos == 1  # the real entry of the line, not one the board makes up
         for checks, want, group in (
             ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="pending")], ("waiting_ci", 1, 2), "line"),
             ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="failure")], ("ci_failed", 2, 2), "blocked"),
