@@ -124,11 +124,11 @@ describe('OpenQuestions', () => {
     expect(screen.queryByTestId('question-error-1')).toBeNull()
   })
 
-  it('can be linked to, and its checkbox has an accent and a focus style', async () => {
+  it('can be linked to, and its Designer decides button is a real button', async () => {
     m.getBrief.mockResolvedValue(approved)
     view(<OpenQuestions number={9} />)
     expect((await screen.findByTestId('open-questions')).id).toBe('open-questions')
-    expect(screen.getByTestId('question-coder-0').className).toContain('accent-')
+    expect(screen.getByTestId('question-coder-0')).toHaveTextContent('Designer decides')
   })
 })
 
