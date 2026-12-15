@@ -1,0 +1,37 @@
+openapi: 3.1.0
+info:
+  title: Brain map whole scope
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/brain/map:
+    get:
+      summary: The brain map for one repo, or every repo
+      parameters:
+        - name: repo
+          in: path
+          required: true
+          schema: {type: string}
+        - name: scope
+          in: query
+          required: false
+          schema: {type: string, enum: [repo, whole], default: repo}
+      responses:
+        '200':
+          description: The map. In whole scope positions is empty and notes are from every repo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repo, notes, links, positions]
+                properties:
+                  repo: {type: string}
+                  scope: {type: string, enum: [repo, whole], default: repo}
+                  notes: {type: array, items: {type: object}}
+                  links: {type: array, items: {type: object}}
+                  positions: {type: object}
+              example:
+                repo: acme/app
+                scope: whole
+                notes: []
+                links: []
+                positions: {}

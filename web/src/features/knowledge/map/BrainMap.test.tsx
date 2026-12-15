@@ -133,4 +133,15 @@ describe('Brain map search, filters and edges', () => {
     expect(links).toHaveAttribute('aria-pressed', 'true')
     expect(links).toHaveAttribute('aria-disabled', 'true')
   })
+
+  it('turns Whole brain on: asks for every repo and keeps the choice in the URL', async () => {
+    renderMap()
+    const sw = await screen.findByRole('switch', { name: 'Whole brain' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    m.getBrainMap.mockResolvedValue(brainMap(notes, { scope: 'whole' }))
+    await userEvent.click(sw)
+    await waitFor(() => expect(m.getBrainMap).toHaveBeenLastCalledWith('widgets', 'whole'))
+    expect(await screen.findByRole('switch', { name: 'Whole brain' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('map-legend')).toHaveTextContent('clusters')
+  })
 })

@@ -589,7 +589,8 @@ export const api = {
     req<CleanupTicket>('POST', `/api/toggles/${enc(repo)}/${enc(name)}/cleanup-ticket`),
   getEntry: (repo: string, ref: string) => req<EntryHit>('GET', r(repo, `/entries/${encodeURIComponent(ref)}`)),
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
-  getBrainMap: (repo: string) => req<BrainMap>('GET', r(repo, '/brain/map')),
+  getBrainMap: (repo: string, scope: 'repo' | 'whole' = 'repo') =>
+    req<BrainMap>('GET', r(repo, scope === 'whole' ? '/brain/map?scope=whole' : '/brain/map')),
   putBrainMapPositions: (repo: string, positions: Record<string, BrainMapPosition | null>) =>
     req<Record<string, BrainMapPosition>>('PUT', r(repo, '/brain/map/positions'), { positions }),
   approveBrain: (repo: string, body: BrainApproveRequest) => req<BrainView>('POST', r(repo, '/brain/approve'), body),
@@ -742,7 +743,7 @@ export const qk = {
   profile: (repo: string) => ['repo', repo, 'profile'] as const,
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
-  brainMap: (repo: string) => ['repo', repo, 'brain', 'map'] as const,
+  brainMap: (repo: string, scope: 'repo' | 'whole' = 'repo') => (scope === 'whole' ? ['repo', repo, 'brain', 'map', 'whole'] : ['repo', repo, 'brain', 'map']) as readonly string[],
   brainRetired: (repo: string) => ['repo', repo, 'brain', 'retired'] as const,
   toggles: () => ['toggles'] as const,
   features: () => ['features'] as const,

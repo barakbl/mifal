@@ -114,6 +114,8 @@ export interface BrainMapLink { src: string; dst: string; broken: boolean }
 export interface BrainMapPosition { x: number; y: number }
 export interface BrainMap {
   repo: string
+  /** `whole` = every repo (no saved positions); absent or `repo` = one repo */
+  scope?: 'repo' | 'whole'
   notes: BrainMapNote[]
   links: BrainMapLink[]
   positions: Record<string, BrainMapPosition>

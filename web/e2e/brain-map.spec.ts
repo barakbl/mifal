@@ -49,7 +49,7 @@ function fixture(count: number) {
   }
   links.push({ src: notes[1].id, dst: '?nowhere', broken: true })
   // pairs of notes opened in the same step: some used together more often than others
-  const together = [1, 2, 3, 4, 5, 6].flatMap((i) => [{ a: notes[i].id, b: notes[i + 3].id, weight: 1 + (i % 4) * 3 }])
+  const together = [1, 2, 3, 4, 5, 6].filter((i) => notes[i + 3]).flatMap((i) => [{ a: notes[i].id, b: notes[i + 3].id, weight: 1 + (i % 4) * 3 }])
   // the server flags the notes (brain_map._health); the fixture does the same from the same fields
   const broken = new Set(links.filter((l) => l.broken).map((l) => l.src))
   const week = 7 * 24 * 3600 * 1000
@@ -64,8 +64,23 @@ function fixture(count: number) {
   return { repo: REPO, notes, links, together }
 }
 
+/** Every repo of the vault: each repo's notes under `repos/<name>/`, their topics shared (`topics/…`). */
+function wholeFixture(repos: { name: string; count: number }[]): MapData {
+  const notes: Note[] = []
+  const links: { src: string; dst: string; broken: boolean }[] = []
+  const together: unknown[] = []
+  repos.forEach(({ name, count }, r) => {
+    const one = JSON.parse(JSON.stringify(fixture(count)).replaceAll(REPO, name).replaceAll('topics/t', `topics/r${r}-t`)) as ReturnType<typeof fixture>
+    notes.push(...one.notes)
+    links.push(...one.links)
+    together.push(...(one.together as unknown[]))
+  })
+  return { repo: REPO, notes, links, together }
+}
+
 type Mode = 'ok' | 'error' | 'hold'
-async function stubMap(page: Page, data: { repo: string; notes: Note[]; links: unknown[]; together?: unknown[] }, mode: Mode = 'ok') {
+type MapData = { repo: string; notes: Note[]; links: unknown[]; together?: unknown[] }
+async function stubMap(page: Page, data: MapData, mode: Mode = 'ok', whole?: MapData) {
   const positions: Record<string, Pos> = {}
   const calls: string[] = []
   let release: () => void = () => undefined
@@ -76,6 +91,11 @@ async function stubMap(page: Page, data: { repo: string; notes: Note[]; links: u
     if (mode === 'hold') await held
     if (failing) return route.fulfill({ status: 500, json: { detail: 'The brain index could not be read.' } })
     return route.fulfill({ json: { ...data, positions } })
+  })
+  // `?scope=whole`: every repo, no saved positions (the glob above does not match a URL with a query)
+  await page.route(/\/brain\/map\?scope=whole$/, async (route) => {
+    calls.push(`${route.request().method()} whole`)
+    return route.fulfill({ json: { ...(whole ?? data), scope: 'whole', positions: {} } })
   })
   await page.route('**/brain/map/positions', async (route) => {
     calls.push(route.request().method())
@@ -538,5 +558,205 @@ test.describe('brain map', () => {
     await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]').first()).toBeAttached() // only the boxes on screen are in the page
     await expect(page.locator('[data-testid="map-note"][data-health~="broken"]')).not.toHaveAttribute('data-dimmed', 'true')
     expect(await noHorizontalScroll(page)).toBe(true)
+  })
+  test.describe('focus mode, whole brain and the phone layout', () => {
+    const FOCUS = 'focus-mode'
+    const WHOLE = 'whole-brain'
+    const PHONE = 'phone'
+    const box = (page: Page, id: string) => page.locator(`[data-testid="map-note"][data-id="${id}"]`)
+    const target = `repos/${REPO}/conventions/n006`
+    const kindsOf = (page: Page) => page.getByTestId('map-link').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-kind')))].sort())
+    const refitAll = async (page: Page) => { await page.getByTestId('map-fit').click(); await settled(page) }
+    const wholeSwitch = async (page: Page) => {
+      if (page.viewportSize()!.width < 768) await page.getByTestId('map-filters').click()
+      await page.getByRole('switch', { name: 'Whole brain' }).click({ timeout: 4000 })
+      await page.keyboard.press('Escape')
+    }
+    /** Back to the plain map, then focus `id` again, so a resize does not leave the view on the wrong place. */
+    const refocus = async (page: Page, id: string) => {
+      await page.keyboard.press('Escape')
+      await expect(page.locator('[data-focus]')).toHaveCount(0)
+      await refitAll(page)
+      await box(page, id).click()
+      await expect(box(page, id)).toHaveAttribute('data-focus', 'self')
+      await settled(page)
+    }
+
+    test('R19 focus mode, 1 hop: others dim, every edge kind shows for the note, the breadcrumb goes back; R64', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await stubMap(page, fixture(12))
+      await openMap(page)
+      await expect(notes(page)).toHaveCount(13)
+      expect(await kindsOf(page)).toEqual(['link']) // the toggles are off
+      await box(page, target).click()
+      await expect(box(page, target)).toHaveAttribute('data-focus', 'self')
+      await expect(page.getByTestId('focus-bar')).toContainText('Conventions')
+      await expect(page.getByTestId('focus-bar')).toContainText('Map')
+      expect(await page.locator('[data-testid="map-note"][data-focus="near"]').count()).toBeGreaterThanOrEqual(2)
+      expect(await page.locator('[data-testid="map-note"][data-dimmed="true"]').count()).toBeGreaterThan(0)
+      // every kind the note has shows, though Same run, Same code paths and Used together are off
+      const kinds = await kindsOf(page)
+      expect(kinds).toContain('link')
+      expect(kinds).toContain('source')
+      expect(kinds).toContain('paths')
+      await expect(page.getByTestId('edge-chip-source')).toHaveAttribute('aria-pressed', 'false')
+      await shoot(page, ['R19', 'R64'], '1-hop', () => refocus(page, target), FOCUS)
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await page.getByTestId('focus-back').click()
+      await expect(page.getByTestId('focus-bar')).toHaveCount(0)
+      await expect(page.locator('[data-focus]')).toHaveCount(0)
+      expect(await kindsOf(page)).toEqual(['link'])
+    })
+
+    test('R20 focus mode, 2 hops: the neighbours of the neighbours light up', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await stubMap(page, fixture(12))
+      await openMap(page)
+      await box(page, target).click()
+      const one = await page.locator('[data-testid="map-note"][data-focus]').count()
+      await page.getByTestId('focus-hops-2').click()
+      await expect(page.getByTestId('focus-hops-2')).toHaveAttribute('aria-checked', 'true')
+      await expect.poll(() => page.locator('[data-testid="map-note"][data-focus]').count()).toBeGreaterThan(one)
+      await shoot(page, ['R20'], '2-hops', async () => { await refocus(page, target); await page.getByTestId('focus-hops-2').click().catch(() => undefined) }, FOCUS)
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('focus-bar')).toHaveCount(0)
+    })
+
+    test('R13 R61 whole brain: every repo is a cluster, labelled, and the choice sits in the URL', async ({ page }) => {
+      const whole = wholeFixture([{ name: 'acme/app', count: 12 }, { name: 'acme/web', count: 8 }, { name: 'acme/api', count: 6 }])
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await stubMap(page, fixture(12), 'ok', whole)
+      await openMap(page)
+      await expect(notes(page)).toHaveCount(13)
+      await wholeSwitch(page)
+      await expect(page).toHaveURL(/scope=whole/)
+      await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]')).toHaveCount(4) // three repos and the shared topics
+      for (const r of ['acme/app', 'acme/web', 'acme/api', 'Shared topics']) await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: r })).toBeVisible()
+      await expect(page.getByTestId('health-strip')).toContainText('Whole brain')
+      await shoot(page, ['R13', 'R61'], 'several-repos', async () => { await refitAll(page) }, WHOLE)
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await page.getByRole('switch', { name: 'Whole brain' }).click() // and back to the one repo
+      await expect(page).not.toHaveURL(/scope=whole/)
+      await expect(notes(page)).toHaveCount(13)
+    })
+
+    test('R14 whole brain: a repo with few notes is a small block', async ({ page }) => {
+      const whole = wholeFixture([{ name: 'acme/app', count: 24 }, { name: 'acme/tiny', count: 1 }])
+      await stubMap(page, fixture(12), 'ok', whole)
+      await openMap(page)
+      await wholeSwitch(page)
+      const tiny = page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: 'acme/tiny' })
+      await expect(tiny).toBeAttached()
+      await expect(tiny).toContainText('2') // its hub and one note
+      await shoot(page, ['R14'], 'a-repo-with-few-notes', async () => { await refitAll(page) }, WHOLE)
+    })
+
+    test('R15 whole brain: a repo with 300 notes is split by type and stays readable', async ({ page }) => {
+      const whole = wholeFixture([{ name: 'acme/app', count: 299 }, { name: 'acme/web', count: 9 }, { name: 'acme/api', count: 4 }])
+      await stubMap(page, fixture(12), 'ok', whole)
+      await openMap(page)
+      await wholeSwitch(page)
+      await expect(page.locator('[data-testid="map-cluster"][data-level="type"]').first()).toBeAttached()
+      await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: 'acme/app' })).toContainText('241') // its topics are in the shared cluster
+      await refitAll(page)
+      await expect.poll(() => zoomOf(page)).toBeLessThan(0.3) // far out: colour chips, labels that grow
+      expect(await notes(page).count()).toBeLessThan(330)
+      await shoot(page, ['R15'], 'a-repo-with-300-notes', async () => { await refitAll(page) }, WHOLE)
+      expect(await noHorizontalScroll(page)).toBe(true)
+    })
+
+    test.describe('on a phone', () => {
+      test.use({ hasTouch: true })
+      const phone = async (page: Page, whole = false) => {
+        await page.setViewportSize({ width: 360, height: 780 })
+        await stubMap(page, fixture(12), 'ok', whole ? wholeFixture([{ name: 'acme/app', count: 12 }, { name: 'acme/web', count: 5 }]) : undefined)
+        await openMap(page)
+        await expect(notes(page)).toHaveCount(13)
+      }
+
+      test('R42 the map: pinch zooms, a drag pans, the page does not scroll sideways', async ({ page }) => {
+        await phone(page)
+        const view = () => page.locator('.react-flow__viewport').evaluate((el) => { const m = new DOMMatrix(getComputedStyle(el).transform); return { z: m.a, x: m.e, y: m.f } })
+        await refitAll(page)
+        const before = await view()
+        const at = (await page.locator('.react-flow__pane').boundingBox())!
+        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+        await page.keyboard.down('Control') // a pinch reaches the page as a wheel with ctrl
+        await page.mouse.wheel(0, -400)
+        await page.keyboard.up('Control')
+        await expect.poll(async () => (await view()).z).toBeGreaterThan(before.z)
+        const zoomed = await view()
+        await page.mouse.move(at.x + 20, at.y + 20)
+        await page.mouse.down()
+        await page.mouse.move(at.x + 120, at.y + 90, { steps: 6 })
+        await page.mouse.up()
+        await expect.poll(async () => (await view()).x).not.toBe(zoomed.x)
+        await expect(page.locator('.react-flow')).toHaveCSS('touch-action', 'none')
+        expect(await noHorizontalScroll(page)).toBe(true)
+        await shoot(page, ['R42'], 'map', async () => { await refitAll(page) }, PHONE)
+      })
+
+      test('R43 a tap on a box opens the bottom sheet; Esc closes it and ends focus', async ({ page }) => {
+        await phone(page)
+        await refitAll(page)
+        await expect(page.getByTestId('note-sheet')).toHaveCount(0)
+        const b = (await box(page, target).boundingBox())!
+        await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+        const sheet = page.getByTestId('note-sheet')
+        await expect(sheet).toBeVisible()
+        await expect(sheet).toContainText('Links to')
+        await expect(sheet.getByTestId('focus-hops-1')).toBeVisible()
+        await expect(page.getByTestId('focus-bar')).toHaveCount(0) // the desktop bar is not on a phone
+        expect(await page.locator('[data-testid="map-note"][data-dimmed="true"]').count()).toBeGreaterThan(0)
+        await shoot(page, ['R43'], 'bottom-sheet', async () => { await page.keyboard.press('Escape'); await refitAll(page); const r = (await box(page, target).boundingBox())!; await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2); if (page.viewportSize()!.width < 768) await expect(sheet).toBeVisible(); else await expect(page.getByTestId('focus-bar')).toBeVisible() }, PHONE)
+        await page.setViewportSize({ width: 360, height: 780 })
+        await page.keyboard.press('Escape')
+        await expect(sheet).toHaveCount(0)
+        await expect(page.locator('[data-focus]')).toHaveCount(0)
+      })
+
+      test('R44 the top bar: search and filters share one row, nothing scrolls sideways', async ({ page }) => {
+        await phone(page)
+        const [s, f, e] = await Promise.all(['map-search', 'map-filters', 'map-edges-menu'].map((t) => page.getByTestId(t).boundingBox()))
+        expect(Math.abs(s!.y - f!.y)).toBeLessThan(12)
+        expect(Math.abs(s!.y - e!.y)).toBeLessThan(12)
+        expect(f!.height).toBeGreaterThanOrEqual(36)
+        expect(await noHorizontalScroll(page)).toBe(true)
+        await shoot(page, ['R44'], 'top-bar-with-search-and-filters', async () => { await expect(page.getByTestId('map-search')).toBeVisible() }, PHONE)
+      })
+
+      test('R45 the edges menu: a switch turns a kind on, its lines appear', async ({ page }) => {
+        await phone(page)
+        expect(await kindsOf(page)).toEqual(['link'])
+        await page.getByTestId('map-edges-menu').click()
+        await page.getByRole('switch', { name: 'Used together' }).click()
+        await expect(page.getByRole('switch', { name: 'Used together' })).toHaveAttribute('aria-checked', 'true')
+        await expect.poll(() => kindsOf(page)).toContain('together')
+        await shoot(page, ['R45'], 'edges-menu', async () => { await page.keyboard.press('Escape'); if (page.viewportSize()!.width >= 768) return; await page.getByTestId('map-edges-menu').click(); await expect(page.getByRole('switch', { name: 'Used together' })).toBeVisible() }, PHONE)
+      })
+
+      test('R12 the health chip row sits under the top bar and scrolls on its own', async ({ page }) => {
+        await page.setViewportSize({ width: 360, height: 780 })
+        await stubMap(page, flagged(12, MIXED))
+        await openMap(page)
+        const strip = page.getByTestId('health-strip')
+        await expect(strip).toBeVisible()
+        const [bar, row] = await Promise.all([page.getByTestId('map-toolbar').boundingBox(), strip.boundingBox()])
+        expect(row!.y).toBeGreaterThan(bar!.y + bar!.height - 1) // under the top bar
+        expect(await strip.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true) // more chips than fit
+        await strip.evaluate((el) => { el.scrollLeft = 80 })
+        expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+        expect(await noHorizontalScroll(page)).toBe(true) // the row scrolls, the page does not
+        await shoot(page, ['R12'], 'phone', async () => { await strip.evaluate((el) => { el.scrollLeft = 0 }) }, 'health-summary-strip')
+      })
+
+      test('whole brain on a phone: the switch sits in the Filters popover', async ({ page }) => {
+        await phone(page, true)
+        await wholeSwitch(page)
+        await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]')).toHaveCount(3)
+        expect(await noHorizontalScroll(page)).toBe(true)
+      })
+    })
   })
 })

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
+import { useSearchParams } from 'react-router'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -9,6 +11,9 @@ import type { BrainMap as BrainMapData, HealthKey } from '@/lib/api/types'
 import { useBrainMap, useSaveMapPositions } from '../hooks'
 import { MapDecor, type NoteDecor } from './decor'
 import { derivedEdges, type EdgeKind } from './edges'
+import { neighbourhood, type Focus, type Hops } from './focus'
+import { FocusBar } from './FocusBar'
+import { NoteSheet } from './NoteSheet'
 import { buildGraph, type MapNode } from './graph'
 import { HealthStrip } from './HealthStrip'
 import { NO_FILTERS, filtersOn, healthMap, passes, type Filters } from './health'
@@ -16,7 +21,7 @@ import { MapToolbar } from './MapToolbar'
 import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode } from './NoteNode'
-import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf } from './style'
+import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf, repoOf } from './style'
 import './map.css'
 
 const NODE_TYPES = { note: NoteNode, cluster: ClusterNode }
@@ -36,9 +41,10 @@ function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolea
   )
 }
 
-function Canvas({ map, kinds }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind> }) {
+function Canvas({ map, kinds, focus, onNote }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind>; focus: Focus | null; onNote: (id: string) => void }) {
+  const whole = map.scope === 'whole'
   const derived = useMemo(() => derivedEdges(map, kinds), [map, kinds])
-  const graph = useMemo(() => buildGraph(map, derived), [map, derived])
+  const graph = useMemo(() => buildGraph(map, derived, focus), [map, derived, focus])
   const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
   const rf = useReactFlow()
   const save = useSaveMapPositions()
@@ -65,6 +71,11 @@ function Canvas({ map, kinds }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind
       nodeTypes={NODE_TYPES}
       edgeTypes={EDGE_TYPES}
       onNodeDragStop={onDragStop}
+      onNodeClick={(_e, n) => { if (n.type === 'note') onNote(n.id) }}
+      nodesDraggable={!whole}
+      zoomOnPinch
+      panOnDrag
+      preventScrolling
       fitView
       fitViewOptions={FIT}
       minZoom={0.02}
@@ -83,8 +94,10 @@ function Canvas({ map, kinds }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind
 }
 
 /** The map once it has notes: search, filters and edge toggles over the canvas. */
-function MapLoaded({ map }: { map: BrainMapData }) {
+function MapLoaded({ map, whole, onWhole }: { map: BrainMapData; whole: boolean; onWhole: (on: boolean) => void }) {
   const rf = useReactFlow()
+  const phone = useIsMobile()
+  const [focus, setFocus] = useState<Focus | null>(null)
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [kinds, setKinds] = useState<ReadonlySet<EdgeKind>>(() => new Set<EdgeKind>(['link']))
@@ -95,41 +108,73 @@ function MapLoaded({ map }: { map: BrainMapData }) {
     [filters, health, map],
   )
   const matches = useMemo(() => searchNotes(map.notes.filter((n) => !n.is_hub), search, visible), [map, search, visible])
+  const reach = useMemo(() => (focus ? neighbourhood(map, focus.id, focus.hops) : null), [map, focus])
   const decor = useMemo(() => {
     const hits = new Set(matches.map((n) => n.id))
     const searching = search.trim() !== '' && hits.size > 0
     const out = new Map<string, NoteDecor>()
     for (const n of map.notes) {
       const hit = hits.has(n.id)
-      out.set(n.id, { hit, active: n.id === active, dim: !visible(n) || (searching && !hit && n.id !== active), health: health.get(n.id)! })
+      out.set(n.id, { hit, active: n.id === active, dim: !visible(n) || (searching && !hit && n.id !== active) || (reach !== null && !reach.ids.has(n.id)), health: health.get(n.id)!, focus: reach?.ids.has(n.id) ? (n.id === focus?.id ? 'self' : 'near') : undefined })
     }
     return out
-  }, [map, matches, search, visible, health, active])
+  }, [map, matches, search, visible, health, active, reach, focus])
   const body = map.notes.filter((n) => !n.is_hub)
   const shown = body.filter(visible).length
   const fly = (id: string) => {
     setActive(id)
     void rf.fitView({ nodes: [{ id }], maxZoom: 1.2, duration: 300 })
   }
+  const focused = focus ? map.notes.find((n) => n.id === focus.id) ?? null : null
+  const exitFocus = useCallback(() => { setFocus(null); void rf.fitView({ ...FIT, duration: 250 }) }, [rf])
+  const focusOn = useCallback((id: string, hops?: Hops) => {
+    setFocus((cur) => ({ id, hops: hops ?? cur?.hops ?? 1 }))
+  }, [])
+  const onNote = (id: string) => { if (focus?.id === id && !phone) exitFocus(); else focusOn(id) }
+  // the camera follows focus: the focused note and what is in its reach
+  useEffect(() => {
+    if (!reach || reach.ids.size === 0) return
+    void rf.fitView({ nodes: [...reach.ids].map((id) => ({ id })), padding: 0.25, maxZoom: 1.1, duration: 300 })
+  }, [reach, rf])
+  useEffect(() => {
+    if (!focus) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) exitFocus() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focus, exitFocus])
+  const byId = useMemo(() => new Map(map.notes.map((n) => [n.id, n])), [map])
+  const sheetLinks = useMemo(() => {
+    const out: typeof map.notes = []
+    const inc: typeof map.notes = []
+    if (focus) for (const l of map.links) {
+      if (l.broken || l.src === l.dst) continue
+      if (l.src === focus.id && byId.has(l.dst)) out.push(byId.get(l.dst)!)
+      else if (l.dst === focus.id && byId.has(l.src)) inc.push(byId.get(l.src)!)
+    }
+    return { out: [...new Map(out.map((n) => [n.id, n])).values()], inc: [...new Map(inc.map((n) => [n.id, n])).values()] }
+  }, [map, focus, byId])
   const toggle = (k: EdgeKind) => setKinds((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); n.add('link'); return n })
   const hidden = filtersOn(filters) && shown === 0
   return (
     <>
       <HealthStrip
-        repo={map.repo} notes={map.notes} filters={filters.health}
+        repo={whole ? 'Whole brain' : map.repo} notes={map.notes} filters={filters.health}
         onToggle={(k: HealthKey) => setFilters({ ...filters, health: flipSet(filters.health, k) })}
         onClear={() => setFilters({ ...filters, health: new Set() })}
       />
-      <Legend map={map} />
+      <Legend map={map} whole={whole} />
       <MapToolbar
         notes={body} search={search} onSearch={(q) => { setSearch(q); setActive(null) }} matches={matches} onFly={fly}
-        filters={filters} onFilters={setFilters} edges={kinds} onEdge={toggle} shown={shown} total={body.length}
+        filters={filters} onFilters={setFilters} whole={whole} onWhole={onWhole} edges={kinds} onEdge={toggle} shown={shown} total={body.length}
       />
-      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] max-md:order-4 md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
         <ArrowDefs />
         <MapDecor.Provider value={decor}>
-          <Canvas map={map} kinds={kinds} />
+          <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} />
         </MapDecor.Provider>
+        {focused && !phone && reach && (
+          <FocusBar note={focused} whole={whole} shown={reach.ids.size} hops={focus!.hops} onHops={(h) => focusOn(focused.id, h)} onExit={exitFocus} />
+        )}
         {hidden && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center p-4">
             <div role="status" data-testid="map-no-match" className="pointer-events-auto max-w-sm rounded-2xl border bg-card px-6 py-6 text-center shadow-md">
@@ -140,24 +185,32 @@ function MapLoaded({ map }: { map: BrainMapData }) {
           </div>
         )}
       </div>
+      {phone && (
+        <NoteSheet
+          note={focused} whole={whole} outgoing={sheetLinks.out} incoming={sheetLinks.inc} hops={focus?.hops ?? 1}
+          onHops={(h) => focus && focusOn(focus.id, h)} onFocus={(id) => focusOn(id)} onExit={exitFocus}
+        />
+      )}
     </>
   )
 }
 
 const flipSet = <T,>(set: ReadonlySet<T>, v: T): Set<T> => { const n = new Set(set); if (!n.delete(v)) n.add(v); return n }
 
-function Legend({ map }: { map: BrainMapData }) {
+function Legend({ map, whole }: { map: BrainMapData; whole: boolean }) {
   const counts = new Map<string, number>()
   for (const n of map.notes) counts.set(clusterOf(n), (counts.get(clusterOf(n)) ?? 0) + 1)
   return (
-    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground" data-testid="map-legend" aria-label="Note types">
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground max-md:order-3" data-testid="map-legend" aria-label="Note types">
       {CLUSTERS.filter((c) => counts.has(c)).map((c) => (
         <li key={c} className="inline-flex items-center gap-1.5">
           <span className="size-2.5 rounded-full" style={{ background: clusterColor(c) }} />
           {CLUSTER_LABEL[c]} <span className="tabular-nums">{counts.get(c)}</span>
         </li>
       ))}
-      <li className="text-muted-foreground/80 sm:ml-auto">Bigger box = used more · drag a box to move it</li>
+      <li className="text-muted-foreground/80 max-md:hidden sm:ml-auto">
+        {whole ? `${new Set(map.notes.map(repoOf)).size} clusters · bigger box = used more · tap a box to focus` : 'Bigger box = used more · drag a box to move it · click a box to focus'}
+      </li>
     </ul>
   )
 }
@@ -178,14 +231,22 @@ function MapSkeleton({ repo }: { repo: string }) {
 /** The Map tab of the Knowledge page: one repo's notes as boxes on a zoomable canvas (read-only; boxes can be moved). */
 export function BrainMapView() {
   const repo = useRepoId()
-  const q = useBrainMap()
+  const [params, setParams] = useSearchParams()
+  const scope = params.get('scope') === 'whole' ? 'whole' : 'repo'
+  const setWhole = (on: boolean) => setParams((p) => {
+    const next = new URLSearchParams(p)
+    if (on) next.set('scope', 'whole')
+    else next.delete('scope')
+    return next
+  }, { replace: true })
+  const q = useBrainMap(true, scope)
   const map = q.data
   const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
   return (
     <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
       {map && !empty && !q.isError ? (
         <ReactFlowProvider>
-          <MapLoaded key={map.repo} map={map} />
+          <MapLoaded key={`${map.repo}:${scope}`} map={map} whole={scope === 'whole'} onWhole={setWhole} />
         </ReactFlowProvider>
       ) : (
         <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from .brain import BrainNote
@@ -46,6 +48,8 @@ class BrainMapPosition(BaseModel):
 
 class BrainMap(BaseModel):
     repo: str
+    #: `repo` (one repo and the topics it links to) or `whole` (every repo, no saved positions)
+    scope: Literal["repo", "whole"] = "repo"
     notes: list[BrainMapNote] = Field(default_factory=list)
     links: list[BrainMapLink] = Field(default_factory=list)
     positions: dict[str, BrainMapPosition] = Field(default_factory=dict)

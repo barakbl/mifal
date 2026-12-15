@@ -45,9 +45,9 @@ export function useBrain() {
 }
 
 /** One repo's notes as boxes (docs/brain.md, Map). */
-export function useBrainMap(enabled = true) {
+export function useBrainMap(enabled = true, scope: 'repo' | 'whole' = 'repo') {
   const repo = useRepoId()
-  return useQuery({ queryKey: qk.brainMap(repo), queryFn: () => api.getBrainMap(repo), enabled })
+  return useQuery({ queryKey: qk.brainMap(repo, scope), queryFn: () => api.getBrainMap(repo, scope), enabled })
 }
 
 /** Remember dragged boxes (null forgets one). The cache changes at once; a failed save puts the server's answer back. */
