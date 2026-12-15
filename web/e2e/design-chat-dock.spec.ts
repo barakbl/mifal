@@ -195,7 +195,7 @@ test.describe('chat dock', () => {
     await page.locator('a[data-action="nav"]').first().click()
     await expect(page).toHaveURL(/step=brief/)
     await expect(page.getByTestId('brief-panel')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Open questions/ }).first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Open questions' })).toBeVisible()
     await expect(page.getByTestId('chat-dock')).toBeVisible()
   })
 })
