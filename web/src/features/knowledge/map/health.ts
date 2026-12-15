@@ -1,4 +1,4 @@
-import type { BrainMapNote, HealthKey } from '@/lib/api/types'
+import type { BrainMap, BrainMapNote, HealthKey } from '@/lib/api/types'
 
 export type { HealthKey }
 
