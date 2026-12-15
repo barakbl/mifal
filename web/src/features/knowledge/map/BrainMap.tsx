@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
 import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -10,7 +11,8 @@ import { useBrainMap, useSaveMapPositions } from '../hooks'
 import { buildGraph, type MapNode } from './graph'
 import { HealthStrip } from './HealthStrip'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
-import { ClusterNode, NoteNode } from './NoteNode'
+import { ClusterNode, NoteNode, OpenNote, SelectedNote } from './NoteNode'
+import { NotePanel } from './NotePanel'
 import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf } from './style'
 import './map.css'
 
@@ -31,7 +33,7 @@ function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolea
   )
 }
 
-function Canvas({ map, filters }: { map: BrainMapData; filters: ReadonlySet<HealthKey> }) {
+function Canvas({ map, filters, onOpen }: { map: BrainMapData; filters: ReadonlySet<HealthKey>; onOpen: (id: string) => void }) {
   const graph = useMemo(() => buildGraph(map, filters), [map, filters])
   const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
   const rf = useReactFlow()
@@ -56,6 +58,7 @@ function Canvas({ map, filters }: { map: BrainMapData; filters: ReadonlySet<Heal
       nodeTypes={NODE_TYPES}
       edgeTypes={EDGE_TYPES}
       onNodeDragStop={onDragStop}
+      onNodeClick={(_e, n) => { if (n.type === 'note') onOpen(n.id) }}
       fitView
       fitViewOptions={FIT}
       minZoom={0.02}
@@ -116,6 +119,22 @@ export function BrainMapView() {
     setFilter({ repo: map?.repo ?? '', keys: next })
   }
   const empty = map !== undefined && !map.notes.some((n) => !n.is_hub)
+  const [params, setParams] = useSearchParams()
+  const selected = params.get('note')
+  const select = useCallback((id: string | null) => {
+    setParams((p) => {
+      const next = new URLSearchParams(p)
+      if (id) next.set('note', id)
+      else next.delete('note')
+      return next
+    })
+  }, [setParams])
+  const close = useCallback(() => {
+    const id = selected
+    select(null)
+    // the box that opened the panel gets the focus back
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="map-note"][data-id="${CSS.escape(id)}"]`)?.focus())
+  }, [selected, select])
   return (
     <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
       {map && !empty && <HealthStrip repo={map.repo} notes={map.notes} filters={filters} onToggle={toggle} onClear={() => setFilter({ repo: map.repo, keys: new Set() })} />}
@@ -137,12 +156,17 @@ export function BrainMapView() {
               </div>
             </div>
           ) : (
-            <ReactFlowProvider>
-              <ArrowDefs />
-              <Canvas map={map} filters={filters} />
-            </ReactFlowProvider>
+            <SelectedNote.Provider value={selected}>
+              <OpenNote.Provider value={select}>
+                <ReactFlowProvider>
+                  <ArrowDefs />
+                  <Canvas map={map} filters={filters} onOpen={select} />
+                </ReactFlowProvider>
+              </OpenNote.Provider>
+            </SelectedNote.Provider>
           )}
       </div>
+      <NotePanel noteId={map && !empty ? selected : null} onSelect={select} onClose={close} />
     </section>
   )
 }

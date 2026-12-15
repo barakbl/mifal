@@ -50,6 +50,29 @@ export function useBrainMap(enabled = true) {
   return useQuery({ queryKey: qk.brainMap(repo), queryFn: () => api.getBrainMap(repo), enabled })
 }
 
+/** One note for the side panel: text, usage, history and links.  */
+export function useBrainNote(id: string | null) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: qk.brainNote(repo, id ?? ''), queryFn: () => api.getBrainNote(repo, id ?? ''), enabled: !!id,
+    retry: false, // a 404 means the note is gone; any other error has a Retry button
+  })
+}
+
+/** "Re-check now": queue the note for the librarian. */
+export function useRecheckNote() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.recheckBrainNote(repo, id),
+    onSuccess: (_r, id) => {
+      void qc.invalidateQueries({ queryKey: qk.brainNote(repo, id) })
+      void qc.invalidateQueries({ queryKey: qk.brainMap(repo) })
+    },
+    onError: (e) => toast.error('Could not queue the re-check', { description: errMsg(e) }),
+  })
+}
+
 /** Remember dragged boxes (null forgets one). The cache changes at once; a failed save puts the server's answer back. */
 export function useSaveMapPositions() {
   const repo = useRepoId()

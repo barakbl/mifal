@@ -113,3 +113,32 @@ export interface BrainMap {
   links: BrainMapLink[]
   positions: Record<string, BrainMapPosition>
 }
+
+/** One agent step that used a note (docs/brain.md, Map side panel) — mirrors schemas/brain_map.py */
+export interface BrainNoteUse { ticket: string; run: string; step: string; role: string; how: 'shown' | 'inlined' | 'opened' | 'cited'; at: string | null }
+export interface BrainNoteVersion { commit: string; date: string; msg: string; diff: string }
+export interface BrainNoteRecheck { date: string; result: string; reason: string; commit: string | null }
+export interface BrainNoteRelated { id: string; title: string; weight: number; label: string }
+export interface BrainNoteDetail {
+  note: BrainMapNote
+  body_md: string
+  why: string
+  solves: string
+  trigger: string
+  evidence: string[]
+  runs: number
+  paths: string[]
+  /** added | modified | deleted while the note waits in the pending diff */
+  pending: 'added' | 'modified' | 'deleted' | null
+  uses: BrainNoteUse[]
+  history: BrainNoteVersion[]
+  log: string[]
+  rechecks: BrainNoteRecheck[]
+  links_out: BrainMapLink[]
+  links_in: BrainMapLink[]
+  broken: string[]
+  together: BrainNoteRelated[]
+  same_source: BrainNoteRelated[]
+  same_paths: BrainNoteRelated[]
+}
+export interface BrainRecheckQueued { queued: boolean; position: number }

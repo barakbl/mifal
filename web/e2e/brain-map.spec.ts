@@ -316,7 +316,9 @@ test.describe('brain map', () => {
     await expect(notes(page).first()).toBeVisible()
     await expect(page.getByTestId('knowledge-map').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     await notes(page).first().click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // a click opens the side panel (#873); it has no edit controls, and a click is not a write
+    await expect(page.getByTestId('note-panel')).toBeVisible()
+    await expect(page.getByTestId('note-panel').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     expect(stub.calls.filter((m) => m !== 'GET')).toEqual([])
   })
 

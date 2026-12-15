@@ -1,4 +1,4 @@
-import type { BrainMap, BrainMapNote, BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainMap, BrainMapNote, BrainNoteDetail, BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 
 export function pnote(over: Partial<BrainPendingNote> = {}): BrainPendingNote {
   return {
@@ -50,4 +50,18 @@ export function mapNote(over: Partial<BrainMapNote> = {}): BrainMapNote {
 
 export function brainMap(notes: BrainMapNote[], over: Partial<BrainMap> = {}): BrainMap {
   return { repo: 'acme/widgets', notes, links: [], positions: {}, ...over }
+}
+
+export function noteDetail(over: Partial<BrainNoteDetail> = {}): BrainNoteDetail {
+  return {
+    note: mapNote({ sources: ['run-12'], opened: 3, cited: 1, shown: 5, last_used: '2026-12-01T10:00:00Z' }),
+    body_md: '# Run tests with uv\n\nUse `uv run pytest` and see [[conventions/c]].\n\n- one\n- two', why: 'Tests failed on a fresh checkout.', solves: 'Right setup first time.',
+    trigger: 'failure', evidence: ['server/pyproject.toml: uv'], runs: 2, paths: ['server/pyproject.toml'], pending: null,
+    uses: [{ ticket: '12', run: '1', step: '03-coder', role: 'coder', how: 'opened', at: '2026-12-01T10:00:00Z' }],
+    history: [{ commit: 'abc1234', date: '2026-11-01T10:00:00Z', msg: 'Add the note', diff: 'diff --git a/x b/x\n@@ -0,0 +1 @@\n+hello\n-bye' }],
+    log: ['- 2026-11-01 added uv'], rechecks: [{ date: '2026-11-20T10:00:00Z', result: 'confirmed', reason: 'paths', commit: 'def5678' }],
+    links_out: [{ src: 'repos/acme/widgets/gotchas/uv', dst: 'repos/acme/widgets/conventions/c', broken: false }, { src: 'repos/acme/widgets/gotchas/uv', dst: '?nowhere', broken: true }],
+    links_in: [{ src: 'repos/acme/widgets/_hub', dst: 'repos/acme/widgets/gotchas/uv', broken: false }],
+    broken: ['?nowhere'], together: [{ id: 'repos/acme/widgets/conventions/c', title: 'Convention C', weight: 2, label: '2 steps' }], same_source: [], same_paths: [], ...over,
+  }
 }
