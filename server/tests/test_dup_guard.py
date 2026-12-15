@@ -57,3 +57,16 @@ def test_a_name_the_base_already_defined_twice_is_not_reported():
 
 def test_other_file_types_are_not_read():
     assert find_duplicates({"a.json": "def a\ndef a\n", "b.txt": "# x\n# x\n"}) == []
+
+
+def test_python_conditional_alternatives_are_not_duplicates():
+    text = (
+        "try:\n    import x\n    def f():\n        pass\nexcept ImportError:\n    def f():\n        pass\n"
+        "if sys.version_info >= (3, 12):\n    def g():\n        pass\nelse:\n    def g():\n        pass\n"
+    )
+    assert find_duplicates({"a.py": text}) == []
+
+
+def test_python_duplicate_inside_one_branch_is_reported():
+    text = "if X:\n    def f():\n        pass\n    def f():\n        pass\n"
+    assert find_duplicates({"a.py": text}) == ["a.py: definition `f` appears twice"]

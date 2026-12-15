@@ -5,7 +5,7 @@ what is defined twice in one file. Pure: no git, no I/O.
 What counts: Python `def` / `class` at the same indentation and parent; TypeScript and JavaScript top-level `function`,
 `class`, `interface`, `type`, `enum`, `const`, `let` and `var` names; Markdown headings of the same level and text. Not
 counted: overloads (`@overload`, a TypeScript signature without a body), `if TYPE_CHECKING` style alternatives (a name
-defined in different branches is at different nesting), and a name the base already defined twice (`before`)."""
+defined under different block headers, such as `try` and `except`, is not a duplicate), and a name the base already defined twice (`before`)."""
 
 from __future__ import annotations
 
@@ -28,19 +28,29 @@ def _py(text: str) -> list[str]:
     stack: list[tuple[int, str, bool]] = []  # (indent, name, is a class) of the enclosing definitions
     skip_next = False  # after @overload, a property setter or a @register: the next definition is not a duplicate
     dupes: list[str] = []
+    headers: list[tuple[int, str]] = []  # open block headers (`try:`, `else:`...) so branches do not collide
     for line in text.splitlines():
         if _PY_DECORATOR.match(line) or _PY_SETTER.match(line) or _PY_DISPATCH.match(line):
             skip_next = True
             continue
         m = _PY_DEF.match(line)
         if m is None:
+            body = line.strip()
+            if body and not body.startswith("#"):
+                cur = len(line[: len(line) - len(line.lstrip())].expandtabs(4))
+                while headers and headers[-1][0] >= cur:
+                    headers.pop()
+                if body.endswith(":"):
+                    headers.append((cur, body))
             continue
         indent = len(m.group("indent").expandtabs(4))
         while stack and stack[-1][0] >= indent:
             stack.pop()
+        while headers and headers[-1][0] >= indent:
+            headers.pop()
         name, is_class = m.group("name"), line.lstrip().startswith("class ")
         if all(c for _, _, c in stack) and not skip_next:  # only classes above it: a module or class level definition
-            key = "/".join(n for _, n, _ in stack) + "::" + name
+            key = "/".join(n for _, n, _ in stack) + "|" + "|".join(h for _, h in headers) + "::" + name
             if key in seen:
                 dupes.append(name)
             seen.add(key)
