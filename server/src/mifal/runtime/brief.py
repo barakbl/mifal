@@ -683,14 +683,14 @@ def _design_shots(ctx: BriefContext) -> str:
     pairs = spec_review.pair_shots(design, built, _DESIGN_SHOTS_MAX)
     if not pairs:
         return head + (note or "Its folder has no screenshots to compare with. ") + (
-            "The tests saved no screenshots of the built app (`<run>/spec-shots/`): a requirement with `verify: screenshot` is `missing`."
+            "The tests saved no screenshots of the built app (`<run>/spec-shots/`). " + _shots_status_line(ctx.run_dir)
         )
     lines = []
     for p in pairs:
         label = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "") + f" · {p['viewport']} · {p['theme']}"
         lines.append(f"- {label}: design {p['design'] or 'none'} | built {p['built'] or 'NOT BUILT'}")
     return _cap("\n".join([
-        head + note + "Open the pairs with the Read tool (design | built, at most 40 images) and compare the built app with the "
+        head + note + _shots_status_line(ctx.run_dir) + " Open the pairs with the Read tool (design | built, at most 40 images) and compare the built app with the "
         "design: report a finding tied to the requirement ID for a deviation in layout, states, copy or a missing element. "
         "A screen × state × viewport marked `NOT BUILT` has no built screenshot. The demo code in that folder is a "
         f"reference, not the implementation. The brief is `{root / 'brief.md'}`; lines that start with `Decided:` are "
@@ -753,6 +753,20 @@ def _flows_rule_section(ctx: BriefContext) -> str:
     )
 
 
+def _shots_status_line(run_dir: Path) -> str:
+    """#953: whether the screenshot tests ran, so the Spec review knows `missing` (ran, no shot) from `cant_verify`."""
+    from . import spec_review, spec_shots
+
+    st = spec_shots.read_status(run_dir, spec_review.SHOTS_DIR)
+    if st is not None and st.get("state") == "ran":
+        return "The screenshot tests ran: a `verify: screenshot` requirement without a built screenshot is `missing`."
+    why = spec_shots.reason_text(str((st or {}).get("reason") or "")) if st is not None else "no step recorded them"
+    return (
+        f"The screenshot tests did not run ({why}): a `verify: screenshot` requirement without a built screenshot is "
+        "`cant_verify`, not `missing`. A requirement the plan declares a stub never blocks."
+    )
+
+
 def _spec_rule_section(ctx: BriefContext) -> str:
     """The planner's and Coder's rule (#606): one Playwright e2e test per owned `verify: screenshot` requirement, which
     saves the screenshots the Spec review compares with the design's. "" for any other ticket."""
@@ -773,7 +787,7 @@ def _spec_rule_section(ctx: BriefContext) -> str:
             "(screen × state): it brings the real app to that state with fake data (`--fake` or fixtures; error, empty "
             "and many-items states included) and saves screenshots. A requirement the app cannot show yet is declared a "
             "stub on its own line: `Stub: R7 (why)`. The Spec review marks a requirement without a built screenshot "
-            "`missing`."
+            "`missing` only when its test ran and saved none."
         )
     return (
         "## Requirements to verify by screenshot\n\n"
@@ -785,7 +799,8 @@ def _spec_rule_section(ctx: BriefContext) -> str:
         f"`index.json` of that folder: `{{\"shots\": [{{\"requirement\": \"R7\", \"screen\": \"inbox\", \"state\": \"empty\", "
         "\"viewport\": \"360\", \"theme\": \"light\", \"file\": \"inbox--empty/360-light.png\"}]}`. Merge into the "
         "index when it exists (several tests write to it). The tests stay in the repo as regression tests. A requirement "
-        "without a built screenshot is `missing` in the Spec review." % spec_review.SHOTS_ENV
+        "without a built screenshot is `missing` in the Spec review when its test ran; Run tests runs the specs the plan "
+        "lists for these requirements." % spec_review.SHOTS_ENV
     )
 
 

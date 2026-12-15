@@ -202,6 +202,8 @@ export interface SpecRow {
   /** `path:line`, a test name or a screenshot path */
   evidence: string[]
   why: string
+  /** #953: the plan declares the requirement a stub: the issue it waits for (`#950`, "" when none); null/absent: not a stub */
+  stub?: string | null
 }
 
 export interface ExploreResult {

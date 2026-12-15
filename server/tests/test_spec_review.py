@@ -7,12 +7,12 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine_stubs import Harness
+from engine_stubs import Harness, ScriptedChecks
 from test_phase6_runtime import PAD, run, steps
 
 from mifal.design_spec import apply_requirements
 from mifal.initialize import OLD_AGENT_SEED_HASHES, refresh_seed_agents, seed_repo
-from mifal.runtime import spec_review
+from mifal.runtime import spec_review, spec_shots
 from mifal.runtime.paths import VERDICT_JSON
 from mifal.runtime.roles import render_verdict_md
 from mifal.schemas import Finding, Requirement, SpecRow, VerdictOutput
@@ -100,12 +100,42 @@ def test_enforce_adds_a_missing_row_and_a_blocking_finding_for_a_requirement_wit
 def test_enforce_marks_a_screenshot_requirement_without_a_built_shot_missing_unless_the_plan_stubs_it() -> None:
     body = body_of(("R1", "screenshot"), ("R2", "screenshot"), ("R3", "unit"))
     shots = [{"requirements": ["R1"], "screen": "a", "state": "", "viewport": "360", "theme": "light", "path": Path("/x.png")}]
-    out = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "")
+    ran = {"state": "ran", "reason": "", "specs": ["web/e2e/a.spec.ts"]}
+    out = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "", ran)
     assert [r.verdict for r in out.spec] == ["met", "missing", "met"]
     assert "No built screenshot" in out.spec[1].why
     assert [f.severity for f in out.findings] == ["blocking"] and out.findings[0].summary.startswith("[R2]")
-    stub = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "## Plan\n\nStub: R2 (the screen is built in #9)\n")
+    stub = spec_review.enforce(verdict(met("R1"), met("R2"), met("R3")), body, shots, "## Plan\n\nStub: R2 (the screen is built in #9)\n", ran)
     assert [r.verdict for r in stub.spec] == ["met", "met", "met"] and stub.findings == []
+
+
+def test_enforce_marks_a_screenshot_requirement_cant_verify_when_the_tests_did_not_run() -> None:
+    body = body_of(("R1", "screenshot"), ("R2", "e2e"))
+    for state in (None, {"state": "not_run", "reason": "no_chromium", "specs": []}):
+        out = spec_review.enforce(verdict(met("R1"), met("R2")), body, [], "", state)
+        assert [r.verdict for r in out.spec] == ["cant_verify", "met"]
+        assert "did not run" in out.spec[0].why and "evidence needed" in out.spec[0].why
+        assert [f.severity for f in out.findings] == ["should_fix"] and all(spec_review.exempt_finding(f) for f in out.findings)
+    assert "Chromium is missing" in out.spec[0].why
+    # the reviewer's own blocking finding about the missing shot is the same finding: should-fix and exempt
+    own = Finding(severity="blocking", summary="[R1] No built screenshot")
+    v = verdict(SpecRow(requirement="R1", verdict="missing", why="none"), met("R2"), findings=[own])
+    got = spec_review.enforce(v, body, [], "", None)
+    assert [f.severity for f in got.findings] == ["should_fix"] and spec_review.exempt_finding(got.findings[0])
+
+
+def test_a_declared_stub_is_never_missing_or_partial_whatever_the_reviewer_wrote() -> None:
+    body = body_of(("R63", "screenshot"), ("R76", "e2e"), ("R1", "e2e"))
+    own = Finding(severity="blocking", summary="[R63] Not there")
+    v = verdict(
+        SpecRow(requirement="R63", verdict="missing", why="gone"), SpecRow(requirement="R76", verdict="partial", why="half"),
+        met("R1"), findings=[own],
+    )
+    ran = {"state": "ran", "reason": "", "specs": []}
+    out = spec_review.enforce(v, body, [], "Stub: R63 (waits for #950)\nStub: R76 (later)\n", ran)
+    assert [(r.verdict, r.stub) for r in out.spec] == [("cant_verify", "#950"), ("cant_verify", ""), ("met", None)]
+    assert out.spec[0].why == "Declared stub (#950)"
+    assert not any(f.severity in ("blocking", "should_fix") for f in out.findings)
 
 
 def test_enforce_synthesizes_findings_for_rows_without_one_and_keeps_the_reviewers_own() -> None:
@@ -217,9 +247,58 @@ def test_every_requirement_met_approves(tmp_path) -> None:
     run(main())
 
 
-def test_a_screenshot_requirement_without_a_built_shot_blocks(tmp_path) -> None:
+class ShotChecks(ScriptedChecks):
+    """The fake checks port: the screenshot script saves a shot for R1 (`shoot`) and says `reason` (the script's
+    `details.reason`) like the real script; no browser."""
+
+    def __init__(self, shoot: bool = True, reason: str = "") -> None:
+        super().__init__()
+        self.shoot, self.reason = shoot, reason
+
+    async def run(self, req):
+        res = await super().run(req)
+        if req.script.name == spec_shots.SCRIPT_NAME:
+            if self.shoot:
+                write_shots(Path(req.env[spec_review.SHOTS_ENV]).parent, ("R1", "inbox", "empty"))
+            res.details = {"reason": self.reason}
+        return res
+
+
+def shot_calls(h: Harness) -> list:
+    return [c for c in h.checks.calls if c.script.name == spec_shots.SCRIPT_NAME]
+
+
+def with_spec(monkeypatch) -> None:
+    monkeypatch.setattr(spec_shots, "screenshot_specs", lambda worktree, plan_md, changed: ["web/e2e/inbox.spec.ts"])
+
+
+def test_a_design_tickets_run_tests_runs_the_planned_screenshot_specs_and_the_shots_land_in_the_run(tmp_path, monkeypatch) -> None:
+    with_spec(monkeypatch)
+
     async def main():
-        h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state, saves screenshots")])
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1 in web/e2e/inbox.spec.ts")], checks=ShotChecks())
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        (call,) = shot_calls(h)
+        run_dir = Path(call.env[spec_review.SHOTS_ENV])
+        assert run_dir.name == "spec-shots" and call.env[spec_shots.SPECS_ENV] == "web/e2e/inbox.spec.ts"
+        assert (run_dir / "index.json").is_file() and spec_review.built_shots(run_dir.parent)[0]["requirements"] == ["R1"]
+        assert spec_shots.read_status(run_dir.parent, "spec-shots")["state"] == "ran"
+        assert "Design screenshots: 1 shot from 1 spec" in steps(rec, "Run tests")[0].summary
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["spec"][0]["verdict"] == "met" and v["verdict"] == "approve"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_with_the_screenshot_tests_run_and_no_shot_the_requirement_is_missing_and_blocks(tmp_path, monkeypatch) -> None:
+    with_spec(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state, saves screenshots")], checks=ShotChecks(shoot=False))
         await h.rt.start()
         n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
         await h.run_to_idle()
@@ -233,10 +312,63 @@ def test_a_screenshot_requirement_without_a_built_shot_blocks(tmp_path) -> None:
     run(main())
 
 
+def test_without_chromium_the_requirement_is_cant_verify_and_the_run_is_not_sent_back(tmp_path, monkeypatch) -> None:
+    with_spec(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1")], checks=ShotChecks(shoot=False, reason="no_chromium"))
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert "Chromium is missing" in steps(rec, "Run tests")[0].summary
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["spec"][0]["verdict"] == "cant_verify" and "Chromium is missing" in v["spec"][0]["why"]
+        blocking = [f for f in v["findings"] if f["severity"] != "nice_to_have"]
+        assert [f["severity"] for f in blocking] == ["should_fix"] and "(screenshot tests not run)" in blocking[0]["summary"]
+        assert v["verdict"] == "approve"
+        assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"] and rec.status == "succeeded", rec.error
+        assert len(steps(rec, "Coder")) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_plan_with_no_spec_files_takes_no_shots_and_says_why(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state, saves screenshots")])
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert shot_calls(h) == []
+        assert "Design screenshots not taken" in steps(rec, "Run tests")[0].summary
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["spec"][0]["verdict"] == "cant_verify" and v["verdict"] == "approve"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ticket_that_is_not_a_design_takes_no_screenshots(tmp_path, monkeypatch) -> None:
+    with_spec(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit")], checks=ShotChecks())
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "unit")), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        assert shot_calls(h) == [] and not (h.paths.run_dir(str(n), 1) / "spec-shots").exists()
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_screenshot_requirement_with_a_built_shot_or_a_declared_stub_does_not_block(tmp_path, monkeypatch) -> None:
     # the run folder does not exist before the run (a folder made first moves the run to seq 2): the shots are faked
     shot = {"requirements": ["R1"], "screen": "inbox", "state": "empty", "viewport": "360", "theme": "light", "path": tmp_path / "x.png"}
     monkeypatch.setattr(spec_review, "built_shots", lambda run_dir: [shot])
+    monkeypatch.setattr(spec_shots, "screenshot_specs", lambda worktree, plan_md, changed: [])
 
     async def main():
         h = Harness(tmp_path, responses=[plan_with("- e2e R1: inbox empty state\n\nStub: R2 (the screen waits for #9)")])
@@ -312,3 +444,13 @@ def test_screenshots_a_test_wrote_to_the_fallback_folder_are_copied_into_the_run
     assert spec_review.copy_fallback_shots(wt, run_dir) is True
     assert [s["requirements"] for s in spec_review.built_shots(run_dir)] == [["R1"]]
     assert spec_review.copy_fallback_shots(wt, run_dir) is False  # the run already has its index
+
+
+def test_effective_verdict_approves_when_only_screenshot_not_run_findings_are_open() -> None:
+    from mifal.runtime.executor import _effective_verdict
+
+    tagged = Finding(severity="should_fix", summary=f"[R1] no shot {spec_review.NOT_RUN_MARK}", detail="x")
+    v = verdict(findings=[tagged]).model_copy(update={"verdict": "request_changes"})
+    assert _effective_verdict(v) == "approve"
+    real = Finding(severity="should_fix", summary="[R2] real", detail="x")
+    assert _effective_verdict(v.model_copy(update={"findings": [tagged, real]})) == "request_changes"

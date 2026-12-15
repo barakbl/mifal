@@ -480,8 +480,20 @@ bullets under `## Acceptance criteria`.
   into the run), with an `index.json` (`{"shots": [{"requirement": "R7", "screen", "state", "viewport", "theme",
   "file"}]}`). The tests stay in the repo as regression tests. Spec review gets the design's and the built screenshots side by
   side (at most 40 images: 360 px and desktop in light first) and opens them with the Read tool. A `verify: screenshot`
-  requirement with **no built screenshot** is `missing` (blocking) unless the plan declares it a stub (a plan line
-  `Stub: R7 (why)`).
+  requirement with **no built screenshot** is `missing` (blocking) when the screenshot tests ran and saved none (or
+  the plan lists no test for it). When they did not run it is `cant_verify` (should-fix, naming the missing evidence).
+  A requirement the plan declares a stub (a plan line `Stub: R7 (why)`) is never `missing` or `partial`, whatever the
+  agent wrote (`runtime/spec_review.py`); Spec coverage shows it as "stub → #950".
+- **Where the screenshot tests run (#953).** Run tests of a design ticket (body starts with `<!-- mifal:design <ref> -->`)
+  also runs, after the repo's tests pass, only the Playwright specs the plan names (plus changed `e2e/*.spec.*` files
+  that mention `MIFAL_SPEC_SHOTS_DIR`): `npx playwright test <those files>` in the folder of the nearest
+  `playwright.config.*` (`web/`), which boots its own fake backend, with `MIFAL_SPEC_SHOTS_DIR=<run>/spec-shots`. The
+  result is `<run>/spec-shots/status.json` (`ran` or `not_run` and why), and the step summary says
+  `Design screenshots: 14 shots from 2 specs` or why none were taken. When Chromium is missing the summary says so
+  (`npx playwright install chromium`); no Node or Playwright, no listed spec, a skipped or failed Run tests and
+  `tests_in: ci` also count as not run. A spec that fails does not fail Run tests (CI runs it). Findings about shots
+  that were never taken carry `(screenshot tests not run)`: the join does not send the run back to the Coder for
+  them, since it cannot fix them.
 - **UI and UX reviews** no longer compare with the design's screenshots; they keep reviewing quality and may read the
   built screenshots when present.
 - **Repos that are already set up.** `seed_repo` writes `agent-spec.md` when it is absent, and replaces `agent-ui.md` and
