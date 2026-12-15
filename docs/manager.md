@@ -136,7 +136,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.
 * `rebase_onto_base`: for a stale stack (the blocker was squash-merged and its commits are still on the branch). It drops
-  the commits named for another ticket (or everything up to the recorded blocker head), moves the run's own commits onto
+  the *leading* commits named for another ticket (before the ticket's first own commit; or everything up to the recorded blocker head). A carried commit after an own one stays, so the manager marks the option "Cannot fix the cause" (`unable`) and recommends another option; the brief lists the commits oldest first with `own` / `carried, leading|NOT leading` and `on base`, and excerpts of the files a failure names, moves the run's own commits onto
   the base branch (`Stacker.rebase_onto_base`, the bottom-up move of a stacked run), pushes with a lease, keeps the old head at
   `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the run record, retargets the PR and resumes the run. It is
   refused with the file list (409, nothing pushed) when the rebase conflicts, and while the run is active. It cannot be undone.

@@ -731,10 +731,11 @@ _CATALOG = [
        "moved, a check turned green).", _retry_merge, no_undo="a merge cannot be taken back"),
     _a("rebase", NoParams, "rebase the PR on its base branch (the merge manager does it for a PR that is behind).",
        _rebase, no_undo="a rebase has been pushed"),
-    _a("rebase_onto_base", NoParams, "drop the commits this branch carries from a blocker that already merged (commits named "
-       "for another ticket) and move the run's own commits onto the base branch, push with a lease, then resume. Good "
-       "for a stale stack: CI never starts on a PR that conflicts with its base, or the PR shows another ticket's "
-       "commits. Refused with the file list when the rebase conflicts.", _rebase_onto_base,
+    _a("rebase_onto_base", NoParams, "drop the LEADING commits of this branch that are named for another ticket (a blocker that "
+       "already merged: oldest first, up to the first commit of the ticket's own) and move the run's own commits onto the "
+       "base branch, push with a lease, then resume. A carried commit that comes AFTER an own commit stays, and so does "
+       "any duplicate or conflict it causes. Precondition: at least one leading carried commit. Good for a stale stack: CI "
+       "never starts on a PR that conflicts with its base. Refused with the file list when the rebase conflicts.", _rebase_onto_base,
        no_undo="the rebase has been pushed; the old head is kept at refs/mifal/replaced/", applies=RUN_STATUSES),
     _a("quarantine_test", QuarantineParams, 'open the PR that quarantines a flaky test (params: {"test_id": "..."}). Only for '
        "a test that failed and passed on a rerun of the same commit.", _quarantine_test,

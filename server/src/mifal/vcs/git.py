@@ -258,6 +258,21 @@ class GitCli:
         """[(sha, subject)] of the commits on `head` that `base` does not contain, newest first."""
         return self.behind_commits(head, base, cwd=cwd)
 
+    def is_on_base(self, base: str, sha: str, cwd: Path | None = None) -> bool | None:
+        """True when a commit with the same patch as `sha` is already on `base` (`git cherry`); None when git cannot tell."""
+        proc = self._run(["cherry", base, sha, f"{sha}^"], cwd=cwd, check=False)
+        if proc.returncode != 0:
+            return None
+        for line in proc.stdout.splitlines():
+            if line[2:].strip() == sha:
+                return line.startswith("-")
+        return None
+
+    def show_file(self, ref: str, path: str, cwd: Path | None = None) -> str | None:
+        """The text of `path` at `ref` (`git show ref:path`); None when the file is not there (read only)."""
+        proc = self._run(["show", f"{ref}:{path}"], cwd=cwd, check=False)
+        return proc.stdout if proc.returncode == 0 else None
+
     def merge_conflicts(self, a: str, b: str, cwd: Path | None = None) -> list[str]:
         """The files a merge of `b` into `a` would conflict in; [] when it is clean (`git merge-tree --write-tree`)."""
         proc = self._run(["merge-tree", "--write-tree", "--name-only", "--no-messages", a, b], cwd=cwd, check=False)
