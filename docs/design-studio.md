@@ -679,8 +679,7 @@ already runs (`useDesign`, `useBrief`, `useOptionsPlan`, `useScreens`, `useFinis
   every screen approved or not needed. A done or current step can be opened at any time (`?step=` in the URL, so Back and reload
   work), so it is not a wizard. A step not started says what unlocks it (visible on desktop, on tap on a phone); Finish is never
   locked. The "Next" card names the one next action and jumps to its step when you are elsewhere.
-- **Content**: Brief shows the brief and the open questions; Options, Build, Refine and Approve host today's `Canvas` (the later
-  tickets split it); Finish keeps the existing Finish button. Each step starts with one line of guidance.
+- **Content**: Brief shows the brief and the open questions; Options and Build show the directions (`OptionsSetup` before a round, `OptionCards` after, see below); Refine and Approve host today's `Canvas` / `ApproveGrid`; Finish keeps the existing Finish button. Each step starts with one line of guidance.
 - **Before Finish**: always visible (a sticky column on desktop, a fold under the bar on a phone). Items: brief approved, open
   questions, screens approved x/y, states with no screenshot, open changes. Each is an `a[data-action="nav"].cl-item` link to the
   step (and anchor, e.g. `#open-questions`) where it is fixed. All done reads "Everything is ready to finish".
@@ -718,3 +717,17 @@ agent answers a three-dot bubble shows; a suggested change has a header, "Add to
 list without the click. The chat endpoints are per option version, so before an option is built (Brief, Options) the dock shows the
 prompts with the input off: "Chat opens once an option is built." The Finish checklist items (`a.cl-item[data-action="nav"]`) still
 open their step, for example the Brief.
+
+## Options and Build step content
+
+With the shell on, the Options and Build steps show the directions as cards (`OptionCards.tsx`). Before a round exists the
+Options step is the editable directions (`OptionsSetup`), with a "Proposing N directions from the brief" row while the
+propose job runs. Once a round exists each option has a card with a status chip (Built, Building, Waiting, Build failed):
+a progress bar and cost of cap while building, the demo, its cost and "Open full screen" when built, the error and
+"Retry · ~$cap" when failed (the other options are unaffected), "Pick this" and, after a pick, "Refine". Desktop shows the
+cards side by side; a phone shows one at a time with tabs. The demo's "Stop builds" and "Drop this option" are not built:
+there is no endpoint for them.
+
+Deviation from the planned split (d2: cards on Build only): once a round exists the cards show on both Options and Build, so a
+person who comes back to Options sees the directions and their state. The cards keep "Rebuild options from brief" and the
+"brief changed" notice (`RebuildOptions.tsx`, shared with `Canvas`). Earlier rounds stay in `Canvas` (Refine step).

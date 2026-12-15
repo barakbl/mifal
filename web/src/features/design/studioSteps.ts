@@ -18,6 +18,8 @@ export interface StudioInput {
   planned: boolean
   /** options with at least one version */
   built: number
+  /** options whose last build failed (the next-action hint) */
+  failed?: number
   /** an option is picked, or the only built one is used */
   hasOption: boolean
   /** a build or apply job is running */
@@ -91,12 +93,15 @@ export function nextAction(steps: StepInfo[], i: StudioInput): NextAction {
     case 'options': return { step: 'options', title: 'Propose design directions', hint: 'Choose how many options to explore.' }
     case 'build': return i.busy
       ? { step: 'build', title: 'Wait for the build', hint: 'The demos are being built. You can keep reading meanwhile.' }
-      : { step: 'build', title: 'Build the options', hint: 'Each direction becomes a demo you can click through.' }
+      : { step: 'build', title: (i.failed ?? 0) > 0 ? 'Retry the failed build' : 'Build the options', hint: 'Each direction becomes a demo you can click through.' }
     case 'refine': return i.busy
       ? { step: 'refine', title: 'Wait for the job', hint: 'A job is running. It is counted against the budget.' }
       : i.hasOption
         ? { step: 'refine', title: i.openChanges > 0 ? `Decide ${plural(i.openChanges, 'open change', 'open changes')}` : 'Refine the demo', hint: 'Request changes on the demo, then apply them.' }
-        : { step: 'refine', title: 'Pick an option', hint: 'Finish works on the option you pick.' }
+        : {
+          step: 'refine', title: i.built > 1 ? `Pick one of the ${i.built} built options` : 'Pick an option',
+          hint: (i.failed ?? 0) > 0 ? 'Or retry the failed option first: it costs up to its build cap.' : 'Finish works on the option you pick.',
+        }
     case 'approve': return {
       step: 'approve', title: i.screensTotal === 0 ? 'Wait for the screens' : `Approve ${plural(i.screensTotal - i.screensDone, 'screen', 'screens')}`,
       hint: 'Each screen needs an approval, or a reason it is not needed.',
