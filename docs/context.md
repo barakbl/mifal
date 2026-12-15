@@ -82,6 +82,23 @@ A step shows a chip when:
 
 These are for tuning. They never become attention items and never stop a run.
 
+## Keeping the hidden overhead small (#924)
+
+The overhead is what the session carries before mifal's prompt: Claude Code's preset system prompt plus the definitions of
+the tools the model can see. `allowed_tools` is only a permission list, so on its own the model still got all ~25 built-in
+tool definitions (Task, Workflow, Cron*, Skill, ...) and the skill and agent listings that come with `Skill` and `Task`.
+
+`build_options` therefore also passes `tools=builtin_tools(req.tools)` (`runtime/roles.py`): the role's tool names with
+permission patterns cut to the base name (`Bash(git log:*)` becomes `Bash`) and `mcp__*` entries left out. Permissions
+(`allowed_tools`, `disallowed_tools`, the PreToolUse hook) are unchanged. Every `AgentRequest` goes through `build_options`,
+so workflow steps, chats, the manager, Studio and the librarian all get it. `StructuredOutput` is still added by the SDK.
+
+Measured, one turn on Sonnet: reviewer 20.6k to 8.8k tokens (25 tools to 4), Coder 12.6k.
+
+Not done yet: replacing the preset system prompt (most of what remains), and keeping the owner's personal skills, agents and
+connectors out of agent sessions (`skills` and `strict_mcp_config` do not do it). The `personal_setup` warning still reads the
+init message's plugins, MCP servers, skills and agents.
+
 ## Files and API
 
 - `server/src/mifal/runtime/context_report.py`: sections, tagging, trace statistics, warnings, repo statistics.
