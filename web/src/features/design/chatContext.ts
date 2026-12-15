@@ -31,13 +31,14 @@ export function contextBadges(c: { step?: StepId | null; screen?: string; state?
   return out
 }
 
-const KEY = 'mifal.design.chatCollapsed'
+export const STUDIO_KEY = 'mifal.design.chatCollapsed'
+export const FOCUS_KEY = 'mifal.design.focusChatCollapsed'
 
-/** Collapsed to a tab? Shared by the studio page and the focus view. Blocked storage means open. */
-export function readCollapsed(): boolean {
-  try { return window.localStorage.getItem(KEY) === '1' } catch { return false }
+/** Collapsed to a tab? The studio page and the focus view keep their own choice. Blocked storage means open. */
+export function readCollapsed(key: string = STUDIO_KEY): boolean {
+  try { return window.localStorage.getItem(key) === '1' } catch { return false }
 }
 
-export function writeCollapsed(v: boolean): void {
-  try { window.localStorage.setItem(KEY, v ? '1' : '0') } catch { /* storage blocked: the dock opens again next time */ }
+export function writeCollapsed(v: boolean, key: string = STUDIO_KEY): void {
+  try { window.localStorage.setItem(key, v ? '1' : '0') } catch { /* storage blocked: the dock opens again next time */ }
 }

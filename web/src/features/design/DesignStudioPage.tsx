@@ -17,6 +17,7 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import type { ChatMessage, Pin, ScreensState } from '@/lib/api/types'
 import { BriefPanel } from './BriefPanel'
 import { ChatDock } from './ChatDock'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { ChatPanel } from './ChatPanel'
 import { contextBadges, promptsFor } from './chatContext'
 import { OpenQuestions } from './OpenQuestions'
@@ -141,19 +142,20 @@ function StudioChat({ number, option, version, step, screen, state, busy, needsP
   const chat = useDesignChat(number, option ?? '', version, has)
   const send = useSendChat(number, option ?? '', version)
   const addSuggestion = useAddSuggestion(number, option ?? '', version)
+  const mobile = useIsMobile()
   const messages = chat.data?.messages ?? []
   const add = (m: ChatMessage, i: number, text: string) => {
     const sg = m.suggestions?.[i]
     if (!sg) return
     addSuggestion.mutate({
-      selector: sg.selector ?? '', rx: 0.5, ry: 0.5, text, source: 'chat', screen: sg.screen, state: sg.state, viewport: 'desktop',
+      selector: sg.selector ?? '', rx: 0.5, ry: 0.5, text, source: 'chat', screen: sg.screen, state: sg.state, viewport: mobile ? '360' : 'desktop',
       from_suggestion: { message: m.id, index: i },
     }, { onSuccess: () => toast.success('Added to the changes list') })
   }
   return (
     <ChatDock badges={contextBadges({ step, screen, state })} messageCount={messages.length} className="rounded-xl border bg-card p-2.5">
       <ChatPanel
-        className="border-0 p-0 [&_[role=log]]:max-h-[45dvh]"
+        className="border-0 p-0 [&_[role=log]]:max-h-[35dvh]"
         messages={messages} loading={has && chat.isPending} error={chat.isError ? (chat.error instanceof Error ? chat.error.message : 'Could not load the chat') : null}
         editable={has && !busy && !needsPick} sending={send.isPending} paused={chat.data?.paused ?? false}
         blocked={needsPick ? 'needsPick' : has ? undefined : 'noVersion'} prompts={promptsFor(step)}
@@ -236,7 +238,7 @@ export default function DesignStudioPage() {
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />
-      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 max-md:pb-20 sm:px-6">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem><BreadcrumbLink render={<Link to={repoPath(repo)} />}>Board</BreadcrumbLink></BreadcrumbItem>
@@ -324,7 +326,7 @@ export default function DesignStudioPage() {
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
           {shellOn && s && (
-            <div className="space-y-4 max-md:order-1 md:sticky md:top-20">
+            <div className="space-y-4 max-md:order-1 md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto">
               <FinishChecklist items={checklistItems(input)} hrefFor={itemHref} />
               <StudioChat
                 number={number} option={gateOption} version={latest} step={shown} screen={params.get('screen') ?? ''} state={params.get('state') ?? ''}

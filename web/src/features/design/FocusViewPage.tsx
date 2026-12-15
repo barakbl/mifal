@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils'
 import { ChangesPanel } from './ChangesPanel'
 import { ChatDock } from './ChatDock'
 import { ChatPanel } from './ChatPanel'
-import { contextBadges, promptsFor } from './chatContext'
+import { FOCUS_KEY, contextBadges, promptsFor } from './chatContext'
 import { DemoFrame } from './DemoFrame'
 import { ApplyBox, applyHint, FocusPanel, type PanelTab } from './FocusPanel'
 import {
@@ -340,7 +340,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
         </div>
         {!phone && (
           <ChatDock
-            testId="focus-side" phone="none" openKey={openChat} messageCount={chatQ.data?.messages.length ?? 0} className="w-[26rem] shrink-0 border-l p-3"
+            testId="focus-side" phone="none" storageKey={FOCUS_KEY} tabLabel="Chat and changes" tabCount={pins.filter((p) => p.status === 'approved' || p.status === 'proposed').length} openKey={openChat} messageCount={chatQ.data?.messages.length ?? 0} className="w-[26rem] shrink-0 border-l p-3"
             badges={contextBadges({ step: 'refine', screen: params.screen, state: params.state, element: picked?.click.label || picked?.click.selector })}
           >
             {panel}

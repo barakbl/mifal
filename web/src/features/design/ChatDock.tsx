@@ -5,7 +5,7 @@ import { MessageSquareIcon, PanelRightCloseIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
-import { contextBadges, readCollapsed, writeCollapsed, type ChatBadge } from './chatContext'
+import { STUDIO_KEY, contextBadges, readCollapsed, writeCollapsed, type ChatBadge } from './chatContext'
 
 export function ContextRow({ badges }: { badges: ChatBadge[] }) {
   if (badges.length === 0) return null
@@ -18,7 +18,7 @@ export function ContextRow({ badges }: { badges: ChatBadge[] }) {
   )
 }
 
-export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phone = 'sheet', className, testId = 'chat-dock' }: {
+export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phone = 'sheet', className, testId = 'chat-dock', storageKey = STUDIO_KEY, tabLabel = 'Chat', tabCount = 0 }: {
   badges: ReturnType<typeof contextBadges>
   children: ReactNode
   /** how many messages there are: a new one while collapsed lights a dot on the tab */
@@ -29,18 +29,29 @@ export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phon
   phone?: 'sheet' | 'none'
   className?: string
   testId?: string
+  /** where the collapsed choice is kept: each page has its own */
+  storageKey?: string
+  /** the tab's label, and a count shown on it (the changes behind it) */
+  tabLabel?: string
+  tabCount?: number
 }) {
   const mobile = useIsMobile()
-  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const [collapsed, setCollapsed] = useState(() => readCollapsed(storageKey))
   const [sheet, setSheet] = useState(false)
   const [seen, setSeen] = useState(messageCount)
   const box = useRef<HTMLElement>(null)
   const first = useRef(true)
-  const setCollapsedStored = (v: boolean) => { setCollapsed(v); writeCollapsed(v); if (!v) setSeen(messageCount) }
+  const setCollapsedStored = (v: boolean) => { setCollapsed(v); writeCollapsed(v, storageKey); if (!v) setSeen(messageCount) }
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    if (openKey > 0) { setCollapsed(false); writeCollapsed(false); setSheet(true) }
+    if (openKey > 0) { setCollapsed(false); writeCollapsed(false, storageKey); setSheet(true) }
   }, [openKey])
+  useEffect(() => {
+    if (!sheet) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheet(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [sheet])
   const open = () => {
     setCollapsedStored(false)
     window.setTimeout(() => box.current?.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')?.focus(), 0)
@@ -63,16 +74,21 @@ export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phon
           </Button>
         )}
         {sheet && (
-          <section
-            role="dialog" aria-label="Chat" data-testid={`${testId}-sheet`}
-            className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t bg-background p-3 shadow-[var(--shadow-sheet)]"
-          >
-            <div className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" aria-hidden />
-            <Button variant="ghost" size="icon" className="absolute right-2 top-2 size-11" aria-label="Close the chat" data-testid="chat-sheet-close" onClick={() => setSheet(false)}>
-              <XIcon />
-            </Button>
-            {body}
-          </section>
+          <>
+            <div className="fixed inset-0 z-30 bg-black/30" aria-hidden data-testid="chat-scrim" onClick={() => setSheet(false)} />
+            <section
+              role="dialog" aria-modal="true" aria-label="Chat" data-testid={`${testId}-sheet`}
+              className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t bg-background p-3 pt-1 shadow-[var(--shadow-sheet)]"
+            >
+              <div className="relative mb-1 flex h-11 shrink-0 items-center justify-center">
+                <div className="h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden />
+                <Button variant="ghost" size="icon" className="absolute right-0 top-0 size-11" aria-label="Close the chat" data-testid="chat-sheet-close" onClick={() => setSheet(false)}>
+                  <XIcon />
+                </Button>
+              </div>
+              {body}
+            </section>
+          </>
         )}
       </>
     )
@@ -81,11 +97,12 @@ export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phon
     const unread = messageCount > seen
     return (
       <button
-        type="button" data-testid="chat-tab" aria-expanded={false} aria-label={unread ? 'Open the chat, a new answer' : 'Open the chat'} onClick={open}
+        type="button" data-testid="chat-tab" aria-expanded={false} aria-label={unread ? `Open ${tabLabel.toLowerCase()}, a new answer` : `Open ${tabLabel.toLowerCase()}`} onClick={open}
         className="fixed right-0 top-1/3 z-30 flex flex-col items-center gap-2 rounded-l-xl border border-r-0 bg-card px-2 py-3 text-sm font-medium shadow-md outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       >
         <MessageSquareIcon className="size-4" aria-hidden />
-        <span className="[writing-mode:vertical-rl]">Chat</span>
+        <span className="[writing-mode:vertical-rl]">{tabLabel}</span>
+        {tabCount > 0 && <span data-testid="chat-tab-count" className="rounded-full bg-brand px-1.5 text-xs text-white">{tabCount}</span>}
         {unread && <span data-testid="chat-unread" className="size-2 rounded-full bg-brand" aria-hidden />}
       </button>
     )
