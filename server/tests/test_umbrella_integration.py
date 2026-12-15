@@ -308,6 +308,10 @@ def test_the_board_puts_the_umbrella_where_its_final_stage_is_and_counts_the_sub
         integration.save_state(h.engine, UMBRELLA, {**st, "phase": "stuck"})
         card, _ = umbrella_card()
         assert card.column == "failed" and card.final_pr.state == "stuck"
+        _edit_runs(h, kind="umbrella", status="waiting")  # the umbrella run waits at a review node: Review, with Check again on the card
+        card, _ = umbrella_card()
+        assert card.column == "review" and card.final_pr.state == "stuck"
+        _edit_runs(h, kind="review", status="succeeded")
         integration.save_state(h.engine, UMBRELLA, {**st, "phase": "closing"})
         card, _ = umbrella_card()
         assert card.column == "done" and card.merge_group and card.final_pr.state == "merged"
@@ -497,12 +501,17 @@ def test_the_review_mark_gates_the_final_pr(tmp_path):
         card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == UMBRELLA)
         assert card.run is not None and card.run.seq == rec.seq, f"the card's run is not the one edited: {card.run}"
         _edit_runs(h, risk={"level": "high"})
-        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
-        assert out.pr == final.number and out.outcome == "needs_review"
+        # every level needs the mark: the outcome must not depend on which risk a run row carries
+        every_level = {"low": "review", "medium": "review", "high": "review"}
+        out = await asyncio.to_thread(_run_line, h, levels=every_level)
+        assert out.pr == final.number and out.outcome == "needs_review", out
         assert h.gh.get_pr(final.number).state == "open"
         await asyncio.to_thread(merge_manager.mark_reviewed, h.engine, h.gh, UMBRELLA, "default")
-        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
-        assert out.outcome == "merging"
+        assert integration.phase_of(h.engine, UMBRELLA) == "merging"
+        card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == UMBRELLA)
+        assert card.run is not None and card.run.seq == rec.seq and card.run.status == "succeeded", f"card run: {card.run}"
+        out = await asyncio.to_thread(_run_line, h, levels=every_level)
+        assert out.outcome == "merging", out
         await wait_for(lambda: h.gh.get_pr(final.number).state == "merged")
         await wait_for(lambda: not h.rt._stages)  # noqa: SLF001
         await h.rt.stop()
