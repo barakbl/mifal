@@ -13,6 +13,7 @@ import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { useBrief, useOptionsPlan, useProposeDirections, useStartOptions } from './hooks'
 import { nextRadioIndex } from './roving'
+import { pickedCount } from './questions'
 import { activeOptions, canAfford, DEFAULT_OPTIONS, DIRECTIONS_CAP_USD, directionsValid, estimate, MAX_OPTIONS, MIN_BUILD_CAP_USD } from './options'
 
 const blank = (): DirectionDraft => ({ name: '', direction: '' })
@@ -22,7 +23,7 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
 }) {
   const parked = state.status === 'waiting'
   const brief = useBrief(number, parked)
-  const [count, setCount] = useState(DEFAULT_OPTIONS)
+  const [count, setCount] = useState(() => (rebuild ? null : pickedCount(number)) ?? DEFAULT_OPTIONS) // Start's pick
   const [replacing, setReplacing] = useState(false)
   const [drafts, setDrafts] = useState<DirectionDraft[]>(() => Array.from({ length: MAX_OPTIONS }, blank))
   // a rebuild starts from the directions of the active round, not from a blank form (seeded once, when the plan has loaded)

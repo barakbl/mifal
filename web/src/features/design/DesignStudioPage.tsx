@@ -108,7 +108,7 @@ function SplitIntoTickets({ number, approved, unanswered, open, setOpen, onDone 
         <p data-testid="finish-blockers" className="mt-1 text-sm text-status-warn-text md:max-w-64">
           <a href="#open-questions" data-testid="finish-blockers-link" className="underline underline-offset-2">
             {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered
-          </a>: answer each, or set it to &quot;Coder decides&quot;.
+          </a>: answer each, or set it to &quot;Designer decides&quot;.
         </p>
       )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
@@ -260,9 +260,12 @@ export default function DesignStudioPage() {
         <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem]' : 'space-y-4'}>
           <div className="min-w-0 space-y-4 max-md:order-2">
             {shellOn && <StepHeading step={shown} />}
-            {parked && (!shellOn || shown === 'brief') && <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />}
-            {parked && (!shellOn || shown === 'brief') && <OpenQuestions number={number} />}
-            {/* stub: "Skip questions (designer decides)" (R71) waits on the Brief step ticket (#946) */}
+            {parked && (!shellOn || shown === 'brief') && (
+              <div className="grid items-start gap-4 lg:grid-cols-2">
+                <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />
+                <OpenQuestions number={number} />
+              </div>
+            )}
             {shellOn && shown === 'finish' && (
               <p data-testid="finish-guide" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 Use <strong className="font-medium text-foreground">Finish design</strong> at any time. The popup lists what is still missing and fixes it right there.

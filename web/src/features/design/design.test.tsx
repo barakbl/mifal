@@ -17,7 +17,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
   return { ...mod, api: {
     getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(), listPins: vi.fn(),
-    addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn(),
+    addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), grillFinish: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), getDesign: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(), listRepos: vi.fn(),
     getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
@@ -49,6 +49,7 @@ function renderPage(path = '/r/test/design/9') {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  window.sessionStorage.clear()
   m.getOptionsPlan.mockResolvedValue({ rounds: [], current: 0, picked: null, brief_changed: false, build_cap_usd: 5 })
 })
 
@@ -221,7 +222,54 @@ describe('BriefPanel', () => {
     m.getBrief.mockResolvedValue(brief({ markdown: '' }))
     renderPage()
     expect(await screen.findByTestId('brief-start')).toBeInTheDocument()
-    expect(screen.getByTestId('brief-grill')).toBeDisabled()
+    expect(screen.getByTestId('start-go')).toBeDisabled()
+    expect(screen.getByTestId('start-hint')).toHaveTextContent('Describe the idea to start.')
+  })
+
+  it('Skip questions writes the brief without answers and leaves every open question to the designer', async () => {
+    m.getDesign.mockResolvedValue(state({ title: 'Saved searches' }))
+    m.getBrief.mockResolvedValue(brief({ markdown: '', approved: false }))
+    m.grillFinish.mockResolvedValue({
+      summary: '', suggestions: [], proposal_draft: null, proposal_graph: null,
+      brief: { title: 'Saved searches', goals: ['Find fast'], users: [], screens: [], data_shown: [], constraints: [], out_of_scope: [], open_questions: ['Who may edit?', 'How long?'], has_ui: true },
+    })
+    m.saveBrief.mockResolvedValue(brief({ markdown: 'x', approved: false }))
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('grill-full')).toHaveAttribute('aria-pressed', 'true')
+    await user.type(screen.getByTestId('brief-description'), 'Save a board filter')
+    await user.click(screen.getByTestId('grill-skip'))
+    expect(screen.getByTestId('grill-skip')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('count-3'))
+    expect(screen.getByTestId('count-3')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('start-go'))
+    await waitFor(() => expect(m.saveBrief).toHaveBeenCalled())
+    expect(m.grillFinish.mock.calls[0][1].answers).toEqual([])
+    const saved = m.saveBrief.mock.calls[0][2].markdown as string
+    expect(saved).toContain('## Answers\n- Who may edit? → Coder decides\n- How long? → Coder decides\n')
+    expect(window.sessionStorage.getItem('mifal.design.count.9')).toBe('3')
+  })
+
+  it('shows a draft brief with its Draft badge, Approve brief and the questions beside it', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief({ approved: false, markdown: '# T\n\n## Open questions\n- Who?\n' }))
+    renderPage()
+    expect(await screen.findByTestId('brief-draft')).toHaveTextContent('Draft')
+    expect(screen.getByTestId('brief-next')).toHaveTextContent('1 question is open')
+    expect(screen.getByTestId('brief-approve')).toHaveTextContent('Approve brief')
+    expect(screen.getByTestId('open-questions')).toBeInTheDocument()
+  })
+
+  it('offers Undo edit and Approve again once an approved brief is edited', async () => {
+    m.getDesign.mockResolvedValue(state())
+    m.getBrief.mockResolvedValue(brief({ approved: true }))
+    const user = userEvent.setup()
+    renderPage('/r/test/design/9?step=brief')
+    await user.type(await screen.findByTestId('brief-text'), 'more')
+    expect(screen.getByTestId('brief-changed')).toHaveTextContent('Edited after approval')
+    expect(screen.getByTestId('brief-approve')).toHaveTextContent('Approve again')
+    await user.click(screen.getByTestId('brief-undo'))
+    expect(screen.getByTestId('brief-approved')).toBeInTheDocument()
   })
 
   it('prefills "What should it do?" from the issue body and keeps an emptied box empty', async () => {
