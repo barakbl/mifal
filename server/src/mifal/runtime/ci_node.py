@@ -120,7 +120,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     if r.stack_on is not None and r.kind in ("issue", "feedback"):
         # The PR targets the blocker's branch: the repo's workflows run for PRs to the base branch, so no check would
         # ever start. CI runs in the merge turn, once the PR is on the base branch (#922).
-        step.summary = f"Stacked on #{r.stack_on}: CI runs once this PR is on the base branch"
+        step.summary = f"Stacked on #{r.stack_on}: CI is not run while stacked; it runs after the PR moves onto the base branch"
         step.ci_heads = [local_head]
         ex._event("info", step.summary, step=step.id, pr=number)
         ex._save()

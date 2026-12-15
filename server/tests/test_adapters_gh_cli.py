@@ -457,9 +457,10 @@ def test_get_and_merge_pr(h):
 def test_update_pr_base_patches_the_pull_request(h):
     h.route("PATCH repos/acme/widgets/pulls/9", {"number": 9})
     h.client().update_pr_base(9, "main")
-    patch = h.log()[-1]
-    assert (patch["method"], patch["path"]) == ("PATCH", "repos/acme/widgets/pulls/9")
-    assert json.loads(patch["stdin"]) == {"base": "main"}
+    patches = [e for e in h.log() if e["method"] == "PATCH"]
+    assert all(e["path"] == "repos/acme/widgets/pulls/9" for e in patches)
+    # the base change, then close and reopen: `reopened` is what starts the PR's CI for the new base (#922)
+    assert [json.loads(e["stdin"]) for e in patches] == [{"base": "main"}, {"state": "closed"}, {"state": "open"}]
 
 
 def test_update_pr_body_patches_the_pull_request(h):

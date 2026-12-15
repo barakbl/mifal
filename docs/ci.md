@@ -360,9 +360,8 @@ GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflict
 ### Stacked runs and conflicts (#579)
 
 - **No wait while stacked (#922).** A run still stacked on an open blocker pushes and opens its PR against the blocker's
-  branch, then passes the CI step at once ("Stacked on #N: CI runs once this PR is on the base branch"). The repo's
-  workflows run for PRs to the base branch, so no check would ever start. CI runs in the merge turn.
-
+  branch, then passes the CI step at once ("Stacked on #N: CI is not run while stacked; it runs after the PR moves onto the base branch"). The repo's
+  workflows run for PRs to the base branch, so no check would ever start. CI runs in the merge turn: when the Stacker retargets the PR onto the base branch (after the rebase push, which ran while the PR still targeted the blocker's branch), the GitHub adapter closes and reopens the PR. A base change alone fires only `edited`, which starts no `pull_request` workflow; `reopened` does. Merging still waits for green checks.
 - **Restack before CI.** A run stacked on a ticket whose PR was squash-merged is moved onto the base branch before its next
   CI step pushes: `git rebase --onto origin/<base> <parent head>`. Only its own commits remain, the stack is dropped, and
   the PR opens on (or is retargeted to) the base branch. No conflict is needed to trigger it.

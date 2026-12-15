@@ -243,7 +243,7 @@ def test_a_run_stacked_on_an_open_blocker_passes_the_ci_step_at_once_and_says_wh
         assert rb.status == "succeeded", rb.error
         assert rb.stack_on == A and pr_of(h, B).base == f"mifal/issue-{A}"
         (ci,) = [s for s in rb.steps if s.check_kind == "ci" and s.outcome == "pass"]
-        assert f"Stacked on #{A}" in ci.summary and "CI runs once this PR is on the base branch" in ci.summary
+        assert f"Stacked on #{A}" in ci.summary and "CI is not run while stacked; it runs after the PR moves onto the base branch" in ci.summary
         assert ci.ci_heads
         await h.rt.stop()
 

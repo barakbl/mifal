@@ -357,7 +357,13 @@ class GhCliGitHub:
         return self._pr(self._get(self._repo_path(f"pulls/{number}")))
 
     def update_pr_base(self, number: int, base: str) -> None:
-        self._run("PATCH", self._repo_path(f"pulls/{number}"), {"base": base})
+        path = self._repo_path(f"pulls/{number}")
+        self._run("PATCH", path, {"base": base})
+        # A base change fires only `edited`, which starts no `pull_request` workflow, and the rebase push before it
+        # ran while the PR still targeted the blocker's branch (#922). `reopened` does start them, so the PR's CI runs
+        # for the new base in the merge turn.
+        self._run("PATCH", path, {"state": "closed"})
+        self._run("PATCH", path, {"state": "open"})
 
     def update_pr_body(self, number: int, body: str) -> None:
         self._run("PATCH", self._repo_path(f"pulls/{number}"), {"body": body})
