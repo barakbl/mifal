@@ -103,7 +103,7 @@ export function BriefPanel({ number, title, body = '' }: { number: number; title
   }
 
   return (
-    <section aria-label="Design brief" data-testid="brief-panel" className="space-y-3 rounded-xl border bg-card p-3.5 sm:p-4">
+    <section id="brief" aria-label="Design brief" data-testid="brief-panel" className="scroll-mt-20 space-y-3 rounded-xl border bg-card p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">Design brief</h2>
         {saved.approved && !dirty && <span className="rounded-full bg-status-ok/10 px-2 py-0.5 text-xs text-status-ok-text" data-testid="brief-approved">Approved</span>}

@@ -82,7 +82,7 @@ describe('budgetMeter', () => {
 describe('DesignStudioPage', () => {
   it('shows the stage, the live budget and an empty canvas', async () => {
     m.getDesign.mockResolvedValue(state())
-    renderPage()
+    renderPage('/r/test/design/9?step=options')
     await waitFor(() => expect(screen.getByTestId('design-stage')).toHaveTextContent('Stage: Design studio'))
     expect(screen.getByTestId('budget-text')).toHaveTextContent('$2.50 of $10.00')
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2.5')
@@ -93,7 +93,7 @@ describe('DesignStudioPage', () => {
 
   it('renders the latest version of an option in the sandboxed frame', async () => {
     m.getDesign.mockResolvedValue(state({ options: [{ id: 'a', versions: ['v1', 'v2'] }] }))
-    renderPage()
+    renderPage('/r/test/design/9?step=options')
     const frame = await screen.findByTestId('demo-frame')
     expect(frame).toHaveAttribute('src', '/api/repos/test/issues/9/design/demo/a/v2/index.html')
     expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
@@ -204,8 +204,9 @@ describe('BriefPanel', () => {
   it('edits, overrides has-UI and approves with the edited text', async () => {
     m.getDesign.mockResolvedValue(state())
     m.getBrief.mockResolvedValue(brief())
-    m.approveBrief.mockResolvedValue(brief({ approved: true, has_ui: false, comment_url: 'https://github.com/o/r/issues/9#issuecomment-1' }))
-    renderPage()
+    const approvedBrief = brief({ approved: true, has_ui: false, comment_url: 'https://github.com/o/r/issues/9#issuecomment-1' })
+    m.approveBrief.mockImplementation(() => { m.getBrief.mockResolvedValue(approvedBrief); return Promise.resolve(approvedBrief) }) // a refetch (the canvas mounts for a brief with no UI) must see the approval
+    renderPage('/r/test/design/9?step=brief')
     const text = await screen.findByTestId('brief-text')
     await userEvent.type(text, 'more')
     await userEvent.click(screen.getByTestId('brief-has-ui'))
@@ -253,9 +254,8 @@ describe('BriefPanel', () => {
 
   it('shows a failed brief load with a Retry that loads again', async () => {
     m.getDesign.mockResolvedValue(state())
-    // the options setup mounts after the plan loads and asks for the brief again: fail that load too
-    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
-    renderPage()
+    m.getBrief.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(brief())
+    renderPage('/r/test/design/9?step=brief')
     expect(await screen.findByTestId('brief-error')).toHaveTextContent('boom')
     await userEvent.click(within(screen.getByTestId('brief-error')).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('brief-text')).toBeInTheDocument()

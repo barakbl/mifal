@@ -51,11 +51,11 @@ const result = (over: Partial<FinishResult> = {}): FinishResult => ({
   ], ...over,
 })
 
-function renderPage() {
+function renderPage(path = '/r/test/design/9') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/r/test/design/9']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} />
           <Route path="/r/:repo" element={<p>board</p>} />
@@ -513,7 +513,7 @@ describe('the open questions', () => {
     m.getFinishGate.mockResolvedValue(gate({ can_finish: false, blockers: ['1 open question is unanswered: answer each, or set it to "Coder decides".'], open_questions: 1 }))
     m.saveAnswers = vi.fn().mockResolvedValue(brief({ markdown: md }))
     const user = userEvent.setup()
-    renderPage()
+    renderPage('/r/test/design/9?step=brief')
     expect(await screen.findByTestId('open-questions-left')).toHaveTextContent('1 unanswered')
     expect(screen.getByTestId('finish-design')).toBeDisabled()
     expect(screen.getByTestId('finish-blockers')).toHaveTextContent('1 open question is unanswered')
@@ -533,7 +533,7 @@ describe('the open questions', () => {
     m.getBrief.mockResolvedValue(brief({ markdown: '# T\n\n## Open questions\n- Which label source?\n' }))
     m.saveAnswers = vi.fn().mockResolvedValue(brief())
     const user = userEvent.setup()
-    renderPage()
+    renderPage('/r/test/design/9?step=brief')
     await user.click(await screen.findByTestId('question-coder-0'))
     await user.type(screen.getByTestId('question-constraint-0'), 'keep it simple')
     await user.click(screen.getByTestId('question-save-0'))
