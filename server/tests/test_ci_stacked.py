@@ -217,3 +217,47 @@ def test_open_pr_puts_githubs_422_text_in_the_run_failure():
     with pytest.raises(RunFailure) as exc:
         asyncio.run(open_pr(env, rec, "t", "mifal/issue-5"))
     assert "base invalid" in exc.value.message and exc.value.reason == "github_error"
+
+
+def test_a_run_stacked_on_an_open_blocker_passes_the_ci_step_at_once_and_says_why(tmp_path):
+    """No workflow runs for a PR on the blocker's branch, so the step must not wait for checks that never come (#922)."""
+    async def main():
+        h = stacked_ci(tmp_path)
+        await h.rt.start()
+        stop = asyncio.Event()
+
+        async def green_on_main() -> None:  # the repo's CI runs for PRs to main only: the blocker's PR gets checks, #3's never
+            while not stop.is_set():
+                for pr in h.gh.state.prs:
+                    if pr.base == "main" and not h.gh.list_checks(pr.head_sha):
+                        h.gh.set_checks(pr.head_sha, [GhCheck(name="server", state="success", url="")])
+                await asyncio.sleep(0.005)
+
+        task = asyncio.create_task(green_on_main())
+        try:
+            await h.run_to_idle(120)
+        finally:
+            stop.set()
+            await task
+        rb = h.record(B)
+        assert rb.status == "succeeded", rb.error
+        assert rb.stack_on == A and pr_of(h, B).base == f"mifal/issue-{A}"
+        (ci,) = [s for s in rb.steps if s.check_kind == "ci" and s.outcome == "pass"]
+        assert f"Stacked on #{A}" in ci.summary and "CI runs once this PR is on the base branch" in ci.summary
+        assert ci.ci_heads
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_no_ci_reasons_name_a_non_main_base_before_the_draft_guess():
+    from types import SimpleNamespace
+
+    from mifal.runtime.ci_node import _no_ci_reasons
+
+    pr = SimpleNamespace(base="mifal/issue-873", draft=True, mergeable=True, mergeable_state="clean")
+    why = _no_ci_reasons(pr, [GhCheck(name="x", state="pending", url="u/actions/runs/1/job/2")], "main")
+    assert why.startswith(": the PR targets `mifal/issue-873`, not `main`; the workflows may only run for PRs to `main`")
+    assert why.index("not `main`") < why.index("draft")
+    on_main = SimpleNamespace(base="main", draft=True, mergeable=True, mergeable_state="clean")
+    assert "targets" not in _no_ci_reasons(on_main, [], "main")
