@@ -12,7 +12,7 @@ import { describedBy, NumberField, SettingRow, useFieldIds } from './fields'
 import type { FormErrors, FormValues } from './forms'
 import { SectionCard } from './layout'
 import { MODEL_PRESETS } from './model'
-import { INHERIT, LEVELS, levelKey, MANAGER_NUMS, type ManagerNum, type ManagerScope } from './managerForm'
+import { EFFORTS, INHERIT, LEVELS, levelKey, MANAGER_NUMS, type ManagerNum, type ManagerScope } from './managerForm'
 
 const CUSTOM = 'custom'
 const GROUPS = ['Run', 'CI & merge', 'Board', 'Follow-up', 'Questions'] as const
@@ -132,6 +132,30 @@ function TextField({ field, label, help, scope, values, set, errors, inherited }
   )
 }
 
+function EffortField({ field, label, help, scope, values, set, inherited }: {
+  field: 'effort' | 'escalation_effort'; label: string; help: string; inherited?: string
+} & Omit<Props, 'inherited' | 'errors'>) {
+  const f = useFieldIds()
+  const key = `mgr_${field}`
+  const value = values[key] ?? ''
+  const items = [
+    ...(scope === 'repo' ? [{ value: INHERIT, label: `Inherit (${inherited ?? '…'})` }] : []),
+    ...EFFORTS.map((e) => ({ value: e as string, label: e[0].toUpperCase() + e.slice(1) })),
+  ]
+  return (
+    <SettingRow label={label} htmlFor={f.id} descId={f.descId} testId={`row-mgr-${field}`} help={help}>
+      <PickSelect
+        id={f.id}
+        testId={`settings-mgr-${field}`}
+        describedby={describedBy(f.descId, true, false)}
+        value={value === '' ? INHERIT : value}
+        items={items}
+        onChange={(v) => set(key, v === INHERIT ? '' : v)}
+      />
+    </SettingRow>
+  )
+}
+
 function NumField({ spec, scope, values, set, errors, inherited }: { spec: ManagerNum; inherited?: number } & Omit<Props, 'inherited'>) {
   const f = useFieldIds()
   const key = `mgr_${spec.key}`
@@ -211,6 +235,8 @@ export function ManagerSection({ scope, values, set, errors, inherited }: Props)
         help="Once a day, at the first sweep after 08:00 UTC, one inbox item (and a Telegram message) says what the manager handled alone yesterday, how many problems wait now and what it cost. Off by default." />
       <TextField field="model" label="Model" help="The model that analyses a problem." inherited={inherited?.model} {...common} />
       <TextField field="escalation_model" label="Escalation model" help="Asked when the first answer is unsure, or the owner already said no to the first." inherited={inherited?.escalation_model} {...common} />
+      <EffortField field="effort" label="Effort" help="How hard the model thinks. Low rarely opens files; medium reads the code before it names a cause." inherited={inherited?.effort} scope={scope} values={values} set={set} />
+      <EffortField field="escalation_effort" label="Escalation effort" help="The same for the escalation model." inherited={inherited?.escalation_effort} scope={scope} values={values} set={set} />
       <NumField spec={MANAGER_NUMS.daily_cap_usd} inherited={inherited?.daily_cap_usd} {...common} />
       <div data-testid="mgr-actions">
         <div className="px-4 pb-1 pt-4 sm:px-5">

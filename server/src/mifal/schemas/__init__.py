@@ -153,7 +153,7 @@ from .sandbox_setup import (
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL,
-    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
+    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, ManagerEffort, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -223,7 +223,7 @@ __all__ = [
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "SuggestBoardRequest", "SuggestBoardResponse", "CreatedIssues", "CreateBatchOptions",
     "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
     "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_MANAGER_ESCALATION_MODEL", "DEFAULT_MANAGER_MAX_AUTO", "DEFAULT_MANAGER_MODEL",
-    "DEFAULT_MANAGER_STUCK_FACTOR", "DEFAULT_MANAGER_SWEEP_S", "ManagerLevel", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
+    "DEFAULT_MANAGER_STUCK_FACTOR", "DEFAULT_MANAGER_SWEEP_S", "ManagerLevel", "ManagerEffort", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
     "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",
     "DetectedCommand", "DiffFileStat", "DoctorCheck", "DoctorReport", "DraftChatMessage",

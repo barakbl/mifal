@@ -531,6 +531,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),
                     action=str(o.get("action")), recommended=i == recommended, draft=_draft_of(o),
+                    unable=str(o["unable"]) if o.get("unable") else None,
                 )
                 for i, o in enumerate(options) if isinstance(o, dict)
             ],

@@ -16,6 +16,7 @@ inherits the global value, and `levels` lists only the actions the repo changes.
 |---|---|
 | `enabled` | off |
 | `model` / `escalation_model` | `claude-sonnet-5-5` / `claude-opus-5-5` |
+| `effort` / `escalation_effort` | `medium` / `medium` (`low`, `medium` or `high`: how hard each model thinks; at `low` it rarely opens files) |
 | `daily_cap_usd` | 5 (the agent's budget per UTC day and repo; 0 = no agent calls) |
 | `sweep_interval_s` | 300 |
 | `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
@@ -26,7 +27,7 @@ It is off for every repo except mifal's own (`barakbl/mifal`): `profile.migrate_
 true` there once at the runtime's start (a marker in the repo's `.migrations` folder, written either way, so a person who
 turns it off keeps it off). While it is off the loop reads and writes nothing. It is re-read on every sweep, so turning
 it on takes effect within one sweep interval (or at the next attention event). An unknown level, an action that is not in
-the catalog, a negative cap or a bad model name is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
+the catalog, a negative cap or a bad model name or effort is a 422 on `PUT /api/settings` and `PUT /api/repos/<repo>/settings`.
 
 ## The loop
 

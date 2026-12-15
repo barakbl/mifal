@@ -140,6 +140,33 @@ def test_both_calls_are_recorded_with_tokens_and_cost(tmp_path):
     go(main())
 
 
+def test_each_call_carries_the_configured_effort(tmp_path):
+    async def main():
+        h, _, spy, _ = failing_harness(tmp_path, reply=lambda r: decision(escalate=r.model == SONNET))
+        await failed_ticket(h)
+        save_repo_settings(h.project, RepoSettings(manager=ManagerSettings(
+            enabled=True, daily_cap_usd=5, levels={n: "suggest" for n in ACTION_NAMES}, effort="high", escalation_effort="low")))
+        sweep_once(h.rt)
+        await agent.decide_pending(h.rt)
+        assert [(r.model, r.effort) for r in spy.calls] == [(SONNET, "high"), (OPUS, "low")]
+        await h.rt.stop()
+
+    go(main())
+
+
+def test_the_effort_defaults_to_medium(tmp_path):
+    async def main():
+        h, _, spy, _ = failing_harness(tmp_path, reply=lambda r: decision(escalate=r.model == SONNET))
+        await failed_ticket(h)
+        switch_on(h.project)
+        sweep_once(h.rt)
+        await agent.decide_pending(h.rt)
+        assert [r.effort for r in spy.calls] == ["medium", "medium"]
+        await h.rt.stop()
+
+    go(main())
+
+
 def test_the_escalate_flag_goes_to_opus_too(tmp_path):
     async def main():
         h, _, spy, _ = failing_harness(tmp_path, reply=lambda r: decision(escalate=r.model == SONNET))

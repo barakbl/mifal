@@ -30,6 +30,7 @@ class AttentionOption(BaseModel):
     action: str
     recommended: bool = False
     draft: str | None = None  # the answer text of an `answer` option: "Write my own" starts from it
+    unable: str | None = None  # why this option cannot fix the cause (the manager kept it, marked, and does not recommend it)
 
 
 class AttentionPromotion(BaseModel):

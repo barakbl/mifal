@@ -12,6 +12,8 @@ export type TldrStyle = 'technical' | 'human'
 
 export type ManagerLevel = 'off' | 'suggest' | 'auto'
 
+export type ManagerEffort = 'low' | 'medium' | 'high'
+
 /** The board manager's global defaults and, once resolved, a repo's effective values (docs/manager.md). */
 export interface ManagerDefaults {
   enabled: boolean
@@ -19,6 +21,9 @@ export interface ManagerDefaults {
   levels: Record<string, ManagerLevel>
   model: string
   escalation_model: string
+  /** how hard each model thinks: low, medium or high */
+  effort: ManagerEffort
+  escalation_effort: ManagerEffort
   /** the agent's budget per UTC day and repo, in USD */
   daily_cap_usd: number
   sweep_interval_s: number
@@ -36,6 +41,8 @@ export interface ManagerOverrides {
   levels?: Record<string, ManagerLevel>
   model?: string | null
   escalation_model?: string | null
+  effort?: ManagerEffort | null
+  escalation_effort?: ManagerEffort | null
   daily_cap_usd?: number | null
   sweep_interval_s?: number | null
   stuck_factor?: number | null
