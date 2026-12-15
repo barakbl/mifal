@@ -604,7 +604,9 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
 
 ### Design acceptance
 
-The umbrella Finish makes does not close when its last ticket does. A design acceptance run walks the transitions of `flows.json` in the real app, compares the app's screenshots with the design's, and either closes the umbrella or opens one fix ticket (docs/workflows.md, "Design acceptance").
+The umbrella Finish makes does not close when its last ticket does. A design acceptance run walks the transitions of `flows.json` in the real app, compares the app's screenshots with the design's, and either closes the umbrella or opens one fix ticket (docs/workflows.md, "Design acceptance"). A design with no `flows.json` (one screen whose states change in place) still gets the check when it has `screenshots/index.json`: the walk is skipped and every state is shot and compared. An umbrella that is not checked (no design folder on main, or the setting off) gets one comment saying why before it closes (#940).
+
+Finish design also warns when the chosen board's workflow has no Spec review, the step that compares the built screenshots with the design: "This workflow has no Spec review: the result will not be compared with the design". Its "Add Spec review" button publishes a new version of that workflow with the step (docs/workflows.md, "Spec review"). A design ticket that runs on such a workflow shows the same warning on the run page and in the status comment.
 
 ## Several options
 

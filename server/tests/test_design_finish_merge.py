@@ -151,7 +151,8 @@ def test_the_split_editor_offers_only_dev_workflows_and_defaults_to_the_first(mo
 
     def finisher(active):
         runtime = SimpleNamespace(active_workflows=lambda: active, ports=SimpleNamespace(git=None))
-        request = SimpleNamespace(state=SimpleNamespace(ctx=SimpleNamespace(runtime=runtime)))
+        store = SimpleNamespace(active=lambda i: None, latest=lambda i: None)
+        request = SimpleNamespace(state=SimpleNamespace(ctx=SimpleNamespace(runtime=runtime, workflows=store)))
         monkeypatch.setattr(design_routes, "_reviewer", lambda r: SimpleNamespace(b=None, studio=None))
         return design_routes._finisher(request)
 

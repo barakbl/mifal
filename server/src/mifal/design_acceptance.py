@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import signal
 import tempfile
 import urllib.request
@@ -123,19 +124,55 @@ _ACTIVE: set[tuple[str, int]] = set()
 
 # -- the design of an umbrella -----------------------------------------------------------------------------------
 
-def design_ref_of(rt: Runtime, body: str) -> str | None:
-    """`12-saved-filters` for an umbrella whose body says `Design: #12` and whose repo has `docs/design/12-*/flows.json`;
-    None for any other umbrella (it closes as before)."""
-    import re
+SCREENSHOTS_INDEX = Path("screenshots") / "index.json"
+_MARKER_RE = re.compile(r"^Design: #(\d+)\s*$", re.M)
+NOT_CHECKED_MARKER = "<!-- mifal:design-acceptance-skipped -->"
 
-    m = re.search(r"^Design: #(\d+)\s*$", body or "", re.M)
-    if m is None:
+
+def design_number_of(body: str) -> int | None:
+    """N for an umbrella whose body says `Design: #N`; None for any other body."""
+    m = _MARKER_RE.search(body or "")
+    return int(m.group(1)) if m else None
+
+
+def design_ref_of(rt: Runtime, body: str) -> str | None:
+    """`12-saved-filters` for an umbrella whose body says `Design: #12` and whose repo has a `docs/design/12-*` folder with
+    `flows.json` or `screenshots/index.json` (a one-screen design has no flows, but its states are still compared);
+    None for any other umbrella (it closes as before)."""
+    number = design_number_of(body)
+    if number is None:
         return None
     base = rt.project.root / "docs" / "design"
-    for folder in sorted(base.glob(f"{m.group(1)}-*")):
-        if (folder / FLOWS_JSON).is_file():
+    for folder in sorted(base.glob(f"{number}-*")):
+        if (folder / FLOWS_JSON).is_file() or (folder / SCREENSHOTS_INDEX).is_file():
             return folder.name
     return None
+
+
+def unchecked_reason(rt: Runtime, body: str, enabled: bool) -> str | None:
+    """Why a `Design: #N` umbrella is not checked, or None when it is checked (or is no design umbrella)."""
+    number = design_number_of(body)
+    if number is None:
+        return None
+    if not enabled:
+        return "design acceptance is off in the settings"
+    if design_ref_of(rt, body) is None:
+        return f"there is no `docs/design/{number}-*` folder with screenshots or flows on main"
+    return None
+
+
+async def _say_not_checked(rt: Runtime, gh: GitHub, number: int, reason: str) -> None:
+    """One comment on the umbrella saying why it closes unchecked (a failure is logged: it never blocks the close)."""
+    try:
+        detail = await asyncio.to_thread(gh.get_issue, number)
+        if any(NOT_CHECKED_MARKER in (getattr(c, "body", c) or "") for c in (detail.comments or [])):
+            return
+        await asyncio.to_thread(
+            gh.create_comment, number,
+            f"{NOT_CHECKED_MARKER}\nThe design of this umbrella was not checked against the result: {reason}. It closes without it.",
+        )
+    except Exception:  # noqa: BLE001 - a courtesy
+        log.warning("could not comment that umbrella #%s was not checked", number, exc_info=True)
 
 
 def _key(number: int) -> str:
@@ -211,9 +248,12 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
 
     ref = design_ref_of(rt, umbrella.body)
     settings = load_settings(rt.project)
-    if ref is None or not settings.design_acceptance:
-        return True
     number = umbrella.number
+    if ref is None or not settings.design_acceptance:
+        reason = unchecked_reason(rt, umbrella.body, settings.design_acceptance)
+        if reason is not None:
+            await _say_not_checked(rt, gh, number, reason)
+        return True
     from .runtime.umbrella import _signature
 
     sig = _signature(subs)
@@ -378,8 +418,12 @@ def _link(rt: Runtime, path: Path) -> str:
 def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding], out: Path) -> str:
     lines = [
         ACCEPTANCE_MARKER, f"### Design acceptance of #{number}: passed", "",
-        f"All {len(walk.flows)} transition(s) of the flow map were reached"
-        + (f" and {len(walk.shots)} screenshot(s) were compared with the design." if walk.shots else "."),
+        (
+            f"All {len(walk.flows)} transition(s) of the flow map were reached"
+            + (f" and {len(walk.shots)} screenshot(s) were compared with the design." if walk.shots else ".")
+            if walk.flows
+            else f"No flow map: only the {len(walk.shots)} screenshot(s) were compared with the design."
+        ),
         "", f"Screenshots (files on the machine that runs mifal): {_link(rt, out)}", "",
     ]
     lines += [f"- ✓ {f.title}" for f in walk.flows]

@@ -404,7 +404,7 @@ class DesignFinisher:
 
     def __init__(
         self, reviewer: DesignReview, *, git: Any = None, workflows: list[str] | None = None,
-        default_workflow: str | None = None,
+        default_workflow: str | None = None, no_spec_review: list[str] | None = None,
     ) -> None:
         self.rv = reviewer
         self.b = reviewer.b
@@ -412,6 +412,7 @@ class DesignFinisher:
         self.git = git
         self.workflows = workflows or []
         self.default_workflow = default_workflow
+        self.no_spec_review = no_spec_review or []
 
     # -- context -------------------------------------------------------------------------------------
 
@@ -684,7 +685,7 @@ class DesignFinisher:
         proposal = SplitProposal(
             tickets=self._fallback(c), umbrella_title=f"Design: {c.brief.title}"[:200], design_path=c.path,
             has_ui=c.has_ui, files=[],
-            workflows=self.workflows, default_workflow=self.default_workflow, flows=c.flows, flows_note=c.flows_note,
+            workflows=self.workflows, default_workflow=self.default_workflow, no_spec_review=self.no_spec_review, flows=c.flows, flows_note=c.flows_note,
             requirements=c.requirements,
         )
         self._own(c, proposal.tickets)

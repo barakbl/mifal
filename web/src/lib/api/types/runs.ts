@@ -195,6 +195,8 @@ export interface RunRecord {
   /** phase 5: finished waits at User reviews and the start of the current wait; duration_ms excludes both */
   waited_ms?: number
   waiting_since?: string | null
+  /** #940: notes for the owner, e.g. a design ticket on a workflow with no Spec review */
+  warnings?: string[]
   frontier: Activation[]
   joins: Record<string, JoinState>
   retries: Record<string, number>

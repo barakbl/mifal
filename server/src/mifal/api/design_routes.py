@@ -577,7 +577,29 @@ def _finisher(request: Request) -> DesignFinisher:
     metas = runtime.active_workflows()
     devs = [m for m in metas if m.type == "dev"] or metas  # tickets are built by a dev workflow, not the designer
     default = devs[0].id if devs else None
-    return DesignFinisher(_reviewer(request), git=runtime.ports.git, workflows=[m.id for m in devs], default_workflow=default)
+    from ..profile import workflows_without_spec_review
+
+    ids = [m.id for m in devs]
+    return DesignFinisher(
+        _reviewer(request), git=runtime.ports.git, workflows=ids, default_workflow=default,
+        no_spec_review=workflows_without_spec_review(ctx_of(request).workflows, ids),
+    )
+
+
+@router.post("/design/workflows/{workflow_id}/spec-review")
+async def add_spec_review_step(workflow_id: str, request: Request) -> dict[str, object]:
+    """Add the Spec review step to the workflow as a new version (#940). Idempotent: `changed` is false when it is there."""
+    from ..profile import add_spec_review
+    from ..workflows import WorkflowNotFound
+
+    ctx = ctx_of(request)
+    try:
+        version, changed = await asyncio.to_thread(add_spec_review, ctx.project, ctx.workflows, workflow_id)
+    except WorkflowNotFound as exc:
+        raise ApiError(404, str(exc), "workflow_not_found") from exc
+    except ValueError as exc:
+        raise ApiError(409, str(exc), "workflow_not_standard") from exc
+    return {"version": version, "changed": changed}
 
 
 @router.post("/issues/{number}/design/split/propose")

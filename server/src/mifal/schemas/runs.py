@@ -414,6 +414,8 @@ class RunRecord(WebRunState):
     net_frozen: bool = False  # #693: a refactor ticket whose area net is ready: the net folder may not change
     migration: bool = False  # the Planner's migration flag, kept for the diff risk
     status_comment_id: int | None = None
+    #: notes the owner should see on the run page and in the status comment (#940: a design ticket with no Spec review)
+    warnings: list[str] = Field(default_factory=list)
     resume_of: RunRef | None = None
     feedback: FeedbackRef | None = None
     explore: ExploreResult | None = None

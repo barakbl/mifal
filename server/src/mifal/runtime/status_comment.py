@@ -73,6 +73,8 @@ def render(record: RunRecord) -> str:
     story = story_markdown(build_story(record))  # the same story as the run page, from the record alone
     if story:
         lines += [story, ""]
+    for warning in record.warnings:
+        lines += [f"> ⚠️ {warning}", ""]
     lines += [_step_line(s, record.base_branch) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""

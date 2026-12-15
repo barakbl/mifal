@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(),
     },
   }
 })
@@ -123,6 +123,26 @@ describe('the finish dialog', () => {
     expect(screen.getByTestId('finish-result')).toHaveTextContent('Ticket #32')
     await user.click(screen.getByTestId('finish-done'))
     expect(await screen.findByText('board')).toBeInTheDocument()
+  })
+
+  it('warns when the chosen workflow has no Spec review and adds the step on a click (#940)', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ no_spec_review: ['default'] }))
+    m.addSpecReview.mockResolvedValue({ version: 7, changed: true })
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('no-spec-review')).toHaveTextContent('This workflow has no Spec review')
+    await user.click(screen.getByTestId('add-spec-review'))
+    await waitFor(() => expect(m.addSpecReview).toHaveBeenCalledWith('test', 'default'))
+    await waitFor(() => expect(screen.queryByTestId('no-spec-review')).toBeNull())
+  })
+
+  it('shows no Spec review warning when the workflow has one', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await screen.findByTestId('split-title-t1')
+    expect(screen.queryByTestId('no-spec-review')).toBeNull()
   })
 
   it('keeps the result on screen when finishing ends the run (the page is no longer parked)', async () => {

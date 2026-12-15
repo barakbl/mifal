@@ -1,5 +1,4 @@
 // Design studio (docs/design-studio.md): mirrors server/src/mifal/schemas/studio.py.
-
 import type { FindingSeverity } from './runs'
 
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
@@ -371,6 +370,7 @@ export interface SplitProposal {
   paused: boolean
   workflows: string[]
   default_workflow: string | null
+  no_spec_review?: string[]
   /** the demo's screen -> screen transitions (empty for a design of one screen) */
   flows: Flow[]
   flows_note: string

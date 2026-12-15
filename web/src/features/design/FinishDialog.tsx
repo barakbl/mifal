@@ -13,7 +13,26 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
-import { useFinishDesign, useProposeSplit } from './hooks'
+import { useAddSpecReview, useFinishDesign, useProposeSplit } from './hooks'
+
+export const SPEC_WARNING = 'This workflow has no Spec review: the result will not be compared with the design (docs/workflows.md, Spec review).'
+
+/** The warning of a chosen workflow with no Spec review, and the button that adds the step (#940). */
+function SpecReviewNote({ workflows, onAdded }: { workflows: string[]; onAdded: (workflow: string) => void }) {
+  const add = useAddSpecReview()
+  if (workflows.length === 0) return null
+  return (
+    <div role="status" data-testid="no-spec-review" className="flex flex-wrap items-center gap-2 rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
+      <span className="min-w-0 flex-1 break-words">{SPEC_WARNING}{workflows.length > 1 || workflows[0] !== 'default' ? ` (${workflows.join(', ')})` : ''}</span>
+      <Button
+        variant="outline" size="sm" className="max-md:h-11" disabled={add.isPending} data-testid="add-spec-review"
+        onClick={() => void (async () => { for (const w of workflows) { try { await add.mutateAsync(w); onAdded(w) } catch { return } } })()}
+      >
+        {add.isPending ? 'Adding…' : 'Add Spec review'}
+      </Button>
+    </div>
+  )
+}
 
 /** Whole seconds since `active` became true (0 while it is false). */
 function useElapsed(active: boolean): number {
@@ -398,6 +417,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   const [docsPr, setDocsPr] = useState(true)
   const [umbrella, setUmbrella] = useState('')
   const [result, setResult] = useState<FinishResult | null>(null)
+  const [specAdded, setSpecAdded] = useState<string[]>([])
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
   const drafting = asking || (!proposal && !askFailed)
   const draftSecs = useElapsed(open && !result && drafting)
@@ -416,6 +436,8 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
   }, [open, proposal, asking, askFailed, ask])
 
   const flowList = proposal?.flows ?? []
+  const noSpec = [...new Set(tickets.map((t) => t.workflow ?? proposal?.default_workflow ?? ''))]
+    .filter((w) => w !== '' && (proposal?.no_spec_review ?? []).includes(w) && !specAdded.includes(w))
   const problems = flowProblems(flowList, tickets)
   const reqList = proposal?.requirements ?? []
   const reqProblems = requirementProblems(reqList, tickets)
@@ -479,6 +501,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
                 {proposal.paused ? 'The run budget is used up, so this is one ticket made from the brief. Edit it, or raise the budget and try again.' : 'The draft failed, so this is one ticket made from the brief. Edit it as you like.'}
               </p>
             )}
+            <SpecReviewNote workflows={noSpec} onAdded={(w) => setSpecAdded((a) => [...a, w])} />
             {tickets.map((t, i) => (
               <TicketCard
                 key={t.key} t={t} index={i} all={tickets} workflows={proposal.workflows} waits={docsPr && proposal.has_ui} flowCount={flowList.length} onChange={(p) => patch(t.key, p)} onBlock={(blocker, on) => blockBy(t.key, blocker, on)}

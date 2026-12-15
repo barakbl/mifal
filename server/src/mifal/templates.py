@@ -11,7 +11,7 @@ from mifal import yamlio
 
 from .agents import InvalidAgentFile, safe_agent_path
 from .config import Project
-from .schemas import CheckNode, Position, WorkflowEdge, WorkflowGraph, WorkflowTemplateInfo
+from .schemas import AgentNode, CheckNode, Position, WorkflowEdge, WorkflowGraph, WorkflowTemplateInfo
 
 _ROOT = ("seeds", "templates")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -155,6 +155,41 @@ def add_ci_node(graph: WorkflowGraph) -> WorkflowGraph | None:
     ):
         if edge_id not in taken:
             out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=label, max_retries=retries))
+    return out
+
+
+SPEC_NODE_ID = "n_rev_spec"
+SPEC_AGENT_FILE = "agent-spec.md"
+
+
+def add_spec_node(graph: WorkflowGraph) -> WorkflowGraph | None:
+    """The graph with the "Spec review" step of the dev template (#606, #940): Run tests --pass--> Spec review --done-->
+    the join. None when nothing changes: the graph has the step already, or it does not have the dev template's `n_tests`
+    and `n_join` (a hand-made graph is left alone)."""
+    from .runtime.spec_review import has_spec_review
+
+    ids = {n.id: n for n in graph.nodes}
+    if has_spec_review(graph) or SPEC_NODE_ID in ids:
+        return None
+    tests, join = ids.get("n_tests"), ids.get("n_join")
+    if not (isinstance(tests, CheckNode) and join is not None and join.type == "join"):
+        return None
+    col = tests.position.x + 448
+    while any(isinstance(n, CheckNode) and n.check_kind in ("contract", "net") and n.position.x == col for n in graph.nodes):
+        col += 448
+    below = max((n.position.y for n in graph.nodes if n.type == "agent" and n.position.x == col), default=None)
+    y = (below + 192) if below is not None else tests.position.y + 880
+    out = graph.model_copy(deep=True)
+    out.nodes.append(AgentNode(
+        id=SPEC_NODE_ID, type="agent", name="Spec review", position=Position(x=col, y=y), agent=SPEC_AGENT_FILE, model=None,
+    ))
+    taken = {e.id for e in out.edges}
+    for edge_id, src, dst, outcome in (
+        ("e_tests_rev_spec", "n_tests", SPEC_NODE_ID, "pass"),
+        ("e_rev_spec_join", SPEC_NODE_ID, "n_join", "done"),
+    ):
+        if edge_id not in taken:
+            out.edges.append(WorkflowEdge(id=edge_id, source=src, target=dst, outcome=outcome, label=None, max_retries=None))
     return out
 
 

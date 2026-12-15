@@ -579,6 +579,8 @@ class SplitProposal(BaseModel):
     paused: bool = False
     workflows: list[str] = Field(default_factory=list)
     default_workflow: str | None = None
+    #: the workflows among `workflows` whose active version has no Spec review (#940)
+    no_spec_review: list[str] = Field(default_factory=list)
     #: the flow map of the demo (empty for a design of one screen) and why it may be incomplete
     flows: list[Flow] = Field(default_factory=list)
     flows_note: str = ""
