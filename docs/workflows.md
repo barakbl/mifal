@@ -651,7 +651,7 @@ Approving switches the umbrella's mode from `separate` to `integrated` (stored i
 | `stuck`, or the final PR closed without merging | **Failed** (**Review** while the umbrella run waits at a review node) | the row and **Check again** |
 | `closing`, `done` | Merge, group Merged | "N/N merged"; the umbrella closes next |
 
-The final PR row shows the states of a normal Merge card (waiting for CI, CI failed and fixing, needs your mark, merging, merged); the PR number links to GitHub. A sub-ticket whose PR merged into the integration branch shows **In branch** (not "Ready to merge") until the final PR merges and it closes as **Merged**; the progress bar follows the same count. The "Run as one on mifal/umbrella-N" chip wraps on a phone instead of being cut off. CI counts in the row show once the merge line takes the final PR (#968); until then it reads "waiting for CI".
+The final PR row shows the states of a normal Merge card (waiting for CI, CI failed and fixing, needs your mark, merging, merged); the PR number links to GitHub. A sub-ticket whose PR merged into the integration branch shows **In branch** (not "Ready to merge") until the final PR merges and it closes as **Merged**; the progress bar follows the same count. The "Run as one on mifal/umbrella-N" chip wraps on a phone instead of being cut off. While the phase is `merging`, the umbrella run reads the final PR's CI checks on each pass and keeps the counts, so the row shows `CI 6/10` and its state. A final PR closed without merging shows as "final checks need you" with **Check again**.
 
 Rollback: turn the umbrellas toggle off, or Undo the action before the first sub-PR merges.
 

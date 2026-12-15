@@ -801,8 +801,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if final_phase in ("merging", "closing"):
             # run as one: the final PR is in the merge line of the base branch, like any PR
             column_id = "done"
-            final_state = _final_pr_state(final_phase, integrated[issue.number].get("ci_state"))
-            group = "merged" if final_state == "merged" else "blocked" if final_state in ("ci_failed", "needs_review") else "line"
+            group = _merge_group("done", card_state, issue.number in line) if merge_on else None
+            if group is None:  # the merge line has no state of the final PR yet: the stored CI read stands in
+                final_state = _final_pr_state(final_phase, integrated[issue.number].get("ci_state"))
+                group = "merged" if final_state == "merged" else "blocked" if final_state in ("ci_failed", "needs_review") else "line"
         elif final_phase == "stuck":
             column_id = column_id if column_id == "review" else "failed"  # Check again is on the card
         elif tracking:
