@@ -14,19 +14,25 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { usePageTitle } from '@/hooks/use-page-title'
 import { HttpError, qk } from '@/lib/api/client'
 import { repoPath, useRepoId } from '@/lib/repo'
-import type { Pin, ScreensState } from '@/lib/api/types'
+import type { ChatMessage, Pin, ScreensState } from '@/lib/api/types'
 import { BriefPanel } from './BriefPanel'
+import { ChatDock } from './ChatDock'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { ChatPanel } from './ChatPanel'
+import { contextBadges, promptsFor } from './chatContext'
 import { OpenQuestions } from './OpenQuestions'
 import { unansweredCount } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { RefineStep } from './RefineStep'
+import { OptionCards } from './OptionCards'
 import { FinishDialog } from './FinishDialog'
 import { FinishPopup, type FinishState } from './FinishPopup'
 import { ApproveGrid } from './ApproveGrid'
 import { Tour, TourButton } from './Tour'
 import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
-import { useBrief, useCloseDesign, useDesign, useFinishGate, useOptionsPlan, usePins, useScreens } from './hooks'
+import { useAddSuggestion, useBrief, useCloseDesign, useDesign, useDesignChat, useFinishGate, useOptionsPlan, usePickOption, usePins, useScreens, useSendChat } from './hooks'
+import { activeOptions, optionJobState, planFromState } from './options'
 import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
 import { FinishChecklist } from './FinishChecklist'
 import { StudioStepper } from './StudioStepper'
@@ -128,6 +134,41 @@ function StepHeading({ step }: { step: StepId }) {
   )
 }
 
+/**
+ * The chat dock of the studio: on every step. The chat is about one version of an option, so before one is built (Brief,
+ * Options) the dock shows its example prompts with the input off and says why.
+ */
+function StudioChat({ number, option, version, step, screen, state, busy, needsPick }: {
+  number: number; option: string | null; version: string; step: StepId; screen: string; state: string; busy: boolean; needsPick: boolean
+}) {
+  const has = option !== null && version !== ''
+  const chat = useDesignChat(number, option ?? '', version, has)
+  const send = useSendChat(number, option ?? '', version)
+  const addSuggestion = useAddSuggestion(number, option ?? '', version)
+  const mobile = useIsMobile()
+  const messages = chat.data?.messages ?? []
+  const add = (m: ChatMessage, i: number, text: string) => {
+    const sg = m.suggestions?.[i]
+    if (!sg) return
+    addSuggestion.mutate({
+      selector: sg.selector ?? '', rx: 0.5, ry: 0.5, text, source: 'chat', screen: sg.screen, state: sg.state, viewport: mobile ? '360' : 'desktop',
+      from_suggestion: { message: m.id, index: i },
+    }, { onSuccess: () => toast.success('Added to the changes list') })
+  }
+  return (
+    <ChatDock badges={contextBadges({ step, screen, state })} messageCount={messages.length} className="rounded-xl border bg-card p-2.5">
+      <ChatPanel
+        className="border-0 p-0 [&_[role=log]]:max-h-[35dvh]"
+        messages={messages} loading={has && chat.isPending} error={chat.isError ? (chat.error instanceof Error ? chat.error.message : 'Could not load the chat') : null}
+        editable={has && !busy && !needsPick} sending={send.isPending} paused={chat.data?.paused ?? false}
+        blocked={needsPick ? 'needsPick' : has ? undefined : 'noVersion'} prompts={promptsFor(step)}
+        onSend={(text, done) => send.mutate({ text }, { onSuccess: done })}
+        onAddSuggestion={add} addingSuggestion={addSuggestion.isPending}
+      />
+    </ChatDock>
+  )
+}
+
 export default function DesignStudioPage() {
   const { issue = '' } = useParams()
   const number = Number(issue)
@@ -159,6 +200,9 @@ export default function DesignStudioPage() {
   const planned = plan.data?.rounds.flatMap((r) => r.options).find((o) => o.id === gateOption)
   const needsPick = builtIds.length > 1 && gateOption === null && !plan.isPending
   const noUi = brief.data?.has_ui === false
+  const planNow = plan.data ?? planFromState(s?.options ?? [])
+  const roundOptions = activeOptions(planNow)
+  const pick = usePickOption(number)
   // the shell: what the step bar and the checklist show comes from the queries the panels already use (same keys: no extra requests)
   const [params] = useSearchParams()
   const { hash } = useLocation()
@@ -174,6 +218,7 @@ export default function DesignStudioPage() {
     openQuestions: unansweredCount(brief.data?.markdown ?? ''),
     planned: (plan.data?.rounds.length ?? 0) > 0 || builtIds.length > 0,
     built: builtIds.length,
+    failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
     hasOption: gateOption !== null,
     busy: s?.jobs.some((j) => j.status === 'running') ?? false,
     building: s?.jobs.some((j) => j.status === 'running' && j.kind === 'build') ?? false,
@@ -197,12 +242,14 @@ export default function DesignStudioPage() {
     const t = window.setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' }), 0)
     return () => window.clearTimeout(t)
   }, [hash, shown])
+  // Options and Build once directions exist: a card per option; Canvas keeps the rest
+  const showCards = shellOn && roundOptions.length > 0 && (shown === 'options' || shown === 'build')
   if (!valid) return <NotFound />
   if (design.error instanceof HttpError && design.error.status === 404) return <NotFound />
   return (
     <div className="min-h-dvh bg-background">
       <SiteHeader />
-      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 max-md:pb-20 sm:px-6">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem><BreadcrumbLink render={<Link to={repoPath(repo)} />}>Board</BreadcrumbLink></BreadcrumbItem>
@@ -260,7 +307,7 @@ export default function DesignStudioPage() {
           <StudioStepper steps={steps} shown={shown} next={nextAction(steps, input)} onSelect={goStep} onFinish={gateOption !== null ? () => setFinishing(true) : undefined} />
         )}
 
-        <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem]' : 'space-y-4'}>
+        <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_19rem]' : 'space-y-4'}>
           <div className="min-w-0 space-y-4 max-md:order-2">
             {shellOn && <StepHeading step={shown} />}
             {parked && (!shellOn || shown === 'brief') && (
@@ -286,6 +333,11 @@ export default function DesignStudioPage() {
                 <span className="min-w-0 flex-1">{design.error instanceof Error ? design.error.message : 'Could not load the design studio.'}</span>
                 <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => void design.refetch()}>Retry</Button>
               </div>
+            ) : s && showCards ? (
+              <OptionCards
+                number={number} state={s} options={roundOptions} picked={roundOptions.some((o) => o.id === picked) ? picked : null}
+                picking={pick.isPending} onPick={(id) => pick.mutate(id)} onRefine={() => goStep('refine')} briefChanged={plan.data?.brief_changed === true}
+              />
             ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && (
               shellOn && shown === 'refine' && gateOption !== null && latest !== ''
                 ? <RefineStep number={number} state={s} option={gateOption} name={planned?.name} direction={planned?.direction} versions={s.options.find((o) => o.id === gateOption)?.versions ?? []} onGo={goStep} />
@@ -294,8 +346,12 @@ export default function DesignStudioPage() {
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
           {shellOn && s && (
-            <div className="max-md:order-1">
+            <div className="space-y-4 max-md:order-1 md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto">
               <FinishChecklist items={checklistItems(input)} hrefFor={itemHref} />
+              <StudioChat
+                number={number} option={gateOption} version={latest} step={shown} screen={params.get('screen') ?? ''} state={params.get('state') ?? ''}
+                busy={input.busy} needsPick={needsPick}
+              />
             </div>
           )}
         </div>

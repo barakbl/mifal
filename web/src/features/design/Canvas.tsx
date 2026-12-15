@@ -11,8 +11,8 @@ import {
   RotateCcwIcon, CheckCircle2Icon, Columns2Icon, Loader2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { OverflowMenu } from './OverflowMenu'
+import { BriefChangedNote, RebuildButtons, RebuildDialog } from './RebuildOptions'
 import { rovingTabs } from './roving'
 import type { Pin, PlannedOption, StudioState } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -402,18 +402,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
               <Columns2Icon /> Side by side
             </Button>
           )}
-          {canRebuild && (
-            <Button
-              variant={plan.brief_changed ? 'default' : 'outline'} size="sm" className="max-md:hidden" data-testid="rebuild-options"
-              onClick={() => setRebuilding(true)}
-            >
-              <RotateCcwIcon /> Rebuild options from brief
-            </Button>
-          )}
-          <OverflowMenu
-            testId="canvas-more-actions" label="Options actions"
-            items={canRebuild ? [{ id: 'rebuild-options', label: 'Rebuild options from brief', icon: <RotateCcwIcon />, onSelect: () => setRebuilding(true) }] : []}
-          />
+          <RebuildButtons briefChanged={plan.brief_changed} canRebuild={canRebuild} onOpen={() => setRebuilding(true)} />
         </div>
       </div>
       {multi && builtActive.length > 1 && (
@@ -421,9 +410,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
           Options side by side need a wider screen. Switch between the options with the tabs.
         </p>
       )}
-      {plan.brief_changed && canRebuild && (
-        <p data-testid="brief-changed-note" className="text-xs text-muted-foreground">The brief changed since these options were built. Rebuild them, or ask for the change in one option.</p>
-      )}
+      <BriefChangedNote show={plan.brief_changed && canRebuild} />
       {earlier.length > 0 && (
         <details data-testid="earlier-rounds" className="rounded-xl border bg-card p-2 text-sm" open={archived}>
           <summary className="cursor-pointer font-medium max-md:py-2">Earlier rounds ({earlier.length})</summary>
@@ -438,15 +425,7 @@ export function Canvas({ number, state }: { number: number; state: StudioState }
           <div className="md:hidden">{body}</div>
         </>
       ) : body}
-      <Dialog open={rebuilding} onOpenChange={setRebuilding}>
-        <DialogContent className="max-h-[92dvh] w-full max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-3xl" data-testid="rebuild-dialog">
-          <DialogHeader>
-            <DialogTitle>Rebuild options from brief</DialogTitle>
-            <DialogDescription>Earlier options and versions stay in history.</DialogDescription>
-          </DialogHeader>
-          <OptionsSetup number={number} state={state} rebuild onStarted={() => { setRebuilding(false); setSel(null) }} />
-        </DialogContent>
-      </Dialog>
+      <RebuildDialog number={number} state={state} open={rebuilding} onOpenChange={setRebuilding} onStarted={() => { setRebuilding(false); setSel(null) }} />
     </div>
   )
 }

@@ -83,3 +83,44 @@ export function planFromState(options: { id: string }[]): OptionsPlan | undefine
     current: 1, picked: options.length === 1 ? options[0].id : null, brief_changed: false, build_cap_usd: BUILD_CAP_USD,
   }
 }
+
+export type OptionCardStatus = 'built' | 'building' | 'waiting' | 'failed' | 'idle'
+
+const buildJobs = (jobs: StudioJob[], id: string) => jobs.filter((j) => j.option === id && j.kind === 'build')
+
+/** The build job that is still on its way: running, or done but its self-check / screenshots are not (the version is not written yet). */
+export function liveBuild(jobs: StudioJob[], id: string): StudioJob | null {
+  return buildJobs(jobs, id).find((j) => j.status === 'running' || j.phase === 'selfcheck' || j.phase === 'screenshots') ?? null
+}
+
+/** One option card: built (has a version), building, waiting for a build slot (others build, this one has not started), failed or idle. */
+export function optionCardStatus(jobs: StudioJob[], id: string, versions: string[], othersBuilding = false): OptionCardStatus {
+  if (liveBuild(jobs, id) || optionJobState(jobs, id) === 'building') return 'building'
+  // the job says succeeded while its self-check runs and the version is not written yet: still building (no second build)
+  if (versions.length === 0 && buildJobs(jobs, id).at(-1)?.status === 'succeeded') return 'building'
+  if (optionJobState(jobs, id) === 'failed') return 'failed'
+  if (versions.length > 0) return 'built'
+  return othersBuilding ? 'waiting' : 'idle'
+}
+
+const PHASE_SHARE: Record<string, number> = { starting: 0.08, working: 0.5, selfcheck: 0.8, screenshots: 0.92, done: 1, failed: 0 }
+
+/** How far a build is, 0 to 1, from the phase the job reports. */
+export function buildProgress(job: Pick<StudioJob, 'phase' | 'status'> | null | undefined): number {
+  if (!job) return 0
+  if (job.phase) return PHASE_SHARE[job.phase] ?? 0.5
+  return job.status === 'succeeded' ? 1 : 0.08
+}
+
+/** Cost so far and the caps held back, over the newest build job of each option. */
+export function buildTotals(jobs: StudioJob[], ids: string[]): { cost: number; cap: number } {
+  let cost = 0
+  let cap = 0
+  for (const id of ids) {
+    const last = buildJobs(jobs, id).at(-1)
+    if (!last) continue
+    cost += last.cost_usd
+    cap += last.cap_usd
+  }
+  return { cost: Math.round(cost * 100) / 100, cap: Math.round(cap * 100) / 100 }
+}

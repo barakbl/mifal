@@ -169,7 +169,8 @@ describe('several options', () => {
     m.getDesign.mockResolvedValue(studio(['a'], { jobs: [job({ option: 'b' })] }))
     renderPage()
     await userEvent.click(await screen.findByTestId('tab-b'))
-    expect(await screen.findByTestId('design-working')).toHaveTextContent('Building B · Cards')
+    expect(await screen.findByTestId('option-status-b')).toHaveTextContent('Building')
+    expect(screen.getByTestId('build-progress-b')).toBeInTheDocument()
   })
 })
 

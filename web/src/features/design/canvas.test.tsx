@@ -106,8 +106,8 @@ describe('building the first options', () => {
     m.getDesign.mockResolvedValue(studio([], { jobs: [job()] }))
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     renderPage()
-    expect(await screen.findByTestId('design-working')).toHaveTextContent('Building Option A')
-    expect(screen.getByTestId('design-working')).toHaveTextContent('up to $5.00')
+    expect(await screen.findByTestId('option-status-a')).toHaveTextContent('Building')
+    expect(screen.getByTestId('build-progress-a')).toHaveTextContent('of $5.00')
     expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })
 
@@ -116,10 +116,10 @@ describe('building the first options', () => {
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     m.buildDesignOption.mockResolvedValue(job({ id: 'j2' }))
     renderPage()
-    const alert = await screen.findByTestId('design-job-failed')
+    const alert = await within(await screen.findByTestId('option-card-a')).findByRole('alert')
     expect(alert).toHaveTextContent('there is no index.html')
     expect(alert).toHaveTextContent('$0.40')
-    await userEvent.click(within(alert).getByTestId('design-job-retry'))
+    await userEvent.click(within(alert).getByTestId('option-retry-a'))
     await waitFor(() => expect(m.buildDesignOption).toHaveBeenCalledWith('test', 9, 'a'))
   })
 
@@ -196,11 +196,10 @@ describe('a built demo', () => {
     await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
   })
 
-  it('shows an empty changes list that points to the focus view, and has no chat here, and Apply is disabled with its hint', async () => {
+  it('shows an empty changes list that points to the focus view, and Apply is disabled with its hint', async () => {
     two()
     renderPage()
     expect(await screen.findByTestId('pins-empty')).toHaveTextContent('full screen')
-    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument()
     expect(screen.getByTestId('apply-changes')).toBeDisabled()
     expect(screen.getByTestId('apply-hint')).toHaveTextContent('Approve changes on the list')
     expect(screen.queryByTestId('pin-mode')).not.toBeInTheDocument()
@@ -269,8 +268,8 @@ describe('a built demo', () => {
     m.getDesign.mockResolvedValue(studio([], { jobs: [job({ status: 'succeeded' })] }))
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     renderPage()
-    expect(await screen.findByTestId('build-finishing')).toBeInTheDocument()
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('option-status-a')).toHaveTextContent('Building')
+    expect(screen.queryByTestId('option-build-a')).not.toBeInTheDocument()
   })
 
   it('an older version is read-only and can be restored as a new version', async () => {

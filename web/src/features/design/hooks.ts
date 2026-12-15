@@ -209,11 +209,12 @@ export function usePatchPin(number: number, option: string, version: string) {
   })
 }
 
-export function useDesignChat(number: number, option: string, version: string) {
+export function useDesignChat(number: number, option: string, version: string, enabled = true) {
   const repo = useRepoId()
   return useQuery<ChatState>({
     queryKey: qk.chat(repo, number, option, version),
     queryFn: () => api.getDesignChat(repo, number, option, version),
+    enabled,
     retry: false,
   })
 }
