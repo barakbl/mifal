@@ -546,7 +546,35 @@ async def _phase_merging(rt: Runtime, number: int, st: dict[str, Any]) -> str:
     if pr.state == "closed":  # closed without merging: nothing else will move it
         _event(rt, number, f"The final PR #{pr.number} was closed without merging: waiting for a person")
         return _set_phase(rt, number, st, "stuck", failure=f"The final PR #{pr.number} was closed without merging.")
+    await _note_final_ci(rt, number, st, pr)
     return "merging"
+
+
+async def _note_final_ci(rt: Runtime, number: int, st: dict[str, Any], pr: Any) -> None:
+    """Keep the final PR's CI progress in the stored state, for the umbrella card (`ci_done`, `ci_total`, `ci_state`:
+    `pending`, `failed`, `green` or `draft`). A read that fails keeps what was stored."""
+    from .ci_node import counted_checks
+
+    gh = rt.ports.github
+    assert gh is not None
+    try:
+        checks = await asyncio.to_thread(gh.list_checks, pr.head_sha) if pr.head_sha else []
+    except (GitHubError, OSError) as exc:
+        log.info("umbrella #%s: could not read the CI checks of PR #%s: %s", number, pr.number, exc)
+        return
+    sel = counted_checks(checks, [])
+    done = sum(1 for c in sel if c.state != "pending")
+    if any(c.state == "failure" for c in sel):
+        ci_state = "failed"
+    elif getattr(pr, "draft", False):
+        ci_state = "draft"
+    elif sel and done == len(sel):
+        ci_state = "green"
+    else:
+        ci_state = "pending"
+    note = {"ci_done": done, "ci_total": len(sel), "ci_state": ci_state}
+    if any(st.get(k) != v for k, v in note.items()):
+        save_state(rt.engine, number, {**state(rt.engine, number), **note})
 
 
 async def _phase_closing(rt: Runtime, number: int, st: dict[str, Any]) -> str:

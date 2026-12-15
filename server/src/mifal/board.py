@@ -801,7 +801,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         if final_phase in ("merging", "closing"):
             # run as one: the final PR is in the merge line of the base branch, like any PR
             column_id = "done"
-            group = _merge_group(column_id, card_state, issue.number in line) or ("merged" if final_phase == "closing" else "line")
+            final_state = _final_pr_state(final_phase, integrated[issue.number].get("ci_state"))
+            group = "merged" if final_state == "merged" else "blocked" if final_state in ("ci_failed", "needs_review") else "line"
         elif final_phase == "stuck":
             column_id = column_id if column_id == "review" else "failed"  # Check again is on the card
         elif tracking:
@@ -993,20 +994,23 @@ def _flag_umbrella_mode(cards: list[BoardCard], integrated: dict[int, dict[str, 
             card.umbrella_mode = "separate"
 
 
-def _final_pr_state(phase: str, merge_state: str | None) -> str:
+def _final_pr_state(phase: str, ci_state: str | None) -> str:
+    """The row's state of the final PR: from the phase, and while it is being merged from the CI read kept in the
+    umbrella's stored state (`_note_final_ci`)."""
     if phase in ("closing", "done"):
         return "merged"
     if phase == "stuck":
         return "stuck"
     if phase == "fixing":
         return "ci_failed"
-    return {"needs_review": "needs_review", "merging": "merging", "train": "merging", "merged": "merged",
-            "checks": "ci_failed", "merge_failed": "ci_failed"}.get(merge_state or "", "waiting_ci")
+    if phase != "merging":
+        return "waiting_ci"  # the CI read is of the PR being merged; before that it may be of an older head
+    return {"failed": "ci_failed", "draft": "needs_review", "green": "merging"}.get(ci_state or "", "waiting_ci")
 
 
 def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]) -> None:
-    """Run as one: the in-branch counts and, once the final PR exists, its row on the umbrella card. The PR's state is
-    read from the card's merge state (`waiting_ci` until that is known); the CI counts stay empty until it has them."""
+    """Run as one: the in-branch counts and, once the final PR exists, its row on the umbrella card. The PR's state and CI
+    counts are read from the umbrella's stored state (`waiting_ci` and no counts until the first read)."""
     for card in cards:
         if card.umbrella_mode != "integrated" or not card.umbrella or not card.tracking:
             continue
@@ -1018,8 +1022,8 @@ def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]
         if phase in ("subs",) or not st.get("pr"):
             continue
         card.final_pr = FinalPr(
-            number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, card.merge_state),  # type: ignore[arg-type]
-            branch=card.umbrella_branch,
+            number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, st.get("ci_state")),  # type: ignore[arg-type]
+            branch=card.umbrella_branch, ci_done=st.get("ci_done"), ci_total=st.get("ci_total"),
         )
 
 

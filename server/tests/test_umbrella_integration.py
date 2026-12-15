@@ -20,6 +20,7 @@ from mifal import merge_manager
 from mifal.db import IssueRow
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime import inspector, integration
+from mifal.runtime.ports import GhCheck
 from mifal.runtime.manager import apply, inspector_apply, store
 from mifal.runtime.runindex import save_record
 from mifal.schemas import InspectorActionOut, InspectorEvidence, PrRef
@@ -292,7 +293,17 @@ def test_the_board_puts_the_umbrella_where_its_final_stage_is_and_counts_the_sub
         card, _ = umbrella_card()
         assert card.column == "done" and card.merge_group in ("line", "blocked")
         assert card.final_pr.number == final.number and card.final_pr.url == final.url
-        assert card.final_pr.state in ("waiting_ci", "merging", "needs_review", "ci_failed")
+        assert card.final_pr.state == "waiting_ci" and not card.final_pr.ci_total
+        for checks, want, group in (
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="pending")], ("waiting_ci", 1, 2), "line"),
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="failure")], ("ci_failed", 2, 2), "blocked"),
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="success")], ("merging", 2, 2), "line"),
+        ):
+            h.gh.set_checks(h.gh.get_pr(final.number).head_sha, checks)
+            assert await integration.advance(h.rt, UMBRELLA) == "merging"
+            card, _ = umbrella_card()
+            got = card.final_pr
+            assert (got.state, got.ci_done, got.ci_total) == want and card.column == "done" and card.merge_group == group
         assert (card.branch_done, card.branch_total) == (2, 2)
         st = integration.state(h.engine, UMBRELLA)
         integration.save_state(h.engine, UMBRELLA, {**st, "phase": "stuck"})
