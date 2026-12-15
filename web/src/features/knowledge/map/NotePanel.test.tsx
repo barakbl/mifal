@@ -39,7 +39,8 @@ describe('Brain map note panel', () => {
     expect(within(panel).getByRole('link', { name: /open in obsidian/i })).toHaveAttribute('href', expect.stringContaining('obsidian://'))
     expect(within(panel).getByText('server/pyproject.toml: uv')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: /sources \(1\)/i })).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: /ask/i })).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /ask about this note/i })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /edit|retire|delete|approve|propose/i })).not.toBeInTheDocument()
   })
 
   it('does not open without a note in the URL', async () => {

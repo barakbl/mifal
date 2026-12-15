@@ -1,4 +1,4 @@
-import type { BrainMap, BrainMapNote, BrainNoteDetail, BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
+import type { BrainAskChat, BrainAskMessage, BrainMap, BrainMapNote, BrainNoteDetail, BrainNote, BrainPendingNote, BrainView, RepoProfile, RepoProfileView, VerifiedCommand } from '@/lib/api/types'
 
 export function pnote(over: Partial<BrainPendingNote> = {}): BrainPendingNote {
   return {
@@ -64,4 +64,12 @@ export function noteDetail(over: Partial<BrainNoteDetail> = {}): BrainNoteDetail
     links_in: [{ src: 'repos/acme/widgets/_hub', dst: 'repos/acme/widgets/gotchas/uv', broken: false }],
     broken: ['?nowhere'], together: [{ id: 'repos/acme/widgets/conventions/c', title: 'Convention C', weight: 2, label: '2 steps' }], same_source: [], same_paths: [], ...over,
   }
+}
+
+export function askMsg(over: Partial<BrainAskMessage> = {}): BrainAskMessage {
+  return { role: 'assistant', content: 'The note still matches the code.', cost_usd: 0.04, proposal: null, proposed: false, at: '2026-12-10T10:00:00Z', ...over }
+}
+
+export function askChat(messages: BrainAskMessage[] = [], over: Partial<BrainAskChat> = {}): BrainAskChat {
+  return { note_id: 'repos/acme/widgets/gotchas/uv', messages, total_cost_usd: messages.reduce((a, m) => a + (m.cost_usd ?? 0), 0), ...over }
 }

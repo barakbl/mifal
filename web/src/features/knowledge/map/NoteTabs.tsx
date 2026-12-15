@@ -108,7 +108,7 @@ export function UsageTab({ d }: { d: BrainNoteDetail }) {
 
 const RC_TONE: Record<string, string> = { confirmed: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300', rewrite: 'border-amber-500/40 text-amber-700 dark:text-amber-300', retire: 'border-red-500/40 text-red-700 dark:text-red-300' }
 
-function Diff({ text }: { text: string }) {
+export function Diff({ text }: { text: string }) {
   return (
     <pre className="max-h-72 overflow-auto rounded-md bg-muted/50 py-2 font-mono text-[11px] leading-snug">
       {text.split('\n').map((l, i) => (

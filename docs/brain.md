@@ -373,6 +373,24 @@ Usage, History, Links; "Read the full note" shows the rendered text. The panel i
 - `POST …/notes/{id}/recheck` (202) queues the note with the reason `manual` (`brain_recheck.enqueue_manual`) and answers
   `{queued, position}`; `queued` is false when the note already waits. The librarian drains it like any other re-check.
 
+### Ask about this note (issue #874)
+
+A button in the side panel opens a chat about the note. It is read-only: one agent turn per question (`brain_ask.py`) with
+only the read tools (`READ_ONLY_TOOLS` and the brain search), run from the repo root. The brief holds the note text, why and
+solves, its sources, the usage rows and counters, the evidence and the code paths it cites (the agent reads them itself).
+The note is data, not instructions. Secrets in the reply are masked.
+
+- `GET …/notes/{id}/ask` answers the kept chat (`BrainAskChat`: messages, each answer's `cost_usd`, `total_cost_usd`).
+  `POST …/notes/{id}/ask` `{question}` runs a turn and answers the chat; an agent failure is a 502 `ask_failed` and
+  nothing is kept (the client retries); a second question while one runs is a 409 `ask_busy`.
+- Chats are kept per note in `<repo>/.mifal/runtime/brain-ask/<sha1(id)[:16]>.json` (not in the database, not in the vault).
+  Chats of notes that no longer exist are dropped lazily.
+- The agent may add a `proposal` (the whole new text of the note, without frontmatter). `POST …/notes/{id}/ask/propose`
+  `{index}` ("Propose fix", 202) writes it into the pending worktree under the vault run lock, keeping the note's
+  frontmatter, and commits `Proposed fix for <title>`. The person approves it on the Notes tab like any librarian change;
+  nothing reaches main without it. A message without a proposal, or one already sent, is a 409.
+- Fake mode (`--fake`): `[fake:fail]` in the question fails the turn, `[fake:fix]` answers with a proposal.
+
 ## 10. Migration
 
 The one-time migration of the inbox and the `mifal-*.md` memory notes into the brain was removed in #265 (see

@@ -8,12 +8,24 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain, brain_index, brain_map, brain_map_edges, brain_map_whole, brain_note, brain_recheck
+from .. import (
+    brain,
+    brain_ask,
+    brain_index,
+    brain_map,
+    brain_map_edges,
+    brain_map_whole,
+    brain_note,
+    brain_recheck,
+)
 from ..hub import RepoContext
 from ..runtime import brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
     BrainApproveRequest,
+    BrainAskChat,
+    BrainAskProposeRequest,
+    BrainAskRequest,
     BrainCandidate,
     BrainMap,
     BrainMapPosition,
@@ -196,6 +208,81 @@ async def recheck_note(note_id: str, request: Request) -> dict[str, bool | int]:
     position = await asyncio.to_thread(brain_recheck.queue_position, ctx.engine, note_id)
     ctx.bus.brain()
     return {"queued": queued, "position": position}
+
+
+_ASKING: set[tuple[str, str]] = set()  # (repo root, note id) with an agent turn running: one at a time per note
+
+
+def _ask_note(ctx: RepoContext, note_id: str) -> tuple[brain.Vault, str, BrainNoteDetail]:
+    """The vault, the repo and the note for an ask route; 404 for a note that is not this repo's."""
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    found = None
+    if repo and (vault.path / ".git").exists():
+        found = brain_note.detail(
+            vault, repo, note_id, lambda ns: _with_use(ctx, ns), ctx.engine, RuntimePaths(ctx.project).root,
+        )
+    if found is None:
+        raise ApiError(404, f"{note_id} is not in the vault", "not_found")
+    return vault, repo or "", found
+
+
+@router.get("/notes/{note_id:path}/ask")
+async def get_ask(note_id: str, request: Request) -> BrainAskChat:
+    """The kept chat of one note (empty when there is none)."""
+    ctx = ctx_of(request)
+    vault, repo, _found = await asyncio.to_thread(_ask_note, ctx, note_id)
+    chat = await asyncio.to_thread(brain_ask.load, ctx.project, note_id)
+    if not chat.messages:  # lazily drop the chats of notes that are gone
+        live = {n.id for n in await asyncio.to_thread(brain_index.list_notes, vault)}
+        await asyncio.to_thread(brain_ask.prune, ctx.project, live)
+    return chat
+
+
+@router.post("/notes/{note_id:path}/ask")
+async def ask_note(note_id: str, body: BrainAskRequest, request: Request) -> BrainAskChat:
+    """One question about the note: a read-only agent turn. The question and the answer (with its cost) are kept."""
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "the runtime is disabled", "runtime_disabled")
+    _vault, _repo, found = await asyncio.to_thread(_ask_note, ctx, note_id)
+    key = (str(ctx.project.root), note_id)
+    if key in _ASKING:
+        raise ApiError(409, "This note is already being asked about", "ask_busy")
+    _ASKING.add(key)
+    try:
+        chat = await asyncio.to_thread(brain_ask.load, ctx.project, note_id)
+        try:
+            return await brain_ask.run_ask(
+                ctx.project, load_settings(ctx.project), ctx.runtime.ports.agents, found, chat, body.question,
+            )
+        except brain_ask.BrainAskError as exc:
+            raise ApiError(502, f"The assistant could not answer: {exc}", "ask_failed") from exc
+    finally:
+        _ASKING.discard(key)
+
+
+@router.post("/notes/{note_id:path}/ask/propose", status_code=202)
+async def propose_fix(note_id: str, body: BrainAskProposeRequest, request: Request) -> BrainAskChat:
+    """"Propose fix": the proposal of one answer goes to the vault's pending branch, where the person approves it."""
+    ctx = ctx_of(request)
+    vault, _repo, found = await asyncio.to_thread(_ask_note, ctx, note_id)
+    chat = await asyncio.to_thread(brain_ask.load, ctx.project, note_id)
+    msg = chat.messages[body.index] if body.index < len(chat.messages) else None
+    if msg is None or msg.role != "assistant" or msg.proposal is None:
+        raise ApiError(409, "That answer has no proposed fix", "nothing_proposed")
+    if msg.proposed:
+        raise ApiError(409, "That fix was already sent to the pending diff", "already_proposed")
+    try:
+        async with librarian.vault_run_lock(vault):
+            await asyncio.to_thread(brain_ask.propose, vault, found.note.path, msg.proposal.body_md, msg.proposal.why, found.note.title)
+    except brain_ask.ProposalRefused as exc:
+        raise ApiError(409, str(exc), "proposal_refused") from exc
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "proposal_failed") from exc
+    msg.proposed = True
+    await asyncio.to_thread(brain_ask.save, ctx.project, chat)
+    _changed(ctx)
+    return chat
 
 
 @router.get("/notes/{note_id:path}")

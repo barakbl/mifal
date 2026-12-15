@@ -1231,6 +1231,17 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         return _Base(text="", structured=_sandbox_setup_default(req))
     if req.ticket == "workflow-chat":  # the workflow editor's chat
         return _Base(text="", structured=_workflow_chat_default(req))
+    if req.ticket == "brain-ask":  # the brain map's "Ask about this note"
+        question = req.prompt.rsplit("# Question", 1)[-1]  # the note text is data: only the question holds markers
+        if "[fake:fail]" in question:
+            return _Base(text="", error="Fake brain ask failure")
+        out: dict[str, Any] = {"reply": "The note still matches the code it cites. Nothing has changed since it was confirmed."}
+        if "[fake:fix]" in question:
+            out = {
+                "reply": "The note is out of date: it should say to run `uv sync --locked`.",
+                "proposal": {"body_md": "# Updated note\n\nRun `uv sync --locked` before the tests.", "why": "The lockfile must not drift."},
+            }
+        return _Base(text="", structured=out)
     if req.ticket == "followups-chat":  # the Follow-ups page's chat
         return _Base(text="", structured=_followups_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat

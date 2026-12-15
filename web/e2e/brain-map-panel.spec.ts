@@ -217,13 +217,13 @@ test.describe('brain map side panel', () => {
     expect(await noHorizontalScroll(page)).toBe(true)
   })
 
-  test('R60 the panel is read-only: the only write is the re-check', async ({ page }) => {
+  test('R60 the panel is read-only: the only writes are the re-check and Ask', async ({ page }) => {
     const s = await stub(page)
     await open(page)
     await expect(panel(page).getByTestId('note-overview')).toBeVisible()
     for (const name of ['Usage', 'History', 'Links']) {
       await panel(page).getByRole('tab', { name: new RegExp(name, 'i') }).click()
-      await expect(panel(page).getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose|ask/i })).toHaveCount(0)
+      await expect(panel(page).getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     }
     expect(s.calls.filter((c) => !c.startsWith('GET'))).toEqual([])
   })
