@@ -336,6 +336,11 @@ It is read-only; editing and retiring stay in the pending-diff flow.
   forgets one). They are kept per repo, on the server, in `<repo>/.mifal/runtime/brain-map.json` (git-ignored, written
   atomically, at most 2000 per repo, finite numbers within ±1e6); the vault is never written. Ids that are no longer notes
   are dropped when the map is read.
+- **Map health** (#871): each note has `health`, a list of `stale` (verified over 90 days ago, or a re-check is queued),
+  `pending` (changed in the pending diff), `broken` (it has a link that resolves to nothing), `never` (shown to agents but
+  never opened, cited or inlined) and `new` (updated in the last 7 days). The hub has none. The web strip above the map
+  counts them for the repo (the counts ignore the filter itself), a click filters the boxes (any of the chosen), and the
+  chip removes the filter. When no note is stale, pending, broken or never opened, the strip says so and shows no counts.
 - Layout (web, `features/knowledge/map/layout.ts`): `_hub` at the centre, one block per cluster on a ring around it, notes in a
   grid sorted by id (so the same notes land in the same places); saved positions win over it. Colour = cluster, box size =
   `opened + cited` on a log scale (3 sizes).

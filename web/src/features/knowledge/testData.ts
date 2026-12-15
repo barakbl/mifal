@@ -45,7 +45,7 @@ export function profileView(over: Partial<RepoProfileView> = {}): RepoProfileVie
 }
 
 export function mapNote(over: Partial<BrainMapNote> = {}): BrainMapNote {
-  return { ...bnote(), cluster: 'gotcha', is_hub: false, is_topic: false, ...over }
+  return { ...bnote(), cluster: 'gotcha', is_hub: false, is_topic: false, health: [], ...over }
 }
 
 export function brainMap(notes: BrainMapNote[], over: Partial<BrainMap> = {}): BrainMap {

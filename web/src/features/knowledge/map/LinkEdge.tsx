@@ -25,6 +25,7 @@ function LinkEdgeImpl({ id, source, target, data }: EdgeProps) {
   const lod = useLod()
   if (!s || !t) return null
   const many = (data as { many?: boolean } | undefined)?.many === true
+  const dimmed = (data as { dimmed?: boolean } | undefined)?.dimmed === true
   if (lod === 3 && many) return null
   const a = box(s)
   const b = box(t)
@@ -38,7 +39,7 @@ function LinkEdgeImpl({ id, source, target, data }: EdgeProps) {
         d={`M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`}
         fill="none"
         className="react-flow__edge-path"
-        style={{ stroke: 'var(--muted-foreground)', strokeWidth: far ? 1 : 1.5, opacity: far ? 0.3 : 0.65 }}
+        style={{ stroke: 'var(--muted-foreground)', strokeWidth: far ? 1 : 1.5, opacity: dimmed ? 0.08 : far ? 0.3 : 0.65 }}
         markerEnd={far ? undefined : 'url(#brain-map-arrow)'}
       />
     </g>

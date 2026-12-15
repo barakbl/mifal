@@ -13,7 +13,7 @@ const THEMES = ['light', 'dark'] as const
 const REPO = 'acme/app'
 const SCREEN = 'map-one-repo'
 
-interface Note { id: string; path: string; title: string; type: string; kind: string; cluster: string; is_hub: boolean; is_topic: boolean; repos: string[]; sources: string[]; verified: string; updated: string; team: boolean; summary: string; backlinks: number; stale: boolean; shown: number; inlined: number; opened: number; cited: number; last_used: string | null }
+interface Note { id: string; path: string; title: string; type: string; kind: string; cluster: string; is_hub: boolean; is_topic: boolean; repos: string[]; sources: string[]; verified: string; updated: string; team: boolean; summary: string; backlinks: number; stale: boolean; shown: number; inlined: number; opened: number; cited: number; last_used: string | null; health: string[] }
 interface Pos { x: number; y: number }
 
 const FOLDERS = [['gotcha', 'gotchas'], ['convention', 'conventions'], ['decision', 'decisions'], ['how-to-run', 'how-to-run'], ['topic', 'topics']] as const
@@ -30,7 +30,7 @@ function note(id: string, cluster: string, title: string, i: number): Note {
   return {
     id, path: `${id}.md`, title, type: hub ? 'hub' : cluster, kind: hub || cluster === 'topic' ? '' : ['decision', 'convention', 'environment', 'test-howto'][i % 4], cluster,
     is_hub: hub, is_topic: cluster === 'topic', repos: [REPO], sources: [], verified: '2026-11-20', updated: '2026-11-20', team: false, summary: '',
-    backlinks: i % 3, stale: false, shown: 5 + (i % 7), inlined: i % 3, opened: hub ? 9 : [0, 3, 20][i % 3], cited: hub ? 3 : [0, 1, 6][i % 3], last_used: '2026-12-01T10:00:00Z',
+    backlinks: i % 3, stale: false, shown: 5 + (i % 7), inlined: i % 3, opened: hub ? 9 : [0, 3, 20][i % 3], cited: hub ? 3 : [0, 1, 6][i % 3], last_used: '2026-12-01T10:00:00Z', health: [],
   }
 }
 
@@ -90,7 +90,7 @@ function record(shot: { requirement: string; screen: string; state: string; view
 }
 
 /** The page as it is now at 360 and desktop, light and dark. `requirements` all point at the same pictures. */
-async function shoot(page: Page, requirements: string[], state: string, ready: () => Promise<void>) {
+async function shoot(page: Page, requirements: string[], state: string, ready: () => Promise<void>, screen = SCREEN) {
   for (const v of VIEWPORTS) {
     for (const theme of THEMES) {
       await page.setViewportSize({ width: v.width, height: v.height })
@@ -98,10 +98,10 @@ async function shoot(page: Page, requirements: string[], state: string, ready: (
       await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
       await ready()
       await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
-      const file = `${SCREEN}--${state}/${v.name}-${theme}.png`
+      const file = `${screen}--${state}/${v.name}-${theme}.png`
       fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
       await page.screenshot({ path: path.join(SHOTS, file) })
-      for (const requirement of requirements) record({ requirement, screen: SCREEN, state, viewport: v.name, theme, file })
+      for (const requirement of requirements) record({ requirement, screen, state, viewport: v.name, theme, file })
     }
   }
 }
@@ -129,6 +129,17 @@ const zoomIn = async (page: Page, times: number) => {
     await expect.poll(() => zoomOf(page)).toBeGreaterThan(before)
   }
 }
+
+/** The fixture with health flags on notes, by their place in the list (0 is the hub). */
+function flagged(count: number, flags: Record<number, string[]>) {
+  const data = fixture(count)
+  for (const [i, health] of Object.entries(flags)) data.notes[Number(i)].health = health
+  return data
+}
+const STRIP = 'health-summary-strip'
+const BOXES = 'note-health-on-boxes'
+const MIXED = { 1: ['stale', 'broken'], 2: ['stale'], 3: ['pending'], 4: ['never'], 5: ['never', 'new'], 6: ['new'], 7: ['pending'] }
+const refit = async (page: Page) => { await page.getByTestId('map-fit').click(); await settled(page) }
 
 test.describe('brain map', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
@@ -319,5 +330,88 @@ test.describe('brain map', () => {
     expect(await noHorizontalScroll(page)).toBe(true)
     await expect(page.getByRole('button', { name: 'Fit to screen' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Fit to screen' })).toBeInViewport()
+  })
+
+  test('R8 map, one repo, all healthy: no health counts', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await expect(page.getByTestId('health-ok')).toContainText('All 12 notes healthy')
+    await expect(page.locator('[data-testid^="health-"][aria-pressed]')).toHaveCount(0)
+    await shoot(page, ['R8'], 'all-healthy', () => refit(page))
+  })
+
+  test('R11 health strip, all healthy', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await openMap(page)
+    const strip = page.getByTestId('health-strip')
+    await expect(strip).toContainText('acme/app')
+    await expect(page.getByTestId('health-ok')).toContainText('All 12 notes healthy')
+    await expect(strip.getByRole('button')).toHaveCount(0)
+    await shoot(page, ['R11'], 'all-healthy', async () => { await expect(strip).toBeVisible() }, STRIP)
+  })
+
+  test('R9 health strip: counts shown', async ({ page }) => {
+    await stubMap(page, flagged(12, MIXED))
+    await openMap(page)
+    await expect(page.getByTestId('health-stale')).toContainText('2 stale')
+    await expect(page.getByTestId('health-pending')).toContainText('2 pending')
+    await expect(page.getByTestId('health-broken')).toContainText('1 broken')
+    await expect(page.getByTestId('health-never')).toContainText('2 never opened')
+    await expect(page.getByTestId('health-new')).toContainText('2 new')
+    await expect(page.getByTestId('health-ok')).toHaveCount(0)
+    await shoot(page, ['R9'], 'counts-shown', () => refit(page), STRIP)
+  })
+
+  test('R10 health strip: a count filters the map, the chip removes the filter', async ({ page }) => {
+    await stubMap(page, flagged(12, MIXED))
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    const stale = page.getByTestId('health-stale')
+    await stale.click()
+    await expect(stale).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(10) // 13 boxes, 2 stale, the hub stays
+    await expect(page.locator('[data-testid="map-note"][data-health~="stale"]:not([data-dimmed])')).toHaveCount(2)
+    await page.getByTestId('health-pending').click() // any of the chosen
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(8)
+    await expect(page.getByText('any of these')).toBeVisible()
+    await page.getByTestId('health-pending').click()
+    await shoot(page, ['R10'], 'filter-active', () => refit(page), STRIP)
+    await stale.click() // the chip with the x removes it
+    await expect(stale).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(0)
+  })
+
+  const MARKS = [
+    { r: 'R37', state: 'stale', flags: { 1: ['stale'] }, check: async (box: Locator) => { await expect(box.getByTestId('map-dot')).toHaveAttribute('data-dot', 'stale') } },
+    { r: 'R38', state: 'pending', flags: { 1: ['pending'] }, check: async (box: Locator) => { await expect(box).toHaveCSS('border-top-style', 'dashed') } },
+    { r: 'R39', state: 'broken-link', flags: { 1: ['broken'] }, check: async (box: Locator) => { await expect(box.getByTestId('map-dot')).toHaveAttribute('data-dot', 'broken') } },
+    { r: 'R40', state: 'never-opened', flags: { 1: ['never'] }, check: async (box: Locator) => { await expect(box).toHaveCSS('opacity', '0.55') } },
+    { r: 'R41', state: 'new', flags: { 1: ['new'] }, check: async (box: Locator) => { await expect(box.getByTestId('map-new-badge')).toHaveText('New') } },
+  ] as const
+  for (const m of MARKS) {
+    test(`${m.r} note health on a box: ${m.state}`, async ({ page }) => {
+      await stubMap(page, flagged(12, m.flags))
+      await openMap(page)
+      const box = page.locator('[data-testid="map-note"][data-health]:not([data-health=""])')
+      await expect(box).toHaveCount(1)
+      await m.check(box)
+      await expect(box).toHaveAttribute('aria-label', /Stale|Pending|Broken|Never|New/)
+      await shoot(page, [m.r], m.state, async () => { await refit(page); await expect(box).toBeVisible() }, BOXES)
+    })
+  }
+
+  test('R65 the opening view is the plain map plus a small health strip; a count applies a filter', async ({ page }) => {
+    await stubMap(page, flagged(12, MIXED))
+    await page.setViewportSize({ width: 360, height: 780 })
+    await openMap(page)
+    await expect(notes(page)).toHaveCount(13)
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(0) // nothing is filtered at first
+    await expect(page.getByTestId('health-strip')).toBeVisible()
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await page.getByTestId('health-broken').click()
+    await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]').first()).toBeAttached() // only the boxes on screen are in the page
+    await expect(page.locator('[data-testid="map-note"][data-health~="broken"]')).not.toHaveAttribute('data-dimmed', 'true')
+    expect(await noHorizontalScroll(page)).toBe(true)
   })
 })

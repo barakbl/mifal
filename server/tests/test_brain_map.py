@@ -79,3 +79,42 @@ def test_300_notes(live: TestClient) -> None:  # noqa: F811
     _seed(live, count=300)
     body = live.get(f"{R}/brain/map").json()
     assert len(body["notes"]) >= 300
+
+
+def test_health_flags_per_note(live: TestClient) -> None:  # noqa: F811
+    from datetime import date, timedelta
+
+    from mifal import brain, brain_index
+    from mifal.brain_map import NEW_DAYS, _health
+    from mifal.schemas import BrainNote
+
+    name = _seed(live)
+    body = live.get(f"{R}/brain/map").json()
+    by_id = {n["id"]: n for n in body["notes"]}
+    assert by_id[f"repos/{name}/_hub"]["health"] == []  # the hub never gets flags
+    assert "broken" in by_id[f"repos/{name}/gotchas/a"]["health"]  # it links [[nowhere]]
+    assert "broken" not in by_id[f"repos/{name}/conventions/c"]["health"]
+    assert all(set(n["health"]) <= {"stale", "pending", "broken", "never", "new"} for n in body["notes"])
+
+    # a change on the pending branch after the approval marks the note pending
+    vault = brain.Vault(brain.brain_dir(None))
+    vault.ensure_pending()
+    (vault.worktree / f"repos/{name}/conventions/c.md").write_text(
+        brain.make_note({"repos": [name], "sources": [], "type": "convention"}, "# Convention C\n\nchanged"))
+    vault.commit_pending("edit")
+    brain_index.rebuild(vault)
+    body = live.get(f"{R}/brain/map").json()
+    assert "pending" in {n["id"]: n for n in body["notes"]}[f"repos/{name}/conventions/c"]["health"]
+
+    today = date(2026, 12, 15)
+    base = BrainNote(id="x", path="x.md", title="X")
+    assert _health(base, set(), set(), today) == []
+    assert _health(base.model_copy(update={"stale": True}), set(), set(), today) == ["stale"]
+    assert _health(base.model_copy(update={"recheck_pending": True}), set(), set(), today) == ["stale"]
+    assert _health(base.model_copy(update={"shown": 3}), set(), set(), today) == ["never"]
+    assert _health(base.model_copy(update={"shown": 3, "opened": 1}), set(), set(), today) == []
+    assert _health(base, {"x"}, {"x"}, today) == ["pending", "broken"]
+    edge = (today - timedelta(days=NEW_DAYS)).isoformat()
+    assert _health(base.model_copy(update={"updated": edge}), set(), set(), today) == ["new"]
+    assert _health(base.model_copy(update={"updated": (today - timedelta(days=NEW_DAYS + 1)).isoformat()}), set(), set(), today) == []
+    assert _health(base.model_copy(update={"updated": "not-a-date"}), set(), set(), today) == []

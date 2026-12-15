@@ -28,7 +28,7 @@ paths:
                       properties: {x: {type: number}, y: {type: number}}
               example:
                 repo: acme/app
-                notes: [{id: repos/acme/app/_hub, title: Hub, type: hub, cluster: hub, opened: 3, cited: 1}]
+                notes: [{id: repos/acme/app/_hub, title: Hub, type: hub, cluster: hub, opened: 3, cited: 1, health: []}, {id: repos/acme/app/gotchas/a, title: Gotcha A, type: gotcha, cluster: gotcha, opened: 0, cited: 0, health: [stale, broken]}]
                 links: [{src: repos/acme/app/gotchas/a, dst: repos/acme/app/_hub, broken: false}]
                 positions: {repos/acme/app/_hub: {x: 0, y: 0}}
   /api/repos/{repo}/brain/map/positions:
