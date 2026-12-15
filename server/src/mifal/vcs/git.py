@@ -302,6 +302,64 @@ class GitCli:
             raise GitError(f"`git merge {ref}` failed ({proc.returncode}): {tail}")
         return conflicted
 
+    def merge_abort(self, worktree: Path) -> None:
+        self._run(["merge", "--abort"], cwd=worktree, check=False)
+
+    def merge_commits(self, worktree: Path, base_ref: str) -> list[str]:
+        """The merge commits in `base_ref..HEAD`, oldest first."""
+        out = self._out(["rev-list", "--merges", "--reverse", f"{base_ref}..HEAD"], cwd=worktree)
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    def squash_onto(self, worktree: Path, base_ref: str, message: str) -> str | None:
+        """Make the branch one commit on `base_ref` with the tree it has now: `git reset --soft <base_ref>`, then a commit
+        (docs/merge-stage.md). mifal squash-merges, so the shape of the history does not matter, the tree does. Returns
+        the new head, or None when the tree equals the base's (nothing left to commit; the branch is then `base_ref`)."""
+        self._run(["reset", "--soft", base_ref], cwd=worktree)
+        if not self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode:
+            return None
+        self._run(["commit", "--no-verify", "-m", message], cwd=worktree, identity=True)
+        return self.rev_parse("HEAD", worktree)
+
+    def carried_by_content(self, worktree: Path, base_ref: str) -> list[str]:
+        """The non-merge commits of `base_ref..HEAD` (oldest first) whose change is already on `base_ref`: the same
+        patch-id as a commit there (`git cherry`), or the change applies in reverse to the base's tree (a squash merge
+        holds it). Commits with an empty change are not reported."""
+        shas = [s for s in self._out(["rev-list", "--no-merges", "--reverse", f"{base_ref}..HEAD"], cwd=worktree).split()]
+        if not shas:
+            return []
+        same_patch = {line[2:].strip() for line in self._out(["cherry", base_ref, "HEAD"], cwd=worktree).splitlines()
+                      if line.startswith("- ")}
+        fd, tmp = tempfile.mkstemp(prefix="mifal-index-")
+        os.close(fd)
+        os.remove(tmp)
+        env = {**self._env(), "GIT_INDEX_FILE": tmp}
+        found: list[str] = []
+        try:
+            self._run(["rev-parse", "--verify", f"{base_ref}^{{tree}}"], cwd=worktree)
+            subprocess.run([self._git, "read-tree", base_ref], cwd=worktree, env=env, capture_output=True, text=True,
+                           timeout=self._timeout, check=True)
+            for sha in shas:
+                if sha in same_patch:
+                    found.append(sha)
+                    continue
+                patch = self._run(["diff-tree", "-p", "--binary", "--no-commit-id", "-r", sha], cwd=worktree).stdout
+                if not patch.strip():
+                    continue
+                proc = subprocess.run([self._git, "apply", "-R", "--check", "--cached", "-"], cwd=worktree, env=env,
+                                      input=patch, capture_output=True, text=True, timeout=self._timeout)
+                if proc.returncode == 0:
+                    found.append(sha)
+        except subprocess.CalledProcessError as exc:
+            raise GitError(f"`git read-tree {base_ref}` failed: {(exc.stderr or '').strip()[-300:]}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise GitError("checking whether the commits are on the base timed out") from exc
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return found
+
     def rebase(self, worktree: Path, ref: str) -> list[str]:
         proc = self._run(["rebase", ref], cwd=worktree, check=False, identity=True)
         return self._rebase_result(worktree, proc, f"git rebase {ref}")

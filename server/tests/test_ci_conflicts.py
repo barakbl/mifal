@@ -245,6 +245,47 @@ def test_a_conflict_while_dropping_the_carried_commits_goes_to_the_coder(tmp_pat
     asyncio.run(main())
 
 
+class CarryAfterOwnCommit:
+    """The blocker's change is squash-merged to main; the Coder's worktree gets a commit named for the blocker AFTER its own
+    commit (what a rebase that replayed the blocker's stale commits leaves behind, #929)."""
+
+    def __init__(self, h: Any, ticket: int, other: int, path: str) -> None:
+        self.h, self.inner, self.ticket, self.other, self.path, self.done = h, h.agents, str(ticket), other, path, False
+
+    async def run(self, req: Any, on_trace: Any) -> Any:
+        out = await self.inner.run(req, on_trace)
+        if req.role == "coder" and req.ticket == self.ticket and not self.done:
+            self.done = True
+            wt = str(self.h.paths.worktree(self.ticket))
+            Clone(self.h).push_commit("main", self.path, "blocker\n")
+            ident = ["-c", "user.name=m", "-c", "user.email=m@e.x"]
+            for cmd in (["add", "-A"], [*ident, "commit", "-q", "-m", f"mifal(#{self.ticket}): own"]):
+                subprocess.run(["git", *cmd], cwd=wt, check=True, capture_output=True)  # the Coder's own commit first
+            with open(f"{wt}/{self.path}", "w") as f:
+                f.write("blocker\n")
+            for cmd in (["add", "-A"], [*ident, "commit", "-q", "-m", f"mifal(#{self.other}): late"]):
+                subprocess.run(["git", *cmd], cwd=wt, check=True, capture_output=True)
+        return out
+
+
+def test_a_carried_commit_after_the_runs_own_commit_is_dropped_before_the_pr_opens(tmp_path):
+    async def main():
+        h = single(tmp_path, responses=[coder(1, "own.txt", "mine\n")])
+        h.ports.agents = CarryAfterOwnCommit(h, 1, 9, "blocker.txt")  # type: ignore[assignment]
+        await h.rt.start()
+        assert h.issue() == 1
+        await run_with_green_ci(h)
+        rec = h.record(1)
+        assert rec.status == "succeeded", rec.error
+        assert remote(h, "rev-list", "--count", "main..mifal/issue-1") == "1"  # one commit: its own
+        assert "mifal(#9)" not in remote(h, "log", "--format=%s", "main..mifal/issue-1")
+        assert not remote(h, "diff", "--name-only", "main...mifal/issue-1").count("blocker.txt")
+        assert stack_events(h, 1, "stack.retargeted")
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 class CoderMergesMain:
     """The Coder's second round (after a conflict went to it) merges `origin/main` into the branch, keeping its own side."""
 
@@ -274,13 +315,14 @@ def test_a_coder_that_merged_main_after_a_conflicting_drop_is_not_a_conflict_loo
         assert ci_outcomes(rec) == ["fail", "pass"]
         files = set(remote(h, "diff", "--name-only", "main...mifal/issue-1").split())
         assert files == {"shared.txt"}  # the ticket's own file only: the blocker's other changes are on main
-        assert any("commits stay in the history" in e["message"] for e in h.events(1))
+        assert remote(h, "rev-list", "--count", "main..mifal/issue-1") == "1"  # the carried commit is not left in (#929)
+        assert "mifal(#9)" not in remote(h, "log", "--format=%s", "main..mifal/issue-1")
         await h.rt.stop()
 
     asyncio.run(main())
 
 
-def test_the_drop_is_skipped_when_the_branch_already_holds_main(tmp_path):
+def test_the_carried_commits_are_squashed_away_when_the_branch_already_holds_main(tmp_path):
     async def main():
         h = single(tmp_path)
         carry = CarryBlockerCommit(h, 1, 9, "blocker.txt")
@@ -300,9 +342,9 @@ def test_the_drop_is_skipped_when_the_branch_already_holds_main(tmp_path):
         await run_with_green_ci(h)
         rec = h.record(1)
         assert rec.status == "succeeded", rec.error
-        assert "mifal(#9)" in remote(h, "log", "--format=%s", "main..mifal/issue-1")  # kept: nothing was dropped
-        assert not stack_events(h, 1, "stack.retargeted")
-        assert any("#9's commits stay in the history" in e["message"] for e in h.events(1))
+        assert remote(h, "rev-list", "--count", "main..mifal/issue-1") == "1"  # one commit on main: the carried one is gone
+        assert "mifal(#9)" not in remote(h, "log", "--format=%s", "main..mifal/issue-1")
+        assert stack_events(h, 1, "stack.retargeted")
         await h.rt.stop()
 
     asyncio.run(main())

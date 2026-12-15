@@ -174,6 +174,22 @@ def carried_upstream(git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[t
     return upstream, carried, other_ticket
 
 
+def carried_anywhere(git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[tuple[str, str]]) -> tuple[list[str], int | None]:
+    """The commits of the branch that belong to another ticket, wherever they sit (#929): `(shas oldest first, a ticket
+    they were carried from)`. `carried_upstream` stops at the first commit named for this ticket, so a carried commit
+    after the run's own survives it. A commit counts when its subject names another ticket, or when its change is
+    already on `origin/<base>` (same patch-id, or it reverses cleanly on the base's tree: what a squash merge of the
+    blocker leaves behind). Blocking git calls."""
+    from .manager.facts import carried_subjects  # local: the manager imports the runtime
+
+    named = {sha: other for sha, _s, other in carried_subjects(ahead, rec.ticket) if other is not None}
+    by_content = set(git.carried_by_content(wt, f"origin/{base}"))
+    order = [sha for sha, _subject in reversed(ahead)]
+    shas = [sha for sha in order if sha in named or sha in by_content]
+    other = next((named[sha] for sha in shas if sha in named), None)
+    return shas, other
+
+
 def unstack_record(rec: RunRecord, base: str, base_sha: str | None) -> None:
     """The run is on the repo's base branch now: no blocker, its diff starts at `base_sha`."""
     rec.stack_on = rec.stack_base_sha = rec.stack_pr = None
