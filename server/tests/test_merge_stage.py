@@ -146,7 +146,7 @@ def test_a_conflict_is_rebased_tested_force_pushed_and_merged(live, stage_env):
 
     assert state_of(live, pr) == "merged"
     assert [s["name"] for s in stage(live, 301)["steps"]] == [
-        "Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
+        "Rebase", "Resolve conflict (Coder)", "Local checks", "Tests", "Push", "Checks", "Merge"]
     assert len(resolver.requests) == 1 and resolver.requests[0].role == "coder"
     assert "README.md" in resolver.requests[0].prompt
     # only the tests of the PR's files (test_feature.py imports feature.py; test_other.py is itself changed), not the
@@ -175,7 +175,7 @@ def test_merge_tests_ci_skips_the_tests_step_after_a_rebase_and_merges_the_pushe
 
     assert ran == []  # no test command runs
     rec = stage(live, 360)
-    assert [s["name"] for s in rec["steps"]] == ["Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
+    assert [s["name"] for s in rec["steps"]] == ["Rebase", "Resolve conflict (Coder)", "Local checks", "Tests", "Push", "Checks", "Merge"]
     tests_step = next(s for s in rec["steps"] if s["name"] == "Tests")
     assert tests_step["status"] == "skipped" and tests_step["detail"] == merge_stage.TESTS_IN_CI
     assert pushes == [("mifal/issue-360", True)]
@@ -337,7 +337,7 @@ def test_every_stage_is_kept_in_a_file_with_timed_steps_cost_and_the_conflict_ro
     assert rec.n == 1 and rec.status == "succeeded" and rec.pr and rec.head and rec.run_seq == 1
     assert rec.started_at and rec.finished_at and rec.finished_at >= rec.started_at
     assert rec.cost_usd == pytest.approx(0.01) and rec.resolve_dirs == ["merge/resolve-1"]
-    assert [s.name for s in rec.steps] == ["Rebase", "Resolve conflict (Coder)", "Tests", "Push", "Checks", "Merge"]
+    assert [s.name for s in rec.steps] == ["Rebase", "Resolve conflict (Coder)", "Local checks", "Tests", "Push", "Checks", "Merge"]
     assert all(s.started_at and s.finished_at and s.status == "succeeded" for s in rec.steps)
     assert stage(live, 311)["n"] == 1  # the board's latest-stage view points at the file
     assert (RuntimePaths(ctx_of(live).project).merge_dir("311") / "resolve-1").is_dir()

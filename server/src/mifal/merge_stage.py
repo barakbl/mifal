@@ -40,9 +40,10 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from . import base_red, disk, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
+from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
 from .runtime import integration, targeted_tests, testmap
@@ -50,6 +51,7 @@ from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
+from .runtime.stack import carried_anywhere
 from .runtime.trace import TraceWriter
 from .schemas import MergeOutcome, Risk, TokenUsage
 from . import model_override
@@ -64,11 +66,14 @@ RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for 
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
 TESTS_IN_CI = "Not run here: the full suite runs in GitHub (`merge_tests: ci`)"
+MAX_CHECK_FIX_ROUNDS = 2  # Coder rounds over one red lint, typecheck or duplicate guard after conflicts were resolved
+CHECKS_STEP = "Local checks"
 MAX_TEST_FIX_ROUNDS = 2  # Coder rounds over one failing test run after a rebase that brought in new base commits
 #: the step id of the Tests step in `RunDetail.step_progress` and the `progress` events of the merge stage
 MERGE_TESTS_STEP = "merge-tests"
 _TESTS_TAIL_CAP = 4000  # the failing output the fix brief carries
 _CRITERIA_CAP = 1500
+_DUP_MAX_BYTES = 1_000_000  # larger files are not read by the duplicate guard
 _SHARED_DIFF_CAP = 12000
 _PR_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
 MAX_REREBASES = 3  # times one stage goes back to Rebase because main moved while it waited; then it fails (docs/merge-stage.md)
@@ -214,7 +219,8 @@ class MergeStage:
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
         self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
         self.rebase_context: dict[str, Any] | None = None  # `merge_tests: ci`: what the rebase brought in (for red CI)
-        self.rebasing = False  # a rebase is in progress in the worktree (to abort it when cancelled)
+        self.rebuilding = False  # the branch is rebuilt by a merge of the base, not rebased (docs/merge-stage.md)
+        self.rebasing = False  # a rebase (or the merge of a rebuild) is in progress in the worktree (to abort it when cancelled)
         self.ci: dict[str, Any] | None = None  # the failing tests of the CI run: ids, job, run URL, log excerpt, triage
         self.test_time: dict[str, Any] | None = None  # the test time the PR adds over the budget (merge_ci._test_time)
         self.stability: dict[str, Any] | None = None  # the changed tests that failed the stability job (merge_ci._stability)
@@ -527,9 +533,15 @@ class MergeStage:
             self._own_from, self._own_branch = remote, branch
             old_base = await self._git(git.merge_base, "HEAD", f"origin/{base}", wt)
             new_base = await self._git(git.rev_parse, f"origin/{base}")
+            rebuild_why = await self._rebuild_reason(base)
             self.rebasing = True
             self._rebase_inputs = None
-            conflicted = await self._git(git.rebase, wt, f"origin/{base}")
+            self.rebuilding = bool(rebuild_why)
+            if rebuild_why:
+                self._step(rebase_step, "running", f"Rebuilding {branch} on {base}: {rebuild_why}.")
+                conflicted = await self._git(git.merge_in, wt, f"origin/{base}")  # keeps earlier resolutions, replays nothing
+            else:
+                conflicted = await self._git(git.rebase, wt, f"origin/{base}")
         rounds = 0
         all_conflicted: set[str] = set(conflicted)
         while conflicted:
@@ -545,27 +557,42 @@ class MergeStage:
                     conflicted = left
                     all_conflicted.update(left)
                     continue
-                conflicted = await self._git(git.rebase_continue, wt)
+                if self.rebuilding:
+                    await self._git(git.commit_all, wt, f"Merge origin/{base} (mifal merge stage)")
+                    conflicted = []
+                else:
+                    conflicted = await self._git(git.rebase_continue, wt)
                 all_conflicted.update(conflicted)
             except StageFailed:
                 await self._abort_rebase()
                 raise
         self.rebasing = False
+        if self.rebuilding:
+            await self._keep_replaced(local)
+            try:
+                await self._squash(pr, base, local)
+            except StageFailed:
+                await asyncio.to_thread(git.reset_hard, wt, local)
+                raise
         rebased = await self._git(git.rev_parse, "HEAD", wt)
         self._record_own(rebased)
         self._rebase_inputs = (old_base, new_base, sorted(all_conflicted))
-        self._step(rebase_step, "succeeded", f"{dropped}Rebased onto {base} as {rebased[:7]}.")
+        self._step(rebase_step, "succeeded", f"{dropped}{'Rebuilt' if self.rebuilding else 'Rebased'} onto {base} as {rebased[:7]}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
         ci_only = load_settings(self.project).merge_tests == "ci"
         self.rebase_context = None
         try:
             if ci_only:  # the full suite runs in GitHub after the push; red CI goes back to the Coder (merge_ci)
+                if rounds > 0:
+                    await self._cheap_checks(pr, base, rounds, n)
                 self._step(f"Tests{suffix}", "skipped", TESTS_IN_CI)
                 if old_base != new_base:
                     merged = await self._merged_since(old_base, new_base)
                 self.rebase_context = {"merged": merged, "old_base": old_base, "new_base": new_base, "base": base}
             else:
+                if rounds > 0:  # the Coder wrote code: lint, typecheck and the duplicate guard before the tests
+                    await self._cheap_checks(pr, base, rounds, n)
                 try:
                     await self._run_targeted_tests(base, suffix)
                 except StageFailed as failure:
@@ -666,7 +693,10 @@ class MergeStage:
 
     async def _abort_rebase(self) -> None:
         try:
-            await asyncio.to_thread(self.git.rebase_abort, self.worktree)  # type: ignore[union-attr]
+            if self.rebuilding:
+                await asyncio.to_thread(self.git.merge_abort, self.worktree)  # type: ignore[union-attr]
+            else:
+                await asyncio.to_thread(self.git.rebase_abort, self.worktree)  # type: ignore[union-attr]
         except GitError as exc:
             log.warning("merge: could not abort the rebase: %s", exc)
 
@@ -676,8 +706,9 @@ class MergeStage:
         except GitError as exc:
             raise StageFailed("error", f"git failed: {exc}") from exc
 
-    async def _resolve(self, files: list[str], base: str, round_no: int, n: int = 1) -> None:
-        """One Coder round: resolve the conflicted files in the worktree and `git add` them."""
+    async def _resolve(self, files: list[str], base: str, round_no: int, n: int = 1, fix: str | None = None) -> None:
+        """One Coder round: resolve the conflicted files in the worktree and `git add` them. With `fix` (the output of a
+        red local check) the conflicts are resolved already: the round repairs what the check names, and mifal commits."""
         from .runtime.executor import load_allowed_env, redactor_for
 
         settings = load_settings(self.project)
@@ -690,22 +721,58 @@ class MergeStage:
         if (rel := f"merge/resolve-{label}") not in self.resolve_dirs:
             self.resolve_dirs.append(rel)
         allowed = load_allowed_env(self.project)
-        prompt = "\n".join([
-            f"# Resolve the rebase conflict of PR #{self.req.pr}",
-            "",
-            f"mifal ran `git rebase origin/{base}` in this worktree for the branch of issue #{self.req.number} and it "
-            "stopped on conflicts. Resolve them:",
-            "",
-            "- Edit the conflicted files below, keep the intent of both sides, and remove every conflict marker "
-            "(`<<<<<<<`, `=======`, `>>>>>>>`). Remember that in a rebase `HEAD` is the base branch and the other "
-            "side is the PR's own commit being replayed.",
-            "- Stage the files with `git add`. Do not run `git rebase --continue`, `--abort` or `--skip`, do not "
-            "commit and do not push: mifal does that.",
-            "- Change nothing else.",
-            "",
-            "Conflicted files:",
-            *[f"- `{f}`" for f in files],
-        ])
+        if fix is not None:
+            prompt = "\n".join([
+                f"# Fix the checks after the conflict resolution of PR #{self.req.pr}",
+                "",
+                f"The conflicts of the branch of issue #{self.req.number} with `{base}` are resolved, but a local check "
+                "fails on the result. Fix exactly what it names:",
+                "",
+                _cap(fix, _TESTS_TAIL_CAP),
+                "",
+                "- A definition or a section that appears twice is content that was applied twice: keep one copy (the "
+                "one that matches the base) and remove the other.",
+                "- Do not run `git commit`, `git rebase` or `git push`: mifal commits your edits.",
+                "- Change nothing else.",
+                "",
+                "Files changed against the base:",
+                *[f"- `{f}`" for f in files[:40]],
+            ])
+        elif self.rebuilding:
+            prompt = "\n".join([
+                f"# Resolve the merge conflict of PR #{self.req.pr}",
+                "",
+                f"mifal ran `git merge origin/{base}` in this worktree for the branch of issue #{self.req.number} and "
+                "it stopped on conflicts. Resolve them:",
+                "",
+                "- Edit the conflicted files below, keep the intent of both sides, and remove every conflict marker "
+                "(`<<<<<<<`, `=======`, `>>>>>>>`). Remember that in this merge `HEAD` is the PR branch and the other "
+                "side is the base branch. The branch may hold commits of another ticket that are already on the base: "
+                "keep one copy of that content, never both.",
+                "- Stage the files with `git add`. Do not run `git merge --continue`, `--abort`, do not commit and do "
+                "not push: mifal does that.",
+                "- Change nothing else.",
+                "",
+                "Conflicted files:",
+                *[f"- `{f}`" for f in files],
+            ])
+        else:
+            prompt = "\n".join([
+                f"# Resolve the rebase conflict of PR #{self.req.pr}",
+                "",
+                f"mifal ran `git rebase origin/{base}` in this worktree for the branch of issue #{self.req.number} and it "
+                "stopped on conflicts. Resolve them:",
+                "",
+                "- Edit the conflicted files below, keep the intent of both sides, and remove every conflict marker "
+                "(`<<<<<<<`, `=======`, `>>>>>>>`). Remember that in a rebase `HEAD` is the base branch and the other "
+                "side is the PR's own commit being replayed.",
+                "- Stage the files with `git add`. Do not run `git rebase --continue`, `--abort` or `--skip`, do not "
+                "commit and do not push: mifal does that.",
+                "- Change nothing else.",
+                "",
+                "Conflicted files:",
+                *[f"- `{f}`" for f in files],
+            ])
         coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
             self.engine, self.req.number, None, None, None, settings,
         )
@@ -732,6 +799,124 @@ class MergeStage:
         if result.status != "ok":
             raise StageFailed("conflict", f"The Coder could not resolve the conflict: {result.error or result.status}.")
         self._step(resolve_step, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
+
+    # ---- rebuild instead of rebase (#929) ----------------------------------------------------
+
+    async def _rebuild_reason(self, base: str) -> str:
+        """Why the branch is rebuilt (a merge of the base, then one commit) instead of rebased; "" when the plain rebase
+        is right. A rebase replays every commit: the merge commits go and with them the Coder's resolutions, and the
+        commits of a blocker that was squash-merged come back, some of them without a conflict, so their content lands
+        twice. mifal squash-merges, so only the tree counts (docs/merge-stage.md)."""
+        git, wt = self.git, self.worktree
+        assert git is not None
+        ref = f"origin/{base}"
+        try:
+            merges = await self._git(git.merge_commits, wt, ref)
+            ahead = await self._git(git.commits_ahead, ref, "HEAD", wt)
+            rec = SimpleNamespace(ticket=str(self.req.number))
+            carried, _other = await asyncio.to_thread(carried_anywhere, git, wt, base, rec, ahead)
+            current = await self._git(git.is_ancestor, ref, "HEAD", wt)
+        except (StageFailed, GitError) as exc:
+            log.warning("merge: could not look at the history of #%s, rebasing: %s", self.req.number, exc)
+            return ""
+        parts = []
+        if merges and not current:
+            parts.append(f"{len(merges)} merge commit(s)")
+        if carried:
+            parts.append(f"{len(carried)} commit(s) whose change is on {base} or that belong to another ticket")
+        return " and ".join(parts)
+
+    async def _squash(self, pr: GhPr, base: str, old_head: str) -> None:
+        """The rebuilt branch becomes one commit on `origin/<base>` with the tree it has now."""
+        git = self.git
+        assert git is not None
+        message = (f"{pr.title or pr.head}\n\nOne commit on {base}: the merge stage rebuilt the branch because it held "
+                   f"merge commits or commits already on {base}. The old head {old_head[:7]} is kept at "
+                   f"refs/mifal/replaced/{self.req.number}-{old_head[:7]}.")
+        head = await self._git(git.squash_onto, self.worktree, f"origin/{base}", message)
+        if head is None:
+            raise StageFailed("error", f"Nothing of this branch is left once the commits already on {base} are "
+                                       "dropped. Check the PR.")
+
+    # ---- cheap checks after the Coder wrote code (#929) ---------------------------------------
+
+    async def _cheap_checks(self, pr: GhPr, base: str, rounds: int, n: int) -> None:
+        """Lint, typecheck and a duplicate-definition guard on the result of a conflict resolution, before the tests and
+        before anything is pushed. A failure goes back to the Coder for up to MAX_CHECK_FIX_ROUNDS rounds; still red:
+        the stage fails (category `conflict`) and nothing is pushed."""
+        git, wt = self.git, self.worktree
+        assert git is not None
+        fixed = False
+        for attempt in range(MAX_CHECK_FIX_ROUNDS + 1):
+            self._step(CHECKS_STEP, "running", "Lint, typecheck and duplicate definitions." if attempt == 0 else
+                       f"Again after fix round {attempt}.")
+            failure, ran = await self._run_cheap_checks(base)
+            if failure is None:
+                self._step(CHECKS_STEP, "succeeded", ran)
+                break
+            if attempt == MAX_CHECK_FIX_ROUNDS:
+                self._step(CHECKS_STEP, "failed", _cap(failure, 300))
+                raise StageFailed("conflict", f"The conflict fix leaves a local check red after {MAX_CHECK_FIX_ROUNDS} "
+                                              f"fix rounds, nothing was pushed:\n{_cap(failure, 1200)}", output=failure)
+            self._step(CHECKS_STEP, "running", f"Red: {_cap(failure.splitlines()[0], 160)}; the Coder fixes it.")
+            files = await self._git(git.changed_files, wt, f"origin/{base}")
+            await self._resolve(files, base, rounds + attempt + 1, n, fix=failure)
+            await self._git(git.commit_all, wt, "Fix local checks after the conflict resolution (mifal merge stage)")
+            fixed = True
+        if fixed:
+            if self.rebuilding:
+                await self._squash(pr, base, await self._git(git.rev_parse, "HEAD", wt))
+            self._record_own(await self._git(git.rev_parse, "HEAD", wt))
+
+    async def _run_cheap_checks(self, base: str) -> tuple[str | None, str]:
+        """(failure text or None, what ran) for the changed files against `origin/<base>`."""
+        git, wt = self.git, self.worktree
+        assert git is not None
+        ref = f"origin/{base}"
+        names = await self._git(git.changed_files, wt, ref)
+        texts: dict[str, str] = {}
+        before: dict[str, str] = {}
+        for name in names:
+            path = wt / name
+            try:
+                if path.is_file() and path.stat().st_size <= _DUP_MAX_BYTES:
+                    texts[name] = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            old = await asyncio.to_thread(git.show_file, ref, name)
+            if old is not None:
+                before[name] = old
+        dupes = dup_guard.find_duplicates(texts, before)
+        if dupes:
+            return "Duplicate definitions after the conflict resolution:\n" + "\n".join(f"- {d}" for d in dupes[:20]), ""
+        profile = repo_profile.load_profile(self.project)
+        commands = [(kind, profile.commands[kind]) for kind in ("lint", "typecheck")
+                    if profile is not None and profile.commands.get(kind) is not None
+                    and profile.commands[kind].status == "pass"]  # one that is red or unverified on the base blocks nothing here
+        if not commands:
+            return None, "Passed: duplicate guard (no lint or typecheck command in the repo profile)."
+        from .runtime.executor import load_allowed_env
+        from .runtime.check_slots import check_env, check_slot, slots_dir
+
+        settings = load_settings(self.project)
+        allowed = load_allowed_env(self.project)
+        env = {**allowed, **check_env(allowed, check_slots=settings.max_concurrent_checks),
+               "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
+        ran = ["duplicate guard"]
+        async with check_slot(slots_dir(self.project.home), settings.max_concurrent_checks, lambda: None,
+                              lambda _w: None, None):
+            for kind, command in commands:
+                result = await run_shell(command.command, cwd=wt, env=env, timeout_s=settings.limits.check_timeout_s)
+                if result.timed_out:
+                    return f"The {kind} check `{command.command}` timed out.", ""
+                if result.exit_code == 127 or "command not found" in result.output[-400:]:
+                    log.warning("merge: the %s command of #%s is not runnable here, skipped", kind, self.req.number)
+                    continue
+                if result.exit_code != 0:
+                    tail = "\n".join(result.output.strip().splitlines()[-60:])
+                    return f"`{_cap(command.command, 160)}` ({kind}) exited with {result.exit_code}:\n{tail}", ""
+                ran.append(kind)
+        return None, "Passed: " + ", ".join(ran) + "."
 
     # ---- fix rounds after a rebase ----------------------------------------------------------
 

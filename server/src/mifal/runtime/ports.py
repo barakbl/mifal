@@ -487,6 +487,24 @@ class Git(Protocol):
         up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
         ...
 
+    def merge_abort(self, worktree: Path) -> None:
+        """`git merge --abort`; a no-op when no merge is in progress."""
+        ...
+
+    def merge_commits(self, worktree: Path, base_ref: str) -> list[str]:
+        """The merge commits in `base_ref..HEAD`, oldest first."""
+        ...
+
+    def squash_onto(self, worktree: Path, base_ref: str, message: str) -> str | None:
+        """`git reset --soft <base_ref>` and one commit of the tree the branch has now. Returns the new head, None when
+        the tree equals the base's (nothing to commit)."""
+        ...
+
+    def carried_by_content(self, worktree: Path, base_ref: str) -> list[str]:
+        """The non-merge commits of `base_ref..HEAD` whose change is already on `base_ref` (same patch-id, or the change
+        reverses cleanly on the base's tree), oldest first."""
+        ...
+
     def rebase(self, worktree: Path, ref: str) -> list[str]:
         """`git rebase <ref>` in the worktree. Returns the conflicted files ([] = rebased cleanly or up to date). A
         conflicted rebase is left in progress for the caller: resolve, `git add`, then `rebase_continue`."""

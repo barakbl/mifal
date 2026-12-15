@@ -1,4 +1,4 @@
-# Merging is a stage: PR, rebase, targeted tests, merge
+# Merging is a stage: PR, rebase (or rebuild), local checks, targeted tests, merge
 
 The merge manager dialog's "Start merging" button (and the minute tick) no longer merges anything itself. For each task whose
 PR passes the manager's gates (review marks, risk rules, not a draft, no failing checks) it joins **the merge line** of
@@ -61,6 +61,31 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    about 30 seconds says so and names the holder: "Waiting for the git lock (restack of #333), 35s." Its step reads
    "Rebasing ..." only once the rebase can start. While a restack or retarget of this very PR runs its tests in the
    PR's worktree, the stage waits for it: "Waiting for the restack of this PR's tests (#333)."
+   **Rebuild instead of rebase (#929).** A rebase replays every commit of the branch. When the branch holds merge commits
+   (the Coder merged `origin/<base>` into it) the replay drops them and with them the Coder's earlier conflict
+   resolutions; when it holds commits of another ticket whose PR was squash-merged, the replay brings those commits
+   back, and some of their hunks apply without a conflict next to the squash commit's copy, so the content lands twice
+   (a definition twice in a file, a section twice in a doc). mifal squash-merges, so the shape of the history does not
+   matter, only the tree does. The stage therefore **rebuilds** such a branch: it merges `origin/<base>` into it
+   (`git merge`, which keeps the earlier resolutions, replays nothing and merges identical stale hunks as one), the
+   Coder resolves the conflicts of that merge the same way (the round limit is the same), and the result becomes **one
+   commit on `origin/<base>`** (`git reset --soft` + commit, titled with the PR title). The old head is kept at
+   `refs/mifal/replaced/<ticket>-<sha7>`. The step reads "Rebuilding ...", then "Rebuilt onto main as ...". The rebuild
+   is chosen when the branch has merge commits and its head lacks a commit of the base, or when it has carried
+   commits; any other branch takes the plain rebase. A **carried commit** is found wherever it sits (also after the
+   run's own commit), by its subject (it names another ticket, `mifal(#873): ...`) or by its content: the same
+   patch-id as a commit on the base, or a change that reverses cleanly on the base's tree (what a squash merge of
+   the blocker leaves behind). The CI step does the same when it cannot drop carried commits with `rebase --onto`
+   (docs/ci.md): it never leaves them in the history.
+   **Local checks after a conflict fix.** When the Coder wrote code in the stage (it resolved conflicts), the stage runs
+   cheap checks before the tests and before the push, as the step "Local checks": the repo's **lint** and **typecheck**
+   commands from the profile (only those verified `pass`; none = skipped), and a **duplicate-definition guard**
+   (`dup_guard.py`) over the files the branch changes against the base: a Python `def`/`class` at module or class
+   level, a TypeScript/JavaScript top-level `function`, `class`, `type`, `enum`, `const`, `let` or `var`, or a Markdown
+   heading that appears twice in one file and was not already twice on the base (overloads, setters and interface
+   merging are not duplicates). A red check goes **back to the Coder** with its output (up to 2 fix rounds, each
+   committed); still red, the stage fails with category `conflict` ("The conflict fix leaves a local check red")
+   and nothing is pushed: the worktree goes back to the PR head.
 2. **Targeted tests**, only after a rebase, and only with the repo setting `merge_tests: local`. The default follows
    the repo: `ci` when the repo has GitHub CI the merge waits for (the merge rules have saved required checks, or a
    workflow in `.github/workflows` is triggered by `pull_request`), otherwise `local`, so a repo without CI still tests
