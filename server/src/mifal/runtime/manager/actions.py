@@ -400,13 +400,16 @@ def _reposition(ctx: RepoContext, n: int, before: int | None) -> None:
 async def _park(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
     n = _ticket(row)
     issue = _issue(ctx, n)
-    workflow = issue.workflow_id if issue is not None else None
-    follower = _next_in_ready(ctx, n)
     latest = _runtime(ctx).index.latest_for_issue(n)
+    workflow = (issue.workflow_id if issue is not None else None) or (latest.workflow_id if latest else None)
+    if not workflow:  # without a workflow, "backlog" would send the ticket to Triage
+        raise ApplyError(409, f"#{n} is not on a board, so there is no Backlog to park it in. Moving it would send it to Triage.")
+    follower = _next_in_ready(ctx, n)
     had_run = latest is not None and latest.status in ACTIVE_STATUSES
-    await _runtime(ctx).move_issue(n, MoveIssueRequest(to="backlog"))
-    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if workflow and had_run else None
-    return Outcome(f"Moved #{n} to the Backlog.", undo)
+    await _runtime(ctx).move_issue(n, MoveIssueRequest(to="backlog", workflow=workflow))
+    undo = {"kind": "ready", "ticket": n, "workflow": workflow, "before": follower, "had_run": had_run} if had_run else None
+    cancelled = " Its active run was cancelled." if had_run else ""
+    return Outcome(f"Moved #{n} to {workflow}'s Backlog.{cancelled}", undo)
 
 
 async def _undo_park(ctx: RepoContext, data: dict[str, Any]) -> str:
@@ -745,7 +748,7 @@ _CATALOG = [
     _a("stop_processes", NoParams, "stop the processes the step left running on its own (re-parented, burning CPU). Only for "
        "a runaway_process problem; the agent's own tool call is not touched.", _stop_processes,
        no_undo="a stopped process cannot be started again"),
-    _a("park", NoParams, "move the ticket to the Backlog, off the board's work.", _park, _undo_park),
+    _a("park", NoParams, "move the ticket to its workflow's Backlog. This CANCELS the active run: finished work and approvals are thrown away, and Undo or moving it back to Ready queues a new run from the Planner. Not for a run that only waits (CI, another ticket): offer `wait`, or let the step end and `resume` later. The option's why must say the run is cancelled.", _park, _undo_park),
     _a("reorder_ready", BeforeParams, 'move the ticket in the Ready column (params: {"before": <ticket number, or null '
        "for the end>}).", _reorder_ready, _undo_reorder_ready),
     _a("reorder_merge_line", BeforeParams, 'move the PR in the merge line (params: {"before": <ticket number, or null '

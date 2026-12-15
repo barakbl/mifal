@@ -166,8 +166,10 @@ def test_park_undo_puts_the_card_back_in_ready_at_its_place(tmp_path):
         key = waiting(c, key="kp", ticket=b, options=option("park"))
         await apply.apply_option(c, key, 0)
         with Session(h.engine) as s:
-            assert s.get(IssueRow, b).workflow_id is None
+            row = s.get(IssueRow, b)
+            assert row.workflow_id == "default" and row.ready_since is None  # Backlog of its board, not Triage
         event = events(h.engine, "owner_choice", key)[-1]
+        assert "cancel" in store.data_of(event)["result"] or h.rt.index.latest_for_issue(b) is None
         assert store.data_of(event)["undo"]["before"] == d
         await apply.undo_event(c, event.id)
         with Session(h.engine) as s:
@@ -175,6 +177,48 @@ def test_park_undo_puts_the_card_back_in_ready_at_its_place(tmp_path):
         assert actions._next_in_ready(c, b) == d and actions._next_in_ready(c, a) == b  # noqa: SLF001
 
     go(main())
+
+
+def test_park_of_a_ticket_without_a_workflow_is_refused_and_moves_nothing(tmp_path):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = h.issue(labels=())
+        key = waiting(c, key="kpw", ticket=n, options=option("park"))
+        with pytest.raises(apply.ApplyError) as exc:
+            await apply.apply_option(c, key, 0)
+        assert exc.value.status == 409 and "Triage" in exc.value.message
+        with Session(h.engine) as s:
+            row = s.get(IssueRow, n)
+            assert row is None or row.workflow_id is None
+        assert h.rt.index.latest_for_issue(n) is None
+
+    go(main())
+
+
+def test_park_falls_back_to_the_workflow_of_the_latest_run(tmp_path):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        with Session(h.engine) as s:
+            row = s.get(IssueRow, n)
+            row.workflow_id = None
+            s.add(row)
+            s.commit()
+        workflow = h.rt.index.latest_for_issue(n).workflow_id
+        assert workflow
+        key = waiting(c, key="kpl", ticket=n, options=option("park"))
+        await apply.apply_option(c, key, 0)
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, n).workflow_id == workflow
+
+    go(main())
+
+
+def test_the_park_texts_say_the_active_run_is_cancelled():
+    from mifal.runtime.manager.catalog import _META
+
+    assert "cancel" in actions.ACTIONS["park"].description.lower()
+    assert "cancel" in _META["park"][1].lower()
 
 
 def test_park_undo_of_a_card_with_a_failed_run_starts_no_run(tmp_path):

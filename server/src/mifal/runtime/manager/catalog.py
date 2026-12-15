@@ -28,7 +28,7 @@ _META: dict[str, tuple[str, str, str]] = {
     "stop_processes": (
         "Run", "Stop the processes a step left running on its own (a runaway loop, a forgotten server).",
         "Cannot be undone: a stopped process cannot be started again."),
-    "park": ("Board", "Move the ticket to the Backlog.", "Undo moves the card back."),
+    "park": ("Board", "Move the ticket to its workflow's Backlog and cancel its active run.", "Undo moves the card back to Ready and queues a new run from the start (the cancelled run is not revived)."),
     "reorder_ready": ("Board", "Move the ticket in the Ready column.", "Undo puts the card back."),
     "reorder_merge_line": ("Board", "Move the PR in the merge line.", "Undo puts the PR back before the one that followed it."),
     "close_issue": ("Follow-up", "Close the GitHub issue and delete its local run records.", "Undo reopens the issue; the run records are gone."),
