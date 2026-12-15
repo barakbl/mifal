@@ -18,3 +18,6 @@ class SpecRow(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     #: one line of why
     why: str = ""
+    #: #953: the plan declares this requirement a stub: the issue it waits for (`#950`), or "" when it names none.
+    #: None = not a stub. A stub row is never `missing` or `partial` and never blocks.
+    stub: str | None = None

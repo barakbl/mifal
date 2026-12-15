@@ -21,7 +21,7 @@ Give exactly one row per requirement ID (or per acceptance bullet; use its numbe
 
 - `met`: the result does what it says. Evidence is required.
 - `partial`: some of it is done; say what is missing.
-- `missing`: it is not in the result. A requirement with `verify: screenshot` that has **no built screenshot** is `missing`, unless the plan declares it a stub.
+- `missing`: it is not in the result. A requirement with `verify: screenshot` that has **no built screenshot** is `missing` when the brief says the screenshot tests ran, `cant_verify` when it says they did not run. A requirement the plan declares a stub is never `missing` or `partial`.
 - `cant_verify`: you could not find the evidence; say what evidence is needed (a test, a screenshot, a run).
 
 ## Output

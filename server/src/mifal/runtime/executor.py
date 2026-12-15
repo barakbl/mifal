@@ -127,7 +127,7 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
-from . import spec_review
+from . import spec_review, spec_shots
 from . import web_access as web_access_mod
 from . import web_requests as web_req
 from . import stubs as stubs_mod
@@ -519,7 +519,7 @@ def _finding_counts(v: VerdictOutput) -> FindingCounts:
 
 def _effective_verdict(v: VerdictOutput) -> str:
     """Findings decide the verdict: any blocking or should-fix finding means `request_changes`."""
-    if any(f.severity in ("blocking", "should_fix") for f in v.findings):
+    if any(f.severity in ("blocking", "should_fix") and not spec_review.exempt_finding(f) for f in v.findings):
         return "request_changes"
     return v.verdict
 
@@ -3025,6 +3025,7 @@ class RunExecutor:
                 verdict = spec_review.enforce(
                     verdict, self._issue.body if self._issue is not None else "",
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
+                    spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR),
                 )
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
@@ -3544,6 +3545,75 @@ class RunExecutor:
     # ---- step: checks ----------------------------------------------------------------------
 
     async def _run_check(self, step: StepRecord) -> Outcome:
+        outcome = await self._run_check_core(step)
+        node = self.graph.nodes[step.node_id] if self.graph is not None else None
+        if isinstance(node, CheckNode) and node.check_kind == "test" and self._design_ticket():
+            await self._take_spec_shots(step, outcome)  # #953
+        return outcome
+
+    def _design_ticket(self) -> bool:
+        return self._issue is not None and spec_shots.is_design_ticket(self._issue.body)
+
+    async def _take_spec_shots(self, step: StepRecord, outcome: Outcome) -> None:
+        """#953: a design ticket's Run tests also runs the planned Playwright screenshot specs (only those), with
+        `MIFAL_SPEC_SHOTS_DIR` set, against the fake app of the e2e harness. A failing spec does not fail Run tests (CI
+        runs it); the result goes to `<run>/spec-shots/status.json` and the step summary. Never raises."""
+        r, env = self.record, self.env
+        shots = spec_review.SHOTS_DIR
+        specs: list[str] = []
+        try:
+            if outcome != "pass":
+                return await self._shots_not_run(step, "failed", specs)
+            if step.id in self._skipped or env.settings.tests_in == "ci":
+                return await self._shots_not_run(step, "skipped", specs)
+            git, base = env.ports.git, r.base_sha
+            changed: list[str] = []
+            if git is not None and base:
+                changed = list(await asyncio.to_thread(git.worktree_changes, self.worktree, base))
+            specs = await asyncio.to_thread(spec_shots.screenshot_specs, self.worktree, self._latest_plan_md(), changed)
+            if not specs:
+                return await self._shots_not_run(step, "no_specs", specs)
+            cwd, rel = await asyncio.to_thread(spec_shots.plan, self.worktree, specs)
+            step_dir = self.paths.step_dir(r.ticket, r.seq, step.id) / shots
+            step_dir.mkdir(parents=True, exist_ok=True)
+            script = step_dir / spec_shots.SCRIPT_NAME
+            script.write_text(spec_shots.SCRIPT, encoding="utf-8")
+            script.chmod(0o755)
+            check_env = await self._check_script_env(step_dir, step)
+            check_env[spec_review.SHOTS_ENV] = str(self.run_dir / shots)
+            check_env[spec_shots.SPECS_ENV] = " ".join(rel)
+            request = CheckRequest(
+                script=script, cwd=cwd, step_dir=step_dir, timeout_s=r.limits.check_timeout_s, env=check_env,
+                slots_dir=slots_dir(env.project.home), max_parallel=env.settings.max_concurrent_checks, use_slot=True,
+                on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
+            )
+            result = await env.ports.checks.run(request)
+            await asyncio.to_thread(spec_review.copy_fallback_shots, self.worktree, self.run_dir)
+            reason = str(result.details.get("reason") or "") if isinstance(result.details, dict) else ""
+            if reason or (result.error and result.exit_code is None):
+                return await self._shots_not_run(step, reason or result.error or "error", specs)
+            await asyncio.to_thread(spec_shots.write_status, self.run_dir, shots, "ran", "", specs)
+            n = len(spec_review.built_shots(self.run_dir))
+            note = f"Design screenshots: {n} shot{'s' if n != 1 else ''} from {len(specs)} spec{'s' if len(specs) != 1 else ''}"
+            if result.status == "fail":
+                note += " (a spec failed; CI runs it too)"
+            step.summary = f"{step.summary} · {note}" if step.summary else note
+            self._event("info", f"{step.node_name}: {note}", step=step.id)
+        except Exception as exc:  # noqa: BLE001 - the screenshot run must never break Run tests
+            log.warning("design screenshots of %s: %s", r.ticket, exc)
+            await self._shots_not_run(step, f"{spec_shots.REASONS['error']}: {exc}", specs)
+
+    async def _shots_not_run(self, step: StepRecord, reason: str, specs: list[str]) -> None:
+        text = spec_shots.reason_text(reason)
+        try:
+            await asyncio.to_thread(spec_shots.write_status, self.run_dir, spec_review.SHOTS_DIR, "not_run", reason, specs)
+        except OSError as exc:
+            log.warning("spec shots status of %s: %s", self.record.ticket, exc)
+        note = f"Design screenshots not taken: {text}"
+        step.summary = f"{step.summary} · {note}" if step.summary else note
+        self._event("info", f"{step.node_name}: {note}", step=step.id)
+
+    async def _run_check_core(self, step: StepRecord) -> Outcome:
         r, env = self.record, self.env
         assert self.graph is not None
         node = self.graph.nodes[step.node_id]

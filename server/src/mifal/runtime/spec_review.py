@@ -2,8 +2,9 @@
 enforces on the reviewer's verdict table. Pure functions; a missing file is `[]`.
 
 The reviewer judges. The runtime keeps it honest: a requirement without a row is `missing`, a `verify: screenshot`
-requirement without a built screenshot is `missing` (unless the plan declares a stub), and every row that is not
-`met` has a finding that blocks (`partial`, `missing`) or asks for evidence (`cant_verify`)."""
+requirement without a built screenshot is `missing` when the screenshot tests ran (`cant_verify` when they did not:
+#953) and a requirement the plan declares a stub is never `missing` or `partial`. Every other row that is not `met` has
+a finding that blocks (`partial`, `missing`) or asks for evidence (`cant_verify`)."""
 from __future__ import annotations
 
 import json
@@ -16,6 +17,7 @@ from ..design_flows import ACCEPTANCE_HEADING
 from ..design_spec import REQ_CLOSE, REQ_OPEN
 from ..schemas import Finding, SpecRow, VerdictOutput
 from .design_wiring import _GAPS_RE, _tests_text
+from .spec_shots import reason_text
 
 SPEC_AGENT = "agent-spec.md"
 SPEC_WARNING = (
@@ -28,6 +30,8 @@ SHOTS_INDEX = "index.json"
 #: where a test that does not know the env var writes; the executor copies it into the run
 FALLBACK_SHOTS_DIR = "test-results/spec-shots"
 MAX_IMAGES = 40
+#: in the summary of a finding about screenshots nobody could take: the reviewer verdict does not count it (#953)
+NOT_RUN_MARK = "(screenshot tests not run)"
 
 _REQ_LINE = re.compile(r"^\s*[-*]\s*\[([^\]\s]+)\]\s*(.*?)\s*(?:\(verify:\s*(\w+)\))?\s*$")
 _BULLET = re.compile(r"^\s*[-*]\s+(?:\[[ xX]\]\s*)?(\S.*?)\s*$")
@@ -161,6 +165,20 @@ def stubbed(plan_md: str, rid: str) -> bool:
     return any(_id_in(line, rid) and re.search(r"\bstub", line, re.I) for line in (plan_md or "").splitlines())
 
 
+def stub_ref(plan_md: str, rid: str) -> str | None:
+    """None when the plan does not declare the requirement a stub, else the issue it waits for (`#950`) or ""."""
+    for line in (plan_md or "").splitlines():
+        if _id_in(line, rid) and re.search(r"\bstub", line, re.I):
+            m = re.search(r"#\d+", line)
+            return m.group(0) if m else ""
+    return None
+
+
+def exempt_finding(f: Finding) -> bool:
+    """A finding about screenshots the tests never took: the Coder cannot fix it, so it does not decide the verdict."""
+    return NOT_RUN_MARK in f.summary
+
+
 def plan_gaps(plan_md: str, reqs: list[Req]) -> list[Req]:
     """The `verify: screenshot` requirements the plan's Tests section does not name (a declared stub is not a gap)."""
     text = _tests_text(_GAPS_RE.sub("", plan_md or ""))
@@ -189,10 +207,11 @@ def _tied(f: Finding, row: SpecRow, key: str | None) -> bool:
 
 
 def enforce(
-    v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str,
+    v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str, shots_state: dict[str, Any] | None = None,
 ) -> VerdictOutput:
     """The reviewer's verdict with the runtime's rules applied (see the module doc). The verdict word is left to
-    the caller's `_effective_verdict`: it is `request_changes` when a blocking or should-fix finding exists."""
+    the caller's `_effective_verdict`: it is `request_changes` when a blocking or should-fix finding exists.
+    `shots_state` is `spec_shots.read_status` (None: no step ran the screenshot tests)."""
     reqs = parse_requirements(body)
     known = [r.id for r in reqs]
     rows = list(v.spec)
@@ -206,19 +225,50 @@ def enforce(
             rows.append(SpecRow(requirement=r.id, verdict="missing", why="The review gave no verdict for this requirement."))
             by_key[r.id] = len(rows) - 1
     shot_ids = {i.lower() for s in shots for i in s["requirements"]}
+    ran = bool(shots_state) and shots_state.get("state") == "ran"
+    reason = reason_text(str((shots_state or {}).get("reason") or ""))
+    not_run: set[str] = set()
+    stubs: set[str] = set()
     for r in reqs:
-        if r.verify != "screenshot" or r.id.lower() in shot_ids or stubbed(plan_md, r.id):
-            continue
         i = by_key[r.id]
-        rows[i] = rows[i].model_copy(update={
-            "verdict": "missing",
-            "why": f"No built screenshot for this requirement (verify: screenshot). {rows[i].why}".strip(),
-        })
+        ref = stub_ref(plan_md, r.id)
+        if ref is not None:  # #953: a declared stub never blocks, whatever the reviewer wrote
+            if rows[i].verdict != "met":
+                label = f"Declared stub ({ref})" if ref else "Declared stub"
+                rows[i] = rows[i].model_copy(update={"verdict": "cant_verify", "why": label, "stub": ref})
+                stubs.add(r.id)
+            continue
+        if r.verify != "screenshot" or r.id.lower() in shot_ids:
+            continue
+        if ran:
+            rows[i] = rows[i].model_copy(update={
+                "verdict": "missing",
+                "why": f"No built screenshot for this requirement (verify: screenshot). {rows[i].why}".strip(),
+            })
+        else:
+            not_run.add(r.id)
+            rows[i] = rows[i].model_copy(update={
+                "verdict": "cant_verify",
+                "why": f"The screenshot tests did not run ({reason}); evidence needed: run the Playwright spec for {r.id} "
+                       "or a built screenshot.",
+            })
     findings = list(v.findings)
     for row in rows:
         if row.verdict == "met":
             continue
         key = _row_key(row, known)
+        if key in stubs:  # no finding; one the reviewer wrote for it is a note
+            findings = [
+                f.model_copy(update={"severity": "nice_to_have"}) if f.severity in ("blocking", "should_fix") and _tied(f, row, key)
+                else f for f in findings
+            ]
+            continue
+        if key in not_run:  # what the reviewer wrote about the missing shot is the same finding: the Coder cannot fix it
+            findings = [
+                f.model_copy(update={"severity": "should_fix", "summary": f"{f.summary} {NOT_RUN_MARK}"})
+                if f.severity in ("blocking", "should_fix") and _tied(f, row, key) and NOT_RUN_MARK not in f.summary else f
+                for f in findings
+            ]
         blocking = row.verdict in ("partial", "missing")
         want = ("blocking",) if blocking else ("blocking", "should_fix")
         if any(f.severity in want and _tied(f, row, key) for f in findings):
@@ -228,7 +278,8 @@ def enforce(
             summary = f"{label}{'Not met' if row.verdict == 'missing' else 'Only partly met'}. {row.why}".strip()
             findings.append(Finding(severity="blocking", summary=summary, evidence=list(row.evidence)))
         else:
-            summary = f"{label}Cannot verify. {row.why or 'Name the evidence that would show it is met.'}".strip()
+            mark = f" {NOT_RUN_MARK}" if key in not_run else ""
+            summary = f"{label}Cannot verify{mark}. {row.why or 'Name the evidence that would show it is met.'}".strip()
             findings.append(Finding(severity="should_fix", summary=summary, evidence=list(row.evidence)))
     return v.model_copy(update={"spec": rows, "findings": findings})
 

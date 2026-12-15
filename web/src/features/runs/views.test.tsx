@@ -194,6 +194,11 @@ describe('VerdictView', () => {
     expect(within(rows[2]).queryByTestId('spec-evidence')).not.toBeInTheDocument()
     expect(within(rows[3]).getByTestId('spec-verdict')).toHaveTextContent("Can't verify")
   })
+  it('shows a declared stub as "stub → #950" instead of the verdict word', () => {
+    const rows = [{ requirement: 'R63', verdict: 'cant_verify' as const, evidence: [], why: 'Declared stub (#950)', stub: '#950' }]
+    renderWithProviders(<VerdictView verdict={{ ...verdict, spec: rows }} />)
+    expect(screen.getByTestId('spec-verdict')).toHaveTextContent('stub → #950')
+  })
   it('handles an approval without findings', () => {
     renderWithProviders(<VerdictView verdict={{ verdict: 'approve', summary: 'LGTM', findings: [] }} />)
     expect(screen.getByText('Approved')).toBeInTheDocument()

@@ -159,7 +159,7 @@ export function SpecCoverage({ rows }: { rows: SpecRow[] }) {
                 data-testid="spec-verdict"
                 className={cn('inline-flex min-h-[18px] w-fit items-center rounded-full px-1.5 text-xs font-medium ring-1 ring-inset', s.cls)}
               >
-                {s.label}
+                {r.stub != null ? (r.stub ? `stub → ${r.stub}` : 'stub') : s.label}
               </span>
               <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
                 {r.why && <p className="leading-snug">{r.why}</p>}
