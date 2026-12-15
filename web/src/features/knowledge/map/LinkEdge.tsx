@@ -3,7 +3,7 @@ import { useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/reac
 import { MapDecor } from './decor'
 import { useLod } from './useLod'
 
-type Data = { many?: boolean; kind?: 'link' | 'source' | 'paths' | 'together'; weight?: number; stroke?: number }
+type Data = { count?: number; many?: boolean; kind?: 'link' | 'source' | 'paths' | 'together'; weight?: number; stroke?: number }
 
 /** Own line style per kind: links solid grey with an arrow, same run dashed, same code paths dotted, used together a solid
  *  coloured line that is thicker the more steps opened both. */
@@ -44,6 +44,23 @@ function LinkEdgeImpl({ id, source, target, data }: EdgeProps) {
   if (lod === 3 && many) return null
   const a = box(s)
   const b = box(t)
+  if (d.count !== undefined) {
+    // between two circles of the overview: from rim to rim, the number of links on the line
+    const dx = b.cx - a.cx
+    const dy = b.cy - a.cy
+    const len = Math.hypot(dx, dy) || 1
+    const x1 = a.cx + (dx / len) * a.hw
+    const y1 = a.cy + (dy / len) * a.hw
+    const x2 = b.cx - (dx / len) * b.hw
+    const y2 = b.cy - (dy / len) * b.hw
+    const dim = faded ? 0.1 : 1
+    return (
+      <g data-testid="map-link" data-kind="count" data-src={source} data-dst={target} data-count={d.count} opacity={dim}>
+        <path id={id} d={`M ${x1} ${y1} L ${x2} ${y2}`} fill="none" className="react-flow__edge-path" style={{ stroke: 'var(--muted-foreground)', strokeWidth: Math.min(7, 1.5 + Math.sqrt(d.count) * 0.9), opacity: 0.45 }} />
+        <text x={(x1 + x2) / 2} y={(y1 + y2) / 2} textAnchor="middle" dominantBaseline="central" data-testid="map-link-count" className="fill-foreground text-[13px] font-medium tabular-nums" style={{ paintOrder: 'stroke', stroke: 'var(--background)', strokeWidth: 5, strokeLinejoin: 'round' }}>{d.count}</text>
+      </g>
+    )
+  }
   const p1 = edgePoint(a, b)
   const p2 = edgePoint(b, a)
   const far = lod >= 2

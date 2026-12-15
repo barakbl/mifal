@@ -10,7 +10,7 @@ import { useLod } from './useLod'
 
 export type NoteNodeData = { note: BrainMapNote; size: BoxSize }
 /** A label over a block: a type (repo scope), or in the whole-brain scope a repo (`label`) or one of its types (`level` type). */
-export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number; label?: string; color?: number; level?: 'repo' | 'type' }
+export type ClusterNodeData = { cluster: ReturnType<typeof clusterOf>; count: number; label?: string; color?: number; level?: 'repo' | 'type'; /** a frame around the block's boxes (one repo) */ frame?: boolean; stale?: number; broken?: number }
 
 /** The id of the note whose panel is open, so its box can show it. */
 export const SelectedNote = createContext<string | null>(null)
@@ -95,14 +95,10 @@ function NoteNodeImpl({ data }: NodeProps<Node<NoteNodeData>>) {
       )}
       {lod < 2 && (
         <div className="flex h-full flex-col justify-center gap-0.5 px-3">
-          <div className={cn('font-medium leading-snug', lod === 0 ? 'line-clamp-2 text-[13px]' : 'line-clamp-1 text-[15px]')}>{note.title}</div>
-          {lod === 0 && (
-            <div className="flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
-              <span className="font-medium text-[var(--tc)]">{CLUSTER_LABEL[cluster]}</span>
-              {note.kind && <span>· {note.kind}</span>}
-              <span className="ml-auto tabular-nums">{used} used</span>
-            </div>
-          )}
+          {lod === 0 && <div data-testid="map-note-kind" className="truncate pr-4 text-[10.5px] font-semibold uppercase leading-none tracking-wide text-[var(--tc)]">{note.kind || CLUSTER_LABEL[cluster]}</div>}
+          <div className={cn('font-medium leading-snug', lod === 0 ? 'line-clamp-1 text-[13px] font-semibold' : 'line-clamp-1 text-[15px]')}>{note.title}</div>
+          {lod === 0 && note.summary && <div data-testid="map-note-summary" className="truncate text-[12px] leading-snug text-muted-foreground">{note.summary}</div>}
+          {lod === 0 && <div data-testid="map-note-usage" className="truncate text-[11px] tabular-nums leading-none text-muted-foreground">{note.opened} opened · {note.cited} cited</div>}
         </div>
       )}
     </div>
@@ -120,12 +116,14 @@ function ClusterNodeImpl({ data }: NodeProps<Node<ClusterNodeData>>) {
       data-cluster={data.cluster}
       data-level={data.level}
       style={{ ['--tc' as string]: data.label ? repoColor(data.color ?? 0) : clusterColor(data.cluster), fontSize: data.level === 'repo' ? px * 1.5 : px }}
-      className="pointer-events-none flex h-full items-end overflow-visible"
+      className={cn('pointer-events-none flex h-full overflow-visible', data.frame ? 'items-start rounded-2xl border border-dashed border-[var(--tc)]/50 bg-[var(--tc)]/[0.04]' : 'items-end')}
     >
-      <span className="inline-flex items-center gap-[0.5em] whitespace-nowrap rounded-full border bg-background/90 px-[0.8em] py-[0.25em] font-semibold shadow-sm">
+      <span className={cn('inline-flex items-center gap-[0.5em] whitespace-nowrap rounded-full border bg-background/90 px-[0.8em] py-[0.25em] font-semibold shadow-sm', data.frame && '-mt-[0.1em] -ml-px border-[var(--tc)]/60')}>
         <span className="size-[0.8em] rounded-full bg-[var(--tc)]" />
         {data.label ?? CLUSTER_LABEL[data.cluster]}
         <span className="font-normal tabular-nums text-muted-foreground">{data.count}</span>
+        {data.frame && !!data.stale && <span data-testid="map-cluster-stale" className="inline-flex items-center gap-[0.25em] text-[0.85em] font-normal"><span aria-hidden className="size-[0.6em] rounded-full bg-[var(--map-warn)]" />{data.stale}</span>}
+        {data.frame && !!data.broken && <span data-testid="map-cluster-broken" className="inline-flex items-center gap-[0.25em] text-[0.85em] font-normal"><span aria-hidden className="size-[0.55em] rotate-45 bg-[var(--map-bad)]" />{data.broken}</span>}
       </span>
     </div>
   )

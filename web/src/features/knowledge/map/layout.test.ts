@@ -56,4 +56,11 @@ describe('layoutMap', () => {
     expect(l.blocks.map((b) => b.cluster)).toEqual(['note'])
     expect(l.blocks[0].count).toBe(2)
   })
+
+  it('gives each block a height that holds its grid, for the frame drawn around it', () => {
+    const notes = [HUB, ...Array.from({ length: 12 }, (_, i) => mapNote({ id: `repos/a/gotchas/n${i}`, cluster: 'gotcha', title: `n${i}` }))]
+    const [block] = layoutMap(notes).blocks
+    expect(block.h).toBeGreaterThan(48)
+    expect(block.count).toBe(12)
+  })
 })

@@ -3,11 +3,11 @@ import { placeOnRing } from './ring'
 import { BOX, CLUSTERS, boxSize, clusterOf, type BoxSize, type Cluster } from './style'
 
 const CELL_W = 280
-const CELL_H = 110
+const CELL_H = 124
 const LABEL_H = 48
 const GAP = 60
 
-export interface ClusterBlock { cluster: Cluster; x: number; y: number; w: number; count: number }
+export interface ClusterBlock { cluster: Cluster; x: number; y: number; w: number; h: number; count: number }
 export interface MapLayout {
   /** top-left position of every box (saved positions win over the automatic ones) */
   positions: Record<string, BrainMapPosition>
@@ -50,7 +50,7 @@ export function layoutMap(notes: BrainMapNote[], saved: Record<string, BrainMapP
     const left = cx - d.w / 2
     const top = cy - d.h / 2
     const list = groups.get(d.c)!
-    blocks.push({ cluster: d.c, x: left, y: top, w: d.w, count: list.length })
+    blocks.push({ cluster: d.c, x: left, y: top, w: d.w, h: d.h, count: list.length })
     list.forEach((n, idx) => {
       const col = idx % d.cols
       const row = Math.floor(idx / d.cols)

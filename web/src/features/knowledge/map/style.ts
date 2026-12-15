@@ -16,7 +16,7 @@ export function clusterOf(n: Pick<BrainMapNote, 'cluster'>): Cluster {
 export const clusterColor = (c: Cluster) => `var(--map-${c})`
 
 export type BoxSize = 1 | 2 | 3
-export const BOX: Record<BoxSize, { w: number; h: number }> = { 1: { w: 168, h: 60 }, 2: { w: 208, h: 72 }, 3: { w: 248, h: 88 } }
+export const BOX: Record<BoxSize, { w: number; h: number }> = { 1: { w: 200, h: 84 }, 2: { w: 224, h: 92 }, 3: { w: 248, h: 100 } }
 
 /** How much agents use a note: the times it was opened and cited. */
 export const usageOf = (n: Pick<BrainMapNote, 'opened' | 'cited'>) => n.opened + n.cited
@@ -46,3 +46,11 @@ export function repoOf(n: Pick<BrainMapNote, 'id' | 'repos'>): string {
 /** Repo colours of the whole-brain map: `--map-repo-0..5` (map.css, light and dark). */
 export const REPO_COLORS = 6
 export const repoColor = (i: number) => `var(--map-repo-${i % REPO_COLORS})`
+
+/** The two levels of detail of the map: one circle per cluster, or the boxes of the notes. */
+export type MapLevel = 'clusters' | 'notes'
+/** Zooming in past `TO_NOTES` times the zoom that fits the circles opens the boxes; zooming out below `TO_CLUSTERS` times
+ *  the zoom that fits all the boxes goes back to the circles. */
+export const ZOOM_LEVEL = { TO_NOTES: 1.6, TO_CLUSTERS: 0.72 } as const
+/** What the zoom control reads: "Clusters" when zoomed out, else the zoom in percent. */
+export const levelLabel = (level: MapLevel, zoom: number) => (level === 'clusters' ? 'Clusters' : `${Math.round(zoom * 100)}%`)

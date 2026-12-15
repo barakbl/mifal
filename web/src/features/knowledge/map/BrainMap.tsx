@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node } from '@xyflow/react'
+import { Panel, ReactFlow, ReactFlowProvider, getNodesBounds, getViewportForBounds, useNodesState, useReactFlow, useViewportStore, type Node } from '@xyflow/react'
 import { useSearchParams } from 'react-router'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
+import { ArrowLeftIcon, GlobeIcon, MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
@@ -14,7 +15,9 @@ import { derivedEdges, type EdgeKind } from './edges'
 import { neighbourhood, type Focus, type Hops } from './focus'
 import { FocusBar } from './FocusBar'
 import { NoteSheet } from './NoteSheet'
-import { buildGraph, type MapNode } from './graph'
+import { buildGraph, buildOverviewGraph, type MapNode } from './graph'
+import { BubbleNode, OpenCircle } from './Bubble'
+import { circleKey, type Circle } from './overview'
 import { HealthStrip } from './HealthStrip'
 import { NO_FILTERS, filtersOn, healthMap, passes, type Filters } from './health'
 import { MapToolbar } from './MapToolbar'
@@ -22,37 +25,121 @@ import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode, OpenNote, SelectedNote } from './NoteNode'
 import { NotePanel } from './NotePanel'
-import { CLUSTERS, CLUSTER_LABEL, clusterColor, clusterOf, repoOf } from './style'
+import { CLUSTERS, CLUSTER_LABEL, ZOOM_LEVEL, clusterColor, clusterOf, levelLabel, repoOf, type MapLevel } from './style'
 import './map.css'
 
-const NODE_TYPES = { note: NoteNode, cluster: ClusterNode }
+const NODE_TYPES = { note: NoteNode, cluster: ClusterNode, bubble: BubbleNode }
 const EDGE_TYPES = { link: LinkEdge }
 const FIT = { padding: '10%', maxZoom: 1, minZoom: 0.02 } as const
+/** Opening a cluster: its boxes at a zoom the titles can be read at (a big cluster runs off the screen: pan). */
+/** The circles: room under them for the health lines, and on a phone for the crumb above and the zoom bar below. */
+const overviewFit = () => ({
+  padding: window.matchMedia('(max-width: 767px)').matches ? { top: '56px', right: '12px', bottom: '128px', left: '12px' } as const : { top: '8%', right: '6%', bottom: '14%', left: '6%' } as const,
+  maxZoom: 1, minZoom: 0.02,
+})
+const OPEN_FIT = { padding: 0.12, maxZoom: 1, minZoom: 0.65, duration: 300 } as const
 
-function Controls({ onReset, canReset }: { onReset: () => void; canReset: boolean }) {
-  const rf = useReactFlow()
-  const btn = 'size-9 bg-card shadow-sm max-md:size-11'
+type FitRequest = Parameters<ReturnType<typeof useReactFlow>['fitView']>[0]
+/** What the canvas does on the next change of level: where the camera goes once the new boxes are there. */
+type PendingFit = { current: FitRequest | null }
+
+function Controls({ level, onIn, onOut, onFit, onReset, canReset }: { level: MapLevel; onIn: () => void; onOut: () => void; onFit: () => void; onReset: () => void; canReset: boolean }) {
+  const label = useViewportStore((s) => levelLabel(level, s.transform[2]))
+  const btn = 'size-9 shrink-0 max-md:size-11'
   return (
-    <Panel position="bottom-right" className="flex flex-col gap-1.5" data-testid="map-controls">
-      <Button variant="outline" size="icon" className={btn} aria-label="Zoom in" title="Zoom in" onClick={() => void rf.zoomIn({ duration: 120 })}><PlusIcon /></Button>
-      <Button variant="outline" size="icon" className={btn} aria-label="Zoom out" title="Zoom out" onClick={() => void rf.zoomOut({ duration: 120 })}><MinusIcon /></Button>
-      <Button variant="outline" size="icon" className={btn} aria-label="Fit to screen" title="Fit to screen" data-testid="map-fit" onClick={() => void rf.fitView({ ...FIT, duration: 200 })}><MaximizeIcon /></Button>
-      <Button variant="outline" size="icon" className={btn} aria-label="Reset layout" title="Reset layout" data-testid="map-reset" disabled={!canReset} onClick={onReset}><RotateCcwIcon /></Button>
+    <Panel position="bottom-right" className="flex items-center gap-0.5 rounded-xl border bg-card p-1 shadow-sm" data-testid="map-controls">
+      <Button variant="ghost" size="icon" className={btn} aria-label="Zoom out" title="Zoom out" onClick={onOut}><MinusIcon /></Button>
+      <span data-testid="map-zoom-label" className="min-w-14 px-1 text-center text-xs tabular-nums text-muted-foreground">{label}</span>
+      <Button variant="ghost" size="icon" className={btn} aria-label="Zoom in" title="Zoom in" onClick={onIn}><PlusIcon /></Button>
+      <Button variant="ghost" size="icon" className={btn} aria-label="Fit to screen" title="Fit to screen" data-testid="map-fit" onClick={onFit}><MaximizeIcon /></Button>
+      <Button variant="ghost" size="icon" className={btn} aria-label="Reset layout" title="Reset layout" data-testid="map-reset" disabled={!canReset} onClick={onReset}><RotateCcwIcon /></Button>
     </Panel>
   )
 }
 
-function Canvas({ map, kinds, focus, onNote }: { map: BrainMapData; kinds: ReadonlySet<EdgeKind>; focus: Focus | null; onNote: (id: string) => void }) {
+interface CanvasProps {
+  map: BrainMapData; kinds: ReadonlySet<EdgeKind>; focus: Focus | null; onNote: (id: string) => void
+  level: MapLevel; onLevel: (l: MapLevel) => void; drill: string | null; onDrill: (repo: string | null) => void
+  pending: PendingFit; onHub: (id: string) => void
+}
+
+function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pending, onHub }: CanvasProps) {
   const whole = map.scope === 'whole'
   const derived = useMemo(() => derivedEdges(map, kinds), [map, kinds])
   const graph = useMemo(() => buildGraph(map, derived, focus), [map, derived, focus])
-  const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(graph.nodes)
+  const overview = useMemo(() => buildOverviewGraph(map, drill), [map, drill])
+  const view = level === 'clusters' ? overview : graph
+  const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(view.nodes)
   const rf = useReactFlow()
   const save = useSaveMapPositions()
+  const width = useViewportStore((s) => s.width)
+  const height = useViewportStore((s) => s.height)
   // edge toggles only change the edges: the boxes (and where they were dragged to) stay
-  const latest = useRef(graph.nodes)
-  latest.current = graph.nodes
-  useEffect(() => { setNodes(latest.current) }, [map, setNodes])
+  const latest = useRef(view.nodes)
+  latest.current = view.nodes
+  useEffect(() => { setNodes(latest.current) }, [map, level, drill, setNodes])
+  // the camera goes where the change of level asked for once the new boxes are in the canvas
+  useEffect(() => {
+    const p = pending.current
+    if (!p) return
+    pending.current = null
+    void rf.fitView(p)
+  }, [nodes, pending, rf])
+
+  // the zoom that fits the circles: zooming in past `TO_NOTES` times it opens the boxes
+  const fitZoom = useMemo(() => {
+    if (!width || !height || overview.nodes.length === 0) return 1
+    const fit = overviewFit()
+    return getViewportForBounds(getNodesBounds(overview.nodes), width, height, fit.minZoom, fit.maxZoom, fit.padding).zoom
+  }, [overview, width, height])
+
+  // the zoom that fits every box: zooming out past `TO_CLUSTERS` times it goes back to the circles
+  const notesFit = useMemo(() => {
+    if (!width || !height || graph.nodes.length === 0) return 1
+    return getViewportForBounds(getNodesBounds(graph.nodes), width, height, FIT.minZoom, FIT.maxZoom, FIT.padding).zoom
+  }, [graph, width, height])
+
+  const idsOf = useCallback((c: Circle) => {
+    const inRepo = (n: BrainMapData['notes'][number]) => drill === null || repoOf(n) === drill
+    const whole = map.scope === 'whole' && drill === null
+    return map.notes.filter((n) => inRepo(n) && !n.is_hub && circleKey(n, whole) === c.key).map((n) => ({ id: n.id }))
+  }, [map, drill])
+  const openCircle = useCallback((c: Circle) => {
+    if (c.kind === 'repo' && !c.middle) { pending.current = { ...overviewFit(), duration: 0 }; onDrill(c.repo ?? null); return }
+    if (c.kind === 'hub') { const hub = map.notes.find((n) => n.is_hub && (drill === null || repoOf(n) === drill)); if (hub) onHub(hub.id); return }
+    const ids = idsOf(c)
+    if (ids.length === 0) return
+    const frame = !whole && c.kind === 'cluster' ? [{ id: `cluster:${c.cluster}` }] : []
+    pending.current = { ...OPEN_FIT, nodes: [...frame, ...ids] }
+    onLevel('notes')
+  }, [map, drill, whole, idsOf, onDrill, onHub, onLevel, pending])
+  const toClusters = useCallback(() => {
+    pending.current = { ...overviewFit(), duration: 0 }
+    if (level === 'clusters') void rf.fitView(pending.current)
+    else onLevel('clusters')
+  }, [level, onLevel, pending, rf])
+  /** the circle nearest to the middle of what is on screen */
+  const nearest = useCallback(() => {
+    const vp = rf.getViewport()
+    const cx = (width / 2 - vp.x) / vp.zoom
+    const cy = (height / 2 - vp.y) / vp.zoom
+    let best: Circle | null = null
+    let bestD = Infinity
+    for (const n of overview.nodes) {
+      if (n.type !== 'bubble') continue
+      const c = n.data.circle
+      const d = Math.hypot(c.x - cx, c.y - cy)
+      if (!c.middle && c.kind !== 'hub' && d < bestD) { best = c; bestD = d }
+    }
+    return best
+  }, [overview, rf, width, height])
+  const zoomInto = useCallback(() => { const c = nearest(); if (c) openCircle(c) }, [nearest, openCircle])
+
+  const onMoveEnd = useCallback((event: unknown, vp: { zoom: number }) => {
+    if (!event) return // a fit or a button: those decide the level themselves
+    if (level === 'clusters' && vp.zoom >= fitZoom * ZOOM_LEVEL.TO_NOTES) zoomInto()
+    else if (level === 'notes' && vp.zoom < notesFit * ZOOM_LEVEL.TO_CLUSTERS) toClusters()
+  }, [level, fitZoom, notesFit, zoomInto, toClusters])
 
   const onDragStop = useCallback((_e: unknown, _n: Node, dragged: Node[]) => {
     const positions: Record<string, { x: number; y: number }> = {}
@@ -64,33 +151,66 @@ function Canvas({ map, kinds, focus, onNote }: { map: BrainMapData; kinds: Reado
   const reset = () => {
     save.mutate(Object.fromEntries(saved.map((id) => [id, null])), { onSuccess: () => { void rf.fitView({ ...FIT, duration: 200 }) } })
   }
+  const onIn = () => { if (level === 'clusters') zoomInto(); else void rf.zoomIn({ duration: 120 }) }
+  // out from the view that fits every box (or past `TO_CLUSTERS` of it) is the circles
+  const onOut = () => { if (level === 'notes' && (rf.getZoom() <= notesFit * 1.05 || rf.getZoom() / 1.2 < notesFit * ZOOM_LEVEL.TO_CLUSTERS)) toClusters(); else void rf.zoomOut({ duration: 120 }) }
+  // fit: all the boxes when the boxes are open, else the circles
+  const onFit = () => { if (level === 'notes') void rf.fitView({ ...FIT, duration: 200 }); else toClusters() }
   return (
-    <ReactFlow
-      nodes={nodes}
-      edges={graph.edges}
-      onNodesChange={onNodesChange}
-      nodeTypes={NODE_TYPES}
-      edgeTypes={EDGE_TYPES}
-      onNodeDragStop={onDragStop}
-      onNodeClick={(_e, n) => { if (n.type === 'note') onNote(n.id) }}
-      nodesDraggable={!whole}
-      zoomOnPinch
-      panOnDrag
-      preventScrolling
-      fitView
-      fitViewOptions={FIT}
-      minZoom={0.02}
-      maxZoom={2}
-      onlyRenderVisibleElements
-      nodesConnectable={false}
-      nodesFocusable
-      elementsSelectable={false}
-      deleteKeyCode={null}
-      proOptions={{ hideAttribution: true }}
-      aria-label="Brain map"
-    >
-      <Controls onReset={reset} canReset={saved.length > 0} />
-    </ReactFlow>
+    <OpenCircle.Provider value={openCircle}>
+      <ReactFlow
+        nodes={nodes}
+        edges={view.edges}
+        onNodesChange={onNodesChange}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        onNodeDragStop={onDragStop}
+        onNodeClick={(_e, n) => { if (n.type === 'note') onNote(n.id) }}
+        onMoveEnd={onMoveEnd}
+        nodesDraggable={level === 'notes' && !whole}
+        zoomOnPinch
+        panOnDrag
+        preventScrolling
+        onInit={() => { void rf.fitView({ ...overviewFit(), duration: 0 }) }}
+        minZoom={0.02}
+        maxZoom={2}
+        onlyRenderVisibleElements
+        nodesConnectable={false}
+        nodesFocusable
+        elementsSelectable={false}
+        deleteKeyCode={null}
+        proOptions={{ hideAttribution: true }}
+        aria-label="Brain map"
+      >
+        <Crumb map={map} level={level} drill={drill} onDrill={onDrill} onClusters={toClusters} />
+        {level === 'clusters' && (
+          <Panel position="bottom-center" className="pointer-events-none rounded-full bg-background/80 px-3 py-1 text-center text-xs text-muted-foreground max-md:hidden" data-testid="map-hint">
+            {whole && drill === null ? 'Tap a repo to open its clusters' : 'Tap a cluster to zoom into its notes · scroll to zoom'}
+          </Panel>
+        )}
+        <Controls level={level} onIn={onIn} onOut={onOut} onFit={onFit} onReset={reset} canReset={saved.length > 0 && level === 'notes'} />
+      </ReactFlow>
+    </OpenCircle.Provider>
+  )
+}
+
+/** Where the view is: the repo (or the whole brain) and the way back up. */
+function Crumb({ map, level, drill, onDrill, onClusters }: { map: BrainMapData; level: MapLevel; drill: string | null; onDrill: (repo: string | null) => void; onClusters: () => void }) {
+  const whole = map.scope === 'whole'
+  const chip = 'inline-flex h-9 items-center gap-1.5 rounded-lg border bg-card px-3 text-sm font-semibold shadow-sm max-md:h-11'
+  return (
+    <Panel position="top-left" className="flex flex-wrap items-center gap-1.5" data-testid="map-crumb">
+      {level === 'notes' && (
+        <button type="button" className={cn(chip, 'font-medium')} data-testid="map-back-clusters" onClick={onClusters}><ArrowLeftIcon className="size-4" />Clusters</button>
+      )}
+      {level === 'clusters' && whole && drill !== null && (
+        <button type="button" className={cn(chip, 'font-medium')} data-testid="map-back-whole" onClick={() => { onDrill(null) }}><ArrowLeftIcon className="size-4" />Whole brain</button>
+      )}
+      <span className={chip} data-testid="map-scope">
+        {whole && drill === null ? <GlobeIcon className="size-4" /> : null}
+        {whole ? (drill ?? 'Whole brain') : map.repo}
+      </span>
+    </Panel>
   )
 }
 
@@ -103,6 +223,18 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [kinds, setKinds] = useState<ReadonlySet<EdgeKind>>(() => new Set<EdgeKind>(['link']))
   const [active, setActive] = useState<string | null>(null)
+  // the opening view is one circle per cluster; the boxes of the notes are one zoom (or one tap) in
+  const [level, setLevel] = useState<MapLevel>('clusters')
+  const [drill, setDrill] = useState<string | null>(null)
+  const pending = useRef<FitRequest | null>(null)
+  const levelRef = useRef(level)
+  levelRef.current = level
+  /** The camera goes to the boxes `req` names, opening the note level first when it is not open. */
+  const fitNotes = useCallback((req: NonNullable<FitRequest>) => {
+    if (levelRef.current === 'notes') { void rf.fitView(req); return }
+    pending.current = req
+    setLevel('notes')
+  }, [rf])
   const health = useMemo(() => healthMap(map), [map])
   const visible = useCallback(
     (n: (typeof map.notes)[number]) => passes(n, health.get(n.id), n.is_hub ? { ...filters, types: NO_FILTERS.types, repos: NO_FILTERS.repos } : filters),
@@ -124,7 +256,7 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
   const shown = body.filter(visible).length
   const fly = (id: string) => {
     setActive(id)
-    void rf.fitView({ nodes: [{ id }], maxZoom: 1.2, duration: 300 })
+    fitNotes({ nodes: [{ id }], maxZoom: 1.2, duration: 300 })
   }
   const focused = focus ? map.notes.find((n) => n.id === focus.id) ?? null : null
   const exitFocus = useCallback(() => { setFocus(null); void rf.fitView({ ...FIT, duration: 250 }) }, [rf])
@@ -135,8 +267,8 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
   // the camera follows focus: the focused note and what is in its reach
   useEffect(() => {
     if (!reach || reach.ids.size === 0) return
-    void rf.fitView({ nodes: [...reach.ids].map((id) => ({ id })), padding: 0.25, maxZoom: 1.1, duration: 300 })
-  }, [reach, rf])
+    fitNotes({ nodes: [...reach.ids].map((id) => ({ id })), padding: 0.25, maxZoom: 1.1, duration: 300 })
+  }, [reach, fitNotes])
   useEffect(() => {
     if (!focus) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) exitFocus() }
@@ -168,12 +300,12 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
         notes={body} search={search} onSearch={(q) => { setSearch(q); setActive(null) }} matches={matches} onFly={fly}
         filters={filters} onFilters={setFilters} whole={whole} onWhole={onWhole} edges={kinds} onEdge={toggle} shown={shown} total={body.length}
       />
-      <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] max-md:order-4 md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+      <div className="relative h-[calc(100dvh-25rem)] min-h-[26rem] max-md:order-4 md:h-[calc(100dvh-17rem)] overflow-hidden rounded-xl border bg-background">
         <ArrowDefs />
         <SelectedNote.Provider value={selected}>
           <OpenNote.Provider value={onSelect}>
             <MapDecor.Provider value={decor}>
-              <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} />
+              <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} level={level} onLevel={setLevel} drill={drill} onDrill={setDrill} pending={pending} onHub={onSelect} />
             </MapDecor.Provider>
           </OpenNote.Provider>
         </SelectedNote.Provider>

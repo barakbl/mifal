@@ -164,6 +164,22 @@ const zoomIn = async (page: Page, times: number) => {
   }
 }
 
+const bubbles = (page: Page) => page.getByTestId('map-bubble')
+const clusterBubbles = (page: Page) => page.locator('[data-testid="map-bubble"][data-kind="cluster"]')
+/** The canvas on screen, so a picture of the page shows the whole map. */
+const showCanvas = (page: Page) => page.evaluate(() => document.querySelector('.react-flow')?.scrollIntoView({ block: 'center' }))
+const zoomLabel = (page: Page) => page.getByTestId('map-zoom-label')
+/** From the opening view (circles) to every box of the repo on the screen. */
+const openNotes = async (page: Page) => {
+  await expect(clusterBubbles(page).first()).toBeVisible()
+  await clusterBubbles(page).first().click()
+  await expect(notes(page).first()).toBeVisible()
+  await settled(page)
+  await page.getByTestId('map-fit').click()
+  await settled(page)
+}
+const openMapNotes = async (page: Page) => { await openMap(page); await openNotes(page) }
+
 /** The fixture with health flags on notes, by their place in the list (0 is the hub). */
 function flagged(count: number, flags: Record<number, string[]>) {
   const data = fixture(count)
@@ -195,39 +211,92 @@ test.describe('brain map', () => {
     await expect(page.getByTestId('knowledge-map')).toHaveCount(0)
   })
 
-  test('R1 default view: the hub in the middle, clusters around it, arrows from the linking note', async ({ page }) => {
+  test('R1 default view: the hub circle in the middle, a circle per type around it, link counts on the lines', async ({ page }) => {
     await stubMap(page, fixture(12))
     await openMap(page)
-    await expect(notes(page)).toHaveCount(13)
-    await expect(page.getByTestId('map-cluster')).toHaveCount(5)
-    await expect(page.getByTestId('map-link').first()).toBeAttached()
-    const hub = await flowPos(page.locator('.react-flow__node[data-id$="/_hub"]'))
-    for (const id of await page.locator('.react-flow__node[data-id*="/gotchas/"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))) {
-      const p = await flowPos(page.locator(`.react-flow__node[data-id="${id}"]`))
-      expect(Math.hypot(p.x - hub.x, p.y - hub.y)).toBeGreaterThan(300) // clusters sit around the hub, not on it
+    await expect(bubbles(page)).toHaveCount(6) // _hub and five types
+    await expect(notes(page)).toHaveCount(0) // no boxes at first
+    await expect(zoomLabel(page)).toHaveText('Clusters')
+    await expect(page.getByTestId('map-hint')).toContainText('Tap a cluster to zoom into its notes')
+    await expect(page.getByTestId('map-link-count').first()).toBeAttached()
+    const hub = page.locator('[data-testid="map-bubble"][data-kind="hub"]')
+    await expect(hub).toContainText('_hub')
+    await expect(hub).toContainText('acme/app')
+    await expect(hub).toContainText('12 notes')
+    const mid = (await hub.boundingBox())!
+    for (const b of await clusterBubbles(page).all()) {
+      const r = (await b.boundingBox())!
+      expect(Math.hypot(r.x - mid.x, r.y - mid.y)).toBeGreaterThan(mid.width * 0.9) // the types sit around the hub, not on it
+      await expect(b).toContainText(/\d/)
+      await expect(b).toContainText(/stale|broken|pending|unopened|healthy/)
     }
-    await shoot(page, ['R1'], 'default-view', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
+    const counts = await page.getByTestId('map-link-count').allTextContents()
+    expect(counts.every((c) => Number(c) > 0)).toBe(true)
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await shoot(page, ['R1'], 'default-view', async () => { await showCanvas(page); await page.getByTestId('map-fit').click(); await settled(page); await expect(bubbles(page).first()).toBeInViewport() })
   })
 
   test('R2 zoomed out, all clusters; R47 the cluster of each note', async ({ page }) => {
     await stubMap(page, fixture(40))
     await openMap(page)
-    await zoomIn(page, 2)
-    await fit(page)
+    await clusterBubbles(page).first().click()
+    await expect(notes(page).first()).toBeVisible()
+    await expect(zoomLabel(page)).toHaveText(/^\d+%$/) // zoomed in: a percentage
+    await page.getByTestId('map-fit').click() // all the boxes
+    await settled(page)
     await expect(page.getByTestId('map-cluster')).toHaveCount(5)
     for (const c of await page.getByTestId('map-cluster').all()) await expect(c).toBeInViewport()
-    await shoot(page, ['R2', 'R47'], 'zoomed-out-all-clusters', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
+    await page.getByRole('button', { name: 'Zoom out' }).click() // out of the boxes: the clusters
+    await expect(zoomLabel(page)).toHaveText('Clusters')
+    await expect(bubbles(page)).toHaveCount(6)
+    await shoot(page, ['R2', 'R47'], 'zoomed-out-all-clusters', async () => { await showCanvas(page); await page.getByTestId('map-fit').click(); await settled(page); await expect(zoomLabel(page)).toHaveText('Clusters') })
   })
 
-  test('R3 zoomed in, readable boxes; R46 type, kind and title', async ({ page }) => {
+  test('R3 zoomed in, readable boxes in a labelled cluster frame; R46 type, kind and title', async ({ page }) => {
     await stubMap(page, fixture(12))
     await openMap(page)
-    await zoomIn(page, 3)
+    const gotchas = page.locator('[data-testid="map-bubble"][data-cluster="gotcha"]')
+    await gotchas.click()
     const box = page.locator('[data-testid="map-note"][data-lod="0"]').first()
     await expect(box).toBeVisible()
-    await expect(box).toContainText(/Gotchas|Conventions|Decisions|How to run|Topics|Hub/)
-    await expect(box).toContainText(/used/)
-    await shoot(page, ['R3', 'R46'], 'zoomed-in-readable-boxes', async () => { await expect(box).toBeVisible() })
+    await settled(page)
+    await expect(box.getByTestId('map-note-kind')).toBeVisible()
+    await expect(box).toContainText(/opened/)
+    await expect(box).toContainText(/cited/)
+    await expect(zoomLabel(page)).toHaveText(/^\d+%$/)
+    const frame = page.locator('[data-testid="map-cluster"][data-cluster="gotcha"]')
+    await expect(frame).toContainText('Gotchas')
+    await expect(frame).toContainText(/Gotchas\s*3/) // the notes in it
+    await expect(page.getByTestId('map-back-clusters')).toBeVisible()
+    await shoot(page, ['R3', 'R46'], 'zoomed-in-readable-boxes', async () => {
+      // a resize leaves the camera where it was: open the cluster again for the new size
+      await page.getByTestId('map-back-clusters').click()
+      await gotchas.click()
+      await expect(box).toBeVisible()
+      await settled(page)
+      await showCanvas(page)
+      await expect(frame).toBeVisible()
+    })
+    await page.getByTestId('map-back-clusters').click()
+    await expect(zoomLabel(page)).toHaveText('Clusters')
+    await expect(notes(page)).toHaveCount(0)
+  })
+
+  test('zooming in with the wheel past the circles opens the boxes, and zooming out goes back', async ({ page }) => {
+    await stubMap(page, fixture(12))
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await openMap(page)
+    await expect(bubbles(page)).toHaveCount(6)
+    const at = (await page.locator('.react-flow__pane').boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await expect.poll(async () => { await page.mouse.wheel(0, -400); return notes(page).count() }, { intervals: [200], timeout: 20_000 }).toBeGreaterThan(0)
+    await settled(page)
+    await expect(zoomLabel(page)).toHaveText(/^\d+%$/)
+    await page.getByTestId('map-fit').click()
+    await settled(page)
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2) // the fit button had the pointer
+    await expect.poll(async () => { await page.mouse.wheel(0, 600); return bubbles(page).count() }, { intervals: [300], timeout: 20_000 }).toBe(6)
+    await expect(zoomLabel(page)).toHaveText('Clusters')
   })
 
   test('R4 empty brain: a new repo', async ({ page }) => {
@@ -240,26 +309,24 @@ test.describe('brain map', () => {
     await shoot(page, ['R4'], 'empty-brain', async () => { await expect(empty).toBeVisible() })
   })
 
-  test('R5 a repo with 300 notes: LOD keeps it readable, only what is on screen is drawn; R68', async ({ page }) => {
+  test('R5 a repo with 300 notes: circles, not 300 boxes, when zoomed out; the boxes drawn are only those on screen; R68', async ({ page }) => {
     await stubMap(page, fixture(299))
     await openMap(page)
-    await expect(page.getByTestId('map-cluster')).toHaveCount(5)
-    await zoomIn(page, 1)
-    await fit(page)
-    await expect.poll(() => zoomOf(page)).toBeLessThan(0.3) // far out: boxes are colour chips with a cluster label over each cluster
-    await expect(page.locator('[data-testid="map-note"][data-lod="2"], [data-testid="map-note"][data-lod="3"]').first()).toBeVisible()
-    await shoot(page, ['R5', 'R68'], 'a-repo-with-300-notes', async () => { await page.getByTestId('map-fit').click(); await settled(page) })
-    // wheel-zoom on a box until the boxes are readable
-    const at = (await notes(page).nth(40).boundingBox())!
-    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
-    await expect.poll(async () => {
-      await page.mouse.wheel(0, -300)
-      return zoomOf(page)
-    }, { intervals: [150], timeout: 20_000 }).toBeGreaterThan(0.6)
+    await expect(bubbles(page)).toHaveCount(6) // _hub and five types: the DOM does not hold 300 boxes
+    await expect(notes(page)).toHaveCount(0)
+    await expect(zoomLabel(page)).toHaveText('Clusters')
+    const sizes = await clusterBubbles(page).evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-count'))))
+    expect(sizes.sort()).toEqual([59, 60, 60, 60, 60]) // 299 notes in five types
+    await expect(page.locator('[data-testid="map-bubble"][data-kind="hub"]')).toContainText('299 notes')
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await shoot(page, ['R5', 'R68'], 'a-repo-with-300-notes', async () => { await showCanvas(page); await page.getByTestId('map-fit').click(); await settled(page) })
+    await clusterBubbles(page).first().click()
+    await expect(notes(page).first()).toBeVisible()
+    await settled(page)
     const drawn = await notes(page).count()
     expect(drawn).toBeGreaterThan(0)
     expect(drawn).toBeLessThan(300) // the boxes off screen are not in the page
-    await expect(page.locator('[data-testid="map-note"][data-lod="0"]').first()).toBeVisible()
+    await expect(page.locator('[data-testid="map-note"][data-lod="0"], [data-testid="map-note"][data-lod="1"]').first()).toBeVisible()
   })
 
   test('R6 loading', async ({ page }) => {
@@ -269,7 +336,7 @@ test.describe('brain map', () => {
     await expect(loading).toContainText('Loading the brain map for')
     await shoot(page, ['R6'], 'loading', async () => { await expect(loading).toBeVisible() })
     stub.release()
-    await expect(notes(page).first()).toBeVisible()
+    await expect(bubbles(page).first()).toBeVisible()
     await expect(loading).toHaveCount(0)
   })
 
@@ -282,12 +349,12 @@ test.describe('brain map', () => {
     await shoot(page, ['R7'], 'error', async () => { await expect(error).toBeVisible() })
     stub.recover()
     await error.getByRole('button', { name: 'Retry' }).click()
-    await expect(notes(page).first()).toBeVisible()
+    await expect(bubbles(page).first()).toBeVisible()
   })
 
   test('R62 drag a box, it stays where it was put after a reload; fit to screen; reset layout', async ({ page }) => {
     const stub = await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     const id = 'repos/acme/app/gotchas/n000'
     const node = page.locator(`.react-flow__node[data-id="${id}"]`)
     const before = await flowPos(node)
@@ -301,7 +368,7 @@ test.describe('brain map', () => {
     expect(moved).not.toEqual(before)
     expect(stub.positions[id]).toEqual({ x: Math.round(moved.x), y: Math.round(moved.y) })
     await page.reload()
-    await expect(notes(page).first()).toBeVisible()
+    await openNotes(page)
     const again = await flowPos(page.locator(`.react-flow__node[data-id="${id}"]`))
     expect(again).toEqual({ x: Math.round(moved.x), y: Math.round(moved.y) })
     await zoomIn(page, 2)
@@ -314,23 +381,23 @@ test.describe('brain map', () => {
 
   test('R62 pan and zoom with the mouse wheel and a drag on the background', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     const canvas = page.locator('.react-flow')
     const z0 = await zoomOf(page)
     const box = (await canvas.boundingBox())!
-    await page.mouse.move(box.x + 30, box.y + 30)
+    await page.mouse.move(box.x + 30, box.y + box.height - 30) // the corners with the crumb and the controls are panels
     await page.mouse.wheel(0, -400)
     await expect.poll(() => zoomOf(page)).toBeGreaterThan(z0)
     const t0 = await page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)
     await page.mouse.down()
-    await page.mouse.move(box.x + 120, box.y + 90, { steps: 6 })
+    await page.mouse.move(box.x + 120, box.y + box.height - 90, { steps: 6 })
     await page.mouse.up()
     await expect.poll(() => page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)).not.toBe(t0)
   })
 
   test('R63 colour is the type, size is how much agents use the note', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     const info = await notes(page).evaluateAll((els) => els.map((e) => ({
       type: e.getAttribute('data-type'), size: Number(e.getAttribute('data-size')), w: e.getBoundingClientRect().width,
@@ -347,7 +414,7 @@ test.describe('brain map', () => {
 
   test('R60 read-only: no edit controls, and the only write is a box position', async ({ page }) => {
     const stub = await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page).first()).toBeVisible()
     await expect(page.getByTestId('knowledge-map').getByRole('button').filter({ hasText: /edit|retire|delete|approve|propose/i })).toHaveCount(0)
     await notes(page).first().click()
@@ -367,7 +434,7 @@ test.describe('brain map', () => {
 
   test('R16 search flies to a match and highlights every match', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await search(page).fill('test')
     const items = page.getByTestId('map-search-item')
@@ -389,7 +456,7 @@ test.describe('brain map', () => {
 
   test('R17 search with no match says so, and Clear filters brings the notes back', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await page.getByTestId('map-filters').click()
     await page.getByRole('checkbox', { name: 'Never opened' }).check()
@@ -406,7 +473,7 @@ test.describe('brain map', () => {
 
   test('R18 filters by type, health and repo: chips, a count and dimmed boxes', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await page.getByTestId('map-filters').click()
     const pop = page.getByRole('dialog', { name: 'Filters' })
@@ -427,7 +494,7 @@ test.describe('brain map', () => {
 
   test('R21 links only: one solid grey kind, the other kinds are off', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await fitted(page)
     await expect(edgeChip(page, 'link')).toHaveAttribute('aria-pressed', 'true')
@@ -440,7 +507,7 @@ test.describe('brain map', () => {
 
   test('R22 used together: thicker the more steps opened both notes; R54 R64', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await edgeChip(page, 'together').click()
     await fitted(page)
@@ -458,7 +525,7 @@ test.describe('brain map', () => {
 
   test('R23 all edge kinds on: each has its own line style', async ({ page }) => {
     await stubMap(page, fixture(12))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     for (const k of ['source', 'paths', 'together']) await edgeChip(page, k).click()
     await fitted(page)
@@ -473,7 +540,7 @@ test.describe('brain map', () => {
     await stubMap(page, fixture(299))
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.setViewportSize({ width: 390, height: 780 })
-    await openMap(page)
+    await openMapNotes(page)
     await expect(page.locator('html')).toHaveClass(/dark/)
     await expect(notes(page).first()).toBeVisible()
     expect(await noHorizontalScroll(page)).toBe(true)
@@ -483,7 +550,7 @@ test.describe('brain map', () => {
 
   test('R8 map, one repo, all healthy: no health counts', async ({ page }) => {
     await stubMap(page, flagged(12, {}))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await expect(page.getByTestId('health-ok')).toContainText('All 12 notes healthy')
     await expect(page.locator('[data-testid^="health-"][aria-pressed]')).toHaveCount(0)
@@ -492,7 +559,7 @@ test.describe('brain map', () => {
 
   test('R11 health strip, all healthy', async ({ page }) => {
     await stubMap(page, flagged(12, {}))
-    await openMap(page)
+    await openMapNotes(page)
     const strip = page.getByTestId('health-strip')
     await expect(strip).toContainText('acme/app')
     await expect(page.getByTestId('health-ok')).toContainText('All 12 notes healthy')
@@ -502,7 +569,7 @@ test.describe('brain map', () => {
 
   test('R9 health strip: counts shown', async ({ page }) => {
     await stubMap(page, flagged(12, MIXED))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(page.getByTestId('health-stale')).toContainText('2 stale')
     await expect(page.getByTestId('health-pending')).toContainText('2 pending')
     await expect(page.getByTestId('health-broken')).toContainText('1 broken')
@@ -514,7 +581,7 @@ test.describe('brain map', () => {
 
   test('R10 health strip: a count filters the map, the chip removes the filter', async ({ page }) => {
     await stubMap(page, flagged(12, MIXED))
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     const stale = page.getByTestId('health-stale')
     await stale.click()
@@ -541,7 +608,7 @@ test.describe('brain map', () => {
   for (const m of MARKS) {
     test(`${m.r} note health on a box: ${m.state}`, async ({ page }) => {
       await stubMap(page, flagged(12, m.flags))
-      await openMap(page)
+      await openMapNotes(page)
       const box = page.locator('[data-testid="map-note"][data-health]:not([data-health=""])')
       await expect(box).toHaveCount(1)
       await m.check(box)
@@ -553,7 +620,7 @@ test.describe('brain map', () => {
   test('R65 the opening view is the plain map plus a small health strip; a count applies a filter', async ({ page }) => {
     await stubMap(page, flagged(12, MIXED))
     await page.setViewportSize({ width: 360, height: 780 })
-    await openMap(page)
+    await openMapNotes(page)
     await expect(notes(page)).toHaveCount(13)
     await expect(page.locator('[data-testid="map-note"][data-dimmed="true"]')).toHaveCount(0) // nothing is filtered at first
     await expect(page.getByTestId('health-strip')).toBeVisible()
@@ -589,7 +656,7 @@ test.describe('brain map', () => {
     test('R19 focus mode, 1 hop: others dim, every edge kind shows for the note, the breadcrumb goes back; R64', async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 860 })
       await stubMap(page, fixture(12))
-      await openMap(page)
+      await openMapNotes(page)
       await expect(notes(page)).toHaveCount(13)
       expect(await kindsOf(page)).toEqual(['link']) // the toggles are off
       await box(page, target).click()
@@ -615,7 +682,7 @@ test.describe('brain map', () => {
     test('R20 focus mode, 2 hops: the neighbours of the neighbours light up', async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 860 })
       await stubMap(page, fixture(12))
-      await openMap(page)
+      await openMapNotes(page)
       await box(page, target).click()
       const one = await page.locator('[data-testid="map-note"][data-focus]').count()
       await page.getByTestId('focus-hops-2').click()
@@ -627,46 +694,71 @@ test.describe('brain map', () => {
       await expect(page.getByTestId('focus-bar')).toHaveCount(0)
     })
 
-    test('R13 R61 whole brain: every repo is a cluster, labelled, and the choice sits in the URL', async ({ page }) => {
+    test('R13 R61 whole brain: Shared topics in the middle, a circle per repo, and the choice sits in the URL', async ({ page }) => {
       const whole = wholeFixture([{ name: 'acme/app', count: 12 }, { name: 'acme/web', count: 8 }, { name: 'acme/api', count: 6 }])
       await page.setViewportSize({ width: 1280, height: 860 })
       await stubMap(page, fixture(12), 'ok', whole)
       await openMap(page)
-      await expect(notes(page)).toHaveCount(13)
+      await expect(bubbles(page)).toHaveCount(6)
       await wholeSwitch(page)
       await expect(page).toHaveURL(/scope=whole/)
-      await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]')).toHaveCount(4) // three repos and the shared topics
-      for (const r of ['acme/app', 'acme/web', 'acme/api', 'Shared topics']) await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: r })).toBeVisible()
+      await expect(bubbles(page)).toHaveCount(4) // three repos and the shared topics in the middle
+      await expect(notes(page)).toHaveCount(0)
+      await expect(page.locator('[data-testid="map-bubble"][data-kind="repo"]', { hasText: 'Shared topics' })).toBeVisible()
+      for (const r of ['acme/app', 'acme/web', 'acme/api']) await expect(page.locator('[data-testid="map-bubble"][data-repo="' + r + '"]')).toBeVisible()
+      await expect(page.getByTestId('map-hint')).toHaveText('Tap a repo to open its clusters')
+      await expect(zoomLabel(page)).toHaveText('Clusters')
       await expect(page.getByTestId('health-strip')).toContainText('Whole brain')
-      await shoot(page, ['R13', 'R61'], 'several-repos', async () => { await refitAll(page) }, WHOLE)
+      await shoot(page, ['R13', 'R61'], 'several-repos', async () => { await showCanvas(page); await refitAll(page) }, WHOLE)
       await page.setViewportSize({ width: 1280, height: 860 })
+      // a click on a repo opens its clusters, and "Whole brain" goes back
+      await page.locator('[data-testid="map-bubble"][data-repo="acme/web"]').click()
+      await expect(clusterBubbles(page).first()).toBeVisible()
+      await expect(page.getByTestId('map-scope')).toHaveText('acme/web')
+      await expect(page.getByTestId('map-hint')).toContainText('Tap a cluster')
+      await page.getByTestId('map-back-whole').click()
+      await expect(page.locator('[data-testid="map-bubble"][data-repo="acme/web"]')).toBeVisible()
       await page.getByRole('switch', { name: 'Whole brain' }).click() // and back to the one repo
       await expect(page).not.toHaveURL(/scope=whole/)
-      await expect(notes(page)).toHaveCount(13)
+      await expect(bubbles(page)).toHaveCount(6)
     })
 
-    test('R14 whole brain: a repo with few notes is a small block', async ({ page }) => {
+    test('whole brain: a repo opens its clusters, a cluster its boxes, in the labelled repo block', async ({ page }) => {
+      const whole = wholeFixture([{ name: 'acme/app', count: 12 }, { name: 'acme/web', count: 8 }])
+      await page.setViewportSize({ width: 1280, height: 860 })
+      await stubMap(page, fixture(12), 'ok', whole)
+      await openMap(page)
+      await wholeSwitch(page)
+      await page.locator('[data-testid="map-bubble"][data-repo="acme/web"]').click()
+      await clusterBubbles(page).first().click()
+      await expect(notes(page).first()).toBeVisible()
+      await expect(zoomLabel(page)).toHaveText(/^\d+%$/)
+      await refitAll(page)
+      await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: 'acme/web' })).toBeVisible()
+    })
+
+    test('R14 whole brain: a repo with few notes is a small circle', async ({ page }) => {
       const whole = wholeFixture([{ name: 'acme/app', count: 24 }, { name: 'acme/tiny', count: 1 }])
       await stubMap(page, fixture(12), 'ok', whole)
       await openMap(page)
       await wholeSwitch(page)
-      const tiny = page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: 'acme/tiny' })
+      const tiny = page.locator('[data-testid="map-bubble"][data-repo="acme/tiny"]')
       await expect(tiny).toBeAttached()
-      await expect(tiny).toContainText('2') // its hub and one note
-      await shoot(page, ['R14'], 'a-repo-with-few-notes', async () => { await refitAll(page) }, WHOLE)
+      await expect(tiny).toContainText('1') // its one note (the hub is not counted)
+      await shoot(page, ['R14'], 'a-repo-with-few-notes', async () => { await showCanvas(page); await refitAll(page) }, WHOLE)
     })
 
-    test('R15 whole brain: a repo with 300 notes is split by type and stays readable', async ({ page }) => {
+    test('R15 whole brain: a repo with 300 notes is one circle that says how many clusters it holds', async ({ page }) => {
       const whole = wholeFixture([{ name: 'acme/app', count: 299 }, { name: 'acme/web', count: 9 }, { name: 'acme/api', count: 4 }])
       await stubMap(page, fixture(12), 'ok', whole)
       await openMap(page)
       await wholeSwitch(page)
-      await expect(page.locator('[data-testid="map-cluster"][data-level="type"]').first()).toBeAttached()
-      await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]', { hasText: 'acme/app' })).toContainText('241') // its topics are in the shared cluster
-      await refitAll(page)
-      await expect.poll(() => zoomOf(page)).toBeLessThan(0.3) // far out: colour chips, labels that grow
-      expect(await notes(page).count()).toBeLessThan(330)
-      await shoot(page, ['R15'], 'a-repo-with-300-notes', async () => { await refitAll(page) }, WHOLE)
+      const big = page.locator('[data-testid="map-bubble"][data-repo="acme/app"]')
+      await expect(big).toContainText('240') // its topics are in the shared circle
+      await expect(big).toContainText('4 clusters')
+      expect(await bubbles(page).count()).toBeLessThanOrEqual(4)
+      expect(await notes(page).count()).toBe(0)
+      await shoot(page, ['R15'], 'a-repo-with-300-notes', async () => { await showCanvas(page); await refitAll(page) }, WHOLE)
       expect(await noHorizontalScroll(page)).toBe(true)
     })
 
@@ -675,7 +767,7 @@ test.describe('brain map', () => {
       const phone = async (page: Page, whole = false) => {
         await page.setViewportSize({ width: 360, height: 780 })
         await stubMap(page, fixture(12), 'ok', whole ? wholeFixture([{ name: 'acme/app', count: 12 }, { name: 'acme/web', count: 5 }]) : undefined)
-        await openMap(page)
+        await openMapNotes(page)
         await expect(notes(page)).toHaveCount(13)
       }
 
@@ -691,9 +783,9 @@ test.describe('brain map', () => {
         await page.keyboard.up('Control')
         await expect.poll(async () => (await view()).z).toBeGreaterThan(before.z)
         const zoomed = await view()
-        await page.mouse.move(at.x + 20, at.y + 20)
+        await page.mouse.move(at.x + 20, at.y + at.height - 20) // the top-left and bottom-right are panels
         await page.mouse.down()
-        await page.mouse.move(at.x + 120, at.y + 90, { steps: 6 })
+        await page.mouse.move(at.x + 120, at.y + at.height - 90, { steps: 6 })
         await page.mouse.up()
         await expect.poll(async () => (await view()).x).not.toBe(zoomed.x)
         await expect(page.locator('.react-flow')).toHaveCSS('touch-action', 'none')
@@ -743,7 +835,7 @@ test.describe('brain map', () => {
       test('R12 the health chip row sits under the top bar and scrolls on its own', async ({ page }) => {
         await page.setViewportSize({ width: 360, height: 780 })
         await stubMap(page, flagged(12, MIXED))
-        await openMap(page)
+        await openMapNotes(page)
         const strip = page.getByTestId('health-strip')
         await expect(strip).toBeVisible()
         const [bar, row] = await Promise.all([page.getByTestId('map-toolbar').boundingBox(), strip.boundingBox()])
@@ -758,7 +850,7 @@ test.describe('brain map', () => {
       test('whole brain on a phone: the switch sits in the Filters popover', async ({ page }) => {
         await phone(page, true)
         await wholeSwitch(page)
-        await expect(page.locator('[data-testid="map-cluster"][data-level="repo"]')).toHaveCount(3)
+        await expect(bubbles(page)).toHaveCount(3) // two repos and the shared topics
         expect(await noHorizontalScroll(page)).toBe(true)
       })
     })
