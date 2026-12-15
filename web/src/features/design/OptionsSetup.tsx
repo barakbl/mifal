@@ -12,6 +12,7 @@ import type { DirectionDraft, StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { useBrief, useOptionsPlan, useProposeDirections, useStartOptions } from './hooks'
+import { ProposingDirections } from './ProposingDirections'
 import { nextRadioIndex } from './roving'
 import { pickedCount } from './questions'
 import { activeOptions, canAfford, DEFAULT_OPTIONS, DIRECTIONS_CAP_USD, directionsValid, estimate, MAX_OPTIONS, MIN_BUILD_CAP_USD } from './options'
@@ -25,6 +26,7 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   const brief = useBrief(number, parked)
   const [count, setCount] = useState(() => (rebuild ? null : pickedCount(number)) ?? DEFAULT_OPTIONS) // Start's pick
   const [replacing, setReplacing] = useState(false)
+  const [proposedAt, setProposedAt] = useState(0)
   const [drafts, setDrafts] = useState<DirectionDraft[]>(() => Array.from({ length: MAX_OPTIONS }, blank))
   // a rebuild starts from the directions of the active round, not from a blank form (seeded once, when the plan has loaded)
   const plan = useOptionsPlan(number, rebuild)
@@ -49,6 +51,7 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   const typed = used.filter((d) => d.name.trim() || d.direction.trim()).length
   const doPropose = () => {
     setReplacing(false)
+    setProposedAt(Date.now())
     // What was there when the person asked; Undo puts it back (also covers text typed while the job ran).
     const before = drafts
     propose.mutate(count, {
@@ -126,7 +129,8 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
         onCancel={() => setReplacing(false)}
       />
 
-      <ol className={cn('grid gap-3', count === 2 && 'md:grid-cols-2', count === 3 && 'lg:grid-cols-3')}>
+      {propose.isPending && <ProposingDirections count={count} since={proposedAt} />}
+      <ol hidden={propose.isPending} className={cn('grid gap-3', count === 2 && 'md:grid-cols-2', count === 3 && 'lg:grid-cols-3')}>
         {used.map((d, i) => {
           const n = `Option ${i + 1}`
           return (

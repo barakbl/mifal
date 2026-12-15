@@ -707,3 +707,13 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
   the links.
 - **Tour** is a button in the header. It is highlighted until the tour was finished or skipped once (`localStorage` key
   `mifal.design.tour`). It has four steps, can be skipped (Escape too) and replayed at any time.
+
+## Options and Build step content
+
+With the shell on, the Options and Build steps show the directions as cards (`OptionCards.tsx`). Before a round exists the
+Options step is the editable directions (`OptionsSetup`), with a "Proposing N directions from the brief" row while the
+propose job runs. Once a round exists each option has a card with a status chip (Built, Building, Waiting, Build failed):
+a progress bar and cost of cap while building, the demo, its cost and "Open full screen" when built, the error and
+"Retry · ~$cap" when failed (the other options are unaffected), "Pick this" and, after a pick, "Refine". Desktop shows the
+cards side by side; a phone shows one at a time with tabs. The demo's "Stop builds" and "Drop this option" are not built:
+there is no endpoint for them.

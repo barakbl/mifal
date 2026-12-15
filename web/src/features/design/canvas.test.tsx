@@ -106,8 +106,8 @@ describe('building the first options', () => {
     m.getDesign.mockResolvedValue(studio([], { jobs: [job()] }))
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     renderPage()
-    expect(await screen.findByTestId('design-working')).toHaveTextContent('Building Option A')
-    expect(screen.getByTestId('design-working')).toHaveTextContent('up to $5.00')
+    expect(await screen.findByTestId('option-status-a')).toHaveTextContent('Building')
+    expect(screen.getByTestId('build-progress-a')).toHaveTextContent('of $5.00')
     expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })
 
@@ -116,10 +116,10 @@ describe('building the first options', () => {
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     m.buildDesignOption.mockResolvedValue(job({ id: 'j2' }))
     renderPage()
-    const alert = await screen.findByTestId('design-job-failed')
+    const alert = await within(await screen.findByTestId('option-card-a')).findByRole('alert')
     expect(alert).toHaveTextContent('there is no index.html')
     expect(alert).toHaveTextContent('$0.40')
-    await userEvent.click(within(alert).getByTestId('design-job-retry'))
+    await userEvent.click(within(alert).getByTestId('option-retry-a'))
     await waitFor(() => expect(m.buildDesignOption).toHaveBeenCalledWith('test', 9, 'a'))
   })
 
@@ -269,8 +269,8 @@ describe('a built demo', () => {
     m.getDesign.mockResolvedValue(studio([], { jobs: [job({ status: 'succeeded' })] }))
     m.getOptionsPlan.mockResolvedValue(plan(['a']))
     renderPage()
-    expect(await screen.findByTestId('build-finishing')).toBeInTheDocument()
-    expect(screen.queryByTestId('build-option')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('option-status-a')).toHaveTextContent('Building')
+    expect(screen.queryByTestId('option-build-a')).not.toBeInTheDocument()
   })
 
   it('an older version is read-only and can be restored as a new version', async () => {
