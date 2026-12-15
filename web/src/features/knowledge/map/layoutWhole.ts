@@ -3,7 +3,7 @@ import { placeOnRing } from './ring'
 import { BOX, CLUSTERS, boxSize, clusterOf, repoOf, SHARED_REPO, type BoxSize, type Cluster } from './style'
 
 const CELL_W = 280
-const CELL_H = 110
+const CELL_H = 124
 const LABEL_H = 48
 const GAP = 120
 /** A repo with more notes than this is drawn as sub-blocks by type, so 300 notes stay readable. */
