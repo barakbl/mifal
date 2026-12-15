@@ -16,6 +16,21 @@ def add_pr_workflow(project) -> None:
     (wf / "ci.yml").write_text("on:\n  pull_request:\njobs: {}\n")
 
 
+def add_test_workflow(project) -> None:
+    """A pull_request workflow that runs the repo's tests (what `tests_in: ci` needs)."""
+    wf = project.root / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    (wf / "ci.yml").write_text(
+        "on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: uv run pytest -q\n")
+
+
+def add_lint_workflow(project) -> None:
+    wf = project.root / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    (wf / "lint.yml").write_text(
+        "on:\n  pull_request:\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ruff check .\n")
+
+
 @pytest.fixture
 def engine(project):
     eng = make_engine(project.db_path)

@@ -194,6 +194,28 @@ def test_global_settings_roundtrip_and_events(two):
     assert two.put("/api/settings", json={**got, "max_concurrent_total": 0}).status_code == 422
 
 
+def test_tests_in_ci_is_refused_without_a_workflow_that_runs_the_tests(api, project):
+    from test_merge_tests_default import add_lint_workflow, add_test_workflow
+
+    r = api.put("/api/repos/test/settings", json={"tests_in": "ci"})
+    assert r.status_code == 422 and "tests_in=ci" in r.json()["detail"]
+    assert api.get("/api/repos/test/settings").json()["overrides"]["tests_in"] is None
+    add_lint_workflow(project)
+    assert api.put("/api/repos/test/settings", json={"tests_in": "ci"}).status_code == 422
+    add_test_workflow(project)
+    ok = api.put("/api/repos/test/settings", json={"tests_in": "ci"})
+    assert ok.status_code == 200 and ok.json()["overrides"]["tests_in"] == "ci"
+
+
+def test_saving_an_already_ci_value_is_not_blocked_when_the_workflow_is_gone(api, project):
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(project, RepoSettings(tests_in="ci"))
+    r = api.put("/api/repos/test/settings", json={"tests_in": "ci", "max_concurrent": 2})
+    assert r.status_code == 200
+
+
 def test_repo_settings_view_and_overrides(two):
     two.put("/api/settings", json={**two.get("/api/settings").json(), "default_model": "claude-opus-4-1"})
     view = two.get(f"{R}/settings").json()

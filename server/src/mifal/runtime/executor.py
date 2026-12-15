@@ -3650,6 +3650,10 @@ class RunExecutor:
         if kind == "test":
             await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
+        timed_out = bool(result.error and result.error.startswith("timeout"))
+        if timed_out:  # guard runs too: the limit event and the step error are not lost to the early return below
+            self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
+            step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
         if guard is not None:
             took = (datetime.now(timezone.utc) - started).total_seconds()
             note = guard_tests.summary(guard[1], took)
@@ -3659,10 +3663,7 @@ class RunExecutor:
                 return "fail"
         if plan is not None and plan.note:
             step.summary = f"{step.summary} · {plan.note}"
-        if result.error and result.error.startswith("timeout"):
-            self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
-            step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
-        elif result.status == "fail":
+        if not timed_out and result.status == "fail":
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
         return result.status

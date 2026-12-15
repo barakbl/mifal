@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import Engine
 
 from .config import Project
-from .profile import has_pr_ci
+from .profile import has_pr_ci, has_test_ci
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +29,24 @@ REASON_NO_CI = "this repo has no CI"
 SETTING_KEY = "merge_tests_default"
 
 
+REASON_TESTS_IN_CI = "this repo runs tests in CI"
+REASON_TESTS_IN_LOCAL = "no workflow runs the tests"
+
+
 class MergeTestsDefault(BaseModel):
     value: MergeTestsValue
     reason: str
+    #: where the tests run by default: `ci` only when a pull_request workflow runs a test command (an old cached row
+    #: without the field reads as `local`, the safe side)
+    tests_in: MergeTestsValue = "local"
+    tests_in_reason: str = REASON_TESTS_IN_LOCAL
+
+
+def refuse_tests_in_ci(project: Project) -> str | None:
+    """A message when `tests_in: ci` would leave the tests nowhere (no workflow runs them), else None."""
+    if has_test_ci(project.root):
+        return None
+    return "tests_in=ci needs a GitHub workflow on pull_request that runs the tests; this repo has none"
 
 
 def _saved_required_checks(project: Project, engine: Engine) -> bool:
@@ -47,15 +62,20 @@ def _saved_required_checks(project: Project, engine: Engine) -> bool:
 
 
 def compute(project: Project, engine: Engine | None = None) -> MergeTestsDefault:
+    test_ci = has_test_ci(project.root)
+    where: dict[str, Any] = {
+        "tests_in": "ci" if test_ci else "local",
+        "tests_in_reason": REASON_TESTS_IN_CI if test_ci else REASON_TESTS_IN_LOCAL,
+    }
     if has_pr_ci(project.root):
-        return MergeTestsDefault(value="ci", reason=REASON_PR_CI)
+        return MergeTestsDefault(value="ci", reason=REASON_PR_CI, **where)
     if engine is not None:
         try:
             if _saved_required_checks(project, engine):
-                return MergeTestsDefault(value="ci", reason=REASON_REQUIRED_CHECKS)
+                return MergeTestsDefault(value="ci", reason=REASON_REQUIRED_CHECKS, **where)
         except Exception:  # a DB that is not set up yet: no saved rules
             log.warning("merge tests default: could not read the merge rules", exc_info=True)
-    return MergeTestsDefault(value="local", reason=REASON_NO_CI)
+    return MergeTestsDefault(value="local", reason=REASON_NO_CI, **where)
 
 
 def refresh(project: Project, engine: Engine | None = None) -> MergeTestsDefault:

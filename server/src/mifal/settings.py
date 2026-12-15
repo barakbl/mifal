@@ -137,7 +137,7 @@ def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSetting
         umbrellas=features.is_on("mifal-167-umbrellas", project.home),  # the toggle, not a setting
         # the cached default, only read when the repo sets no value (never a GitHub call or a rescan per merge)
         merge_tests_default=merge_tests_default.cached(project).value if repo.merge_tests is None else "local",
-        tests_in_default=merge_tests_default.cached(project).value if repo.tests_in is None else "local",
+        tests_in_default=merge_tests_default.cached(project).tests_in if repo.tests_in is None else "local",
     )
     override = poll_interval_override() if apply_env else None
     if override is not None:
@@ -214,7 +214,7 @@ def repo_settings_view(project: Project) -> RepoSettingsView:
         overrides=repo, effective=load_settings(project, apply_env=False),
         manager=effective_manager(load_global_settings(project.home), repo),
         merge_tests_default=default.value, merge_tests_reason=default.reason,
-        tests_in_default=default.value, tests_in_reason=default.reason,
+        tests_in_default=default.tests_in, tests_in_reason=default.tests_in_reason,
     )
 
 

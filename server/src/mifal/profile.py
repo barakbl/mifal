@@ -451,6 +451,31 @@ def has_pr_ci(root: Path) -> bool:
     return False
 
 
+#: Commands that mean a workflow runs the repo's tests (a lint-only workflow has none of them).
+TEST_RUNNER_RE = re.compile(
+    r"pytest|unittest|\bnpm\s+(?:run\s+)?test|\byarn\s+(?:run\s+)?test|\bpnpm\s+(?:run\s+)?test|vitest|\bjest\b"
+    r"|go\s+test|cargo\s+(?:nextest|test)|make\s+test|mvn\s+(?:\S+\s+)*test|gradlew?\s+(?:\S+\s+)*test|\brspec\b"
+    r"|phpunit|playwright\s+test|\btox\b|\bnox\b|\bbundle\s+exec\s+rake\s+test|dotnet\s+test",
+    re.IGNORECASE,
+)
+
+
+def has_test_ci(root: Path) -> bool:
+    """A `pull_request` workflow file that also runs a known test runner (`has_pr_ci` alone is true for a lint-only
+    workflow). The `tests_in` default and the refusal of a manual `tests_in: ci` ask it."""
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return False
+    for f in sorted((*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml"))):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "pull_request" in text and TEST_RUNNER_RE.search(text):
+            return True
+    return False
+
+
 def migrate_ci_node(project: Project, store: WorkflowStore) -> list[str]:
     """A repo with CI on pull requests gets the "GitHub CI" step in its dev workflows as a new version (#393). Only a
     graph with the dev template's shape changes (`templates.add_ci_node`); drafts and old versions stay as they are. Runs
