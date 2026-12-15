@@ -160,15 +160,23 @@ def _id_in(text: str, rid: str) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(rid)}(?![\w-])", text) is not None
 
 
+_STUB_LINE = re.compile(r"^\s*(?:[-*]\s*)?stub:", re.I)
+
+
+def _declares_stub(line: str, rid: str) -> bool:
+    """The declared form only: a line that starts with `Stub:` (after an optional bullet) and names the ID."""
+    return _STUB_LINE.match(line) is not None and _id_in(line, rid)
+
+
 def stubbed(plan_md: str, rid: str) -> bool:
-    """The plan declares the requirement a stub: a line that names its ID and says `stub`."""
-    return any(_id_in(line, rid) and re.search(r"\bstub", line, re.I) for line in (plan_md or "").splitlines())
+    """The plan declares the requirement a stub: a `Stub: R7 (why)` line."""
+    return any(_declares_stub(line, rid) for line in (plan_md or "").splitlines())
 
 
 def stub_ref(plan_md: str, rid: str) -> str | None:
     """None when the plan does not declare the requirement a stub, else the issue it waits for (`#950`) or ""."""
     for line in (plan_md or "").splitlines():
-        if _id_in(line, rid) and re.search(r"\bstub", line, re.I):
+        if _declares_stub(line, rid):
             m = re.search(r"#\d+", line)
             return m.group(0) if m else ""
     return None
