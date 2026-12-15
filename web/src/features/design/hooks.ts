@@ -165,11 +165,12 @@ export function useRestoreVersion(number: number, option: string, onRestored: (v
   })
 }
 
-export function usePins(number: number, option: string, version: string) {
+export function usePins(number: number, option: string, version: string, enabled = true) {
   const repo = useRepoId()
   return useQuery<Pin[]>({
     queryKey: qk.pins(repo, number, option, version),
     queryFn: () => api.listPins(repo, number, option, version),
+    enabled,
     retry: false,
   })
 }

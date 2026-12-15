@@ -51,10 +51,10 @@ const plan = (ids: string[], over: Partial<OptionsPlan> = {}): OptionsPlan => ({
   current: ids.length ? 1 : 0, picked: ids.length === 1 ? ids[0] : null, brief_changed: false, build_cap_usd: 5, ...over,
 })
 
-function renderPage() {
+function renderPage(path = '/r/test/design/9') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/r/test/design/9']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes><Route path="/r/:repo/design/:issue" element={<DesignStudioPage />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -89,7 +89,7 @@ describe('building the first options', () => {
   it('asks for the approval first, and has nothing to build for a brief without a UI', async () => {
     m.getDesign.mockResolvedValue(studio([]))
     m.getBrief.mockResolvedValue(brief({ approved: false }))
-    renderPage()
+    renderPage('/r/test/design/9?step=options')
     expect(await screen.findByText(/Approve the brief to build/)).toBeInTheDocument()
     expect(screen.queryByTestId('build-options')).not.toBeInTheDocument()
   })

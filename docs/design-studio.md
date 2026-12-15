@@ -666,6 +666,28 @@ ends, and only the selected tab is in the Tab order. Dialogs close with Escape; 
 The e2e test `web/e2e/design-studio.spec.ts` walks the happy path with the fake agent (brief, two options, versions, pin, chat,
 apply, review, finish) and then repeats the layout checks at 360 px.
 
+## The studio shell: step bar, checklist and budget (#945)
+
+The studio page is a shell around the panels. It adds no endpoint (R74): everything below is derived from the queries the page
+already runs (`useDesign`, `useBrief`, `useOptionsPlan`, `useScreens`, `useFinishGate`, pins of the latest version).
+`studioSteps.ts` holds the pure logic; `StudioStepper`, `FinishChecklist` and `BudgetBar` draw it.
+
+- **Step bar**: Brief, Options, Build, Refine, Approve, Finish. The first step that is not complete is *current*, the ones before it
+  are *done* (a done step keeps an amber count of what is still missing in it, e.g. open questions), the rest are *not started*.
+  Complete means: brief approved; directions planned; an option built and no job running; an option picked with no open change;
+  every screen approved or not needed. A done or current step can be opened at any time (`?step=` in the URL, so Back and reload
+  work), so it is not a wizard. A step not started says what unlocks it (visible on desktop, on tap on a phone); Finish is never
+  locked. The "Next" card names the one next action and jumps to its step when you are elsewhere.
+- **Content**: Brief shows the brief and the open questions; Options, Build, Refine and Approve host today's `Canvas` (the later
+  tickets split it); Finish keeps the existing Finish button. Each step starts with one line of guidance.
+- **Before Finish**: always visible (a sticky column on desktop, a fold under the bar on a phone). Items: brief approved, open
+  questions, screens approved x/y, states with no screenshot, open changes. Each is an `a[data-action="nav"].cl-item` link to the
+  step (and anchor, e.g. `#open-questions`) where it is fixed. All done reads "Everything is ready to finish".
+- **Budget**: the card and the phone chip show the cost against the run budget. From 80 % it warns "Nearly at the cap"; at the cap
+  the studio is paused and "Raise budget" stays visible (inline button on a phone).
+
+The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and takes the screenshots of these states.
+
 ## Applied, unverified; the ticket in the feature grill (#687)
 
 - When the designer reports a change `applied` but the self-check names no after-shot that matches (screen and state by slug, viewport `360` or `"360"`, theme in any case), the change becomes **applied, unverified** with a reason, not `approved`. Apply does not send it again and the Finish gate does not count it. **Verify / Apply again** on the changes list sets it back to `approved`. The pass's own answer and the settled outcome of each item are saved in `jobs/<id>/selfcheck/output.json` and on the job.
