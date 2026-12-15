@@ -5,7 +5,7 @@ import logging
 import pytest
 from alembic import command
 from alembic.config import Config
-from conftest import ADMIN, PROXY, SMOKE, client, make_app
+from conftest import ADMIN, PROXY, SMOKE, client
 from sqlalchemy import create_engine, inspect
 
 P = "/__mifal"
