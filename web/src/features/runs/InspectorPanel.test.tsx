@@ -95,6 +95,20 @@ describe('InspectorPanel', () => {
       await waitFor(() => expect(m.applyManagerOption).toHaveBeenCalledWith(expect.anything(), 'inspector:3:pause:7:abc', 0))
     })
 
+    it('a run-as-one suggestion shows the CI warning while it waits (#954)', async () => {
+      const ci_warning = "CI won't run on PRs into mifal/umbrella-3: add it to the pull_request branches of ci.yml"
+      m.getInspector.mockResolvedValue(view({ suggestions: [suggestion({ kind: 'run_as_one', ci_warning })] }))
+      setup()
+      expect(await screen.findByTestId('inspector-suggestion-ci-warning')).toHaveTextContent(ci_warning)
+    })
+
+    it('shows no CI warning when there is none', async () => {
+      m.getInspector.mockResolvedValue(view({ suggestions: [suggestion({ kind: 'run_as_one' })] }))
+      setup()
+      await screen.findByTestId('inspector-suggestion')
+      expect(screen.queryByTestId('inspector-suggestion-ci-warning')).toBeNull()
+    })
+
     it('Dismiss calls the dismiss route; a re-plan says so', async () => {
       m.getInspector.mockResolvedValue(view({ suggestions: [suggestion({ kind: 'replan' })] }))
       m.dismissManagerProblem.mockResolvedValue({ ok: true, message: 'Dismissed' })

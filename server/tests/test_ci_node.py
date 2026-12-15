@@ -337,6 +337,29 @@ def test_ci_that_never_starts_fails_with_the_reason_and_the_fix_rounds_run_out(t
     run(main())
 
 
+def test_ci_that_no_workflow_covers_fails_after_the_short_wait_with_the_reason(tmp_path, monkeypatch):
+    """#954: the workflows run for PRs to `release` only: the step fails as an environment failure after the no-checks wait."""
+    from mifal.runtime import ci_triggers
+
+    monkeypatch.setattr(
+        ci_triggers, "pr_workflows", lambda d: [ci_triggers.PrTrigger("ci.yml", branches=("release",))],
+    )
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle(60)
+        (first, *_) = ci_steps(h, n)
+        assert first.outcome == "fail" and first.failure_category == "environment"
+        assert first.summary.startswith("No CI started on ")
+        assert ": `ci.yml` runs on pull requests to `release` only; this PR targets `main`" in first.summary
+        assert "within" not in first.summary  # it did not wait for the full deadline
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_a_new_commit_on_the_pr_while_ci_waits_fails_the_step(tmp_path):
     async def main():
         h = ci_harness(tmp_path)
