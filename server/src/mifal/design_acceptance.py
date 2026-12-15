@@ -525,8 +525,10 @@ async def accept_as_is(rt: Runtime, gh: GitHub, number: int, reason: str) -> Non
         row = s.get(IssueRow, number)
         if row is not None:
             row.tracking = False
+            row.state = "closed"
             s.add(row)
         s.commit()
+    rt.bus.board()
 
 
 # -- the real walker ---------------------------------------------------------------------------------------------

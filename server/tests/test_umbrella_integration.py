@@ -11,7 +11,10 @@ from typing import Any
 from engine_stubs import wait_for
 from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
 
+from sqlmodel import Session
+
 from mifal import board as board_mod
+from mifal.db import IssueRow
 from mifal import merge_manager
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime import inspector, integration
@@ -376,10 +379,16 @@ def test_closing_comments_every_sub_ticket_once_with_both_links_then_the_umbrell
             assert f"#{final.number}" in comments[0] and f"#{own.number}" in comments[0]
             assert h.gh.get_issue(n).state == "closed"
         await idle(h)
+        with Session(h.engine) as s:  # the sub-ticket rows close at once, before any sync pass
+            assert all(s.get(IssueRow, n).state == "closed" for n in (a, b))
         await integration.advance(h.rt, UMBRELLA)  # a second pass adds nothing
         assert all(len([c for c in h.gh.get_issue(n).comments if "mifal:umbrella-final" in c.body]) == 1 for n in (a, b))
         await h.rt.sync_now()
         await wait_for(lambda: h.gh.get_issue(UMBRELLA).state == "closed")
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, UMBRELLA).state == "closed"
+        backlog = [c.number for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.column == "backlog"]
+        assert UMBRELLA not in backlog
         summary = [c.body for c in h.gh.get_issue(UMBRELLA).comments if "umbrella-summary" in c.body]
         assert len(summary) == 1 and f"[#{final.number}]" in summary[0]
         await h.rt.stop()

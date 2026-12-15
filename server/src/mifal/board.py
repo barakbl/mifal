@@ -657,9 +657,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     latest_verify: dict[int, RunRow] = {}
     held_seq: dict[int, int] = {}  # issue -> seq of its newest run cancelled before it started (a Backlog hold)
     feedback_pending: set[int] = set()
+    umbrella_runs: set[int] = set()  # issues mifal has run an umbrella run for
     for r in run_rows:
         n = r.issue_number
         assert n is not None
+        if r.kind == "umbrella":
+            umbrella_runs.add(n)
         if r.kind == "verify":  # after the merge: its own card state, never the task's latest run
             if r.workflow_id in (None, workflow_id):
                 if n not in latest_verify or r.seq > latest_verify[n].seq:
@@ -754,8 +757,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 column_id = "ready"
             elif row is not None:
                 column_id = "done" if row.status == "succeeded" else "failed"
-            elif issue.state == "open":
-                column_id = "backlog"
+            elif issue.state == "open" and not (
+                issue.umbrella and not issue.tracking and issue.number in umbrella_runs
+            ):
+                column_id = "backlog"  # a stopped umbrella that mifal tracked is closing, never a Backlog ticket
             else:
                 continue
 
