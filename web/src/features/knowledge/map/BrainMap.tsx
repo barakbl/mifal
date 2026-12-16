@@ -25,6 +25,7 @@ import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode, OpenNote, SelectedNote } from './NoteNode'
 import { NotePanel } from './NotePanel'
+import { frameOf } from './layout'
 import { CLUSTERS, CLUSTER_LABEL, ZOOM_LEVEL, clusterColor, clusterOf, levelLabel, repoOf, type MapLevel } from './style'
 import './map.css'
 
@@ -141,6 +142,28 @@ function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pen
     else if (level === 'notes' && vp.zoom < notesFit * ZOOM_LEVEL.TO_CLUSTERS) toClusters()
   }, [level, fitZoom, notesFit, zoomInto, toClusters])
 
+  // the frame of the dragged box's type follows it while it moves
+  const onDrag = useCallback((_e: unknown, node: Node, dragged: Node[]) => {
+    if (whole) return
+    const moved = new Map<string, { x: number; y: number }>(dragged.map((d) => [d.id, d.position]))
+    moved.set(node.id, node.position)
+    setNodes((cur) => {
+      const clusters = new Set<string>()
+      for (const n of cur) if (n.type === 'note' && moved.has(n.id)) { const c = clusterOf(n.data.note); if (c !== 'hub') clusters.add(c) }
+      if (clusters.size === 0) return cur
+      return cur.map((f) => {
+        if (f.type !== 'cluster' || !f.id.startsWith('cluster:')) return f
+        const c = f.id.slice('cluster:'.length)
+        if (!clusters.has(c)) return f
+        const rects = cur
+          .filter((n) => n.type === 'note' && clusterOf(n.data.note) === c)
+          .map((n) => ({ ...(moved.get(n.id) ?? n.position), w: n.width ?? 0, h: n.height ?? 0 }))
+        const r = frameOf(rects)
+        return { ...f, position: { x: r.x, y: r.y }, width: r.w, height: r.h }
+      })
+    })
+  }, [whole, setNodes])
+
   const onDragStop = useCallback((_e: unknown, _n: Node, dragged: Node[]) => {
     const positions: Record<string, { x: number; y: number }> = {}
     for (const n of dragged) if (n.type === 'note') positions[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) }
@@ -164,6 +187,7 @@ function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pen
         onNodesChange={onNodesChange}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
+        onNodeDrag={onDrag}
         onNodeDragStop={onDragStop}
         onNodeClick={(_e, n) => { if (n.type === 'note') onNote(n.id) }}
         onMoveEnd={onMoveEnd}
