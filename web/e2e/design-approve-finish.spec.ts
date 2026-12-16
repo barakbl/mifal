@@ -140,10 +140,11 @@ test.describe('approve, finish and tour', () => {
     await page.goto(rp(APPROVE))
     await grid(page)
     await expect(page.getByTestId('approve-card')).toHaveCount(5)
-    await expect(page.getByTestId('approve-all')).toContainText('Approve all (3 ticked)')
+    // the screen with an open change starts unticked: approving it would leave the change out
+    await expect(page.getByTestId('approve-all')).toContainText('Approve all (2 ticked)')
     await shoot(page, 'R39', 'approve-screens', 'grid-with-approve-all', async () => { await expect(page.getByTestId('approve-all')).toBeVisible() })
     await page.getByTestId('approve-all').click()
-    await expect(page.getByTestId('approve-count')).toContainText('4 of 5')
+    await expect(page.getByTestId('approve-count')).toContainText('3 of 5')
   })
 
   test('R40 approve screens: a screen reopened by a later version', async ({ page }) => {

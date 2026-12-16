@@ -1,18 +1,20 @@
 // The Approve step: a card per screen with its screenshot. Approve the ticked ones in one go, see the screens a later
 // version reopened, give a reason for a state that was not reached, or mark a screen as not needed (#950).
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2Icon, CircleSlashIcon, ImageOffIcon, Loader2Icon, RotateCcwIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DisabledReason } from '@/components/hint'
 import { shotUrl } from '@/lib/api/client'
+import type { Pin } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { type CardFilter, type ScreenCard, approvable, cardsOf, filterCounts, matches, toApprove } from './approveModel'
-import { useFinishGate, useScreenApproval, useScreens, useShotOverride } from './hooks'
+import { type CardFilter, type ScreenCard, approvable, cardsOf, filterCounts, matches, sameScreen, toApprove } from './approveModel'
+import { useDecideFinding, useFinishGate, useScreenApproval, useScreens, useShotOverride } from './hooks'
 import { useApproveMany } from './useApproveMany'
 import { ReviewBadge } from './ReviewBadge'
+import { ScreenChanges } from './ScreenChanges'
 
 const FILTERS: { id: CardFilter; label: string }[] = [
   { id: 'all', label: 'All' }, { id: 'to-approve', label: 'To approve' }, { id: 'reopened', label: 'Reopened' },
@@ -73,7 +75,7 @@ function ShotFix({ card, number, option, version, locked, onRefine }: {
   )
 }
 
-export function ApproveGrid({ number, option, version, editable, lockedReason, onRefine }: {
+export function ApproveGrid({ number, option, version, editable, lockedReason, onRefine, pins = [], filterRequest = null, onShow }: {
   number: number; option: string
   /** the latest version */
   version: string
@@ -81,20 +83,38 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   editable: boolean
   lockedReason: string | null
   onRefine?: () => void
+  /** the changes on the list (the open ones are shown on their screen's card) */
+  pins?: Pin[]
+  /** show this filter, again on each new nonce (the "Fix ›" links) */
+  filterRequest?: { filter: CardFilter; nonce: number } | null
+  /** jump to a change in Refine */
+  onShow?: (pin: Pin) => void
 }) {
   const screensQ = useScreens(number, option)
   const gateQ = useFinishGate(number, option)
   const approval = useScreenApproval(number, option)
   const many = useApproveMany(number, option)
-  const [filter, setFilter] = useState<CardFilter>('all')
+  const decide = useDecideFinding(number, option, version)
+  const [filter, setFilter] = useState<CardFilter>(filterRequest?.filter ?? 'all')
+  const requested = filterRequest?.nonce ?? null
+  const lastNonce = useRef(requested)
+  useEffect(() => {
+    if (requested === lastNonce.current) return
+    lastNonce.current = requested
+    if (filterRequest) setFilter(filterRequest.filter)
+  }, [requested, filterRequest])
   const [off, setOff] = useState<ReadonlySet<string>>(new Set())
+  const [on, setOn] = useState<ReadonlySet<string>>(new Set())
   const cards = useMemo(() => cardsOf(screensQ.data, gateQ.data), [screensQ.data, gateQ.data])
   const counts = filterCounts(cards)
-  const ticked = toApprove(cards, off)
+  const ticked = toApprove(cards, off, on)
+  const leaveOut = new Set(cards.filter((c) => c.openItems > 0 && ticked.includes(c.screen)).map((c) => c.screen))
+  const openOn = (screen: string) => pins.filter((p) => (p.status === 'proposed' || p.status === 'approved') && sameScreen(p.screen ?? '', screen))
   const shown = cards.filter((c) => matches(c, filter))
   const busy = many.running || approval.isPending
   const approveAllWhy = !editable ? lockedReason : ticked.length === 0 ? 'Tick at least one screen to approve.' : busy ? 'Saving the last change…' : null
-  const toggle = (screen: string) => setOff((s) => { const n = new Set(s); if (n.has(screen)) n.delete(screen); else n.add(screen); return n })
+  const flip = (set: ReadonlySet<string>, screen: string) => { const n = new Set(set); if (n.has(screen)) n.delete(screen); else n.add(screen); return n }
+  const toggle = (c: ScreenCard) => (c.openItems > 0 ? setOn((s) => flip(s, c.screen)) : setOff((s) => flip(s, c.screen)))
 
   if (screensQ.isPending) return <div className="h-40 animate-pulse rounded-xl bg-muted/40" aria-busy="true" />
   if (screensQ.isError) {
@@ -107,18 +127,18 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   }
   if (cards.length === 0) {
     return (
-      <p data-testid="approve-empty" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+      <p id="approve-screens" data-testid="approve-empty" className="scroll-mt-24 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
         Screens appear once a demo is built and reviewed. Build an option first, then come back here.
       </p>
     )
   }
   const approved = cards.filter((c) => c.kind === 'approved' || c.kind === 'not-needed').length
   return (
-    <section aria-label="Approve screens" data-testid="approve-grid" className="space-y-3">
+    <section id="approve-screens" aria-label="Approve screens" data-testid="approve-grid" className="scroll-mt-24 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="approve-count">{approved} of {cards.length} screens approved</p>
         <DisabledReason reason={approveAllWhy}>
-          <Button className="max-md:h-11 max-md:w-full" data-testid="approve-all" disabled={approveAllWhy !== null} onClick={() => void many.run(ticked)}>
+          <Button className="max-md:h-11 max-md:w-full" data-testid="approve-all" disabled={approveAllWhy !== null} onClick={() => void many.run(ticked, leaveOut)}>
             {many.running ? <Loader2Icon className="animate-spin" /> : <CheckCircle2Icon />} Approve all ({ticked.length} ticked)
           </Button>
         </DisabledReason>
@@ -164,21 +184,36 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
                 </p>
               )}
               {c.kind === 'not-needed' && <p data-testid="card-reason" className="break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.reason || 'Covered by another screen.'}</p>}
-              {c.kind === 'to-approve' && c.openItems > 0 && <p className="text-xs text-muted-foreground">{c.openItems} open item{c.openItems === 1 ? '' : 's'} on the list</p>}
+              {approvable(c) && c.openItems > 0 && (
+                <ScreenChanges
+                  count={c.openItems} pins={openOn(c.screen)} editable={editable} busy={decide.isPending}
+                  onReject={(p, reason) => decide.mutate({ id: p.id, body: { action: 'reject', reason } }, { onSuccess: () => void screensQ.refetch() })}
+                  onShow={(p) => onShow?.(p)}
+                />
+              )}
               {c.kind === 'no-shot' && <ShotFix card={c} number={number} option={option} version={version} locked={why} onRefine={onRefine} />}
               {approvable(c) && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex min-h-6 flex-1 items-center gap-2 text-sm max-md:min-h-11">
                     <input
-                      type="checkbox" checked={!off.has(c.screen)} onChange={() => toggle(c.screen)} data-testid="card-tick" aria-label={`Include ${c.screen} in Approve all`}
+                      type="checkbox" checked={c.openItems > 0 ? on.has(c.screen) : !off.has(c.screen)} onChange={() => toggle(c)} data-testid="card-tick" aria-label={`Include ${c.screen} in Approve all`}
                       className="size-4 accent-[var(--brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     />
-                    <span>Include</span>
+                    <span>{c.openItems > 0 ? 'Include (leaves its changes out)' : 'Include'}</span>
                   </label>
                   <DisabledReason reason={why}>
-                    <Button size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve" disabled={why !== null} onClick={() => approval.mutate({ screen: c.screen })}>
-                      Approve
-                    </Button>
+                    {c.openItems > 0 ? (
+                      <Button
+                        size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve-anyway" disabled={why !== null}
+                        onClick={() => approval.mutate({ screen: c.screen, leaveOut: true })}
+                      >
+                        Approve anyway
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve" disabled={why !== null} onClick={() => approval.mutate({ screen: c.screen })}>
+                        Approve
+                      </Button>
+                    )}
                   </DisabledReason>
                 </div>
               )}

@@ -129,6 +129,9 @@ def opened_shot(jdir: Path, wanted: set[str]) -> bool:
     )
 
 
+LEFT_OUT_REASON = "approved as is"  # the reason of a change left out when its screen is approved anyway
+
+
 def _one_line(text: str, limit: int = 200) -> str:
     return " ".join(text.split())[:limit]
 
@@ -517,17 +520,36 @@ class DesignReview:
     def approve_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
         """Approve every state of a screen on the latest version: it is frozen from now on."""
         record, design, latest = self._screen_target(number, option, req.screen)
-        if any(
-            c.get("status") == "approved" and da.screen_key({req.screen}, str(c.get("screen", ""))) is not None
-            for c in dc.items(design, option)
-        ):  # the next Apply would fail on every item with screen_frozen
+        mine = [
+            c for c in dc.items(design, option)
+            if c.get("status") in ("proposed", "approved") and da.screen_key({req.screen}, str(c.get("screen", ""))) is not None
+        ]
+        if not req.leave_out_open and any(c.get("status") == "approved" for c in mine):
+            # the next Apply would fail on every item with screen_frozen
             raise BadPin("apply or reject the approved changes for this screen first")
         try:
             da.approve(design, option, latest, self._brief_for(design, option, latest), req.screen, self.shot_overrides(design, option))
         except da.ApprovalError as exc:
             raise BadPin(str(exc)) from exc
+        if req.leave_out_open and mine:
+            self._leave_out(number, design, option, {str(c.get("id")) for c in mine})
         self.studio.bus.run(record.ticket, record.seq)
         return self.screens(number, option)
+
+    def _leave_out(self, number: int, design: Path, option: str, ids: set[str]) -> None:
+        """The screen was approved as is: its open changes are rejected ("approved as is"), so the list and the frozen
+        screen agree. One write, and one `Decided:` line per change in the brief."""
+        req = DecisionRequest(action="reject", reason=LEFT_OUT_REASON)
+        data = dc.read(design)
+        lines: list[str] = []
+        for pin in data.get(option, []):
+            if isinstance(pin, dict) and pin.get("id") in ids and pin.get("status") in ("proposed", "approved"):
+                entry = self._decide_pin(pin, req)
+                if entry is not None:
+                    lines.extend(entry[1])
+        dc.write(design, data)
+        if lines:
+            self.studio.add_decisions(number, lines, DECIDED_HEADING)
 
     def reopen_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
         record, design, _latest = self._screen_target(number, option, req.screen)

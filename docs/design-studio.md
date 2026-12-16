@@ -313,6 +313,15 @@ most 0.2 % of the pixels may; another size, a missing or an undecodable file cou
 new dependency). A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
 unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
 
+**Approve anyway (#996).** Open changes on a screen do not stop it from being approved. `POST .../screens/approve` takes
+`leave_out_open` (default false): the screen is approved first; then each of its `proposed` or `approved` changes is rejected
+with the reason `approved as is`, in one write, with a `Decided:` line each in the brief, so the frozen screen and the changes
+list agree. A failed approval (no shots, a screen that is not in the brief) leaves the changes as they were. Without the flag
+the old rule stays: an `approved` change on the screen refuses the approval (422 `bad_pin`, "apply or reject the approved
+changes for this screen first"). In the studio, the card of a screen with open changes says "N open changes", lists them with
+**Reject** (a one-line reason) and **Show** (opens the change in Refine), and offers **Approve anyway**. Such a screen starts
+unticked for "Approve all", which sends `leave_out_open` only for the ones that were ticked.
+
 ### The designer checks its own work
 
 Inside a build or an Apply job, after the agent's edit, `design_selfcheck.py` renders the staging folder (`take_shots` with
@@ -679,14 +688,29 @@ already runs (`useDesign`, `useBrief`, `useOptionsPlan`, `useScreens`, `useFinis
   every screen approved or not needed. A done or current step can be opened at any time (`?step=` in the URL, so Back and reload
   work), so it is not a wizard. A step not started says what unlocks it (visible on desktop, on tap on a phone); Finish is never
   locked. The "Next" card names the one next action and jumps to its step when you are elsewhere.
+- **What locks a step (#996)**: Refine, Approve and Build can be locked only for a real reason, and the text says it: "This
+  option is from an earlier round: view only.", "Pick an option first.", "A build is running. Wait for it to finish.", "Build an
+  option first.", "Screens appear once the build has screenshots." (Build: "Plan the options first."). **Open changes never lock
+  Approve**: review is optional. Refine stays *current* while changes are open, and Approve opens from the bar, `?step=approve`,
+  "Approve screens" and the checklist as soon as an option is built and has screens. An Apply job does not lock Approve; a build
+  does. Asking for a locked step in the URL, or from a control, is never silent: the page shows a "<step> is not open yet" note
+  with the reason and a button to the way forward, and a control that cannot open a step says why in a toast.
 - **Content**: Brief shows the brief and the open questions; Options and Build show the directions (`OptionsSetup` before a round, `OptionCards` after, see below); Refine and Approve host today's `Canvas` / `ApproveGrid`; Finish keeps the existing Finish button. Each step starts with one line of guidance.
 - **Before Finish**: always visible (a sticky column on desktop, a fold under the bar on a phone). Items: brief approved, open
-  questions, screens approved x/y, states with no screenshot, open changes. Each is an `a[data-action="nav"].cl-item` link to the
-  step (and anchor, e.g. `#open-questions`) where it is fixed. All done reads "Everything is ready to finish".
+  questions, screens approved x/y, states with no screenshot, open changes. A missing item is an `a[data-action="nav"].cl-item`
+  link with "Fix ›"; a done item, or one still waiting for the screens, is a plain row. "Fix ›" goes to a *target*
+  (`FocusTarget` in `studioSteps.ts`: step, section id, filter): open questions → Brief `#open-questions`; screens approved →
+  Approve `#approve-screens`, filtered to To approve; states with no screenshot → Approve `#approve-screens`, filtered to No
+  screenshot (the override lives on the card); open changes → Refine `#changes-panel`, filtered to Open (to decide and approved).
+  The target step opens even if it is not the current one; the section scrolls into view and is outlined for about a second
+  (`data-focus-flash`). The page keeps a focus request with a nonce, so a link to the step already shown, or the same link
+  twice, still scrolls and flashes (it does not depend on the URL hash changing; a `#anchor` in the URL still does it on load).
+  The Finish popup's rows use the same targets. All done reads "Everything is ready to finish".
 - **Budget**: the card and the phone chip show the cost against the run budget. From 80 % it warns "Nearly at the cap"; at the cap
   the studio is paused and "Raise budget" stays visible (inline button on a phone).
 
-The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and takes the screenshots of these states.
+The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and takes the screenshots of these states;
+`web/e2e/design-fix-links.spec.ts` clicks each "Fix ›" from the current step and from another one, and checks the step, the viewport and the flash.
 
 ## Applied, unverified; the ticket in the feature grill (#687)
 

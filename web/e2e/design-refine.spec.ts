@@ -301,13 +301,17 @@ test.describe('refine and the automatic review', () => {
     await expect(page.getByTestId('finish-popup')).not.toContainText(/review (is|was) (needed|required)|no review yet/i)
   })
 
-  test('Refine · cl-item → Brief', async ({ page }) => {
+  test('Refine · a done cl-item is not a link; the open changes item goes to the changes list', async ({ page }) => {
     await stub(page, { pins: OPEN })
     await page.goto(rp(REFINE))
     await expect(page.getByTestId('design-canvas')).toBeVisible()
-    const item = page.locator('a[data-action="nav"][data-testid="cl-brief"]')
+    const item = page.locator('a[data-action="nav"][data-testid="cl-changes"]')
     if (!(await item.isVisible())) await page.getByRole('button', { name: /Before Finish/ }).click() // collapsed on a phone only
+    await expect(page.locator('a[data-testid="cl-brief"]')).toHaveCount(0) // the brief is approved: nothing to fix
     await item.click()
+    await expect(page).toHaveURL(/step=refine/)
+    await expect(page.locator('#changes-panel')).toBeInViewport()
+    await page.getByTestId('step-brief').click()
     await expect(page).toHaveURL(/step=brief/)
     await expect(page.getByTestId('brief-approved').or(page.getByTestId('brief-draft'))).toBeVisible()
   })

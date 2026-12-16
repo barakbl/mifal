@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checklistItems, deriveSteps, nextAction, shownStep, type StudioInput } from './studioSteps'
+import { askedLock, checklistItems, deriveSteps, nextAction, shownStep, type StudioInput } from './studioSteps'
 
 const base: StudioInput = {
   briefApproved: false, openQuestions: 0, planned: false, built: 0, hasOption: false, busy: false,
@@ -44,6 +44,36 @@ describe('deriveSteps', () => {
   })
 })
 
+describe('the Approve lock', () => {
+  const built: StudioInput = { ...ready, screensDone: 0, openChanges: 5 }
+  const approve = (i: StudioInput) => deriveSteps(i).find((x) => x.id === 'approve')!
+  it('open changes do not lock Approve: Refine stays current and Approve opens', () => {
+    const steps = deriveSteps(built)
+    expect(steps.find((x) => x.id === 'refine')?.state).toBe('current')
+    expect(approve(built)).toMatchObject({ state: 'not-started', locked: null })
+    expect(shownStep(steps, 'approve')).toBe('approve')
+    expect(askedLock(steps, 'approve')).toBeNull()
+  })
+  it('says the real reason in each case', () => {
+    expect(approve({ ...built, archived: true }).locked).toMatch(/earlier round/)
+    expect(approve({ ...built, building: true, busy: true }).locked).toBe('A build is running. Wait for it to finish.')
+    const pick = approve({ ...built, hasOption: false, needsPick: true, built: 2 })
+    expect(pick.locked).toBe('Pick an option first.')
+    expect(pick.lockLink).toEqual({ step: 'refine' })
+    expect(approve({ ...built, built: 0, hasOption: false }).locked).toBe('Build an option first.')
+    expect(approve({ ...built, screensTotal: 0, screensDone: 0 }).locked).toBe('Screens appear once the build has screenshots.')
+  })
+  it('a locked ask falls back to the current step and says why', () => {
+    const steps = deriveSteps({ ...built, building: true, busy: true })
+    expect(shownStep(steps, 'approve')).toBe('build')
+    expect(askedLock(steps, 'approve')).toMatchObject({ step: 'approve', reason: 'A build is running. Wait for it to finish.' })
+    expect(askedLock(steps, 'nonsense')).toBeNull()
+  })
+  it('an apply job (not a build) does not lock Approve', () => {
+    expect(approve({ ...built, busy: true, building: false }).locked).toBeNull()
+  })
+})
+
 describe('shownStep', () => {
   it('opens a done step on request, not a locked one', () => {
     const steps = deriveSteps({ ...base, briefApproved: true, planned: true })
@@ -71,10 +101,19 @@ describe('checklistItems', () => {
   })
   it('some missing, each item says where it is fixed', () => {
     const items = checklistItems({ ...ready, briefApproved: false, openQuestions: 1, screensDone: 1, noShot: 2, openChanges: 3 })
-    expect(items.filter((i) => !i.done).map((i) => [i.id, i.count, i.step])).toEqual([
-      ['brief', 1, 'brief'], ['questions', 1, 'brief'], ['screens', 2, 'approve'], ['shots', 2, 'refine'], ['changes', 3, 'refine'],
+    expect(items.filter((i) => !i.done).map((i) => [i.id, i.count, i.target])).toEqual([
+      ['brief', 1, { step: 'brief', anchor: 'brief' }],
+      ['questions', 1, { step: 'brief', anchor: 'open-questions' }],
+      ['screens', 2, { step: 'approve', anchor: 'approve-screens', filter: 'to-approve' }],
+      ['shots', 2, { step: 'approve', anchor: 'approve-screens', filter: 'no-shot' }],
+      ['changes', 3, { step: 'refine', anchor: 'changes-panel', filter: 'open' }],
     ])
     expect(items.find((i) => i.id === 'screens')?.label).toBe('Screens approved 1/3')
+  })
+  it('a done or pending item has no target: no "Fix ›", not a link', () => {
+    expect(checklistItems(ready).every((i) => i.target === undefined)).toBe(true)
+    const none = checklistItems({ ...ready, screensDone: 0, screensTotal: 0 })
+    expect(none.filter((i) => i.pending).every((i) => i.target === undefined)).toBe(true)
   })
   it('with no screens yet, screens and screenshots are pending, not 0/0 or done', () => {
     for (const hasOption of [false, true]) {
