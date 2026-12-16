@@ -17,3 +17,14 @@
 To hunt a race: `cd server && PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
 (random delays before threads start and at event-loop turns; `--chaos-seed N` replays). The same file ten times
 without the retry: `scripts/stability.py`. Random order: `-p randomly`.
+
+## Agent-friendly CLI (docs/cli.md, "Adding a command")
+
+A ticket that adds or changes a command, a concept, a doctor check or an error updates the agent side with it:
+
+- the command declares `@doc(changes, needs, output, example)` and `exit`, has `--json` with `schema`, uses the shared exit codes, and has `--dry-run` if it writes;
+- errors use the one-line `error: ... next: ...` form;
+- regenerate `public/agents/cli.md` (`scripts/agent-docs.sh`);
+- a new concept goes into `public/agents/concepts.md`, a new doctor check into `troubleshooting.md` (anchor = its `id`), a new command Claude would use into `plugins/mifal/skills/run/SKILL.md`.
+
+`test_cli_agent_help.py`, `test_cli_json.py` and `test_site_agents.py` fail on a miss.

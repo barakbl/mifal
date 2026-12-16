@@ -3281,6 +3281,7 @@ class RunExecutor:
             **net, "decisions": plan.decisions, "contracts": plan.contracts,
             "toggle": (plan.toggle.name, plan.toggle.reason) if plan.toggle else None,
             "migration": plan.migration, "migration_reason": plan.migration_reason,
+            "plan_files": list(plan.files or []),
         }
 
     def _web_access(self, role: str) -> web_access_mod.WebAccess | None:

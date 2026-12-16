@@ -59,19 +59,37 @@ def test_every_command_has_agent_help(path):
         assert any(line.startswith(field) for line in lines), (path, field)
 
 
-def test_every_command_declares_its_fields():
+def missing_help_fields(commands) -> list[str]:
+    """One message per missing agent help field of `(path, command)` pairs, saying what to add and where (#987)."""
     missing = []
-    for path, cmd in _leaves():
+    for path, cmd in commands:
         entry = cli_help.doc_of(cmd)
         if entry is None:
-            missing.append(path)
+            missing.append(f"`{path}` has no agent help: add `@doc(changes=..., needs=..., output=..., example=...)` in cli.py")
             continue
         for field in ("changes", "output", "example", "exit"):
             if not getattr(entry, field).strip():
-                missing.append(f"{path}: {field}")
+                missing.append(f"`{path}` has no `{field}:` agent help field; add it to its `@doc(...)` in cli.py")
         if not entry.example.startswith("mifal "):
-            missing.append(f"{path}: example must be a mifal command")
-    assert not missing, missing
+            missing.append(f"`{path}`: the `example:` must be a mifal command")
+    return missing
+
+
+def test_every_command_declares_its_fields():
+    missing = missing_help_fields(_leaves())
+    assert not missing, "\n".join(missing)
+
+
+def test_a_command_without_help_fields_fails_the_check_naming_the_field():
+    fake = typer.Typer()
+
+    @fake.command()
+    def bare() -> None:
+        """A fake command."""
+
+    cmd = typer.main.get_command(fake)
+    messages = missing_help_fields([("mifal bare", cmd)])
+    assert messages and "`mifal bare`" in messages[0] and "@doc" in messages[0]
 
 
 def test_help_is_the_same_in_a_terminal_wide_narrow_and_with_colour(monkeypatch):
