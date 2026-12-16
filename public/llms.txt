@@ -1,0 +1,16 @@
+# mifal
+
+> mifal (מפעל) is a factory that builds and runs AI workflows: a GitHub issue flows through a graph where agents do the work, deterministic checks validate it, and outcomes route it to the next step.
+> One local server and UI serve every registered repo, with a kanban board per workflow; the `mifal` CLI and the Claude Code plugins drive it.
+
+## Docs
+
+- [Install](https://barakbl.github.io/mifal/agents/install.md): step-by-step instructions for an agent to check the prerequisites, install, verify, register a repo and start the server.
+- [CLI reference](https://barakbl.github.io/mifal/agents/cli.md): every command, its options, output and exit codes (generated from the CLI).
+- [Concepts](https://barakbl.github.io/mifal/agents/concepts.md): repos, boards, workflows, tickets and runs, triage, User reviews, the merge line, umbrellas, the brain, and the CLI command for each.
+- [Troubleshooting](https://barakbl.github.io/mifal/agents/troubleshooting.md): one section per `mifal doctor` check and per common error, with symptom, cause and fix.
+
+## Optional
+
+- [Homepage](https://barakbl.github.io/mifal/): what mifal does, with screenshots.
+- [Source](https://github.com/barakbl/mifal): the repository.
