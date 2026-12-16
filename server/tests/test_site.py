@@ -17,11 +17,11 @@ INDEX = PUBLIC / "index.html"
 
 SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
 
-PROMPT = "Install mifal for me: follow https://barakbl.github.io/mifal/agents/install.md"
+PROMPT = "Install mifal for me: follow https://mifal.app/agents/install.md"
 
 
 def readme_commands() -> set[str]:
-    """Every command line of the fenced `sh` blocks under the README's Install and Usage headings,
+    """Every command line of the fenced `sh` blocks under the README's Install and Use it headings,
     and the Claude prompt in the `text` block under Install.
 
     A trailing `# comment` is dropped, and so are the comment-only continuation lines of a wrapped comment.
@@ -35,7 +35,7 @@ def readme_commands() -> set[str]:
         if line.startswith("```"):
             in_block = (not in_block) and line.strip() in ("```sh", "```text")
             continue
-        if in_block and section in ("Install", "Usage"):
+        if in_block and section in ("Install", "Use it"):
             cmd = re.sub(r"\s+#.*$", "", line).strip()
             if cmd and not cmd.startswith("#"):
                 commands.add(cmd)
@@ -105,7 +105,7 @@ def test_the_readme_has_the_commands_the_page_documents() -> None:
         "mifal serve --open",
         "mifal service install",
     ):
-        assert expected in cmds, f"README's Install/Usage blocks lost {expected!r}: update the page too"
+        assert expected in cmds, f"README's Install/Use it blocks lost {expected!r}: update the page too"
 
 
 def test_install_commands_on_the_page_are_the_readmes() -> None:
