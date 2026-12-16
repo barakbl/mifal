@@ -121,7 +121,7 @@ reported test times.
 
 On 7-8 Dec one environment problem (launchd's limit of 256 open files) made base runs fail in bulk and pass on the retry, and
 mifal recorded 283 tests as flaky and opened 22 false fix tickets. Every path that records a flake (the base run, the CI
-retry and rerun, the main rerun, the Tests step and Repair, the nightly hunt) now calls `flaky_guard.admit` first:
+retry and rerun, the run's CI step (`pr`), the main rerun, the Tests step and Repair, the nightly hunt) now calls `flaky_guard.admit` first:
 
 - **Overloaded run.** More than 10 flakes at once (`OVERLOAD_RETRIES`), a full-disk or timeout error, or more than 5 flakes
   with no failure text (`EMPTY_TEXT_SUSPECT`) is an environment problem. Nothing is recorded and no ticket opens. One
@@ -168,6 +168,13 @@ The run's **GitHub CI** node reads a red CI like the merge stage does (`merge_ci
 test failed, the failed jobs are re-run once, never while a check is still pending (GitHub's 403 "already running" is tried
 again on the next poll and is not counted). Green after the re-run is `pass` and the tests that failed first are recorded
 with `source: "pr"`; still red is `fail` and goes to the Coder. The node's `rerun_flaky` setting turns the re-run off.
+
+A flake seen in this step goes through the whole machinery like one from the merge stage (#1006; both call
+`merge_ci.record_ci_flake`): the mass-flake guard first (`flaky_guard.admit`, source `pr`, with the failed jobs' log tail as
+the error), then the registry with its failure text (the JUnit excerpt, or the retried attempt's text) and the
+`both_attempts_failed` flag, the raw brain note, the fix ticket when due (a due test that the burst limit held opens at the
+next CI-step flake after the hour), a comment on an open fix ticket ("flaked again (PR run) on PR #N, `<head>`"), and the
+quarantine when due. If any of it raises, the step still passes: the registry never fails a green run.
 
 
 ### Fix tickets

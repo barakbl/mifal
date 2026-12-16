@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from .. import flaky
+from .. import flaky, flaky_guard
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
@@ -547,12 +547,26 @@ async def _green(
     r, env = ex.record, ex.env
     read = await _read(ex, head, failed_before)
     flakes = [f[0] for f in read.flakes]
-    for test_id in flakes:
+    try:
+        # #1006: like the merge stage: the mass-flake guard, the failure text, the fix ticket, the comment, the quarantine
+        allowed = set(await asyncio.to_thread(
+            flaky_guard.admit, env.engine, "pr", head, [flaky.clean_id(f) for f in flakes], retried=len(flakes),
+            error=read.error or None, on_change=env.bus.attention, run=f"{r.ticket}/{r.seq}",
+            event=lambda kind, msg: ex._event(kind, msg, step=step.id)))
+        flakes = [f for f in flakes if flaky.clean_id(f) in allowed]
+    except Exception:  # noqa: BLE001 - the registry never fails a green run
+        log.exception("could not check the flaky tests of %s", head[:7])
+        flakes = []
+    for test_id, _source, both in read.flakes:
+        if test_id not in flakes:
+            continue
+        text = str(read.excerpts.get(test_id, "")) or read.retried.get(test_id, "")
         try:
-            await asyncio.to_thread(
-                flaky.record_flake, env.engine, flaky.clean_id(test_id), pr=number, head=head, run_url=read.scan.run_url,
-                source="pr", run=f"{r.ticket}/{r.seq}", step=step.id,
-            )
+            await merge_ci.record_ci_flake(
+                env.engine, env.ports.github, env, env.ports.git, test_id, pr=number, head=head,
+                run_url=read.scan.run_url, source="pr", both=both, excerpt=text, run=f"{r.ticket}/{r.seq}", step=step.id,
+                label=flaky_guard.SOURCE_WORD["pr"], attention=env.bus.attention, brain_env=lambda: env,
+                tickets=env.flake_tickets)
         except Exception:  # noqa: BLE001 - the registry never fails a green run
             log.exception("could not record the flake %s", test_id)
     step.ci_flaky = sorted(flakes)
