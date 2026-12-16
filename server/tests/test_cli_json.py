@@ -1,0 +1,426 @@
+"""`--json` on every command (docs/cli.md, "JSON output"): one document on stdout, `schema` 1, errors as JSON.
+
+The commands run against a fake client (board, triage, merged, issue), a fake service and tailscale, and a tmp home
+(repo, brain, doctor, report, help). `test_every_command_is_covered` fails for a command no case here runs.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+from cli_helpers import add_repo, make_git_repo
+from typer.testing import CliRunner
+
+from mifal import cli, cli_help, cli_json, tailscale
+from mifal import issue_client as ic
+from mifal.cli import app
+from mifal.home import dispose_home_engines
+
+runner = CliRunner()
+EXEMPT = {"completion", "serve", "tui", "phone-audit"}
+
+
+def all_commands() -> dict[str, Any]:
+    root = typer.main.get_command(app)
+    return {path.removeprefix("mifal "): cmd for path, cmd in cli_help._leaves(root, "mifal")}
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("MIFAL_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("MIFAL_BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    monkeypatch.delenv("MIFAL_AGENT", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    yield
+    dispose_home_engines()
+
+
+def doc_of(result) -> dict:
+    """stdout is exactly one JSON document."""
+    document = json.loads(result.stdout)
+    assert isinstance(document, dict) and document["schema"] == 1, result.stdout
+    return document
+
+
+def assert_error(result, code: str, exit_code: int, next_: str | None = None) -> dict:
+    assert result.exit_code == exit_code, (result.stdout, result.stderr)
+    document = doc_of(result)
+    assert set(document) == {"schema", "error"}
+    error = document["error"]
+    assert set(error) == {"code", "message", "next"} and error["code"] == code and error["message"]
+    if next_ is not None:
+        assert error["next"] == next_
+    return error
+
+
+# -- the contract -----------------------------------------------------------------------------------
+
+
+def test_every_command_but_the_exempt_four_accepts_json_and_documents_it():
+    commands = all_commands()
+    assert EXEMPT <= set(commands)
+    for path, cmd in commands.items():
+        text = cli_help.agent_help(cmd, f"mifal {path}")
+        if path in EXEMPT:
+            assert not any("--json" in p.opts for p in cmd.params if hasattr(p, "opts")) or path == "phone-audit", path
+            assert "json: not available:" in text, path
+        else:
+            assert any("--json" in getattr(p, "opts", ()) for p in cmd.params), f"{path} has no --json"
+            output = next(line for line in text.splitlines() if line.startswith("output:"))
+            assert "--json" in output, f"{path}: the output: line does not name its --json shape"
+
+
+def test_the_root_help_explains_json():
+    text = runner.invoke(app, ["--help"]).stdout
+    assert '"schema": 1' in text and "--json" in text
+
+
+# -- success: one case per command ------------------------------------------------------------------
+
+
+class FakeBoardClient:
+    repo = "o-r"
+
+    def get(self, path: str) -> Any:
+        if path == "/workflows":
+            return [{"meta": {"id": "default", "active_version": 1}, "counts": {"ready": 1}}]
+        if path == "/workflows/default/board":
+            return {"columns": [{"id": "ready", "title": "Ready"}], "cards": [{"number": 3, "title": "Fix it", "column": "ready"}]}
+        if path == "/triage":
+            return {"items": [{"number": 7, "title": "Crash"}], "recent": []}
+        if "/steps/" in path:
+            return {"id": "02-code", "output": "done"}
+        raise AssertionError(path)
+
+    def get_global(self, path: str) -> Any:
+        assert path.startswith("/api/time-report")
+        return {"tickets": [{"number": 9, "title": "Done", "pr": 12}]}
+
+    def post(self, path: str, body: Any = None) -> Any:
+        if path == "/triage/apply":
+            return {"applied": body["numbers"][:1], "skipped": [{"number": n, "reason": "no suggestion"} for n in body["numbers"][1:]]}
+        return {"ticket": "12", "seq": 2, "status": "running"}
+
+    def events(self):
+        return iter(())
+
+    def latest_run(self, number: int) -> dict | None:
+        return {"record": {"ticket": "12", "seq": 1, "status": "succeeded", "steps": [], "issue": {"number": 12, "title": "Add x", "url": "u"}}}
+
+
+@pytest.fixture
+def fake_client(monkeypatch) -> FakeBoardClient:
+    client = FakeBoardClient()
+    monkeypatch.setattr(cli, "_issue_client", lambda repo, url, home: client)
+    monkeypatch.setattr(cli, "_server_client", lambda url, home: client)
+    return client
+
+
+class FakeService:
+    def __init__(self) -> None:
+        self.echo = typer.echo
+
+    def line(self, text: str) -> int:
+        self.echo(text)
+        return 0
+
+    def install(self, host, port, restart=False) -> int:
+        return self.line("installed")
+
+    uninstall = lambda self: self.line("removed")  # noqa: E731
+    start = lambda self: self.line("started")  # noqa: E731
+    stop = lambda self: self.line("stopped")  # noqa: E731
+    restart = lambda self: self.line("restarted")  # noqa: E731
+    status = lambda self: self.line("running, pid 1")  # noqa: E731
+
+    def logs(self, lines=50, follow=False) -> int:
+        return self.line("log line one\nlog line two")
+
+
+class FakeTailscale:
+    def __init__(self, backend="Running"):
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args):
+        out = ""
+        if args[1:3] == ["status", "--json"]:
+            out = json.dumps({"BackendState": "Running", "Self": {"DNSName": "mac.t.ts.net.", "UserID": 1}, "User": {"1": {"LoginName": "me@x.com"}}, "CertDomains": ["mac.t.ts.net"]})
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+@pytest.fixture
+def local(monkeypatch, tmp_path):
+    """A registered repo, a fake service, a fake tailscale and a fake headless engine."""
+    monkeypatch.setattr(cli, "_service", lambda home: FakeService())
+    real = tailscale.Tailscale
+    monkeypatch.setattr(cli.ts_mod, "Tailscale", lambda: real(FakeTailscale()))
+
+    async def fake_run(home, repos, once, timeout):
+        cli._log("engine started")  # progress: stderr in JSON mode
+        return 0
+
+    monkeypatch.setattr(cli, "_run_headless", fake_run)
+    root = make_git_repo(tmp_path / "proj")
+    return root
+
+
+def _setup_vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=vault, check=True, capture_output=True)
+    (vault / "index.md").write_text("# index\n")
+    return vault
+
+
+def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
+    """(argv, keys the document must have). `None` keys: only the schema and ok/lines."""
+    return [
+        (["version"], {"version": cli.__version__}),
+        (["report", "time"], {"tickets": []}),
+        (["service", "install"], {"ok": True, "lines": ["installed"]}),
+        (["service", "uninstall"], {"ok": True}),
+        (["service", "start"], {"ok": True}),
+        (["service", "stop"], {"ok": True}),
+        (["service", "restart"], {"ok": True}),
+        (["service", "status"], {"ok": True, "lines": ["running, pid 1"]}),
+        (["service", "logs"], {"ok": True, "lines": ["log line one", "log line two"]}),
+        (["run", "--once"], {"ok": True, "once": True}),
+        (["repo", "add", str(root), "--id", "proj", "--no-explore"], {"ok": True, "repo": {"id": "proj"}}),
+        (["repo", "list"], {"repos": [{"id": "proj"}]}),
+        (["repo", "rename", "proj", "proj2"], {"ok": True, "renamed": {"from": "proj", "to": "proj2"}}),
+        (["repo", "remove", "proj2"], {"ok": True, "removed": "proj2"}),
+        (["doctor"], {}),
+        (["brain", "path"], {}),
+        (["brain", "search", "index", "--vault", str(vault)], {"results": []}),
+        (["brain", "scope-notes", "--repo", "o/r", "--repo-dir", str(root), "--vault", str(vault)], {"ok": True, "changed": []}),
+        (["brain", "rebuild-usage", "--repo-dir", str(root)], {"ok": True, "steps": 0}),
+        (["issue", "status", "12"], {"record": {"status": "succeeded"}}),
+        (["issue", "status", "12", "--step", "02-code"], {"output": "done"}),
+        (["issue", "answer", "12", "-a", "yes"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
+        (["issue", "close", "12"], {"ok": True}),
+        (["issue", "cancel", "12"], {"ok": True}),
+        (["issue", "retry", "12"], {"ok": True}),
+        (["issue", "accept-design", "12", "--reason", "fine"], {"ok": True, "ticket": 12}),
+        (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
+        (["board", "show"], {"cards": [{"number": 3}]}),
+        (["triage", "list"], {"items": [{"number": 7}]}),
+        (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
+        (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
+        (["triage", "undo", "7"], {"ok": True, "ticket": 7}),
+        (["merged"], {"tickets": [{"number": 9}]}),
+        (["help"], {"path": "mifal"}),
+        (["help", "--all"], {}),
+        (["tailscale", "status"], {"ok": True}),
+        (["tailscale", "off"], {"ok": True}),
+        (["tailscale", "allow", "a@x.com"], {"ok": True}),
+        (["tailscale", "disallow", "a@x.com"], {"ok": True}),
+    ]
+
+
+def _matches(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(k in actual and _matches(actual[k], v) for k, v in expected.items())
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) >= len(expected) and all(_matches(a, e) for a, e in zip(actual, expected))
+    return actual == expected
+
+
+def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
+    vault = _setup_vault(tmp_path)
+    ran: set[str] = set()
+    for argv, expected in _cases(local, vault):
+        result = runner.invoke(app, [*argv, "--json"])
+        assert result.exit_code == 0, (argv, result.stdout, result.stderr)
+        document = doc_of(result)
+        assert "error" not in document, argv
+        assert _matches(document, expected), (argv, document)
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale"} else argv[0])
+    assert {"doctor", "report time", "version"} <= ran
+    # every command is covered: a new command without a case here fails this list
+    commands = set(all_commands()) - EXEMPT
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale"} else 1]) for argv, _ in _cases(local, vault)}
+    assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
+
+
+def test_the_documents_of_help_and_doctor(fake_client, local):
+    doc = doc_of(runner.invoke(app, ["help", "--all", "--json"]))
+    assert {"mifal", "mifal version", "mifal issue watch"} <= {c["path"] for c in doc["commands"]}
+    doc = doc_of(runner.invoke(app, ["doctor", "--json"]))
+    assert isinstance(doc["ok"], bool) and doc["checks"]
+    assert set(doc["checks"][0]) == {"id", "ok", "detail", "fix", "fix_needs_person", "docs"}
+
+
+def test_issue_watch_prints_json_lines(fake_client):
+    result = runner.invoke(app, ["issue", "watch", "12", "--json"])
+    assert result.exit_code == 0, result.stderr
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert lines and all(obj["schema"] == 1 for obj in lines)
+    assert lines[0]["event"] == "update" and lines[0]["ticket"] == "12" and lines[0]["message"]
+    assert lines[-1]["event"] == "end" and lines[-1]["status"] == "succeeded" and lines[-1]["at"].endswith("Z")
+
+
+def test_issue_watch_a_failed_run_keeps_exit_1(fake_client, monkeypatch):
+    monkeypatch.setattr(fake_client, "latest_run", lambda n: {"record": {"ticket": "12", "seq": 1, "status": "failed", "steps": [], "issue": {"number": 12, "title": "t", "url": "u"}}})
+    result = runner.invoke(app, ["issue", "watch", "12", "--json"])
+    assert result.exit_code == 1
+    assert [json.loads(line)["event"] for line in result.stdout.splitlines()][-1] == "end"
+
+
+def test_issue_watch_not_found_is_an_error_line(fake_client, monkeypatch):
+    def gone(number):
+        raise ic.ApiError(404, "no such issue")
+
+    monkeypatch.setattr(fake_client, "latest_run", gone)
+    result = runner.invoke(app, ["issue", "watch", "12", "--json"])
+    assert result.exit_code == 4
+    error = json.loads(result.stdout.splitlines()[-1])
+    assert error["schema"] == 1 and error["error"]["code"] == "not_found" and error["error"]["next"]
+
+
+def test_service_logs_follow_is_json_lines(local, monkeypatch, tmp_path):
+    log = tmp_path / "service.log"
+    log.write_text("one\ntwo\n")
+    monkeypatch.setattr(cli.service, "log_path", lambda home: log)
+
+    class Proc:
+        stdout = iter(["one\n", "two\n"])
+
+        def terminate(self): ...
+        def wait(self): ...
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: Proc())
+    result = runner.invoke(app, ["service", "logs", "-f", "--json"])
+    assert result.exit_code == 0
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [{"schema": 1, "line": "one"}, {"schema": 1, "line": "two"}]
+
+
+def test_smoke_json_keeps_the_report_and_adds_schema(tmp_path):
+    from smoke_fake_service import TOKEN, FakeService as SmokeService
+    import yaml
+
+    svc = SmokeService().start()
+    try:
+        project = add_repo(make_git_repo(tmp_path / "r"), "r")
+        (project.root / ".mifal" / "prod.yaml").write_text(yaml.safe_dump({"url": svc.url, "smoke_token": TOKEN}))
+        result = runner.invoke(app, ["smoke", "--repo", "r", "--out", str(tmp_path / "out"), "--json"])
+        assert result.exit_code == 0, result.stderr
+        document = doc_of(result)
+        assert document["summary"]["passed"] == 1
+    finally:
+        svc.stop()
+
+
+def test_triage_apply_with_a_skipped_ticket_keeps_its_document_and_exit_1(fake_client):
+    result = runner.invoke(app, ["triage", "apply", "7", "8", "--json"])
+    assert result.exit_code == 1
+    document = doc_of(result)
+    assert document["ok"] is False and document["applied"] == [7] and document["skipped"][0]["number"] == 8
+
+
+# -- errors: one failure per command family ---------------------------------------------------------
+
+
+class DownClient(FakeBoardClient):
+    def get(self, path):
+        raise ic.ServerUnreachable("connection refused")
+
+    get_global = get
+    post = lambda self, path, body=None: self.get(path)  # noqa: E731
+    latest_run = lambda self, number: self.get("")  # noqa: E731
+
+
+@pytest.mark.parametrize("argv", [["issue", "status", "12"], ["board", "list"], ["triage", "list"], ["triage", "undo", "7"], ["merged"], ["issue", "cancel", "12"]])
+def test_server_down_is_server_unreachable_with_next_mifal_serve(monkeypatch, argv):
+    client = DownClient()
+    monkeypatch.setattr(cli, "_issue_client", lambda repo, url, home: client)
+    monkeypatch.setattr(cli, "_server_client", lambda url, home: client)
+    result = runner.invoke(app, [*argv, "--json"])
+    error = assert_error(result, "server_unreachable", 3, "mifal serve")
+    assert "connection refused" in error["message"]
+    assert "Cannot reach" in result.stderr  # the human text is on stderr, the JSON alone on stdout
+
+
+def test_a_409_is_refused(fake_client, monkeypatch):
+    def conflict(path, body=None):
+        raise ic.ApiError(409, "not allowed now")
+
+    monkeypatch.setattr(fake_client, "post", conflict)
+    error = assert_error(runner.invoke(app, ["issue", "close", "12", "--json"]), "refused", 5, "mifal issue status 12")
+    assert "not allowed now" in error["message"]
+    assert_error(runner.invoke(app, ["triage", "undo", "7", "--json"]), "refused", 5, "mifal triage list")
+
+
+def test_not_waiting_and_agent_refused_have_their_own_codes(fake_client, monkeypatch):
+    def not_waiting(path, body=None):
+        raise ic.ApiError(409, "no review", reason="not_waiting")
+
+    monkeypatch.setattr(fake_client, "post", not_waiting)
+    assert_error(runner.invoke(app, ["issue", "answer", "12", "--json"]), "not_waiting", 5)
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    assert_error(runner.invoke(app, ["issue", "cancel", "12", "--json"]), "agent_refused", 5)
+
+
+def test_not_found_is_exit_4(fake_client, monkeypatch):
+    def missing(path):
+        raise ic.ApiError(404, "no such workflow")
+
+    monkeypatch.setattr(fake_client, "get", missing)
+    assert_error(runner.invoke(app, ["board", "show", "nope", "--json"]), "not_found", 4, "mifal repo list")
+
+
+def test_repo_family_errors(tmp_path):
+    assert_error(runner.invoke(app, ["repo", "remove", "nope", "--json"]), "not_found", 4, "mifal repo list")
+    assert_error(runner.invoke(app, ["repo", "rename", "nope", "x", "--json"]), "not_found", 4)
+    assert_error(runner.invoke(app, ["repo", "add", str(tmp_path / "missing"), "--no-explore", "--json"]), "failed", 1)
+
+
+def test_local_commands_errors(tmp_path):
+    assert_error(runner.invoke(app, ["doctor", "--repo", "nope", "--json"]), "not_found", 4, "mifal repo list")
+    assert_error(runner.invoke(app, ["report", "time", "--repo", "nope", "--json"]), "not_found", 4)
+    assert_error(runner.invoke(app, ["smoke", "--repo", "nope", "--json"]), "not_found", 4)
+    assert_error(runner.invoke(app, ["brain", "search", "x", "--vault", str(tmp_path / "none"), "--json"]), "failed", 1, "mifal doctor")
+    assert_error(runner.invoke(app, ["help", "no-such", "--json"]), "not_found", 4)
+    assert_error(runner.invoke(app, ["run", "--once", "--json"]), "usage", 2, "mifal run --help")
+
+
+def test_bad_usage_is_a_json_error_with_exit_2(fake_client):
+    error = assert_error(runner.invoke(app, ["issue", "status", "--json"]), "usage", 2)
+    assert "N" in error["message"] or "Missing" in error["message"]
+    assert_error(runner.invoke(app, ["issue", "status", "abc", "--json"]), "usage", 2)
+    assert_error(runner.invoke(app, ["no-such-command", "--json"]), "usage", 2)
+    assert_error(runner.invoke(app, ["version", "--bogus", "--json"]), "usage", 2)
+    assert_error(runner.invoke(app, ["triage", "set", "7", "--board", "d", "-p", "urgent", "--json"]), "usage", 2)
+
+
+def test_an_unexpected_exception_is_an_internal_error(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("kaput")
+
+    monkeypatch.setattr(cli, "_open_home", boom)
+    error = assert_error(runner.invoke(app, ["repo", "list", "--json"]), "internal", 1)
+    assert "kaput" in error["message"]
+
+
+def test_warnings_go_to_stderr_and_stdout_stays_one_document(local):
+    result = runner.invoke(app, ["run", "--once", "--json"])
+    assert result.exit_code == 0
+    assert "engine started" in result.stderr
+    assert doc_of(result) == {"schema": 1, "ok": True, "once": True}
+
+
+def test_without_json_nothing_changes(fake_client):
+    result = runner.invoke(app, ["merged"])
+    assert result.exit_code == 0 and "schema" not in result.stdout
+
+
+def test_exempt_commands_have_no_json_option():
+    for path in ("completion", "serve", "tui"):
+        result = runner.invoke(app, [*path.split(), "--json"])
+        assert result.exit_code == 2, path
+    assert cli_json.EXEMPT.keys() >= EXEMPT
