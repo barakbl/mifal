@@ -996,7 +996,11 @@ def _flag_umbrella_mode(cards: list[BoardCard], integrated: dict[int, dict[str, 
             card.umbrella_mode = "separate"
 
 
-def _final_pr_state(phase: str, ci_state: str | None) -> str:
+_MERGE_STATE_ROW = {"merging": "merging", "train": "merging", "base_red": "merging", "merged": "merged",
+                    "needs_review": "needs_review"}
+
+
+def _final_pr_state(phase: str, ci_state: str | None, merge_state: str | None = None) -> str:
     """The row's state of the final PR: from the phase, and while it is being merged from the CI read kept in the
     umbrella's stored state (`_note_final_ci`)."""
     if phase in ("closing", "done"):
@@ -1007,6 +1011,8 @@ def _final_pr_state(phase: str, ci_state: str | None) -> str:
         return "ci_failed"
     if phase != "merging":
         return "waiting_ci"  # the CI read is of the PR being merged; before that it may be of an older head
+    if merge_state in _MERGE_STATE_ROW:  # the merge line's own state of the PR wins over the stored CI read
+        return _MERGE_STATE_ROW[merge_state]
     return {"failed": "ci_failed", "draft": "needs_review", "green": "merging"}.get(ci_state or "", "waiting_ci")
 
 
@@ -1024,7 +1030,7 @@ def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]
         if phase == "subs" or not st.get("pr"):
             continue
         card.final_pr = FinalPr(
-            number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, st.get("ci_state")),  # type: ignore[arg-type]
+            number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, st.get("ci_state"), card.merge_state),  # type: ignore[arg-type]
             branch=card.umbrella_branch, ci_done=st.get("ci_done"), ci_total=st.get("ci_total"),
         )
 
