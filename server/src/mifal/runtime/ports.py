@@ -297,9 +297,10 @@ class GitHub(Protocol):
         """Close the PR without merging it, optionally commenting first (#710: the person parked a run as not done)."""
         ...
 
-    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None) -> None:
         """Merge the PR on GitHub (`merge` | `squash` | `rebase`); a refused merge raises GitHubError. With `sha`, GitHub
-        refuses the merge when the PR head is no longer that commit."""
+        refuses the merge when the PR head is no longer that commit. `title` becomes the squash/merge commit title
+        (ignored for `rebase`, and when empty GitHub picks its own)."""
         ...
 
     def list_checks(self, sha: str) -> list[GhCheck]:

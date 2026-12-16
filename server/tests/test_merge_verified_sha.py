@@ -65,9 +65,9 @@ def test_the_hosting_service_refusing_a_moved_head_is_a_mismatch(live, monkeypat
     host = fake(live)
     original = host.merge_pr
 
-    def moved(number, method="squash", sha=None):
+    def moved(number, method="squash", sha=None, title=None):
         push(live, pr)  # the head moves between the check and the merge
-        return original(number, method, sha)
+        return original(number, method, sha, title)
 
     monkeypatch.setattr(host, "merge_pr", moved)
     assert merge(live, 64) == {64: "sha_mismatch"} and state_of(live, pr) == "open"

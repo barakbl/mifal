@@ -50,6 +50,8 @@ class FakeGitHub:
         self._faults: dict[str, tuple[Exception, int, bool]] = {}
         #: issue number -> the PR number that closed it (a test helper: `set_closing_pr`)
         self._closing: dict[int, int] = {}
+        #: PR number -> the commit title `merge_pr` was given (None: none sent); tests assert it
+        self.merge_titles: dict[int, str | None] = {}
         if state_path is not None:
             if state is not None or not state_path.exists():
                 self._write()
@@ -583,7 +585,7 @@ class FakeGitHub:
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
-    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None) -> None:
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None) -> None:
         with self._mutate(f"merge_pr {number} {method}") as s:
             pr = next((p for p in s.prs if p.number == number), None)
             if pr is None:
@@ -594,6 +596,7 @@ class FakeGitHub:
                 raise GitHubError(f"GitHub returned HTTP 405 for PUT pulls/{number}/merge: merge conflict")
             if sha and pr.head_sha != sha:
                 raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
+            self.merge_titles[number] = title if title and method in ("squash", "merge") else None
             pr.state = "merged"
             pr.merged_at = _now()
             pr.merge_commit_sha = hashlib.sha1(f"merge:{number}:{pr.head_sha}".encode()).hexdigest()  # noqa: S324

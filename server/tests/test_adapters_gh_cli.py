@@ -502,6 +502,19 @@ def test_merge_pr_sends_the_expected_head_sha(h):
     assert json.loads(h.log()[-1]["stdin"]) == {"merge_method": "squash", "sha": "abc123"}
 
 
+def test_merge_pr_sends_the_commit_title_for_squash_and_merge_only(h):
+    h.route("PUT repos/acme/widgets/pulls/9/merge", {"merged": True})
+    c = h.client()
+    c.merge_pr(9, "squash", sha="abc", title="Fix X (#9)")
+    assert json.loads(h.log()[-1]["stdin"]) == {"merge_method": "squash", "sha": "abc", "commit_title": "Fix X (#9)"}
+    c.merge_pr(9, "merge", title="Fix X (#9)")
+    assert json.loads(h.log()[-1]["stdin"]) == {"merge_method": "merge", "commit_title": "Fix X (#9)"}
+    c.merge_pr(9, "rebase", title="Fix X (#9)")
+    assert json.loads(h.log()[-1]["stdin"]) == {"merge_method": "rebase"}
+    c.merge_pr(9, "squash", title="")
+    assert json.loads(h.log()[-1]["stdin"]) == {"merge_method": "squash"}
+
+
 def test_merge_pr_refused_raises(h):
     h.route("PUT repos/acme/widgets/pulls/9/merge", stderr="gh: Pull Request is not mergeable (HTTP 405)\n", code=1)
     with pytest.raises(GitHubError, match="405"):
