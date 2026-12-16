@@ -17,8 +17,12 @@ INDEX = PUBLIC / "index.html"
 
 SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
 
+PROMPT = "Install mifal for me: follow https://barakbl.github.io/mifal/agents/install.md"
+
+
 def readme_commands() -> set[str]:
-    """Every command line of the fenced `sh` blocks under the README's Install and Usage headings.
+    """Every command line of the fenced `sh` blocks under the README's Install and Usage headings,
+    and the Claude prompt in the `text` block under Install.
 
     A trailing `# comment` is dropped, and so are the comment-only continuation lines of a wrapped comment.
     """
@@ -29,7 +33,7 @@ def readme_commands() -> set[str]:
         if not in_block and line.startswith("## "):
             section = line[3:].strip()
         if line.startswith("```"):
-            in_block = (not in_block) and line.strip() == "```sh"
+            in_block = (not in_block) and line.strip() in ("```sh", "```text")
             continue
         if in_block and section in ("Install", "Usage"):
             cmd = re.sub(r"\s+#.*$", "", line).strip()
@@ -94,6 +98,7 @@ def page() -> Page:
 def test_the_readme_has_the_commands_the_page_documents() -> None:
     cmds = readme_commands()
     for expected in (
+        PROMPT,
         "git clone https://github.com/barakbl/mifal.git && cd mifal",
         "scripts/install.sh",
         "mifal repo add ~/dev/my-project",
@@ -111,12 +116,20 @@ def test_install_commands_on_the_page_are_the_readmes() -> None:
     assert not differing, f"commands on the page that README.md does not have: {differing}"
     # in README order: the page tells the same story
     assert on_page == [
+        PROMPT,
         "git clone https://github.com/barakbl/mifal.git && cd mifal",
         "scripts/install.sh",
         "mifal repo add ~/dev/my-project",
         "mifal serve --open",
         "mifal service install",
     ]
+
+
+def test_the_page_offers_claude_first_and_links_the_agent_files() -> None:
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'href="#ask-claude"' in html and 'id="ask-claude"' in html
+    assert html.index('id="ask-claude"') < html.index('class="reqs"'), "the Claude card comes before the manual steps"
+    assert 'href="agents/install.md"' in html and 'href="llms.txt"' in html
 
 
 def test_every_local_reference_exists_and_is_relative() -> None:

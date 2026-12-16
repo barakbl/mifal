@@ -64,3 +64,19 @@ test('the phone screenshot keeps its own aspect ratio', async ({ page }) => {
   })
   expect(Math.abs(r.shown - r.natural)).toBeLessThan(0.02)
 })
+
+const PROMPT = 'Install mifal for me: follow https://barakbl.github.io/mifal/agents/install.md'
+
+test('the Ask Claude card copies the exact prompt and the hero jumps to it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto(PAGE)
+  await expect(page.locator('.cta').getByRole('link', { name: 'Install with Claude' })).toHaveAttribute('href', '#ask-claude')
+  const card = page.locator('#ask-claude')
+  const button = card.locator('button.copy')
+  const box = (await button.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(44)
+  expect(box.height).toBeGreaterThanOrEqual(44)
+  await button.click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+})

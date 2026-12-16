@@ -28,7 +28,13 @@ UI and engine for every local repo you register. Specs: [`docs/phase1.md`](docs/
 
 ## Install
 
-Requires [uv](https://docs.astral.sh/uv/), Node 20+ and npm.
+Ask Claude Code to do it:
+
+```text
+Install mifal for me: follow https://barakbl.github.io/mifal/agents/install.md
+```
+
+Or by hand. Requires [uv](https://docs.astral.sh/uv/), Node 20+ and npm.
 
 ```sh
 git clone https://github.com/barakbl/mifal.git && cd mifal
