@@ -79,6 +79,7 @@ def test_repo_from_settings_origin_or_missing(project, clean_env):
 
 def test_gh_missing_and_auth_states(clean_env, monkeypatch):
     monkeypatch.setattr(doctor, "gh_version", lambda: None)
+    monkeypatch.setattr(doctor, "_installer", lambda: "brew")
     gh, auth, _transport = doctor._check_gh()
     assert gh.status == auth.status == "error" and "brew install gh" in gh.fix
     monkeypatch.setattr(doctor, "gh_version", lambda: "2.50.0")
