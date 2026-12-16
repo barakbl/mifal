@@ -216,4 +216,4 @@ def test_cli_prints_the_table(live, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "test#5" in res.output and "Median" in res.output and " took " in res.output and "Tests*" in res.output
     bad = CliRunner().invoke(cli.app, ["report", "time", "--repo", "nope"])
-    assert bad.exit_code == 2
+    assert bad.exit_code == 4

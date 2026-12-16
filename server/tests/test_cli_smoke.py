@@ -36,7 +36,7 @@ def test_smoke_command_runs_default_check_and_writes_report(tmp_path):
 
 
 def test_smoke_unknown_repo_and_failure_exit_codes(tmp_path):
-    assert runner.invoke(app, ["smoke", "--repo", "nope"]).exit_code == 1
+    assert runner.invoke(app, ["smoke", "--repo", "nope"]).exit_code == 4
     project = add_repo(make_git_repo(tmp_path / "r"), "r")  # no prod.yaml: reported as an error, exit 1
     result = runner.invoke(app, ["smoke", "--repo", "r", "--out", str(tmp_path / "o")])
     assert result.exit_code == 1 and "prod.yaml" in result.output

@@ -378,7 +378,7 @@ def test_serve_refuses_a_second_server(tmp_path: Path, monkeypatch, command: str
 
 def test_ui_alias_is_hidden_from_help() -> None:
     out = CliRunner().invoke(app, ["--help"]).output
-    commands = [line.split()[1] for line in out.splitlines() if line.startswith("│ ") and len(line.split()) > 1]
+    commands = [line.split()[0] for line in out.splitlines() if line.startswith("  ") and line.split()]
     assert "serve" in commands and "ui" not in commands
 
 

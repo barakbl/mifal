@@ -334,10 +334,10 @@ def test_answer_sends_answers_in_order_with_note(server, repo_root):
     assert "run #12/1: running" in res.output
 
 
-def test_answer_not_waiting_exits_2(server, repo_root):
+def test_answer_not_waiting_exits_5(server, repo_root):
     server.post_response = (409, {"detail": "issue 12 is not waiting", "reason": "not_waiting"})
     res = invoke(server, "answer", "12", "--answer", "x")
-    assert res.exit_code == 2 and "not waiting" in res.output
+    assert res.exit_code == 5 and "not waiting" in res.output
 
 
 def test_close_cancel_retry_post(server, repo_root):
@@ -358,7 +358,7 @@ def test_close_cancel_retry_post(server, repo_root):
 def test_agents_are_refused_without_calling_the_server(server, repo_root, monkeypatch, cmd):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     res = invoke(server, *cmd)
-    assert res.exit_code == 3
+    assert res.exit_code == 5
     assert server.posts == []
 
 
@@ -373,12 +373,12 @@ def test_status_works_for_agents_and_prints_json(server, repo_root, monkeypatch)
 
 def test_status_no_run(server, repo_root):
     res = invoke(server, "status", "12")
-    assert res.exit_code == 1 and "no run" in res.output
+    assert res.exit_code == 4 and "no run" in res.output
 
 
 def test_unreachable_suggests_mifal_ui(repo_root):
     res = runner.invoke(app, ["issue", "status", "12", "--url", "http://127.0.0.1:1"])
-    assert res.exit_code == 1 and "mifal serve" in res.output
+    assert res.exit_code == 3 and "mifal serve" in res.output
 
 
 # -- repo detection -----------------------------------------------------------------------------------
@@ -408,7 +408,7 @@ def test_cli_repo_detection_and_errors(server, tmp_path, monkeypatch):
     assert [p for p, _ in server.posts] == ["/api/repos/one/issues/12/cancel", "/api/repos/two/issues/12/cancel"]
     monkeypatch.chdir(tmp_path)
     res = invoke(server, "cancel", "12")
-    assert res.exit_code == 1 and "No registered repo" in res.output
+    assert res.exit_code == 4 and "No registered repo" in res.output
 
 
 # -- plugin -------------------------------------------------------------------------------------------
