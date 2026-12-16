@@ -13,11 +13,27 @@ https://barakbl.github.io/mifal/ (see Hosting).
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons and the lightbox (a native `<dialog>`); without JS the code is selectable and each screenshot links to its image |
 | `favicon.svg` | the icon |
+| `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
+| `agents/install.md` | what a coding agent follows to install mifal (the homepage's one-line prompt points here): checks, install, `mifal doctor --json`, register the repo after asking, start the server, offer the service and the plugins |
+| `agents/concepts.md` | the model (repos, boards, workflows, tickets and runs, triage, User reviews, merge line, umbrellas, brain, toggles) with the CLI command for each |
+| `agents/troubleshooting.md` | one section per `doctor` check id (`#<id>`) and per common error: symptom, cause, fix |
+| `agents/cli.md` | **generated** by `mifal help --all --markdown`; never edit by hand (see below) |
 | `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard`, `brainmap` (the Knowledge map, grouped by note type), `studio` (the design studio's Build step), `manager` (a board manager proposal in the Inbox), `daily` (a finished daily), `toggles` (the Toggles page), `triage` (one ticket's triage screen with Haiku's suggestion), `net` (a safety net mid-run) and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
 
 The page shows the light or dark image that matches the visitor's theme (`<picture>` with a `prefers-color-scheme`
 source). The install commands are the ones in the README's Install and Usage blocks;
 `server/tests/test_site.py` fails when they drift apart.
+
+## Regenerate `agents/cli.md`
+
+```sh
+scripts/agent-docs.sh                 # rewrites public/agents/cli.md from the CLI's own help
+```
+
+Run it after any change to a command, an option or its help text. `server/tests/test_site_agents.py` fails when the
+committed file differs from the generated one, and its message names this script. The same file checks that the
+pages' relative links and anchors resolve, that `llms.txt` links are absolute and point at real files, that no page
+names a private path or address, and that every `doctor` check id has a section in `troubleshooting.md`.
 
 ## Preview
 

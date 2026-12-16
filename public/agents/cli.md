@@ -1,0 +1,845 @@
+# mifal commands
+
+## mifal
+
+```text
+mifal [--help-human] COMMAND [ARGS]...
+mifal: a factory that builds and manages AI workflows.
+commands:
+  version              Print the version.
+  serve                Serve the API and the built UI for every registered repo.
+  run                  Run the workflow engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs.
+  phone-audit          Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet.
+  doctor               Check that this machine (and with --repo, that repo) is ready to run workflows.
+  smoke                Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL.
+  merged               List the latest merged tickets, newest first: PR, when it merged and how long it took.
+  completion           Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps.
+  tui                  Open the full-screen app: board, triage and merged tickets (needs `mifal serve` running).
+  help                 Print the agent help of a command, or of every command with --all.
+  repo add             Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore).
+  repo list            List registered repos.
+  repo remove          Unregister a repo (its files, including .mifal/, are left untouched).
+  repo rename          Change a repo's id.
+  brain search         Full-text search of the merged notes; with --repo only its folder, topics/ and index.md are searched.
+  brain scope-notes    Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change).
+  brain rebuild-usage  Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces.
+  brain path           Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain).
+  issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
+  issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
+  issue answer         Answer the User review a run waits at.
+  issue close          Close the review a run waits at ("nothing to do") and the issue.
+  issue cancel         Cancel the issue's active run.
+  issue retry          Retry the issue's last run.
+  issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
+  report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
+  board list           List the workflows of the repo, each with its active version and card counts.
+  board show           Show a workflow's board: its columns with the cards in each.
+  triage list          List the tickets waiting for triage, with the stored board suggestion.
+  triage set           Triage a ticket: send it to a board with a priority and labels.
+  triage apply         Apply the stored suggestion (board, normal priority, no labels) of one or more tickets.
+  triage undo          Undo the triage of a ticket (while the undo window is open).
+  service install      Write the launchd agent and load it (safe to run again).
+  service uninstall    Stop the agent and remove its plist.
+  service start        Load the agent (says who owns the home when another server runs).
+  service stop         Unload the agent.
+  service restart      Restart the server.
+  service status       Running or not, pid, uptime, URL, version and whether self-update is available.
+  service logs         Show the tail of <home>/logs/service.log.
+  tailscale status     The tailnet URL, mifal's serve entry and who is allowed in.
+  tailscale off        Remove mifal's serve entry and turn the setting off (other serve entries stay).
+  tailscale allow      Let another Tailscale login in (besides the node owner).
+  tailscale disallow   Remove a login added with `mifal tailscale allow`.
+exit codes (every command):
+  0    ok
+  1    the command ran and the result is a failure (a check failed, the run failed)
+  2    bad usage
+  3    mifal serve is not reachable
+  4    not found (repo, issue, workflow)
+  5    refused in this state (the server answered 409)
+  130  interrupted
+--json (every command but completion, serve, tui, phone-audit): one JSON document on stdout, "schema": 1 in it;
+  an error is {"schema": 1, "error": {"code", "message", "next"}} with the exit code above (docs/cli.md)
+more: mifal help --all prints every command's help; mifal COMMAND --help-human prints the boxed help for people
+tab completion: mifal completion zsh|fish
+```
+
+## mifal version
+
+```text
+mifal version [--json]
+Print the version.
+options:
+  --json    Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: the version number, one line; --json: {schema, version}
+exit: 0 ok
+changes: nothing (read-only)
+example: mifal version
+```
+
+## mifal serve
+
+```text
+mifal serve [--host HOST] [--port INT] [--open/--no-open] [--reload] [--tailscale] [--home PATH]
+Serve the API and the built UI for every registered repo.
+options:
+  --host            str   Bind host (default: global settings, 127.0.0.1).
+  --port            int   Bind port (default: global settings, 8765).
+  --open/--no-open        Open the browser.
+  --reload                Auto-reload on code changes (dev).
+  --tailscale             Also reach mifal over your tailnet (tailscale serve, port 8443; saved as a setting).
+  --home            path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+json: not available: it runs the server and logs until interrupted
+output: text: the URL, then the server log until interrupted
+exit: 0 stopped, 1 another server owns this home or tailscale failed, 2 bad usage, 130 interrupted
+changes: local files: <home>/server.json and logs; starts the server and may save the tailscale setting
+example: mifal serve --open
+```
+
+## mifal run
+
+```text
+mifal run [-r REPO] [--once] [--timeout TIMEOUT] [--home PATH] [--json]
+Run the workflow engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs.
+options:
+  -r, --repo  str, repeatable  Repo id (repeatable; default: all).
+  --once                       Process the queue until empty, then exit.
+  --timeout   float            With --once: give up waiting after this many seconds.; default: 7200.0
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: one log line per event; --json: {schema, ok, once} when it ends (the log lines go to stderr)
+exit: 0 ok, 1 nothing to run or timed out, 130 interrupted
+changes: local files and GitHub: runs the workflow engine (worktrees, branches, PRs, run state)
+needs: a registered repo, gh logged in, Claude credentials
+example: mifal run --once --repo owner-name
+```
+
+## mifal phone-audit
+
+```text
+mifal phone-audit [--url URL] [--route ROUTE] [--web-dir PATH] [--no-open] [--json] [--out PATH] [--sizes SIZES] [--themes THEMES]
+Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet.
+options:
+  --url      str              Audit a running app (no seed, report only) instead of the fake server.
+  --route    str, repeatable  Only this route pattern, e.g. '/r/:repo' (repeatable).
+  --web-dir  path             The web/ folder of a mifal checkout.
+  --no-open                   Do not open the contact sheet.
+  --json                      Print the failures as JSON.
+  --out      path             Write the screenshots and report to this folder (own port and home).
+  --sizes    str              Only these widths, e.g. 360,390.
+  --themes   str              Only these themes, e.g. light,dark.
+json: not available: it writes screenshots; its own --json is not part of this contract
+output: text lines; --json: one JSON object
+exit: 0 ok, 1 the audit broke, 2 bad usage
+changes: local files: screenshots and a report under --out or a temp folder; opens the contact sheet unless --no-open
+needs: mifal's web/ folder and Playwright
+example: mifal phone-audit --no-open --json
+```
+
+## mifal doctor
+
+```text
+mifal doctor [-r REPO] [--home PATH] [--json]
+Check that this machine (and with --repo, that repo) is ready to run workflows.
+options:
+  -r, --repo  str   Also check this repo.
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: one line per check, with a fix line for each failing one; --json: {schema, ok, checks[{id,name,status,ok,detail,fix}]}
+exit: 0 all checks pass, 1 a check failed, 4 no such repo
+changes: nothing (read-only)
+example: mifal doctor --repo owner-name
+```
+
+## mifal smoke
+
+```text
+mifal smoke -r REPO [--ticket TICKET] [--toggle TOGGLE] [--out PATH] [--json] [--dry-run] [--home PATH]
+Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL.
+options:
+  -r, --repo  str, required  Registered repo id (its prod.yaml and smoke/ folder are used).
+  --ticket    str            Ticket number: adds smoke/tickets/<n>.spec.ts.
+  --toggle    str            Toggle under test: base pass Off, feature pass Testers.
+  --out       path           Output folder (default: <repo>/.mifal/runtime/smoke/<time>).
+  --json                     Print the report as JSON.
+  --dry-run                  Print what it would do and change nothing.
+  --home      path           mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text; --json: the smoke report plus schema
+exit: 0 ok, 1 a check failed, 4 no such repo
+changes: local files: a report folder under <repo>/.mifal/runtime/smoke; calls the repo's deployed service
+needs: a registered repo with prod.yaml
+example: mifal smoke --repo owner-name --json
+```
+
+## mifal merged
+
+```text
+mifal merged [-n INT] [-r REPO] [--json] [--url URL] [--home PATH]
+List the latest merged tickets, newest first: PR, when it merged and how long it took.
+options:
+  -n, --last  int              How many tickets.; default: 10
+  -r, --repo  str, repeatable  Repo id (repeatable; default: all repos).
+  --json                       Print the raw JSON instead of formatted text.
+  --url       str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, tickets[{ticket,title,url,merged_at,...}]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing (read-only)
+needs: mifal serve running
+example: mifal merged --last 5 --repo owner-name
+```
+
+## mifal completion
+
+```text
+mifal completion SHELL
+Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps.
+args:
+  SHELL  str, required  zsh or fish.
+json: not available: it prints a shell script, not data
+output: the shell script on stdout
+exit: 0 ok, 2 bad usage
+changes: nothing (read-only)
+example: mifal completion fish > ~/.config/fish/completions/mifal.fish
+```
+
+## mifal tui
+
+```text
+mifal tui [-r REPO] [--url URL] [--home PATH]
+Open the full-screen app: board, triage and merged tickets (needs `mifal serve` running).
+options:
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+json: not available: it is a full-screen terminal app
+output: a full-screen app
+exit: 0 ok, 1 no terminal, 3 mifal serve not reachable, 4 no such repo
+changes: the running server, as the person drives it in the app
+needs: mifal serve running, a terminal (TTY)
+example: mifal tui
+```
+
+## mifal help
+
+```text
+mifal help [COMMAND......] [--all] [--markdown] [--json]
+Print the agent help of a command, or of every command with --all.
+args:
+  COMMAND......  str, repeatable  The command path, e.g. `issue watch` (default: the command list).
+options:
+  --all         Print the agent help of every command.
+  --markdown    With --all: Markdown, one section per command.
+  --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text; --markdown: Markdown; --json: {schema, path, help} or, with --all, {schema, commands[{path, help}]}
+exit: 0 ok, 2 bad usage, 4 no such command
+changes: nothing (read-only)
+example: mifal help --all --markdown
+```
+
+## mifal repo add
+
+```text
+mifal repo add PATH [--id ID] [--name NAME] [--explore/--no-explore] [--dry-run] [--home PATH] [--json]
+Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore).
+args:
+  PATH  path, required  Path of the git repo (its top level).
+options:
+  --id                    str   Repo id (default: slug of the folder name).
+  --name                  str   Display name.
+  --explore/--no-explore        Queue the explorer agent run (a real agent run).
+  --dry-run                     Print what it would do and change nothing.
+  --home                  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}
+exit: 0 ok, 1 cannot add, 2 bad usage
+changes: local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore
+needs: a git repo
+example: mifal repo add . --no-explore
+```
+
+## mifal repo list
+
+```text
+mifal repo list [--home PATH] [--json]
+List registered repos.
+options:
+  --home  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text table: ID NAME STATE GITHUB PATH; --json: {schema, repos[{id,name,state,github,path}]}
+exit: 0 ok
+changes: nothing (read-only)
+example: mifal repo list
+```
+
+## mifal repo remove
+
+```text
+mifal repo remove ID [-y] [--dry-run] [--home PATH] [--json]
+Unregister a repo (its files, including .mifal/, are left untouched).
+args:
+  ID  str, required
+options:
+  -y, --yes        Answer yes to the confirmation (needed without a terminal).
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, removed}
+exit: 0 ok, 1 cannot remove, 2 needs --yes (no terminal), 4 no such repo
+changes: local files: removes the repo from the registry (its files stay)
+example: mifal repo remove owner-name --yes
+```
+
+## mifal repo rename
+
+```text
+mifal repo rename ID NEW [--dry-run] [--home PATH] [--json]
+Change a repo's id.
+args:
+  ID   str, required
+  NEW  str, required
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, renamed{from,to}}
+exit: 0 ok, 1 cannot rename, 2 bad usage, 4 no such repo
+changes: local files: changes the repo id in the registry
+example: mifal repo rename old-id new-id
+```
+
+## mifal brain search
+
+```text
+mifal brain search QUERY [--repo REPO] [--limit INT] [--vault VAULT_DIR] [--home PATH] [--json]
+Full-text search of the merged notes; with --repo only its folder, topics/ and index.md are searched.
+args:
+  QUERY  str, required  Words to search for.
+options:
+  --repo   str   owner/name: only that repo's notes and topics/.
+  --limit  int   Maximum hits.; default: 8
+  --vault  str   The brain folder (default: the configured one).
+  --home   path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: path: title, then a snippet; --json: {schema, results[{path,title,snippet}]}
+exit: 0 ok, 1 no brain yet
+changes: nothing (read-only)
+needs: a brain folder
+example: mifal brain search "worktree" --repo owner/name
+```
+
+## mifal brain scope-notes
+
+```text
+mifal brain scope-notes --repo REPO [--repo-dir PATH] [--vault VAULT_DIR] [--dry-run] [--home PATH] [--json]
+Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change).
+options:
+  --repo      str, required  owner/name of the repo whose notes get `paths`.
+  --repo-dir  path           The repo checkout (default: the current folder).
+  --vault     str            The brain folder (default: the configured one).
+  --dry-run                  Print what it would do and change nothing.
+  --home      path           mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                     Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: one path per changed note; --json: {schema, ok, changed[paths]}
+exit: 0 ok, 1 no brain yet
+changes: local files: edits notes on the brain's pending branch
+needs: a brain folder
+example: mifal brain scope-notes --repo owner/name
+```
+
+## mifal brain rebuild-usage
+
+```text
+mifal brain rebuild-usage [--repo-dir PATH] [--dry-run] [--home PATH] [--json]
+Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces.
+options:
+  --repo-dir  path  The repo checkout (default: the current folder).
+  --dry-run         Print what it would do and change nothing.
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, steps}
+exit: 0 ok, 1 failed
+changes: local files: the repo's mifal.db usage counters
+needs: a repo checkout (current folder or --repo-dir)
+example: mifal brain rebuild-usage
+```
+
+## mifal brain path
+
+```text
+mifal brain path [--home PATH] [--json]
+Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain).
+options:
+  --home  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: the brain folder path, one line; --json: {schema, path}
+exit: 0 ok
+changes: nothing (read-only)
+example: mifal brain path
+```
+
+## mifal issue status
+
+```text
+mifal issue status N [--json] [--step STEP] [-r REPO] [--url URL] [--home PATH]
+Print the latest run of an issue: status, steps and, when waiting, the review's questions.
+args:
+  N  int, required  Issue number.
+options:
+  --json            Print the raw run detail.
+  --step      str   Print this step's output instead (e.g. the step a review reads).
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal issue status 42
+```
+
+## mifal issue watch
+
+```text
+mifal issue watch N [--trace] [-r REPO] [--url URL] [--home PATH] [--json]
+Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
+args:
+  N  int, required  Issue number.
+options:
+  --trace           Also print tool-call summaries (at most one line every 2 s).
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines, one per change of the run; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}
+exit: 0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal issue watch 42 --trace
+```
+
+## mifal issue answer
+
+```text
+mifal issue answer N [-a ANSWER] [--note NOTE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Answer the User review a run waits at.
+args:
+  N  int, required  Issue number.
+options:
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one).
+  --note        str              A note for the run.
+  --dry-run                      Print what it would do and change nothing.
+  -r, --repo    str              Repo id (default: the registered repo containing the current directory).
+  --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server: answers the User review the run waits at
+needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
+example: mifal issue answer 42 -a "yes" --note "ok"
+```
+
+## mifal issue close
+
+```text
+mifal issue close N [--note NOTE] [-y] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Close the review a run waits at ("nothing to do") and the issue.
+args:
+  N  int, required  Issue number.
+options:
+  --note      str   Why nothing is left to do.
+  -y, --yes         Answer yes to the confirmation (needed without a terminal).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server: closes the review and the GitHub issue
+needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
+example: mifal issue close 42 --note "already done" --yes
+```
+
+## mifal issue cancel
+
+```text
+mifal issue cancel N [-y] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Cancel the issue's active run.
+args:
+  N  int, required  Issue number.
+options:
+  -y, --yes         Answer yes to the confirmation (needed without a terminal).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server: cancels the active run
+needs: mifal serve running, an active run; a person (refused inside a mifal agent)
+example: mifal issue cancel 42 --yes
+```
+
+## mifal issue retry
+
+```text
+mifal issue retry N [--mode MODE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Retry the issue's last run.
+args:
+  N  int, required  Issue number.
+options:
+  --mode      str   resume (from the failed step) or scratch (a fresh run).; default: resume
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server: starts a new run of the issue
+needs: mifal serve running; a person (refused inside a mifal agent)
+example: mifal issue retry 42 --mode scratch
+```
+
+## mifal issue accept-design
+
+```text
+mifal issue accept-design N --reason REASON [-y] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
+args:
+  N  int, required  Issue number.
+options:
+  --reason    str, required  Why the design is accepted as it is (required).
+  -y, --yes                  Answer yes to the confirmation (needed without a terminal).
+  --dry-run                  Print what it would do and change nothing.
+  -r, --repo  str            Repo id (default: the registered repo containing the current directory).
+  --url       str            Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path           mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                     Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket}
+exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server and GitHub: closes the design umbrella with the reason
+needs: mifal serve running, a design umbrella; a person (refused inside a mifal agent)
+example: mifal issue accept-design 42 --reason "fine as it is" --yes
+```
+
+## mifal report time
+
+```text
+mifal report time [-r REPO] [--last INT] [--home PATH] [--json]
+Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
+options:
+  -r, --repo  str, repeatable  Repo id (repeatable; default: all).
+  --last      int              How many of the last merged tickets.; default: 20
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text table; --json: {schema, last, repos[], phases[], tickets[], total_ms, throughput, summary} (the time report)
+exit: 0 ok, 2 bad usage, 4 unknown repo
+changes: nothing (read-only)
+needs: a registered repo
+example: mifal report time --last 10
+```
+
+## mifal board list
+
+```text
+mifal board list [--json] [-r REPO] [--url URL] [--home PATH]
+List the workflows of the repo, each with its active version and card counts.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, workflows[{meta{id,...},active_version,counts...}]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal board list --repo owner-name
+```
+
+## mifal board show
+
+```text
+mifal board show [WORKFLOW] [-c COLUMN] [--json] [-r REPO] [--url URL] [--home PATH]
+Show a workflow's board: its columns with the cards in each.
+args:
+  WORKFLOW  str  Workflow id (default: the only workflow with an active version).
+options:
+  -c, --column  str   Show only this column (id or title, e.g. ready).
+  --json              Print the raw JSON instead of formatted text.
+  -r, --repo    str   Repo id (default: the registered repo containing the current directory).
+  --url         str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home        path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text: the columns with their cards; --json: the board ({schema, columns[{id,title,cards[]}], ...})
+exit: 0 ok, 2 pass a workflow id, 3 mifal serve not reachable, 4 no such repo or workflow
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal board show default --column ready
+```
+
+## mifal triage list
+
+```text
+mifal triage list [--recent] [--all-repos] [--json] [-r REPO] [--url URL] [--home PATH]
+List the tickets waiting for triage, with the stored board suggestion.
+options:
+  --recent           List the recently triaged tickets (with undo) instead of the untriaged ones.
+  --all-repos        Every open repo, not just one.
+  --json             Print the raw JSON instead of formatted text.
+  -r, --repo   str   Repo id (default: the registered repo containing the current directory).
+  --url        str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home       path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: the triage listing ({schema, ...} as the server answers; --all-repos: every repo)
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal triage list --all-repos
+```
+
+## mifal triage set
+
+```text
+mifal triage set N -b BOARD [-p PRIORITY] [-l LABEL] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Triage a ticket: send it to a board with a priority and labels.
+args:
+  N  int, required  Issue number.
+options:
+  -b, --board     str, required    Workflow (board) id the ticket goes to.
+  -p, --priority  str              low, normal or high.; default: normal
+  -l, --label     str, repeatable  A label to add (repeatable).
+  --dry-run                        Print what it would do and change nothing.
+  -r, --repo      str              Repo id (default: the registered repo containing the current directory).
+  --url           str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home          path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, board, priority, labels[]}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server and GitHub: moves the ticket to a board with a priority and labels
+needs: mifal serve running; a person (refused inside a mifal agent)
+example: mifal triage set 12 --board default --priority high --label bug
+```
+
+## mifal triage apply
+
+```text
+mifal triage apply N...... [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Apply the stored suggestion (board, normal priority, no labels) of one or more tickets.
+args:
+  N......  int, repeatable, required  Issue numbers whose stored suggestion to apply.
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines: applied, then the skipped; --json: {schema, ok, applied[numbers], skipped[{number,reason}]} (exit 1 when some are skipped)
+exit: 0 all applied, 1 some skipped, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server and GitHub: triages the tickets with their stored suggestion
+needs: mifal serve running; a person (refused inside a mifal agent)
+example: mifal triage apply 12 13 14
+```
+
+## mifal triage undo
+
+```text
+mifal triage undo N [-y] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Undo the triage of a ticket (while the undo window is open).
+args:
+  N  int, required  Issue number.
+options:
+  -y, --yes         Answer yes to the confirmation (needed without a terminal).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket}
+exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server and GitHub: undoes a triage
+needs: mifal serve running, the undo window open; a person (refused inside a mifal agent)
+example: mifal triage undo 12 --yes
+```
+
+## mifal service install
+
+```text
+mifal service install [--host HOST] [--port INT] [--tailscale] [--dry-run] [--home PATH] [--json]
+Write the launchd agent and load it (safe to run again).
+options:
+  --host       str   Bind host (default: global settings, 127.0.0.1).
+  --port       int   Bind port (default: global settings, 8765).
+  --tailscale        Also reach mifal over your tailnet (tailscale serve; saved as a setting).
+  --dry-run          Print what it would do and change nothing.
+  --home       path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json             Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]} (what the text shows)
+exit: 0 ok, 1 failed, 2 bad usage
+changes: local files: the launchd agent plist; starts the service; may save the tailscale setting
+needs: macOS
+example: mifal service install
+```
+
+## mifal service uninstall
+
+```text
+mifal service uninstall [-y] [--dry-run] [--home PATH] [--json]
+Stop the agent and remove its plist.
+options:
+  -y, --yes        Answer yes to the confirmation (needed without a terminal).
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 failed, 2 needs --yes (no terminal)
+changes: local files: removes the launchd agent plist; stops the service
+needs: macOS
+example: mifal service uninstall --yes
+```
+
+## mifal service start
+
+```text
+mifal service start [--dry-run] [--home PATH] [--json]
+Load the agent (says who owns the home when another server runs).
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 failed
+changes: the running server: loads the launchd agent
+needs: macOS, the service installed
+example: mifal service start
+```
+
+## mifal service stop
+
+```text
+mifal service stop [--dry-run] [--home PATH] [--json]
+Unload the agent.
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 failed
+changes: the running server: unloads the launchd agent (stops it)
+needs: macOS, the service installed
+example: mifal service stop
+```
+
+## mifal service restart
+
+```text
+mifal service restart [--dry-run] [--home PATH] [--json]
+Restart the server.
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 failed
+changes: the running server: restarts it
+needs: macOS, the service installed
+example: mifal service restart
+```
+
+## mifal service status
+
+```text
+mifal service status [--home PATH] [--json]
+Running or not, pid, uptime, URL, version and whether self-update is available.
+options:
+  --home  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines: running or not, pid, uptime, URL, version; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 not running or failed
+changes: nothing (read-only)
+needs: macOS
+example: mifal service status
+```
+
+## mifal service logs
+
+```text
+mifal service logs [-n INT] [-f] [--home PATH] [--json]
+Show the tail of <home>/logs/service.log.
+options:
+  -n, --lines   int   How many lines to show.; default: 50
+  -f, --follow        Keep following the log.
+  --home        path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json              Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: the log text; --json: {schema, ok, lines[]}; with -f it follows until interrupted (--json -f: JSON Lines {schema, line})
+exit: 0 ok, 1 failed, 130 interrupted
+changes: nothing (read-only)
+needs: macOS, the service installed
+example: mifal service logs -n 100
+```
+
+## mifal tailscale status
+
+```text
+mifal tailscale status [--home PATH] [--json]
+The tailnet URL, mifal's serve entry and who is allowed in.
+options:
+  --home  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 tailscale not ready
+changes: nothing (read-only)
+needs: tailscale logged in
+example: mifal tailscale status
+```
+
+## mifal tailscale off
+
+```text
+mifal tailscale off [--dry-run] [--home PATH] [--json]
+Remove mifal's serve entry and turn the setting off (other serve entries stay).
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 tailscale failed
+changes: local files: the global tailscale setting; removes mifal's tailscale serve entry
+needs: tailscale logged in
+example: mifal tailscale off
+```
+
+## mifal tailscale allow
+
+```text
+mifal tailscale allow LOGIN [--dry-run] [--home PATH] [--json]
+Let another Tailscale login in (besides the node owner).
+args:
+  LOGIN  str, required  Tailscale login, e.g. you@example.com.
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, lines[]}
+exit: 0 ok, 1 empty login
+changes: local files: the global settings (allowed logins)
+example: mifal tailscale allow you@example.com
+```
+
+## mifal tailscale disallow
+
+```text
+mifal tailscale disallow LOGIN [--dry-run] [--home PATH] [--json]
+Remove a login added with `mifal tailscale allow`.
+args:
+  LOGIN  str, required  Tailscale login to remove.
+options:
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, lines[]}
+exit: 0 ok
+changes: local files: the global settings (allowed logins)
+example: mifal tailscale disallow you@example.com
+```
+

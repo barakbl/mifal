@@ -1,0 +1,64 @@
+# mifal concepts (for an agent)
+
+The model you need to drive mifal. Each section says which CLI command reads or drives it; the options are in the [CLI reference](cli.md). When something fails, see [troubleshooting](troubleshooting.md). To install, see [install](install.md).
+
+Most commands run from inside a repo (it is detected from the current directory) or take `--repo ID`. Most take `--json` (one JSON document with `"schema": 1`). Exit codes are in each command's `exit:` line in the reference.
+
+## Repos
+
+A repo is a local git repo registered with mifal. One server and one UI serve every registered repo. A repo keeps its state in `<repo>/.mifal/` (config, agents, checks, workflows). The registry and global settings live in `~/.mifal/`.
+
+- `mifal repo list` lists them. `mifal repo add <path>` registers one, and queues the explorer, a real agent run that costs money (`--no-explore` skips it). `mifal repo remove` unregisters and leaves files alone.
+
+## Boards and workflows
+
+A workflow is a directed graph (cycles allowed) that a GitHub issue flows through. Agents do the work, deterministic checks validate it, and each step's outcome (done, pass, fail) routes the issue to the next step. A repo can have many workflows. Each has its own kanban board and its own versions. A version is immutable: editing publishes a new version, and one version is active.
+
+- `mifal board list` shows each workflow with its active version and card counts.
+- `mifal board show [WORKFLOW]` shows the columns and the cards in each.
+
+## Tickets and runs
+
+A ticket is a GitHub issue. A run is one pass of a ticket through the active workflow version; a ticket can have many runs (a retry starts a new one). A run has steps, and a step is an agent or a check.
+
+- `mifal issue status <n>` prints the latest run: status, steps and, when it waits, the review.
+- `mifal issue watch <n>` prints one line per change until the run ends (exit 0 succeeded, 1 failed or cancelled).
+- `mifal issue retry <n> --mode resume|scratch` retries. `mifal issue cancel <n>` cancels.
+
+## Triage
+
+New tickets wait for triage: a person (or you, when asked) sends each to a board with a priority and labels. A stored suggestion is kept for each ticket. Triage can be undone while the undo window is open.
+
+- `mifal triage list` lists the waiting tickets and the stored suggestion.
+- `mifal triage set <n> -b BOARD [-p PRIORITY] [-l LABEL]` triages one. `mifal triage apply <n>...` applies the stored suggestions. `mifal triage undo <n>` undoes one.
+
+## User reviews
+
+A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). `mifal issue status <n>` prints the kind, the instructions and the questions.
+
+- Answer: `mifal issue answer <n> --answer "first" --answer "" --note "optional"`. One `--answer` per question, in order; `""` skips one. For verify and approval, a note says what to change. For environment, an empty answer means "Retry".
+- Close it as "nothing to do": `mifal issue close <n> --note "..."`.
+- Ask the person before you answer, close, cancel or retry for them. Inside mifal's own agents (`MIFAL_AGENT=1`) these four are refused (exit 3): an agent must not answer its own review.
+- Exit code 2 from `answer` or `close` means the run is not waiting any more; run `status` again.
+
+## The merge line
+
+After the work steps, a ticket's PR goes through the merge stages. The board draws a line before them, so you can tell work in progress from work that waits to merge. `mifal issue status <n>` shows the PR URL. `mifal merged` lists the latest merged tickets and how long each took.
+
+## Umbrellas
+
+An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person.
+
+## The brain
+
+The brain is a local, Obsidian-style vault of notes about the repos: what earlier runs learned. A librarian agent proposes changes, and a person approves them as one diff. Steps get the notes that match their files.
+
+- `mifal brain search "<words>" --repo ID` searches the notes. `mifal brain path` prints the vault folder.
+
+## Toggles and the safety net
+
+Feature toggles switch a new behaviour per repo, so a change can ship dark and be tried first. They are set on the UI's Toggles page, not from the CLI. The safety net checks that a change is covered by tests; it is set up per repo in the UI.
+
+## Health
+
+`mifal doctor --json` checks the machine (and with `--repo`, a repo) and gives a `fix` for each failing check. Each check id has a section in [troubleshooting](troubleshooting.md).

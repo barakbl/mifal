@@ -9,6 +9,16 @@ This skill drives the run behind a mifal board card through the `mifal issue` CL
 
 Run the commands from inside the repo (it is detected from the current directory), or pass `--repo ID` (see `mifal repo list`).
 
+## Learn more
+
+Before you drive mifal beyond one run, read what mifal is and what each command does:
+
+- Concepts (repos, boards, tickets and runs, triage, User reviews, the merge line): https://barakbl.github.io/mifal/agents/concepts.md
+- Every command, option, output and exit code: https://barakbl.github.io/mifal/agents/cli.md
+- When something fails: https://barakbl.github.io/mifal/agents/troubleshooting.md
+
+The usual flow: read the board (`mifal board show`), triage waiting tickets (`mifal triage list`, `mifal triage set`), watch a run (`mifal issue watch`), answer its review (`mifal issue answer`) and retry a failed one (`mifal issue retry`). The sections below cover the run commands.
+
 ## 1. Find the issue and its state
 
 Ask the user for the issue number if they did not give one. Then:
