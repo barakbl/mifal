@@ -23,13 +23,14 @@ def _globs(files: list[str]) -> list[str]:
     return sorted(out)
 
 
-def scope_notes(project: Project, vault: Vault, repo: str) -> list[str]:
+def scope_notes(project: Project, vault: Vault, repo: str, *, dry_run: bool = False) -> list[str]:
     """One-time pass (docs/brain.md, "Scoped pack"): give `paths` to the notes of `repo` that cite code, from their
     evidence and the files named in backticks in their text that exist in the repo. A note that already has `paths`,
     or cites no existing file, is left alone, so it can run again safely. The edits go to the pending branch (the
-    normal approval diff). Returns the note paths changed."""
+    normal approval diff). Returns the note paths changed. With `dry_run` nothing is written (no pending branch is
+    made): the notes it would change are listed from the pending worktree when there is one, else from the merged vault."""
     changed: list[str] = []
-    wt = vault.ensure_pending()
+    wt = vault.ensure_pending() if not dry_run else (vault.worktree if (vault.worktree / ".git").exists() else vault.path)
     folder = wt / "repos" / repo
     for d in _NOTE_DIRS:
         for path in sorted((folder / d).glob("*.md")) if (folder / d).is_dir() else []:
@@ -42,9 +43,11 @@ def scope_notes(project: Project, vault: Vault, repo: str) -> list[str]:
             globs = _globs(files)
             if not globs:
                 continue
+            changed.append(path.relative_to(wt).as_posix())
+            if dry_run:
+                continue
             meta["paths"] = globs
             path.write_text(make_note(meta, body), encoding="utf-8")
-            changed.append(path.relative_to(wt).as_posix())
-    if changed:
+    if changed and not dry_run:
         vault.commit_pending(f"Scope {len(changed)} notes of {repo} by the code they cite (paths)")
     return changed

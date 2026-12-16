@@ -18,7 +18,7 @@ import typer
 from typer import _click as click  # Typer bundles its own copy of Click: its commands are not `click.Command`s
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
-from . import cli_json
+from . import cli_json, cli_safe
 
 # The shared exit codes (one table: `mifal --help`, docs/cli.md and the tests read it).
 EXIT_OK = 0
@@ -353,6 +353,17 @@ class AgentGroup(_AgentHelp, TyperGroup):
     _human_at_start_only = True
 
     def main(self, *args: Any, **kwargs: Any) -> Any:
+        """No traceback for an unexpected exception (one `error:` line) unless `MIFAL_DEBUG=1`."""
+        try:
+            return self._main(*args, **kwargs)
+        except (SystemExit, KeyboardInterrupt):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the one-line error is the contract (docs/cli.md)
+            if cli_safe.debug():
+                raise
+            cli_safe.crash(exc)
+
+    def _main(self, *args: Any, **kwargs: Any) -> Any:
         """With `--json` anywhere in the arguments a usage error (unknown command, missing argument) is a JSON error too."""
         argv = list(kwargs.get("args") if kwargs.get("args") is not None else sys.argv[1:])
         if not kwargs.get("standalone_mode", True) or "--json" not in argv or HUMAN_FLAG in argv:

@@ -30,6 +30,10 @@ STREAM_TIMEOUT_S = 60.0  # the server pings every 15 s; silence for this long me
 class ServerUnreachable(Exception):
     """The mifal server did not answer (connection refused, dropped, timed out)."""
 
+    def __init__(self, message: str = "", url: str = "") -> None:
+        super().__init__(message)
+        self.url = url
+
 
 class ApiError(Exception):
     """The server answered with an error status."""
@@ -42,11 +46,15 @@ class ApiError(Exception):
 
 
 class RepoSelectionError(Exception):
-    """No repo, or more than one, matched."""
+    """No repo, or more than one, matched. `next` is what to try."""
+
+    next = "mifal repo list"
 
 
 class NoRepoMatched(RepoSelectionError):
     """No registered repo contains the current folder (exit 4: not found)."""
+
+    path = ""
 
 
 # -- repo + url -----------------------------------------------------------------------------------
@@ -67,11 +75,14 @@ def resolve_repo(repos: list[tuple[str, str]], cwd: Path, explicit: str | None =
         if here == root or root in here.parents:
             matches.append(repo_id)
     if not matches:
-        raise NoRepoMatched(
-            f"No registered repo contains {here}: run it inside a repo from `mifal repo list`, or pass --repo ID."
-        )
+        err = NoRepoMatched(f"no registered repo contains {here}")
+        err.path = str(here)
+        err.next = f"mifal repo add {here}"
+        raise err
     if len(matches) > 1:
-        raise RepoSelectionError(f"Several repos contain {here} ({', '.join(sorted(matches))}): pass --repo ID.")
+        err2 = RepoSelectionError(f"several repos contain {here} ({', '.join(sorted(matches))})")
+        err2.next = "pass --repo ID"
+        raise err2
     return matches[0]
 
 
@@ -105,7 +116,7 @@ class Client:
         except urllib.error.HTTPError as exc:
             raise _api_error(exc) from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise ServerUnreachable(str(getattr(exc, "reason", exc))) from exc
+            raise ServerUnreachable(str(getattr(exc, "reason", exc)), self.base) from exc
         return json.loads(raw) if raw else None
 
     def get(self, path: str) -> Any:
@@ -130,7 +141,7 @@ class Client:
         except urllib.error.HTTPError as exc:
             raise _api_error(exc) from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise ServerUnreachable(str(getattr(exc, "reason", exc))) from exc
+            raise ServerUnreachable(str(getattr(exc, "reason", exc)), self.base) from exc
         return _read_events(resp)
 
 

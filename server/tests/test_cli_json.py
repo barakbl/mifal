@@ -184,7 +184,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["version"], {"version": cli.__version__}),
         (["report", "time"], {"tickets": []}),
         (["service", "install"], {"ok": True, "lines": ["installed"]}),
-        (["service", "uninstall"], {"ok": True}),
+        (["service", "uninstall", "--yes"], {"ok": True}),
         (["service", "start"], {"ok": True}),
         (["service", "stop"], {"ok": True}),
         (["service", "restart"], {"ok": True}),
@@ -194,7 +194,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["repo", "add", str(root), "--id", "proj", "--no-explore"], {"ok": True, "repo": {"id": "proj"}}),
         (["repo", "list"], {"repos": [{"id": "proj"}]}),
         (["repo", "rename", "proj", "proj2"], {"ok": True, "renamed": {"from": "proj", "to": "proj2"}}),
-        (["repo", "remove", "proj2"], {"ok": True, "removed": "proj2"}),
+        (["repo", "remove", "proj2", "--yes"], {"ok": True, "removed": "proj2"}),
         (["doctor"], {}),
         (["brain", "path"], {}),
         (["brain", "search", "index", "--vault", str(vault)], {"results": []}),
@@ -203,16 +203,16 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "status", "12"], {"record": {"status": "succeeded"}}),
         (["issue", "status", "12", "--step", "02-code"], {"output": "done"}),
         (["issue", "answer", "12", "-a", "yes"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
-        (["issue", "close", "12"], {"ok": True}),
-        (["issue", "cancel", "12"], {"ok": True}),
+        (["issue", "close", "12", "--yes"], {"ok": True}),
+        (["issue", "cancel", "12", "--yes"], {"ok": True}),
         (["issue", "retry", "12"], {"ok": True}),
-        (["issue", "accept-design", "12", "--reason", "fine"], {"ok": True, "ticket": 12}),
+        (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
-        (["triage", "undo", "7"], {"ok": True, "ticket": 7}),
+        (["triage", "undo", "7", "--yes"], {"ok": True, "ticket": 7}),
         (["merged"], {"tickets": [{"number": 9}]}),
         (["help"], {"path": "mifal"}),
         (["help", "--all"], {}),
@@ -337,15 +337,15 @@ class DownClient(FakeBoardClient):
     latest_run = lambda self, number: self.get("")  # noqa: E731
 
 
-@pytest.mark.parametrize("argv", [["issue", "status", "12"], ["board", "list"], ["triage", "list"], ["triage", "undo", "7"], ["merged"], ["issue", "cancel", "12"]])
+@pytest.mark.parametrize("argv", [["issue", "status", "12"], ["board", "list"], ["triage", "list"], ["triage", "undo", "7", "--yes"], ["merged"], ["issue", "cancel", "12", "--yes"]])
 def test_server_down_is_server_unreachable_with_next_mifal_serve(monkeypatch, argv):
     client = DownClient()
     monkeypatch.setattr(cli, "_issue_client", lambda repo, url, home: client)
     monkeypatch.setattr(cli, "_server_client", lambda url, home: client)
     result = runner.invoke(app, [*argv, "--json"])
     error = assert_error(result, "server_unreachable", 3, "mifal serve")
-    assert "connection refused" in error["message"]
-    assert "Cannot reach" in result.stderr  # the human text is on stderr, the JSON alone on stdout
+    assert "mifal serve is not reachable" in error["message"]
+    assert "error: mifal serve is not reachable" in result.stderr  # the human text is on stderr, the JSON alone on stdout
 
 
 def test_a_409_is_refused(fake_client, monkeypatch):
@@ -353,9 +353,9 @@ def test_a_409_is_refused(fake_client, monkeypatch):
         raise ic.ApiError(409, "not allowed now")
 
     monkeypatch.setattr(fake_client, "post", conflict)
-    error = assert_error(runner.invoke(app, ["issue", "close", "12", "--json"]), "refused", 5, "mifal issue status 12")
+    error = assert_error(runner.invoke(app, ["issue", "close", "12", "--yes", "--json"]), "refused", 5, "mifal issue status 12")
     assert "not allowed now" in error["message"]
-    assert_error(runner.invoke(app, ["triage", "undo", "7", "--json"]), "refused", 5, "mifal triage list")
+    assert_error(runner.invoke(app, ["triage", "undo", "7", "--yes", "--json"]), "refused", 5, "mifal triage list")
 
 
 def test_not_waiting_and_agent_refused_have_their_own_codes(fake_client, monkeypatch):
@@ -365,7 +365,7 @@ def test_not_waiting_and_agent_refused_have_their_own_codes(fake_client, monkeyp
     monkeypatch.setattr(fake_client, "post", not_waiting)
     assert_error(runner.invoke(app, ["issue", "answer", "12", "--json"]), "not_waiting", 5)
     monkeypatch.setenv("MIFAL_AGENT", "1")
-    assert_error(runner.invoke(app, ["issue", "cancel", "12", "--json"]), "agent_refused", 5)
+    assert_error(runner.invoke(app, ["issue", "cancel", "12", "--yes", "--json"]), "agent_refused", 5)
 
 
 def test_not_found_is_exit_4(fake_client, monkeypatch):
@@ -373,11 +373,11 @@ def test_not_found_is_exit_4(fake_client, monkeypatch):
         raise ic.ApiError(404, "no such workflow")
 
     monkeypatch.setattr(fake_client, "get", missing)
-    assert_error(runner.invoke(app, ["board", "show", "nope", "--json"]), "not_found", 4, "mifal repo list")
+    assert_error(runner.invoke(app, ["board", "show", "nope", "--json"]), "not_found", 4, "mifal board list")
 
 
 def test_repo_family_errors(tmp_path):
-    assert_error(runner.invoke(app, ["repo", "remove", "nope", "--json"]), "not_found", 4, "mifal repo list")
+    assert_error(runner.invoke(app, ["repo", "remove", "nope", "--yes", "--json"]), "not_found", 4, "mifal repo list")
     assert_error(runner.invoke(app, ["repo", "rename", "nope", "x", "--json"]), "not_found", 4)
     assert_error(runner.invoke(app, ["repo", "add", str(tmp_path / "missing"), "--no-explore", "--json"]), "failed", 1)
 
@@ -386,9 +386,9 @@ def test_local_commands_errors(tmp_path):
     assert_error(runner.invoke(app, ["doctor", "--repo", "nope", "--json"]), "not_found", 4, "mifal repo list")
     assert_error(runner.invoke(app, ["report", "time", "--repo", "nope", "--json"]), "not_found", 4)
     assert_error(runner.invoke(app, ["smoke", "--repo", "nope", "--json"]), "not_found", 4)
-    assert_error(runner.invoke(app, ["brain", "search", "x", "--vault", str(tmp_path / "none"), "--json"]), "failed", 1, "mifal doctor")
+    assert_error(runner.invoke(app, ["brain", "search", "x", "--vault", str(tmp_path / "none"), "--json"]), "failed", 1)
     assert_error(runner.invoke(app, ["help", "no-such", "--json"]), "not_found", 4)
-    assert_error(runner.invoke(app, ["run", "--once", "--json"]), "usage", 2, "mifal run --help")
+    assert_error(runner.invoke(app, ["run", "--once", "--json"]), "usage", 2, "mifal repo add PATH")
 
 
 def test_bad_usage_is_a_json_error_with_exit_2(fake_client):

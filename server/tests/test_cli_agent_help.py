@@ -199,7 +199,7 @@ def test_server_down_for_real_exits_3(tmp_path):
 def test_not_found_exits_4(monkeypatch, argv):
     _use(monkeypatch, _Client(ic.ApiError(404, "no such thing")))
     res = runner.invoke(app, argv)
-    assert res.exit_code == 4 and "404" in res.output, argv
+    assert res.exit_code == 4 and "next: " in res.output, argv
 
 
 def test_issue_without_a_run_exits_4(monkeypatch):
@@ -209,14 +209,14 @@ def test_issue_without_a_run_exits_4(monkeypatch):
 
 def test_409_exits_5(monkeypatch):
     _use(monkeypatch, _Client(ic.ApiError(409, "busy")))
-    assert runner.invoke(app, ["issue", "cancel", "7"]).exit_code == 5
+    assert runner.invoke(app, ["issue", "cancel", "7", "--yes"]).exit_code == 5
 
 
 def test_other_server_errors_stay_1(monkeypatch):
     _use(monkeypatch, _Client(ic.ApiError(500, "boom")))
-    assert runner.invoke(app, ["issue", "cancel", "7"]).exit_code == 1
+    assert runner.invoke(app, ["issue", "cancel", "7", "--yes"]).exit_code == 1
 
 
 def test_agents_are_refused_with_5(monkeypatch):
     monkeypatch.setenv("MIFAL_AGENT", "1")
-    assert runner.invoke(app, ["issue", "cancel", "7"]).exit_code == 5
+    assert runner.invoke(app, ["issue", "cancel", "7", "--yes"]).exit_code == 5

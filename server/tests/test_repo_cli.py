@@ -62,7 +62,7 @@ def test_repo_add_rejects_non_git_and_subdir(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
     result = runner.invoke(app, ["repo", "add", str(plain), "--no-explore"])
-    assert result.exit_code == 1 and "Cannot add" in result.output
+    assert result.exit_code == 1 and "cannot add" in result.output
 
     root = make_git_repo(tmp_path / "top")
     sub = root / "pkg"
@@ -75,7 +75,7 @@ def test_repo_add_duplicate_path_names_existing(tmp_path):
     root = make_git_repo(tmp_path / "dup")
     add_repo(root, "first")
     result = runner.invoke(app, ["repo", "add", str(root), "--id", "second", "--no-explore"])
-    assert result.exit_code == 1 and "first" in result.output
+    assert result.exit_code == 0 and "first" in result.output and "already registered" in result.output
 
 
 
@@ -88,18 +88,18 @@ def test_repo_rename_and_remove(tmp_path):
     assert out.split("\n")[1].startswith("uno")
 
     assert runner.invoke(app, ["repo", "rename", "nope", "x"]).exit_code == 4
-    result = runner.invoke(app, ["repo", "remove", "uno"])
+    result = runner.invoke(app, ["repo", "remove", "uno", "--yes"])
     assert result.exit_code == 0 and "Removed repo uno" in result.output
     assert (root / ".mifal").is_dir()  # files untouched
     assert "No repos registered" in runner.invoke(app, ["repo", "list"]).output
-    assert runner.invoke(app, ["repo", "remove", "uno"]).exit_code == 4
+    assert runner.invoke(app, ["repo", "remove", "uno", "--yes"]).exit_code == 4
 
 
 def test_repo_rename_conflict(tmp_path):
     add_repo(make_git_repo(tmp_path / "a"), "a")
     add_repo(make_git_repo(tmp_path / "b"), "b")
     result = runner.invoke(app, ["repo", "rename", "a", "b"])
-    assert result.exit_code == 1 and "Cannot rename" in result.output
+    assert result.exit_code == 1 and "cannot rename" in result.output
 
 
 def test_repo_list_marks_missing_repos(tmp_path):

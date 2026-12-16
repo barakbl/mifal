@@ -15,7 +15,7 @@ from typing import Annotated, Any, Optional
 import typer
 
 from .runtime.states import is_stopped
-from . import __version__, cli_json, self_update, service, tailscale as ts_mod
+from . import __version__, cli_json, cli_safe, self_update, service, tailscale as ts_mod
 from .app import BIND_HOST_ENV
 from .cli_help import (
     EXIT_INTERRUPTED,
@@ -24,8 +24,10 @@ from .cli_help import (
     EXIT_UNREACHABLE,
     EXIT_USAGE,
     AgentTyper,
+    display_path,
     doc,
 )
+from .cli_safe import DryRunOpt, YesOpt, confirm, dry_run_report, fail
 from .home import HOME_ENV, Home, load_global_settings, open_home, save_global_settings
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
 from .schemas import AddRepoRequest, UpdateRepoRequest
@@ -88,8 +90,7 @@ def report_time(
     hub = Hub(_open_home(home), mode="headless", start_runtime=False)
     unknown = [r for r in repo or [] if r not in hub.ids()]
     if unknown:
-        typer.echo(f"Unknown repo: {', '.join(unknown)}", err=True)
-        raise typer.Exit(EXIT_NOT_FOUND)
+        fail(f"unknown repo: {', '.join(unknown)}", "mifal repo list", EXIT_NOT_FOUND)
     report = time_report.build(hub, repo or [], last)
     if cli_json.active():
         cli_json.emit(report.model_dump(mode="json"))
@@ -134,8 +135,7 @@ def _tailscale_preflight_or_exit(settings, bind_host: str) -> str:
     try:
         return _tailscale_preflight(settings, bind_host)
     except ts_mod.TailscaleError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(2 if bind_host in ("0.0.0.0", "::") else 1)
+        fail(str(exc), "mifal doctor", 2 if bind_host in ("0.0.0.0", "::") else 1)
 
 
 _HOST_HELP = "Bind host (default: global settings, 127.0.0.1)."
@@ -214,8 +214,7 @@ def _serve(
             typer.echo(f"mifal on your tailnet at {ts_url}")
         except ts_mod.TailscaleError as exc:
             if tailscale:
-                typer.echo(str(exc), err=True)
-                raise typer.Exit(1)
+                fail(str(exc), "mifal tailscale status")
             typer.echo(f"warning: not serving on the tailnet: {exc}", err=True)
             os.environ.pop(ts_mod.NAME_ENV, None)
             os.environ.pop(ts_mod.LOGINS_ENV, None)
@@ -263,8 +262,7 @@ def _run_service(call) -> None:
     try:
         _exit(call())
     except service.ServiceError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        fail(str(exc), "mifal service status")
 
 
 @service_app.command("install")
@@ -273,12 +271,25 @@ def service_install(
     host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
     port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
     tailscale: Annotated[bool, typer.Option("--tailscale", help="Also reach mifal over your tailnet (tailscale serve; saved as a setting).")] = False,
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
     """Write the launchd agent and load it (safe to run again)."""
     svc = _service(home)
     h = open_home(home)
     settings = load_global_settings(h)
+    if dry_run:
+        where = f"http://{host or settings.host}:{port or settings.port}"
+        would = (
+            [f"keep the launchd agent {svc.plist} (already installed; restart only if its settings changed)"]
+            if svc.plist.exists()
+            else [f"write the launchd agent {svc.plist}"]
+        )
+        would.append(f"load it and keep the server running at {where}")
+        if tailscale and not settings.tailscale_serve:
+            would.append("save the setting tailscale_serve and serve mifal on the tailnet")
+        dry_run_report(would)
+        return
     if tailscale:
         _tailscale_preflight_or_exit(settings, host or settings.host)  # fails before launchd is touched
     elif settings.tailscale_serve:  # only the setting: the server's boot warns and goes on, so do the same
@@ -293,30 +304,44 @@ def service_install(
 
 
 @service_app.command("uninstall")
-@doc(changes="local files: removes the launchd agent plist; stops the service", needs="macOS", output="text lines; --json: {schema, ok, lines[]}", example="mifal service uninstall", exit="0 ok, 1 failed")
-def service_uninstall(home: HomeOpt = None) -> None:
+@doc(changes="local files: removes the launchd agent plist; stops the service", needs="macOS", output="text lines; --json: {schema, ok, lines[]}", example="mifal service uninstall --yes", exit="0 ok, 1 failed, 2 needs --yes (no terminal)")
+def service_uninstall(yes: YesOpt = False, dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Stop the agent and remove its plist. The home is not touched."""
-    _run_service(_service(home).uninstall)
+    svc = _service(home)
+    if dry_run:
+        dry_run_report([f"stop the launchd agent and remove {svc.plist}"] if svc.plist.exists() else ["do nothing: the service is not installed"])
+        return
+    confirm("Stop mifal's background service and remove it?", yes)
+    _run_service(svc.uninstall)
 
 
 @service_app.command("start")
 @doc(changes="the running server: loads the launchd agent", needs="macOS, the service installed", output="text lines; --json: {schema, ok, lines[]}", example="mifal service start", exit="0 ok, 1 failed")
-def service_start(home: HomeOpt = None) -> None:
+def service_start(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Load the agent (says who owns the home when another server runs)."""
+    if dry_run:
+        dry_run_report(["load the launchd agent (the server starts)"])
+        return
     _run_service(_service(home).start)
 
 
 @service_app.command("stop")
 @doc(changes="the running server: unloads the launchd agent (stops it)", needs="macOS, the service installed", output="text lines; --json: {schema, ok, lines[]}", example="mifal service stop", exit="0 ok, 1 failed")
-def service_stop(home: HomeOpt = None) -> None:
+def service_stop(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Unload the agent. A plain kill would be restarted by launchd (KeepAlive)."""
+    if dry_run:
+        dry_run_report(["unload the launchd agent (the server stops)"])
+        return
     _run_service(_service(home).stop)
 
 
 @service_app.command("restart")
 @doc(changes="the running server: restarts it", needs="macOS, the service installed", output="text lines; --json: {schema, ok, lines[]}", example="mifal service restart", exit="0 ok, 1 failed")
-def service_restart(home: HomeOpt = None) -> None:
+def service_restart(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Restart the server."""
+    if dry_run:
+        dry_run_report(["restart the server through launchd"])
+        return
     _run_service(_service(home).restart)
 
 
@@ -346,8 +371,7 @@ def _follow_log_as_json(path: Path, lines: int) -> None:
     import subprocess
 
     if not path.exists():
-        typer.echo(f"no log yet: {path}", err=True)
-        raise typer.Exit(1)
+        fail(f"no log yet: {path}", "mifal service install")
     proc = subprocess.Popen(["tail", "-n", str(lines), "-f", str(path)], stdout=subprocess.PIPE, text=True, errors="replace")
     try:
         assert proc.stdout is not None
@@ -430,10 +454,10 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
     if repos:
         unknown = [r for r in repos if r not in hub.ids()]
         if unknown:
-            typer.echo(f"unknown repo: {', '.join(unknown)} (see `mifal repo list`)", err=True)
+            typer.echo(cli_safe.error_line(f"unknown repo: {', '.join(unknown)}", "mifal repo list"), err=True)
             return 2
     elif not hub.ids():
-        typer.echo("No repos registered: add one with `mifal repo add PATH`.", err=True)
+        typer.echo(cli_safe.error_line("no repos are registered", "mifal repo add PATH"), err=True)
         return 2
 
     queue = hub.bus.subscribe()
@@ -479,7 +503,7 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
             _log("every selected repo is paused; done")
             return 0
         if not active:
-            typer.echo("Nothing to run: no repo is available.", err=True)
+            typer.echo(cli_safe.error_line("nothing to run: no repo is available", "mifal doctor"), err=True)
             return 1
         pump_task = asyncio.create_task(pump())
         try:
@@ -495,7 +519,7 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
                     _log("interrupted; stopping (unfinished runs resume next time)")
                     return 130
                 if any(isinstance(r, TimeoutError) for r in waiter.result()):
-                    typer.echo(f"Timed out after {timeout_s:.0f}s with runs still active.", err=True)
+                    typer.echo(cli_safe.error_line(f"timed out after {timeout_s:.0f}s with runs still active", "mifal issue status N, or run it again with a longer --timeout"), err=True)
                     return 1
             else:
                 await stop.wait()
@@ -547,8 +571,7 @@ def phone_audit_cmd(
 
     web = phone_audit.find_web_dir(web_dir)
     if web is None:
-        typer.echo("Could not find mifal's web/ folder (needs e2e/phone-audit.spec.ts): pass --web-dir.", err=True)
-        raise typer.Exit(2)
+        fail("could not find mifal's web/ folder (needs e2e/phone-audit.spec.ts)", "pass --web-dir", 2)
     extra: dict = {}  # only what was asked for: the plain audit keeps its own defaults
     if out:
         extra["out"] = out.expanduser().resolve()
@@ -578,7 +601,11 @@ def _print_notes(notes: list[str]) -> None:
         typer.echo(f"  - {note}")
 
 
-async def _repo_add(home: Home, req: AddRepoRequest) -> int:
+def _repo_row(repo: Any) -> dict[str, Any]:
+    return {"id": repo.id, "name": repo.name, "github": repo.github, "path": repo.path}
+
+
+async def _repo_add(home: Home, req: AddRepoRequest, dry_run: bool = False) -> int:
     # Without explore no runtime is needed. With explore the hub needs one to start the run. The hub is not
     # `start()`ed, so other repos stay closed (`add` opens only the new one); the explore run resumes in the
     # next `mifal serve` / `mifal run`.
@@ -586,16 +613,31 @@ async def _repo_add(home: Home, req: AddRepoRequest) -> int:
     hub.bus.bind_loop(asyncio.get_running_loop())
     try:
         try:
+            if dry_run:
+                insp, repo_id = await hub.check_add(req)
+                would = [f"register {insp.path} as repo {repo_id}", f"seed {insp.path}/.mifal/ (config, agents, checks, workflows)"]
+                if req.explore:
+                    would.append("queue the explorer agent run")
+                dry_run_report(would)
+                return 0
             result = await hub.add(req)
-        except (RepoConflictError, RepoInvalid) as e:
-            typer.echo(f"Cannot add {req.path}: {e}", err=True)
-            return 1
+        except RepoConflictError as e:
+            if e.reason in ("path", "github") and e.repo_id:  # registered already: a second run changes nothing
+                known = hub.summary(e.repo_id)
+                if cli_json.active():
+                    cli_json.emit({"ok": True, "already": True, "repo": _repo_row(known), "notes": [], "explore_run": None})
+                else:
+                    typer.echo(f"Repo {known.id} is already registered at {known.path}; nothing to do.")
+                return 0
+            fail(f"cannot add {req.path}: {e}", "mifal repo list, or pass another --id")
+        except RepoInvalid as e:
+            fail(f"cannot add {req.path}: {e}", "pass the top-level folder of a git repo")
         repo = result.repo
         if cli_json.active():
             run_ = result.explore_run
             cli_json.emit({
                 "ok": True,
-                "repo": {"id": repo.id, "name": repo.name, "github": repo.github, "path": repo.path},
+                "repo": _repo_row(repo),
                 "notes": list(result.notes),
                 "explore_run": {"ticket": run_.ticket, "seq": run_.seq} if run_ is not None else None,
             })
@@ -617,15 +659,15 @@ def repo_add(
     id: Annotated[Optional[str], typer.Option("--id", help="Repo id (default: slug of the folder name).")] = None,
     name: Annotated[Optional[str], typer.Option("--name", help="Display name.")] = None,
     explore: Annotated[bool, typer.Option("--explore/--no-explore", help="Queue the explorer agent run (a real agent run).")] = True,
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
-    """Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore)."""
+    """Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore). Safe to run again."""
     try:
         req = AddRepoRequest(path=str(path), id=id, name=name, explore=explore)
     except ValueError as e:
-        typer.echo(f"Invalid argument: {e}", err=True)
-        raise typer.Exit(2) from e
-    code = asyncio.run(_repo_add(_open_home(home), req))
+        fail(f"invalid argument: {e}", "mifal repo add --help", EXIT_USAGE)
+    code = asyncio.run(_repo_add(_open_home(home), req, dry_run))
     if code:
         raise typer.Exit(code)
 
@@ -653,21 +695,33 @@ def repo_list(home: HomeOpt = None) -> None:
         typer.echo("  ".join(str(c).ljust(widths[i]) for i, c in enumerate(row)).rstrip())
 
 
+def _no_such_repo(repo_id: str) -> None:
+    fail(f"no repo {repo_id!r}", "mifal repo list", EXIT_NOT_FOUND)
+
+
+def _require_repo(home: Home, repo_id: str) -> None:
+    if repo_id not in {r.id for r in Hub(home, mode="headless", start_runtime=False).summaries().repos}:
+        _no_such_repo(repo_id)
+
+
 @repo_app.command("remove")
-@doc(changes="local files: removes the repo from the registry (its files stay)", needs="", output="one text line; --json: {schema, ok, removed}", example="mifal repo remove owner-name", exit="0 ok, 1 cannot remove, 4 no such repo")
-def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: HomeOpt = None) -> None:
+@doc(changes="local files: removes the repo from the registry (its files stay)", needs="", output="one text line; --json: {schema, ok, removed}", example="mifal repo remove owner-name --yes", exit="0 ok, 1 cannot remove, 2 needs --yes (no terminal), 4 no such repo")
+def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], yes: YesOpt = False, dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Unregister a repo (its files, including .mifal/, are left untouched)."""
+    if dry_run:
+        _require_repo(_open_home(home), repo_id)
+        dry_run_report([f"remove repo {repo_id} from the registry (its files stay)"])
+        return
+    confirm(f"Remove repo {repo_id} from the registry?", yes)
 
     async def go() -> int:
         hub = Hub(_open_home(home), mode="headless", start_runtime=False)
         try:
             await hub.remove(repo_id)
         except RepoNotFound:
-            typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
-            return EXIT_NOT_FOUND
+            _no_such_repo(repo_id)
         except RepoConflictError as e:
-            typer.echo(f"Cannot remove {repo_id}: {e}", err=True)
-            return 1
+            fail(f"cannot remove {repo_id}: {e}", "cancel its active runs (mifal issue cancel N), then run it again")
         finally:
             hub.release_threads()
         if cli_json.active():
@@ -686,20 +740,27 @@ def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: Hom
 def repo_rename(
     repo_id: Annotated[str, typer.Argument(metavar="ID")],
     new_id: Annotated[str, typer.Argument(metavar="NEW")],
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
     """Change a repo's id."""
+    if dry_run:
+        try:
+            UpdateRepoRequest(id=new_id)
+        except ValueError as e:
+            fail(f"invalid id: {e}", "use lowercase letters, digits and dashes", EXIT_USAGE)
+        _require_repo(_open_home(home), repo_id)
+        dry_run_report([f"rename repo {repo_id} to {new_id} in the registry"])
+        return
 
     async def go() -> int:
         hub = Hub(_open_home(home), mode="headless", start_runtime=False)
         try:
             await hub.update(repo_id, UpdateRepoRequest(id=new_id))
         except RepoNotFound:
-            typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
-            return EXIT_NOT_FOUND
+            _no_such_repo(repo_id)
         except (RepoConflictError, RepoInvalid) as e:
-            typer.echo(f"Cannot rename {repo_id}: {e}", err=True)
-            return 1
+            fail(f"cannot rename {repo_id}: {e}", "mifal repo list")
         finally:
             hub.release_threads()
         if cli_json.active():
@@ -711,8 +772,7 @@ def repo_rename(
     try:
         code = asyncio.run(go())
     except ValueError as e:  # invalid slug
-        typer.echo(f"Invalid id: {e}", err=True)
-        raise typer.Exit(2) from e
+        fail(f"invalid id: {e}", "use lowercase letters, digits and dashes", EXIT_USAGE)
     if code:
         raise typer.Exit(code)
 
@@ -755,11 +815,9 @@ def doctor(
                 ctx = hub.get(repo)
                 return doctor_mod.run(ctx.project, None, ctx.engine)
             except RepoNotFound:
-                typer.echo(f"No repo {repo!r} (see `mifal repo list`).", err=True)
-                raise typer.Exit(EXIT_NOT_FOUND) from None
+                _no_such_repo(repo)
             except RepoUnavailable as e:
-                typer.echo(str(e), err=True)
-                raise typer.Exit(EXIT_NOT_FOUND) from None
+                fail(str(e), "mifal repo list", EXIT_NOT_FOUND)
             finally:
                 await hub.stop()
 
@@ -805,8 +863,7 @@ def brain_search(
             pass
         vault = brain.Vault(brain.brain_dir(setting))
     if not (vault.path / ".git").exists():
-        typer.echo(f"No brain at {vault.path} yet.", err=True)
-        raise typer.Exit(1)
+        fail(f"no brain at {vault.path} yet", "mifal serve (it makes the brain), or pass --vault", 1)
     hits = brain_index.search(vault, query, repo, limit)
     if cli_json.active():
         cli_json.emit({"results": [{"path": h.path, "title": h.title, "snippet": h.snippet} for h in hits]})
@@ -821,6 +878,7 @@ def brain_scope_notes(
     repo: Annotated[str, typer.Option("--repo", help="owner/name of the repo whose notes get `paths`.")],
     repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
     vault_dir: Annotated[Optional[str], typer.Option("--vault", help="The brain folder (default: the configured one).")] = None,
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
     """Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change)."""
@@ -837,10 +895,12 @@ def brain_scope_notes(
             pass
         vault = brain.Vault(brain.brain_dir(setting))
     if not (vault.path / ".git").exists():
-        typer.echo(f"No brain at {vault.path} yet.", err=True)
-        raise typer.Exit(1)
+        fail(f"no brain at {vault.path} yet", "mifal serve (it makes the brain), or pass --vault", 1)
     project = load_project(repo_dir or Path.cwd())
-    changed = brain_migration.scope_notes(project, vault, repo)
+    changed = brain_migration.scope_notes(project, vault, repo, dry_run=dry_run)
+    if dry_run:
+        dry_run_report([f"give `paths` to the note {rel}" for rel in changed] or ["change no note (nothing to scope)"])
+        return
     if cli_json.active():
         cli_json.emit({"ok": True, "changed": list(changed)})
         return
@@ -853,6 +913,7 @@ def brain_scope_notes(
 @doc(changes="local files: the repo's mifal.db usage counters", needs="a repo checkout (current folder or --repo-dir)", output="one text line; --json: {schema, ok, steps}", example="mifal brain rebuild-usage", exit="0 ok, 1 failed")
 def brain_rebuild_usage(
     repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
     """Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces."""
@@ -864,9 +925,16 @@ def brain_rebuild_usage(
     from .settings import load_settings
 
     project = load_project(repo_dir or Path.cwd())
+    vault = brain.Vault(brain.brain_dir(load_settings(project).brain_dir))
+    if dry_run:
+        from sqlmodel import create_engine
+
+        # an in-memory database: nothing is created or written in the repo
+        steps = brain_usage.rebuild(create_engine("sqlite://"), RuntimePaths(project).root, vault.path, dry_run=True)
+        dry_run_report([f"recount the note usage of {steps} step(s) in {project.mifal_dir / 'mifal.db'}"])
+        return
     engine = make_engine(project.mifal_dir / "mifal.db")
     create_tables(engine)
-    vault = brain.Vault(brain.brain_dir(load_settings(project).brain_dir))
     steps = brain_usage.rebuild(engine, RuntimePaths(project).root, vault.path)
     if cli_json.active():
         cli_json.emit({"ok": True, "steps": steps})
@@ -921,6 +989,7 @@ def smoke(
     toggle: Annotated[Optional[str], typer.Option("--toggle", help="Toggle under test: base pass Off, feature pass Testers.")] = None,
     out: Annotated[Optional[Path], typer.Option("--out", help="Output folder (default: <repo>/.mifal/runtime/smoke/<time>).")] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+    dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
     """Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL."""
@@ -930,10 +999,12 @@ def smoke(
     h = _open_home(home)
     repos = {r.id: r.path for r in Hub(h, mode="headless", start_runtime=False).summaries().repos}
     if repo not in repos:
-        typer.echo(f"Unknown repo {repo!r}: see `mifal repo list`.", err=True)
-        raise typer.Exit(EXIT_NOT_FOUND)
+        _no_such_repo(repo)
     root = Path(repos[repo])
     out_dir = out or root / ".mifal" / "runtime" / "smoke" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    if dry_run:
+        dry_run_report([f"run the smoke checks of {repo} against its deployed service", f"write the report to {out_dir}"])
+        return
     report = run_smoke(root, out_dir, repo=repo, ticket=ticket, toggle=toggle)
     if as_json:
         cli_json.emit(json.loads(report.model_dump_json()))
@@ -956,9 +1027,7 @@ def smoke(
 
 def _refuse_for_agents(action: str) -> None:
     if os.environ.get(AGENT_ENV) == "1":
-        typer.echo(f"`mifal issue {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run.", err=True)
-        cli_json.fail_as("agent_refused", "ask the person to run it")
-        raise typer.Exit(EXIT_AGENT_REFUSED)
+        fail(f"`mifal issue {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run", "ask the person to run it", EXIT_AGENT_REFUSED, code="agent_refused")
 
 
 def _issue_client(repo: str | None, url: str | None, home: Path | None):
@@ -969,8 +1038,7 @@ def _issue_client(repo: str | None, url: str | None, home: Path | None):
         repos = [(r.id, r.path) for r in Hub(h, mode="headless", start_runtime=False).summaries().repos]
         repo_id = ic.resolve_repo(repos, Path.cwd(), repo)
     except ic.RepoSelectionError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(EXIT_NOT_FOUND if isinstance(e, ic.NoRepoMatched) else EXIT_USAGE) from e
+        fail(str(e), e.next, EXIT_NOT_FOUND if isinstance(e, ic.NoRepoMatched) else EXIT_USAGE)
     return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
 
 
@@ -981,6 +1049,21 @@ def _server_client(url: str | None, home: Path | None):
     return ic.Client(ic.server_url(load_global_settings(_open_home(home)).port, url), "")
 
 
+def click_context():
+    """The running command's context (its path and parameters), or None."""
+    from typer._click.globals import get_current_context
+
+    return get_current_context(silent=True)
+
+
+def _would_post(client, path: str, what: str, body: Any = None) -> None:
+    """`--dry-run` of a command that POSTs: say what it would send. The server is not called."""
+    import json as _json
+
+    sent = f" {_json.dumps(body, ensure_ascii=False)}" if body is not None else ""
+    dry_run_report([f"{what} (POST {client._url(path)[len(client.base):]}{sent})"])
+
+
 def _issue_call(fn):
     """Run `fn()`; turn a server that is down or an API error into a clear message and a shared exit code (3, 4, 5, else 1)."""
     from . import issue_client as ic
@@ -988,15 +1071,20 @@ def _issue_call(fn):
     try:
         return fn()
     except ic.ServerUnreachable as e:
-        typer.echo(f"Cannot reach the mifal server ({e}): start it with `mifal serve`.", err=True)
-        raise typer.Exit(EXIT_UNREACHABLE) from e
+        fail(f"mifal serve is not reachable{' at ' + e.url if e.url else ''}", "mifal serve", EXIT_UNREACHABLE)
     except ic.ApiError as e:
+        ctx = click_context()
+        path, params = (display_path(ctx), dict(ctx.params)) if ctx else ("mifal", {})
+        status_next = cli_json.next_for(EXIT_REFUSED, path, params)
         if e.reason == "not_waiting":
-            typer.echo(f"The run is not waiting for a review: {e.detail}", err=True)
-            cli_json.fail_as("not_waiting")
-            raise typer.Exit(EXIT_NOT_WAITING) from e
-        typer.echo(f"Server error {e.status}: {e.detail}", err=True)
-        raise typer.Exit({404: EXIT_NOT_FOUND, 409: EXIT_REFUSED}.get(e.status, 1)) from e
+            fail(f"the run is not waiting for a review: {e.detail}", status_next, EXIT_NOT_WAITING, code="not_waiting")
+        if "not logged in" in str(e.detail).lower():
+            fail("gh is not logged in", "gh auth login")
+        if e.status == 404:
+            fail(f"not found: {e.detail}", "mifal board list", EXIT_NOT_FOUND)
+        if e.status == 409:
+            fail(f"the server refused: {e.detail}", status_next, EXIT_REFUSED)
+        fail(f"server error {e.status}: {e.detail}", "mifal doctor")
 
 
 def _status_line(summary: dict[str, Any]) -> str:
@@ -1019,8 +1107,7 @@ def issue_status(
     client = _issue_client(repo, url, home)
     detail = _issue_call(lambda: client.latest_run(number))
     if detail is None:
-        typer.echo(f"Issue #{number} has no run yet.", err=True)
-        raise typer.Exit(EXIT_NOT_FOUND)
+        fail(f"issue #{number} has no run yet", "mifal board show", EXIT_NOT_FOUND)
     if step:
         rec = detail["record"]
         sd = _issue_call(lambda: client.get(f"/runs/{rec['ticket']}/{rec['seq']}/steps/{step}"))
@@ -1066,6 +1153,7 @@ def issue_answer(
     number: IssueArg,
     answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one).')] = None,
     note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
@@ -1073,7 +1161,10 @@ def issue_answer(
     """Answer the User review a run waits at."""
     _refuse_for_agents("answer")
     client = _issue_client(repo, url, home)
-    summary = _issue_call(lambda: client.post(f"/issues/{number}/review/answer", {"answers": list(answer or []), "note": note}))
+    body = {"answers": list(answer or []), "note": note}
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/review/answer", f"answer the review of #{number}", body)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/review/answer", body))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
         return
@@ -1081,17 +1172,23 @@ def issue_answer(
 
 
 @issue_app.command("close")
-@doc(changes="the running server: closes the review and the GitHub issue", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue close 42 --note \"already done\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+@doc(changes="the running server: closes the review and the GitHub issue", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue close 42 --note \"already done\" --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_close(
     number: IssueArg,
     note: Annotated[str, typer.Option("--note", help="Why nothing is left to do.")] = "",
+    yes: YesOpt = False,
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
 ) -> None:
     """Close the review a run waits at ("nothing to do") and the issue."""
     _refuse_for_agents("close")
+    if not dry_run:
+        confirm(f"Close the review and the GitHub issue #{number}?", yes)
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/review/close", f"close the review and the GitHub issue #{number}", {"note": note})
     summary = _issue_call(lambda: client.post(f"/issues/{number}/review/close", {"note": note}))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
@@ -1100,11 +1197,15 @@ def issue_close(
 
 
 @issue_app.command("cancel")
-@doc(changes="the running server: cancels the active run", needs="mifal serve running, an active run; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue cancel 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
-def issue_cancel(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+@doc(changes="the running server: cancels the active run", needs="mifal serve running, an active run; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue cancel 42 --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+def issue_cancel(number: IssueArg, yes: YesOpt = False, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Cancel the issue's active run."""
     _refuse_for_agents("cancel")
+    if not dry_run:
+        confirm(f"Cancel the active run of #{number}?", yes)
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/cancel", f"cancel the active run of #{number}")
     summary = _issue_call(lambda: client.post(f"/issues/{number}/cancel"))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
@@ -1117,6 +1218,7 @@ def issue_cancel(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None
 def issue_retry(
     number: IssueArg,
     mode: Annotated[str, typer.Option("--mode", help="resume (from the failed step) or scratch (a fresh run).")] = "resume",
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
@@ -1124,9 +1226,10 @@ def issue_retry(
     """Retry the issue's last run."""
     _refuse_for_agents("retry")
     if mode not in ("resume", "scratch"):
-        typer.echo("--mode must be `resume` or `scratch`.", err=True)
-        raise typer.Exit(2)
+        fail("--mode must be `resume` or `scratch`", "mifal issue retry --help", EXIT_USAGE)
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/retry", f"start a new run of #{number} ({mode})", {"mode": mode})
     summary = _issue_call(lambda: client.post(f"/issues/{number}/retry", {"mode": mode}))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
@@ -1135,10 +1238,12 @@ def issue_retry(
 
 
 @issue_app.command("accept-design")
-@doc(changes="the running server and GitHub: closes the design umbrella with the reason", needs="mifal serve running, a design umbrella; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket}", example="mifal issue accept-design 42 --reason \"fine as it is\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+@doc(changes="the running server and GitHub: closes the design umbrella with the reason", needs="mifal serve running, a design umbrella; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket}", example="mifal issue accept-design 42 --reason \"fine as it is\" --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_accept_design(
     number: IssueArg,
     reason: Annotated[str, typer.Option("--reason", help="Why the design is accepted as it is (required).")],
+    yes: YesOpt = False,
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
@@ -1146,9 +1251,12 @@ def issue_accept_design(
     """Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason."""
     _refuse_for_agents("accept-design")
     if not reason.strip():
-        typer.echo("--reason must say why.", err=True)
-        raise typer.Exit(2)
+        fail("--reason must say why", "pass --reason \"...\"", EXIT_USAGE)
+    if not dry_run:
+        confirm(f"Accept the design #{number} as it is and close it?", yes)
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/design-acceptance/accept", f"accept the design #{number} as it is and close it", {"reason": reason})
     _issue_call(lambda: client.post(f"/issues/{number}/design-acceptance/accept", {"reason": reason}))
     if cli_json.active():
         cli_json.emit({"ok": True, "ticket": number})
@@ -1215,8 +1323,7 @@ def board_show(
         active = [w["meta"]["id"] for w in workflows if w["meta"].get("active_version")]
         if len(active) != 1:
             names = ", ".join(w["meta"]["id"] for w in workflows) or "none"
-            typer.echo(f"Pass a workflow id (workflows: {names}).", err=True)
-            raise typer.Exit(2)
+            fail(f"pass a workflow id (workflows: {names})", "mifal board show WORKFLOW", 2)
         workflow = active[0]
     board = _issue_call(lambda: client.get(f"/workflows/{workflow}/board"))
     if as_json:
@@ -1257,6 +1364,7 @@ def triage_set(
     board: Annotated[str, typer.Option("--board", "-b", help="Workflow (board) id the ticket goes to.")],
     priority: Annotated[str, typer.Option("--priority", "-p", help="low, normal or high.")] = "normal",
     label: Annotated[Optional[list[str]], typer.Option("--label", "-l", help="A label to add (repeatable).")] = None,
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
@@ -1264,10 +1372,12 @@ def triage_set(
     """Triage a ticket: send it to a board with a priority and labels."""
     _refuse_for_agents("triage set")
     if priority not in ("low", "normal", "high"):
-        typer.echo("--priority must be low, normal or high.", err=True)
-        raise typer.Exit(2)
+        fail("--priority must be low, normal or high", "mifal triage set --help", EXIT_USAGE)
     client = _issue_client(repo, url, home)
-    _issue_call(lambda: client.post(f"/triage/{number}", {"board": board, "priority": priority, "labels": label or []}))
+    body = {"board": board, "priority": priority, "labels": label or []}
+    if dry_run:
+        return _would_post(client, f"/triage/{number}", f"triage #{number} to the board {board}", body)
+    _issue_call(lambda: client.post(f"/triage/{number}", body))
     if cli_json.active():
         cli_json.emit({"ok": True, "ticket": number, "board": board, "priority": priority, "labels": list(label or [])})
         return
@@ -1278,6 +1388,7 @@ def triage_set(
 @doc(changes="the running server and GitHub: triages the tickets with their stored suggestion", needs="mifal serve running; a person (refused inside a mifal agent)", output="text lines: applied, then the skipped; --json: {schema, ok, applied[numbers], skipped[{number,reason}]} (exit 1 when some are skipped)", example="mifal triage apply 12 13 14", exit="0 all applied, 1 some skipped, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def triage_apply(
     numbers: Annotated[list[int], typer.Argument(metavar="N...", help="Issue numbers whose stored suggestion to apply.")],
+    dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
@@ -1287,6 +1398,8 @@ def triage_apply(
 
     _refuse_for_agents("triage apply")
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, "/triage/apply", f"triage {', '.join('#' + str(n) for n in numbers)} with the stored suggestion", {"numbers": numbers})
     result = _issue_call(lambda: client.post("/triage/apply", {"numbers": numbers}))
     if cli_json.active():
         cli_json.emit({"ok": not result["skipped"], "applied": result["applied"], "skipped": result["skipped"]})
@@ -1301,11 +1414,15 @@ def triage_apply(
 
 
 @triage_app.command("undo")
-@doc(changes="the running server and GitHub: undoes a triage", needs="mifal serve running, the undo window open; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket}", example="mifal triage undo 12", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
-def triage_undo(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+@doc(changes="the running server and GitHub: undoes a triage", needs="mifal serve running, the undo window open; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket}", example="mifal triage undo 12 --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+def triage_undo(number: IssueArg, yes: YesOpt = False, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Undo the triage of a ticket (while the undo window is open)."""
     _refuse_for_agents("triage undo")
+    if not dry_run:
+        confirm(f"Undo the triage of #{number}?", yes)
     client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/triage/{number}/undo", f"undo the triage of #{number}")
     _issue_call(lambda: client.post(f"/triage/{number}/undo"))
     if cli_json.active():
         cli_json.emit({"ok": True, "ticket": number})
@@ -1341,8 +1458,7 @@ def completion(shell: Annotated[str, typer.Argument(help="zsh or fish.")]) -> No
     from typer._completion_shared import get_completion_script
 
     if shell not in ("zsh", "fish"):
-        typer.echo("Shell must be zsh or fish.", err=True)
-        raise typer.Exit(2)
+        fail("the shell must be zsh or fish", "mifal completion zsh", 2)
     typer.echo(get_completion_script(prog_name="mifal", complete_var="_MIFAL_COMPLETE", shell=shell))
 
 
@@ -1357,8 +1473,7 @@ def tui(
     import sys
 
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        typer.echo("`mifal tui` needs a terminal (stdin and stdout must be a TTY).", err=True)
-        raise typer.Exit(1)
+        fail("`mifal tui` needs a terminal (stdin and stdout must be a TTY)", "mifal board show, or run it in a terminal")
     from .tui import MifalApp, TuiData
 
     client = _issue_client(repo, url, home)
@@ -1387,12 +1502,10 @@ def help_cmd(
         typer.echo(cli_help.render_all(root, markdown=markdown), color=False)
         return
     if markdown:
-        typer.echo("--markdown needs --all.", err=True)
-        raise typer.Exit(EXIT_USAGE)
+        fail("--markdown needs --all", "mifal help --all --markdown", EXIT_USAGE)
     found = cli_help.find_command(root, command or [])
     if found is None:
-        typer.echo(f"No command {' '.join(command or [])!r}: see `mifal help`.", err=True)
-        raise typer.Exit(EXIT_NOT_FOUND)
+        fail(f"no command {' '.join(command or [])!r}", "mifal help", EXIT_NOT_FOUND)
     if cli_json.active():
         cli_json.emit({"path": found[1], "help": cli_help.agent_help(*found)})
         return
@@ -1422,16 +1535,18 @@ def tailscale_status(home: HomeOpt = None) -> None:
         typer.echo("serve config:")
         typer.echo(ts.serve_status() or "  (none)")
     except ts_mod.TailscaleError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        fail(str(exc), "tailscale status")
 
 
 @tailscale_app.command("off")
 @doc(changes="local files: the global tailscale setting; removes mifal's tailscale serve entry", needs="tailscale logged in", output="text lines; --json: {schema, ok, lines[]}", example="mifal tailscale off", exit="0 ok, 1 tailscale failed")
-def tailscale_off(home: HomeOpt = None) -> None:
+def tailscale_off(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Remove mifal's serve entry and turn the setting off (other serve entries stay)."""
     h = open_home(home)
     settings = load_global_settings(h)
+    if dry_run:
+        dry_run_report(["turn the tailscale_serve setting off", f"remove mifal's tailscale serve entry on port {ts_mod.HTTPS_PORT} (other entries stay)"])
+        return
     if settings.tailscale_serve:
         save_global_settings(h, settings.model_copy(update={"tailscale_serve": False}))
     ts = ts_mod.Tailscale()
@@ -1441,8 +1556,7 @@ def tailscale_off(home: HomeOpt = None) -> None:
         else:
             typer.echo(f"no serve entry on port {ts_mod.HTTPS_PORT}: nothing to remove")
     except ts_mod.TailscaleError as exc:
-        typer.echo(f"setting turned off, but: {exc}", err=True)
-        raise typer.Exit(1)
+        fail(f"the setting is off, but {exc}", "mifal tailscale status")
     typer.echo(
         "mifal is no longer served on the tailnet. A running server keeps the ts.net name in its host check until it "
         "restarts: `mifal service restart` (or restart `mifal ui`)."
@@ -1451,14 +1565,16 @@ def tailscale_off(home: HomeOpt = None) -> None:
 
 @tailscale_app.command("allow")
 @doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line; --json: {schema, ok, lines[]}", example="mifal tailscale allow you@example.com", exit="0 ok, 1 empty login")
-def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, e.g. you@example.com.")], home: HomeOpt = None) -> None:
+def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, e.g. you@example.com.")], dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Let another Tailscale login in (besides the node owner). Applies after a restart."""
     h = open_home(home)
     settings = load_global_settings(h)
     login = login.strip().lower()
     if not login:
-        typer.echo("give a login such as you@example.com", err=True)
-        raise typer.Exit(1)
+        fail("the login is empty", "give a login such as you@example.com")
+    if dry_run:
+        dry_run_report([f"allow {login}" if login not in settings.tailscale_allowed_logins else f"do nothing: {login} is allowed already"])
+        return
     if login not in settings.tailscale_allowed_logins:
         save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [*settings.tailscale_allowed_logins, login]}))
     typer.echo(f"{login} is allowed (restart the server to apply: `mifal service restart`)")
@@ -1466,10 +1582,13 @@ def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, 
 
 @tailscale_app.command("disallow")
 @doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line; --json: {schema, ok, lines[]}", example="mifal tailscale disallow you@example.com", exit="0 ok")
-def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale login to remove.")], home: HomeOpt = None) -> None:
+def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale login to remove.")], dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Remove a login added with `mifal tailscale allow`. Applies after a restart."""
     h = open_home(home)
     settings = load_global_settings(h)
     login = login.strip().lower()
+    if dry_run:
+        dry_run_report([f"stop allowing {login}"])
+        return
     save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [x for x in settings.tailscale_allowed_logins if x.lower() != login]}))
     typer.echo(f"{login} is no longer allowed (restart the server to apply: `mifal service restart`)")

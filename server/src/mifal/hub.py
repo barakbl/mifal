@@ -956,20 +956,29 @@ class Hub:
     def _publish(self) -> None:
         self.bus.repos()
 
+    async def _validate_add(self, req: AddRepoRequest, rows: list[RepoRow]) -> tuple[PathInspection, str]:
+        insp = await self._io(_inspect, req.path, rows)
+        if insp.conflict is not None:
+            raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
+        if insp.error:
+            raise RepoInvalid(insp.error)
+        repo_id = req.id or insp.suggested_id or "repo"
+        if repo_id in {r.id for r in rows}:
+            raise RepoConflictError("id", f"The id '{repo_id}' is already used", repo_id)
+        return insp, repo_id
+
+    async def check_add(self, req: AddRepoRequest) -> tuple[PathInspection, str]:
+        """What `add` checks first, with no side effect (`mifal repo add --dry-run`): the inspection and the id it would
+        get. Raises what `add` raises."""
+        async with self._lock:
+            return await self._validate_add(req, self._all_rows())
+
     async def add(self, req: AddRepoRequest) -> AddRepoResult:
         """Validate (git top level, no path/github duplicate), seed `.mifal/`, migrate a phase-2 install, register,
         open + start the runtime, optionally start the explorer. Publishes `repos`."""
         async with self._lock:
             rows = self._all_rows()
-            insp = await self._io(_inspect, req.path, rows)
-            if insp.conflict is not None:
-                raise RepoConflictError(insp.conflict.kind, insp.error or "already added", insp.conflict.repo_id)
-            if insp.error:
-                raise RepoInvalid(insp.error)
-            taken = {r.id for r in rows}
-            repo_id = req.id or insp.suggested_id or "repo"
-            if repo_id in taken:
-                raise RepoConflictError("id", f"The id '{repo_id}' is already used", repo_id)
+            insp, repo_id = await self._validate_add(req, rows)
             path = Path(insp.path)
             try:
                 project = load_project(path, home=self.home.root)
