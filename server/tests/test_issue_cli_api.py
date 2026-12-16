@@ -84,7 +84,7 @@ def test_status_answer_and_not_waiting_against_real_app(served):
     res = runner.invoke(app, ["issue", "answer", "12", "--answer", "x", "--url", url])
     assert res.exit_code == 5, res.output
 
-    res = runner.invoke(app, ["issue", "cancel", "12", "--url", url])
+    res = runner.invoke(app, ["issue", "cancel", "12", "--yes", "--url", url])
     assert res.exit_code == 0 and ("cancel", 12) in rt.calls
     res = runner.invoke(app, ["issue", "retry", "12", "--mode", "scratch", "--url", url])
     assert res.exit_code == 0 and ("retry", (12, "scratch")) in rt.calls
