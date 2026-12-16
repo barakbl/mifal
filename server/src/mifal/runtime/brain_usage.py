@@ -221,9 +221,10 @@ def _step_dirs(runtime_root: Path) -> list[Path]:
     return sorted(dirs)
 
 
-def rebuild(engine: Engine, runtime_root: Path, vault: Path | None) -> int:
+def rebuild(engine: Engine, runtime_root: Path, vault: Path | None, *, dry_run: bool = False) -> int:
     """Recompute every counter from the step folders: their `brain.json`, and for a step with only a trace the notes
-    opened (from the trace) and cited (from output.md). Returns the number of steps counted."""
+    opened (from the trace) and cited (from output.md). Returns the number of steps counted. With `dry_run` the
+    counters are not written."""
     rows: dict[str, BrainNoteUse] = {}
     steps = 0
     for d in _step_dirs(runtime_root):
@@ -251,6 +252,8 @@ def rebuild(engine: Engine, runtime_root: Path, vault: Path | None) -> int:
             ts = utcnow()
         _add(rows, data, ts)
         steps += 1
+    if dry_run:
+        return steps
     with _LOCK, Session(engine) as s:
         s.exec(delete(BrainNoteUse))  # type: ignore[call-overload]
         for r in rows.values():

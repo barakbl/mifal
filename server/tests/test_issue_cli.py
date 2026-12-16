@@ -341,8 +341,8 @@ def test_answer_not_waiting_exits_5(server, repo_root):
 
 
 def test_close_cancel_retry_post(server, repo_root):
-    assert invoke(server, "close", "12", "--note", "dup").exit_code == 0
-    assert invoke(server, "cancel", "12").exit_code == 0
+    assert invoke(server, "close", "12", "--note", "dup", "--yes").exit_code == 0
+    assert invoke(server, "cancel", "12", "--yes").exit_code == 0
     assert invoke(server, "retry", "12", "--mode", "scratch").exit_code == 0
     assert invoke(server, "retry", "12").exit_code == 0
     assert invoke(server, "retry", "12", "--mode", "bogus").exit_code == 2
@@ -392,9 +392,10 @@ def test_resolve_repo(tmp_path):
     assert ic.resolve_repo(repos, a / "src") == "a"
     assert ic.resolve_repo(repos, b) == "b"
     assert ic.resolve_repo(repos, a, explicit="b") == "b"
-    with pytest.raises(ic.RepoSelectionError, match="--repo"):
+    with pytest.raises(ic.NoRepoMatched, match="no registered repo contains") as info:
         ic.resolve_repo(repos, tmp_path)
-    with pytest.raises(ic.RepoSelectionError, match="Several"):
+    assert info.value.next == f"mifal repo add {tmp_path.resolve()}"
+    with pytest.raises(ic.RepoSelectionError, match="several repos"):
         ic.resolve_repo([*repos, ("a2", str(a))], a)
 
 
@@ -403,12 +404,12 @@ def test_cli_repo_detection_and_errors(server, tmp_path, monkeypatch):
     add_repo(one, "one")
     add_repo(two, "two")
     monkeypatch.chdir(one)
-    invoke(server, "cancel", "12")
-    invoke(server, "cancel", "12", "--repo", "two")
+    invoke(server, "cancel", "12", "--yes")
+    invoke(server, "cancel", "12", "--yes", "--repo", "two")
     assert [p for p, _ in server.posts] == ["/api/repos/one/issues/12/cancel", "/api/repos/two/issues/12/cancel"]
     monkeypatch.chdir(tmp_path)
-    res = invoke(server, "cancel", "12")
-    assert res.exit_code == 4 and "No registered repo" in res.output
+    res = invoke(server, "cancel", "12", "--yes")
+    assert res.exit_code == 4 and "no registered repo" in res.output and "next: mifal repo add" in res.output
 
 
 # -- plugin -------------------------------------------------------------------------------------------

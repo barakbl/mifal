@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, TextIO
@@ -48,6 +49,8 @@ class _State:
 
 
 _state = _State()
+
+_ERROR_LINE = re.compile(r"^error: (?P<what>.*?)\. next: (?P<next>.*)$", re.S)
 
 
 def active() -> bool:
@@ -196,6 +199,10 @@ def run(fn: Callable[[], Any], *, path: str, params: dict[str, Any]) -> int:
         out.flush()
         return 0
     message = message or tee.kept.getvalue().strip() or text.strip() or f"{path} failed (exit {code})"
+    one_line = _ERROR_LINE.match(message)  # `error: <what>. next: <next>` (cli_safe.fail): the JSON carries the two parts
+    if one_line:
+        message = one_line["what"]
+        named_next = named_next if named_next is not None else one_line["next"]
     error_code = named_code or err_code or CODES.get(code, "failed")
     next_ = named_next if named_next is not None else next_for(code, path, params)
     real_out.write(_dump(error_object(error_code, message, next_), indent=2) + "\n")

@@ -87,7 +87,7 @@ def test_triage_list_set_apply_undo(fake):
     assert runner.invoke(app, ["triage", "set", "7", "--board", "default", "-p", "urgent"]).exit_code == 2
     out = runner.invoke(app, ["triage", "apply", "7", "8"])
     assert out.exit_code == 1 and "Applied: #7" in out.output and "Skipped #8" in out.output
-    assert runner.invoke(app, ["triage", "undo", "7"]).exit_code == 0
+    assert runner.invoke(app, ["triage", "undo", "7", "--yes"]).exit_code == 0
     assert ("POST", "/triage/7/undo", None) in fake.calls
 
 
@@ -100,7 +100,7 @@ def test_merged(fake):
 
 def test_server_down_exits_3(fake):
     fake.down = True
-    for argv in (["board", "list"], ["triage", "list"], ["merged"], ["triage", "undo", "1"]):
+    for argv in (["board", "list"], ["triage", "list"], ["merged"], ["triage", "undo", "1", "--yes"]):
         out = runner.invoke(app, argv)
         assert out.exit_code == 3 and "mifal serve" in out.output, argv
 
