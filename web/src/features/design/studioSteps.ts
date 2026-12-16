@@ -112,18 +112,23 @@ export function nextAction(steps: StepInfo[], i: StudioInput): NextAction {
   }
 }
 
-export interface ChecklistItem { id: string; label: string; done: boolean; count: number; step: StepId; anchor?: string }
+export interface ChecklistItem { id: string; label: string; done: boolean; count: number; step: StepId; anchor?: string; pending?: boolean }
 
 /** What is still missing before Finish; each item says where it is fixed (a step and an anchor on it). */
 export function checklistItems(i: StudioInput): ChecklistItem[] {
   const q = i.openQuestions
   const c = i.openChanges
   const s = i.screensTotal - i.screensDone
+  const none = i.screensTotal === 0 // no screens yet, so no states either: both rows wait, they are not broken
   return [
     { id: 'brief', label: i.briefApproved ? 'Brief approved' : 'Brief not approved', done: i.briefApproved, count: i.briefApproved ? 0 : 1, step: 'brief', anchor: 'brief' },
     { id: 'questions', label: q === 0 ? 'No open questions' : plural(q, 'open question', 'open questions'), done: q === 0, count: q, step: 'brief', anchor: 'open-questions' },
-    { id: 'screens', label: `Screens approved ${i.screensDone}/${i.screensTotal}`, done: s <= 0 && i.screensTotal > 0, count: Math.max(0, s), step: 'approve' },
-    { id: 'shots', label: i.noShot === 0 ? 'Every state has a screenshot' : `${plural(i.noShot, 'state', 'states')} with no screenshot`, done: i.noShot === 0, count: i.noShot, step: 'refine' },
+    none
+      ? { id: 'screens', label: i.hasOption ? 'Screens: building' : 'Screens: after you pick an option', done: false, count: 0, step: 'refine', pending: true }
+      : { id: 'screens', label: `Screens approved ${i.screensDone}/${i.screensTotal}`, done: s <= 0, count: Math.max(0, s), step: 'approve' },
+    none
+      ? { id: 'shots', label: 'Screenshots: after the screens exist', done: false, count: 0, step: 'refine', pending: true }
+      : { id: 'shots', label: i.noShot === 0 ? 'Every state has a screenshot' : `${plural(i.noShot, 'state', 'states')} with no screenshot`, done: i.noShot === 0, count: i.noShot, step: 'refine' },
     { id: 'changes', label: c === 0 ? 'No open changes' : plural(c, 'open change', 'open changes'), done: c === 0, count: c, step: 'refine' },
   ]
 }
