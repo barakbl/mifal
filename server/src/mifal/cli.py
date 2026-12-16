@@ -734,7 +734,7 @@ def brain_scope_notes(
 ) -> None:
     """Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change)."""
     from . import brain, brain_migration
-    from .config import Project
+    from .config import load_project
 
     if vault_dir:
         vault = brain.Vault(Path(vault_dir))
@@ -748,7 +748,7 @@ def brain_scope_notes(
     if not (vault.path / ".git").exists():
         typer.echo(f"No brain at {vault.path} yet.", err=True)
         raise typer.Exit(1)
-    project = Project(root=(repo_dir or Path.cwd()).resolve())
+    project = load_project(repo_dir or Path.cwd(), home=_open_home(home).root)
     changed = brain_migration.scope_notes(project, vault, repo)
     for rel in changed:
         typer.echo(rel)
@@ -762,13 +762,13 @@ def brain_rebuild_usage(
 ) -> None:
     """Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces."""
     from . import brain
-    from .config import Project
+    from .config import load_project
     from .db import create_tables, make_engine
     from .runtime import brain_usage
     from .runtime.paths import RuntimePaths
     from .settings import load_settings
 
-    project = Project(root=(repo_dir or Path.cwd()).resolve())
+    project = load_project(repo_dir or Path.cwd(), home=_open_home(home).root)
     engine = make_engine(project.mifal_dir / "mifal.db")
     create_tables(engine)
     vault = brain.Vault(brain.brain_dir(load_settings(project).brain_dir))
