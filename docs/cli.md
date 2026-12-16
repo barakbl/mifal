@@ -65,6 +65,63 @@ Changed from the earlier exits:
 
 A command's runtime imports must be listed in `[project]` dependencies in `server/pyproject.toml`; `server/tests/test_runtime_dependencies.py` checks the install.
 
+## JSON output
+
+Every command except `completion`, `serve` (and its alias `ui`), `tui` and `phone-audit` takes `--json`. Their agent help says `json: not available: <reason>` (a shell script, a server log, a full-screen app, screenshots).
+
+- stdout holds one JSON document, or, for a stream (`issue watch`, `service logs -f`), JSON Lines: one object per line. Nothing else is printed on stdout. Progress and warnings (for example the `mifal run` log) go to stderr.
+- Every object has `"schema": 1`. A breaking change of a shape bumps it. Field names are snake_case, dates ISO 8601 UTC.
+- Where `--json` already printed the server's own answer, the shape is kept and `schema` added. A server answer that is a list (`board list`, `merged`) is wrapped: `{"schema": 1, "workflows": [...]}`, `{"schema": 1, "tickets": [...]}`.
+- A command with no shape of its own answers `{"schema": 1, "ok": true, "lines": [...]}`: the text it prints, one entry per line.
+- An error is an object on stdout, with the exit code of the table above:
+
+```json
+{"schema": 1, "error": {"code": "server_unreachable", "message": "Cannot reach the mifal server (...)", "next": "mifal serve"}}
+```
+
+| `error.code` | exit | `next` |
+|---|---|---|
+| `failed` | 1 | `mifal doctor` |
+| `usage` | 2 | `mifal <command> --help` (an unknown command: `mifal --help`) |
+| `server_unreachable` | 3 | `mifal serve` |
+| `not_found` | 4 | `mifal repo list` |
+| `refused` | 5 | `mifal issue status N` (`mifal triage list` for triage) |
+| `not_waiting` | 5 | `mifal issue status N` |
+| `agent_refused` | 5 | `ask the person to run it` |
+| `interrupted` | 130 | empty |
+| `internal` | 1 | `mifal doctor` (a bug: the message is the exception) |
+
+A command whose result is a failure keeps its document and its exit code instead (`doctor`, `smoke`, `triage apply` with skipped tickets, `issue watch` of a failed run).
+
+| command | document |
+|---|---|
+| `version` | `{schema, version}` |
+| `report time` | the time report: `{schema, last, repos[], phases[], tickets[], total_ms, throughput, summary}` |
+| `service install/uninstall/start/stop/restart/status/logs` | `{schema, ok, lines[]}`; `logs -f`: JSON Lines `{schema, line}` |
+| `run` | `{schema, ok, once}` when it ends |
+| `repo add` | `{schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}\|null}` |
+| `repo list` | `{schema, repos[{id,name,state,github,path}]}` |
+| `repo remove` / `repo rename` | `{schema, ok, removed}` / `{schema, ok, renamed{from,to}}` |
+| `doctor` | `{schema, ok, checks[{id,name,status,ok,detail,fix}]}` (`status`: ok, warn or error) |
+| `brain search` | `{schema, results[{path,title,snippet}]}` |
+| `brain scope-notes` / `brain rebuild-usage` / `brain path` | `{schema, ok, changed[]}` / `{schema, ok, steps}` / `{schema, path}` |
+| `smoke` | the smoke report plus `schema` |
+| `issue status` | the server's run detail, `{schema, record{...}}`; with `--step`: the step detail |
+| `issue watch` | JSON Lines: `{schema, event: "update", ticket, seq, status, at, message}` per change, then `{schema, event: "end", ticket, seq, status, at}`; exit 0 succeeded, 1 failed or cancelled, 4 not found |
+| `issue answer/close/cancel/retry` | `{schema, ok, ticket, seq, status}` |
+| `issue accept-design` | `{schema, ok, ticket}` |
+| `board list` | `{schema, workflows[...]}` |
+| `board show` | the board as the server answers it, plus `schema` |
+| `triage list` | the triage listing as the server answers it, plus `schema` |
+| `triage set` | `{schema, ok, ticket, board, priority, labels[]}` |
+| `triage apply` | `{schema, ok, applied[], skipped[{number,reason}]}` |
+| `triage undo` | `{schema, ok, ticket}` |
+| `merged` | `{schema, tickets[...]}` |
+| `help` | `{schema, path, help}`; `--all`: `{schema, commands[{path, help}]}` |
+| `tailscale status/off/allow/disallow` | `{schema, ok, lines[]}` |
+
+`server/src/mifal/cli_json.py` does the envelope and the errors; `cli_help.AgentCommand` adds `--json` to every command that does not declare it. `server/tests/test_cli_json.py` runs every command with `--json` and fails for a command it does not cover.
+
 ## Boards, triage and merged tickets
 
 These talk to a running `mifal serve` (`--url` to reach another server). `--repo` defaults to the registered repo that

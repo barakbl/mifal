@@ -8,6 +8,7 @@ from (`changes`, `needs`, `output`, `example`, optionally `exit`) with `@doc(...
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -16,6 +17,8 @@ import typing
 import typer
 from typer import _click as click  # Typer bundles its own copy of Click: its commands are not `click.Command`s
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
+
+from . import cli_json
 
 # The shared exit codes (one table: `mifal --help`, docs/cli.md and the tests read it).
 EXIT_OK = 0
@@ -210,6 +213,8 @@ def agent_help(cmd: click.Command, path: str) -> str:
         if rows:
             lines.append(f"{title}:")
             lines += _rows(rows)
+    if cmd.name in cli_json.EXEMPT:
+        lines.append(f"json: not available: {cli_json.EXEMPT[cmd.name]}")
     if entry is not None:
         for field, value in (("output", entry.output), ("exit", entry.exit), ("changes", entry.changes), ("needs", entry.needs), ("example", entry.example)):
             if value:
@@ -240,6 +245,8 @@ def _group_help(cmd: TyperGroup, path: str) -> str:
     if is_root:
         lines.append("exit codes (every command):")
         lines += [f"  {code:<3}  {meaning}" for code, meaning in EXIT_CODES]
+        lines.append('--json (every command but completion, serve, tui, phone-audit): one JSON document on stdout, "schema": 1 in it;')
+        lines.append('  an error is {"schema": 1, "error": {"code", "message", "next"}} with the exit code above (docs/cli.md)')
         lines.append("more: mifal help --all prints every command's help; mifal COMMAND --help-human prints the boxed help for people")
         lines.append("tab completion: mifal completion zsh|fish")
     else:
@@ -294,12 +301,72 @@ class _AgentHelp:
         return agent_help(self, display_path(ctx)).rstrip("\n")  # type: ignore[arg-type]
 
 
+_JSON_META = "mifal.json"
+JSON_HELP = "Print one JSON document (schema 1) instead of text; an error is {\"error\": {code, message, next}} on stdout."
+
+
+def _remember_json(ctx: click.Context, param: Any, value: Any) -> Any:
+    ctx.meta[_JSON_META] = bool(value)  # `expose_value=False`: the command function never sees the option
+    return value
+
+
+def _json_option() -> TyperOption:
+    from typer.main import resolve_type_descriptor
+    from typer.models import OptionInfo
+
+    desc = resolve_type_descriptor(annotation=bool, parameter_info=OptionInfo())
+    return TyperOption(
+        param_decls=["mifal_json", "--json"], type_descriptor=desc, is_flag=True, default=False, help=JSON_HELP,
+        expose_value=False, callback=_remember_json,
+    )
+
+
+def _json_param(cmd: click.Command) -> str | None:
+    """The name of the command's `--json` parameter, or None."""
+    for p in cmd.params:
+        if isinstance(p, TyperOption) and "--json" in p.opts:
+            return p.name
+    return None
+
+
 class AgentCommand(_AgentHelp, TyperCommand):
-    pass
+    """A command that has `--json` (added here when the command does not declare it) and runs through `cli_json.run`."""
+
+    def __init__(self, name: str | None, **kwargs: Any) -> None:
+        params = list(kwargs.pop("params", None) or [])
+        if name not in cli_json.EXEMPT and not any(isinstance(p, TyperOption) and "--json" in p.opts for p in params):
+            params.append(_json_option())
+        super().__init__(name, params=params, **kwargs)
+
+    def invoke(self, ctx: click.Context) -> Any:
+        param = _json_param(self)
+        wanted = ctx.meta.get(_JSON_META) or (param is not None and ctx.params.get(param))
+        if self.name in cli_json.EXEMPT or not wanted:
+            return super().invoke(ctx)
+        code = cli_json.run(lambda: super(AgentCommand, self).invoke(ctx), path=display_path(ctx), params=dict(ctx.params))
+        if code:
+            raise typer.Exit(code)
+        return None
 
 
 class AgentGroup(_AgentHelp, TyperGroup):
     _human_at_start_only = True
+
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        """With `--json` anywhere in the arguments a usage error (unknown command, missing argument) is a JSON error too."""
+        argv = list(kwargs.get("args") if kwargs.get("args") is not None else sys.argv[1:])
+        if not kwargs.get("standalone_mode", True) or "--json" not in argv or HUMAN_FLAG in argv:
+            return super().main(*args, **kwargs)
+        kwargs["standalone_mode"] = False
+        try:
+            result = super().main(*args, **kwargs)
+        except click.exceptions.ClickException as e:
+            cli_json.emit_error(cli_json.CODES.get(e.exit_code, "usage"), e.format_message(), "mifal --help")
+            sys.exit(e.exit_code)
+        except typer.Abort:
+            cli_json.emit_error("interrupted", "aborted", "")
+            sys.exit(130)
+        sys.exit(result if isinstance(result, int) and not isinstance(result, bool) else 0)
 
 
 class AgentTyper(typer.Typer):
