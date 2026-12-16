@@ -15,7 +15,7 @@ from .runs import ExpectedCard, PrRef, RunError, RunSummary
 from .runtime import RuntimeStatus
 from .triage import TriageSuggestion
 from .inspector import CardSuggestion
-from .stack import StackHold, SubTicket
+from .stack import FinalPr, StackHold, SubTicket
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
 
 
@@ -188,6 +188,10 @@ class BoardCard(BaseModel):
     umbrella_mode: Literal["separate", "integrated"] | None = None
     umbrella_phase: str | None = None
     umbrella_branch: str | None = None
+    #: run as one, once the final PR exists: the PR, and how many sub-tickets are in the branch (`branch_total` = all of them)
+    final_pr: FinalPr | None = None
+    branch_done: int | None = None
+    branch_total: int | None = None
 
 
 class Board(BaseModel):

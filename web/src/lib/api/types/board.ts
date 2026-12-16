@@ -3,7 +3,7 @@ import type { BaseHealth, MergeOutcomeKind } from './merge'
 import type { ProdVerifyMode, VerifyInfo } from './prod'
 import type { EffectiveRisk, ReviewKind, Risk } from './review'
 import type { CardSuggestion } from './inspector'
-import type { IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, SubTicket, Verdict } from './runs'
+import type { FinalPr, IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, SubTicket, Verdict } from './runs'
 import type { RuntimeStatus } from './runtime'
 import type { Effort, NodeType } from './workflow'
 
@@ -186,6 +186,10 @@ export interface BoardCard {
   umbrella_mode?: 'separate' | 'integrated' | null
   umbrella_phase?: string | null
   umbrella_branch?: string | null
+  /** run as one, once the final PR exists: the PR, and how many sub-tickets are in the branch (of `branch_total`) */
+  final_pr?: FinalPr | null
+  branch_done?: number | null
+  branch_total?: number | null
 }
 
 export type SandboxHold = 'smoke_failed' | 'cannot_start' | 'crash'

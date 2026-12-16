@@ -23,7 +23,7 @@ import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeB
 import { useBoardCtx } from './context'
 import { CardModelChip } from '@/features/modelpicker/ModelChip'
 import { ManagerNote } from './ManagerNote'
-import { InspectorHold, InspectorSuggestionBadge, StackBadge, StackSection, UmbrellaModeBadge } from './stack'
+import { InspectorHold, InspectorSuggestionBadge, StackBadge, FinalPrRow, StackSection, UmbrellaModeBadge } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
 
 const MAX_LABELS = 3
@@ -213,6 +213,14 @@ interface IssueCardViewProps {
   dragRef?: Ref<HTMLDivElement>
   dragProps?: HTMLAttributes<HTMLButtonElement>
   style?: CSSProperties
+}
+
+/** The umbrella chip's count: run as one counts the sub-tickets in the branch ("6/6 in branch", "6/6 merged" after the final PR merged). */
+function umbrellaCount(card: BoardCard): string {
+  if (card.umbrella_mode === 'integrated' && card.branch_total != null) {
+    return `${card.branch_done ?? 0}/${card.branch_total} ${card.final_pr?.state === 'merged' ? 'merged' : 'in branch'}`
+  }
+  return `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}`
 }
 
 /** Presentational card (used in columns and in the drag overlay). */
@@ -449,7 +457,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
             className="inline-flex w-fit max-w-full items-center truncate gap-1 rounded-full bg-brand/10 px-1.5 py-px text-[11px] font-medium text-brand ring-1 ring-brand/20 ring-inset"
           >
             <LayersIcon className="size-3" aria-hidden />
-            {card.tracking ? `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}` : 'Umbrella'}
+            {card.tracking ? umbrellaCount(card) : 'Umbrella'}
           </span></Hint>
         )}
         {card.dependency_loop && (
@@ -509,6 +517,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
       {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
+      {!overlay && card.umbrella && card.final_pr && (
+        <FinalPrRow pr={card.final_pr} repo={ctx.repo} number={card.number} />
+      )}
       {!overlay && card.umbrella_mode === 'integrated' && (
         <UmbrellaModeBadge cardNumber={card.number} branch={card.umbrella_branch} phase={card.umbrella ? card.umbrella_phase : null}
           link={card.umbrella && card.run && ctx.repo ? repoPath(ctx.repo, `/runs/${card.number}/${card.run.seq}`) : null} />

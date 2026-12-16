@@ -34,6 +34,7 @@ from .schemas import (
     BlockerRef,
     Board,
     DiskBanner,
+    FinalPr,
     BoardCard,
     BoardColumn,
     BranchStatus,
@@ -115,11 +116,13 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
 
 
 def build_sub_tickets(
-    issues: list[IssueRow], latest: dict[int, RunRow], umbrella: int, runtime: BoardRuntime | None = None
+    issues: list[IssueRow], latest: dict[int, RunRow], umbrella: int, runtime: BoardRuntime | None = None,
+    branch: str | None = None,
 ) -> list[SubTicket]:
     """The umbrella's sub-tickets in issue-number order, with their stack state (docs/workflows.md, "Stack UI").
 
-    `latest` maps an issue number to its latest run row. The stack hold's reason is read from run.json, for held runs only."""
+    `latest` maps an issue number to its latest run row. The stack hold's reason is read from run.json, for held runs only.
+    `branch`: the umbrella's integration branch (run as one); an open sub-ticket whose PR merged into it is `in_branch`."""
     out: list[SubTicket] = []
     siblings = {i.number for i in issues if i.parent == umbrella}
     for issue in sorted((i for i in issues if i.parent == umbrella), key=lambda i: i.number):
@@ -131,14 +134,25 @@ def build_sub_tickets(
                 hold = runtime.index.load(run.ticket, run.seq).stack_hold
             except (FileNotFoundError, ValueError):
                 hold = None
+        stack_state = _stack_state(issue, run, issue.blocked_open > 0)
+        if (branch and stack_state == "ready_to_merge" and issue.state == "open" and run is not None
+                and run.pr_state == "merged" and runtime is not None and _base_branch(runtime, run) == branch):
+            stack_state = "in_branch"  # merged into the umbrella's branch: nothing is left for it to do
         out.append(SubTicket(
             number=issue.number, title=issue.title, url=issue.url, state=issue.state,  # type: ignore[arg-type]
-            stack_state=_stack_state(issue, run, issue.blocked_open > 0),  # type: ignore[arg-type]
+            stack_state=stack_state,  # type: ignore[arg-type]
             blocked_by=blockers, stack_on=run.stack_on if run is not None else None,
             run_seq=run.seq if run is not None else None, pr=run.pr_number if run is not None else None,
             stack_hold=hold,
         ))
     return out
+
+
+def _base_branch(runtime: BoardRuntime, run: RunRow) -> str | None:
+    try:
+        return runtime.index.load(run.ticket, run.seq).base_branch
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 def _flag_dependency_loops(cards: list[BoardCard], issues: list[IssueRow], repo: str | None) -> None:
@@ -719,6 +733,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     umbrellas_on = load_settings(project).umbrellas  # toggle mifal-167-umbrellas (features.is_on)
     stack_setting = load_settings(project).stack_umbrellas
     tracking_column = flow[0].id if flow else "ready"
+    integrated = _integrated_states(engine) if umbrellas_on else {}
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     overlap_of: dict[int, set[int]] = {}  # issue #206: the tickets each live run's plan overlaps
@@ -782,7 +797,17 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         hold_text = _decision_hold(project, engine, issue.number, row) if card_state == "needs_review" else None
 
         tracking = umbrellas_on and mine and issue.umbrella and issue.tracking and issue.state == "open"
-        if tracking:
+        final_phase = str(integrated[issue.number].get("phase") or "subs") if tracking and issue.number in integrated else None
+        if final_phase in ("merging", "closing"):
+            # run as one: the final PR is in the merge line of the base branch, like any PR
+            column_id = "done"
+            group = _merge_group("done", card_state, issue.number in line) if merge_on else None
+            if group is None:  # the merge line has no state of the final PR yet: the stored CI read stands in
+                final_state = _final_pr_state(final_phase, integrated[issue.number].get("ci_state"))
+                group = "merged" if final_state == "merged" else "blocked" if final_state in ("ci_failed", "needs_review") else "line"
+        elif final_phase == "stuck":
+            column_id = column_id if column_id == "review" else "failed"  # Check again is on the card
+        elif tracking:
             column_id = tracking_column  # Tracking: the umbrella is in progress while its sub-tickets run
         verify_card: CardVerify | None = None
         vrecord = None
@@ -804,7 +829,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             overlap_of[issue.number] = {o.ticket for o in record.overlaps if o.ticket != issue.number}
         blockers = open_blockers(issue.blocked_by_json)
         is_umbrella = umbrellas_on and issue.umbrella
-        subs = build_sub_tickets(issues, latest, issue.number, runtime) if is_umbrella else []
+        subs = build_sub_tickets(
+            issues, latest, issue.number, runtime,
+            str(integrated[issue.number].get("branch") or integration_branch(issue.number)) if issue.number in integrated else None,
+        ) if is_umbrella else []
         ready_since[issue.number] = issue.ready_since
         run_stack = _card_run(row, record, column_by_id[column_id], graph) if row is not None else None
         if run_stack is not None and record is not None and is_executing(record.status):
@@ -865,7 +893,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     _flag_overlaps(cards, overlap_of)
     if umbrellas_on:
         _flag_inspector_suggestions(cards, engine)
-        _flag_umbrella_mode(cards, engine)
+        _flag_umbrella_mode(cards, integrated)
+        _flag_final_pr(cards, integrated)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column not in ("ready", "done")), key=lambda c: c.updated_at, reverse=True)
     merge = sorted((c for c in cards if c.column == "done"), key=_merge_order)
@@ -942,19 +971,68 @@ def _flag_inspector_suggestions(cards: list[BoardCard], engine: Engine) -> None:
         card.inspector_suggestion = by_ticket.get(card.number)
 
 
-def _flag_umbrella_mode(cards: list[BoardCard], engine: Engine) -> None:
-    """Run as one: the mode on the umbrella card and on its sub-ticket cards (the phase and the branch too)."""
+def _integrated_states(engine: Engine) -> dict[int, dict[str, Any]]:
+    """The stored state of every umbrella that runs as one."""
     from .runtime import integration
 
-    integrated = {n: integration.state(engine, n) for n in integration.integrated_umbrellas(engine)}
+    return {n: integration.state(engine, n) for n in integration.integrated_umbrellas(engine)}
+
+
+def integration_branch(number: int) -> str:
+    from .runtime import integration
+
+    return integration.branch_name(number)
+
+
+def _flag_umbrella_mode(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]) -> None:
+    """Run as one: the mode on the umbrella card and on its sub-ticket cards (the phase and the branch too)."""
     for card in cards:
         umbrella = card.number if card.number in integrated else card.parent if card.parent in integrated else None
         if umbrella is not None:
             st = integrated[umbrella]
             card.umbrella_mode, card.umbrella_phase = "integrated", str(st.get("phase") or "subs")
-            card.umbrella_branch = str(st.get("branch") or integration.branch_name(umbrella))
+            card.umbrella_branch = str(st.get("branch") or integration_branch(umbrella))
         elif card.umbrella:
             card.umbrella_mode = "separate"
+
+
+_MERGE_STATE_ROW = {"merging": "merging", "train": "merging", "base_red": "merging", "merged": "merged",
+                    "needs_review": "needs_review"}
+
+
+def _final_pr_state(phase: str, ci_state: str | None, merge_state: str | None = None) -> str:
+    """The row's state of the final PR: from the phase, and while it is being merged from the CI read kept in the
+    umbrella's stored state (`_note_final_ci`)."""
+    if phase in ("closing", "done"):
+        return "merged"
+    if phase == "stuck":
+        return "stuck"
+    if phase == "fixing":
+        return "ci_failed"
+    if phase != "merging":
+        return "waiting_ci"  # the CI read is of the PR being merged; before that it may be of an older head
+    if merge_state in _MERGE_STATE_ROW:  # the merge line's own state of the PR wins over the stored CI read
+        return _MERGE_STATE_ROW[merge_state]
+    return {"failed": "ci_failed", "draft": "needs_review", "green": "merging"}.get(ci_state or "", "waiting_ci")
+
+
+def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]) -> None:
+    """Run as one: the in-branch counts and, once the final PR exists, its row on the umbrella card. The PR's state and CI
+    counts are read from the umbrella's stored state (`waiting_ci` and no counts until the first read)."""
+    for card in cards:
+        if card.umbrella_mode != "integrated" or not card.umbrella or not card.tracking:
+            continue
+        subs = [t for t in card.sub_tickets if t.stack_state != "closed_not_planned"]
+        card.branch_total = len(subs)
+        card.branch_done = sum(1 for t in subs if t.stack_state in ("in_branch", "merged"))
+        st = integrated.get(card.number, {})
+        phase = card.umbrella_phase or "subs"
+        if phase == "subs" or not st.get("pr"):
+            continue
+        card.final_pr = FinalPr(
+            number=int(st["pr"]), url=st.get("pr_url"), state=_final_pr_state(phase, st.get("ci_state"), card.merge_state),  # type: ignore[arg-type]
+            branch=card.umbrella_branch, ci_done=st.get("ci_done"), ci_total=st.get("ci_total"),
+        )
 
 
 def _decision_hold(project: Project, engine: Engine, number: int, row: RunRow | None) -> str | None:

@@ -9,15 +9,17 @@ from types import SimpleNamespace
 from typing import Any
 
 from engine_stubs import wait_for
-from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
-
 from sqlmodel import Session
+from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
+from timing import limit
+
 
 from mifal import board as board_mod
 from mifal.db import IssueRow
 from mifal import merge_manager
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime import inspector, integration
+from mifal.runtime.ports import GhCheck
 from mifal.runtime.manager import apply, inspector_apply, store
 from mifal.runtime.runindex import save_record
 from mifal.schemas import InspectorActionOut, InspectorEvidence, PrRef
@@ -262,6 +264,68 @@ def test_the_final_pr_opens_only_when_every_sub_ticket_merged_and_takes_the_high
     asyncio.run(main())
 
 
+def test_the_board_puts_the_umbrella_where_its_final_stage_is_and_counts_the_subs_in_the_branch(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        clone = Clone(h)
+        with Session(h.engine) as session:  # what "Ready" on the umbrella does: claim it and mark it Tracking
+            row = session.get(IssueRow, UMBRELLA)
+            row.workflow_id, row.tracking = "default", True
+            session.add(row)
+            session.commit()
+
+        def umbrella_card():
+            board = board_mod.build_board(h.project, h.engine, h.rt, "default")
+            return next(c for c in board.cards if c.number == UMBRELLA), board
+
+        card, board = umbrella_card()
+        tracking_column = card.column
+        assert card.tracking and card.umbrella_phase == "subs" and card.final_pr is None
+        assert tracking_column not in ("done", "failed")
+        merge_sub(h, clone, a)
+        merge_sub(h, clone, b)
+        card, _ = umbrella_card()
+        assert (card.branch_done, card.branch_total) == (2, 2) and card.column == tracking_column
+        assert {t.number: t.stack_state for t in card.sub_tickets} == {a: "in_branch", b: "in_branch"}
+        assert await integration.advance(h.rt, UMBRELLA) == "merging"
+        final = h.gh.find_pr(BRANCH)
+        card, _ = umbrella_card()
+        assert card.column == "done" and card.merge_group in ("line", "blocked")
+        assert card.final_pr.number == final.number and card.final_pr.url == final.url
+        assert card.final_pr.state == "waiting_ci" and not card.final_pr.ci_total
+        assert not card.merge_line_pos  # still waiting for CI: the merge line gives no place yet
+        for checks, want, group in (
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="pending")], ("waiting_ci", 1, 2), "line"),
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="failure")], ("ci_failed", 2, 2), "blocked"),
+            ([GhCheck(name="t1", state="success"), GhCheck(name="t2", state="success")], ("merging", 2, 2), "line"),
+        ):
+            h.gh.set_checks(h.gh.get_pr(final.number).head_sha, checks)
+            assert await integration.advance(h.rt, UMBRELLA) == "merging"
+            card, _ = umbrella_card()
+            got = card.final_pr
+            assert (got.state, got.ci_done, got.ci_total) == want and card.column == "done" and card.merge_group == group
+        assert (card.branch_done, card.branch_total) == (2, 2)
+        home = open_home(h.project.home)
+        save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
+        merge_manager.line_join(h.engine, UMBRELLA, "main")  # what the merge line's pass does once the final PR is eligible
+        card, _ = umbrella_card()
+        assert card.merge_line_pos == 1 and card.merge_group == "line"  # the real entry of the line, not one the board makes up
+        st = integration.state(h.engine, UMBRELLA)
+        integration.save_state(h.engine, UMBRELLA, {**st, "phase": "stuck"})
+        card, _ = umbrella_card()
+        assert card.column == "failed" and card.final_pr.state == "stuck"
+        _edit_runs(h, kind="umbrella", status="waiting")  # the umbrella run waits at a review node: Review, with Check again on the card
+        card, _ = umbrella_card()
+        assert card.column == "review" and card.final_pr.state == "stuck"
+        _edit_runs(h, kind="review", status="succeeded")
+        integration.save_state(h.engine, UMBRELLA, {**st, "phase": "closing"})
+        card, _ = umbrella_card()
+        assert card.column == "done" and card.merge_group and card.final_pr.state == "merged"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_failing_integration_check_goes_to_the_umbrella_coder_with_the_failure_and_the_guess(tmp_path):
     async def main():
         h, (a, b) = await integrated_run(tmp_path, integration_checks=["echo 'FAILED f-2.txt'; exit 1"])
@@ -359,12 +423,29 @@ async def _final_pr_ready(h: Any, clone: Clone, a: int, b: int):
     """Both sub-PRs merged, the final PR open and its review run succeeded (the reviewers approved)."""
     merge_sub(h, clone, a)
     merge_sub(h, clone, b)
+    await idle(h)  # a pass a sync spawned must not write the record or the phase after the edits below
     assert await integration.advance(h.rt, UMBRELLA) == "merging"
-    rec = h.record(UMBRELLA)
-    rec.status = "succeeded"
-    save_record(h.paths, rec)
-    h.rt.index.upsert(rec)
+    await idle(h)
+    assert integration.phase_of(h.engine, UMBRELLA) == "merging"
+    # the review run the runtime starts for the final PR must be over: it would rewrite the record after the edit
+    await h.rt.run_until_idle(limit(30), background=True)
+    rec = _edit_runs(h, status="succeeded")
     return h.gh.find_pr(BRANCH), rec
+
+
+def _edit_runs(h: Any, **fields: Any):
+    """Write `fields` into every run record of the umbrella (record and index), whichever run the board picks as the
+    card's run, and return the newest. A pass the live runtime starts later cannot then see a different run."""
+    rec = None
+    for seq in h.paths.list_seqs(str(UMBRELLA)):
+        rec = h.rt.index.load(str(UMBRELLA), seq)
+        for key, value in fields.items():
+            if key == "risk":
+                value = rec.risk.model_copy(update=value) if rec.risk else value
+            setattr(rec, key, value)
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+    return rec
 
 
 def test_the_board_gives_the_final_review_run_to_the_umbrella_card_only_while_merging(tmp_path):
@@ -400,7 +481,10 @@ def _run_line(h: Any, **rules: Any) -> merge_manager.MergeOutcome:
     save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
     merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(auto_authors=["octocat"], **rules))
     result = merge_manager.run(h.project, h.engine, h.rt, "default")
-    return next(o for o in result.outcomes if o.number == UMBRELLA)
+    found = [o for o in result.outcomes if o.number == UMBRELLA]
+    # a bare `next()` here ended in "StopIteration interacts badly with generators" inside to_thread: say what came back
+    assert found, f"the merge run has no outcome for the umbrella #{UMBRELLA}: {result.outcomes}"
+    return found[0]
 
 
 def test_the_merge_line_takes_the_final_pr_and_the_umbrella_then_closes(tmp_path):
@@ -422,15 +506,20 @@ def test_the_review_mark_gates_the_final_pr(tmp_path):
     async def main():
         h, (a, b) = await integrated_run(tmp_path)
         final, rec = await _final_pr_ready(h, Clone(h), a, b)
-        rec.risk = rec.risk.model_copy(update={"level": "high"})
-        save_record(h.paths, rec)
-        h.rt.index.upsert(rec)
-        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
-        assert out.pr == final.number and out.outcome == "needs_review"
+        card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == UMBRELLA)
+        assert card.run is not None and card.run.seq == rec.seq, f"the card's run is not the one edited: {card.run}"
+        _edit_runs(h, risk={"level": "high"})
+        # every level needs the mark: the outcome must not depend on which risk a run row carries
+        every_level = {"low": "review", "medium": "review", "high": "review"}
+        out = await asyncio.to_thread(_run_line, h, levels=every_level)
+        assert out.pr == final.number and out.outcome == "needs_review", out
         assert h.gh.get_pr(final.number).state == "open"
         await asyncio.to_thread(merge_manager.mark_reviewed, h.engine, h.gh, UMBRELLA, "default")
-        out = await asyncio.to_thread(_run_line, h, levels={"high": "review"})
-        assert out.outcome == "merging"
+        assert integration.phase_of(h.engine, UMBRELLA) == "merging"
+        card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == UMBRELLA)
+        assert card.run is not None and card.run.seq == rec.seq and card.run.status == "succeeded", f"card run: {card.run}"
+        out = await asyncio.to_thread(_run_line, h, levels=every_level)
+        assert out.outcome == "merging", out
         await wait_for(lambda: h.gh.get_pr(final.number).state == "merged")
         await wait_for(lambda: not h.rt._stages)  # noqa: SLF001
         await h.rt.stop()

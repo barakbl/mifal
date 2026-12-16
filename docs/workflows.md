@@ -641,6 +641,18 @@ Approving switches the umbrella's mode from `separate` to `integrated` (stored i
 * **The final PR joins the merge line** of its base branch like any PR: the board gives the umbrella card the final `review` run while the phase is `merging`, so the merge stage (rebase, checks, merge), the risk rules, the review mark and the autonomy hold apply, and the card shows the merge state. Nobody merges it by hand.
 * **Close.** When the final PR merges, every sub-ticket gets one comment linking the final PR and its own sub-PR and closes, then the umbrella closes with its summary (which names the final PR).
 
+**Where the card is.** The umbrella card follows the phase of the final stage:
+
+| Phase | Column | The card says |
+|---|---|---|
+| `subs` | the workflow's first column (Tracking) | "N/M in branch" (sub-tickets merged into `mifal/umbrella-N`) |
+| `pr`, `checks`, `fixing` | the same column | the same count; the final PR row once the PR exists |
+| `merging` | **Merge**, in the merge line of the base branch like any PR | row "Final PR #964 · CI 6/10 · merges when green" |
+| `stuck`, or the final PR closed without merging | **Failed** (**Review** while the umbrella run waits at a review node) | the row and **Check again** |
+| `closing`, `done` | Merge, group Merged | "N/N merged"; the umbrella closes next |
+
+The final PR row shows the states of a normal Merge card (waiting for CI, CI failed and fixing, needs your mark, merging, merged); the PR number links to GitHub. A sub-ticket whose PR merged into the integration branch shows **In branch** (not "Ready to merge") until the final PR merges and it closes as **Merged**; the progress bar follows the same count. The "Run as one on mifal/umbrella-N" chip wraps on a phone instead of being cut off. While the phase is `merging`, the umbrella run reads the final PR's CI checks on each pass and keeps the counts, so the row shows `CI 6/10` and its state. A final PR closed without merging shows as "final checks need you" with **Check again**.
+
 Rollback: turn the umbrellas toggle off, or Undo the action before the first sub-PR merges.
 
 ## Stacked umbrellas (issue #168)

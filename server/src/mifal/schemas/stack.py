@@ -39,7 +39,7 @@ class ReplacedPr(BaseModel):
 
 
 StackState = Literal[
-    "queued", "waiting_blocker", "waiting_slot", "coding", "in_review", "restacking", "ready_to_merge", "merged",
+    "queued", "waiting_blocker", "waiting_slot", "coding", "in_review", "restacking", "ready_to_merge", "in_branch", "merged",
     "paused", "closed_not_planned",
 ]
 
@@ -76,3 +76,18 @@ class RunStack(BaseModel):
     #: the blocker this run is stacked on (below), and the runs stacked on it (above)
     on: StackRef | None = None
     above: list[StackRef] = Field(default_factory=list)
+
+
+FinalPrState = Literal["waiting_ci", "ci_failed", "needs_review", "merging", "merged", "stuck", "closed"]
+
+
+class FinalPr(BaseModel):
+    """Run as one: the final PR of an integrated umbrella, as its card shows it (docs/workflows.md, "Run as one").
+    `ci_done`/`ci_total` are None until the PR's CI counts are known."""
+
+    number: int
+    url: str | None = None
+    state: FinalPrState
+    ci_done: int | None = None
+    ci_total: int | None = None
+    branch: str | None = None
