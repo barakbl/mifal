@@ -11,6 +11,7 @@ from typing import Any
 from engine_stubs import wait_for
 from sqlmodel import Session
 from test_stacked_runs import UMBRELLA, Clone, git, make, remote, row, settle, umbrella
+from timing import limit
 
 
 from mifal import board as board_mod
@@ -426,6 +427,8 @@ async def _final_pr_ready(h: Any, clone: Clone, a: int, b: int):
     assert await integration.advance(h.rt, UMBRELLA) == "merging"
     await idle(h)
     assert integration.phase_of(h.engine, UMBRELLA) == "merging"
+    # the review run the runtime starts for the final PR must be over: it would rewrite the record after the edit
+    await h.rt.run_until_idle(limit(30), background=True)
     rec = _edit_runs(h, status="succeeded")
     return h.gh.find_pr(BRANCH), rec
 
