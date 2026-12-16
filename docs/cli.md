@@ -15,7 +15,7 @@ options:
   --trace           Also print tool-call summaries (at most one line every 2 s).
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
 output: text lines, one per change of the run
-exit: 0 run succeeded, 1 run failed or was cancelled, 3 mifal serve not reachable, 4 no such repo or issue, 130 interrupted
+exit: 0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo
 example: mifal issue watch 42 --trace

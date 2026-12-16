@@ -962,7 +962,7 @@ def issue_status(
 
 
 @issue_app.command("watch")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled, 3 mifal serve not reachable, 4 no such repo or issue, 130 interrupted")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
 def issue_watch(
     number: IssueArg,
     trace: Annotated[bool, typer.Option("--trace", help="Also print tool-call summaries (at most one line every 2 s).")] = False,
