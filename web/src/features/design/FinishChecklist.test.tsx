@@ -26,4 +26,15 @@ describe('FinishChecklist', () => {
     expect(q).toHaveClass('cl-item')
     expect(screen.getByTestId('cl-screens')).toHaveTextContent('Screens approved 1/2')
   })
+  it('shows screens and screenshots as pending, not 0/0 or done, before any screens exist', () => {
+    show({ ...ready, screensDone: 0, screensTotal: 0, hasOption: false })
+    for (const id of ['cl-screens', 'cl-shots']) {
+      const el = screen.getByTestId(id)
+      expect(el).toHaveAttribute('data-pending', 'true')
+      expect(el).toHaveAttribute('data-done', 'false')
+      expect(el).not.toHaveTextContent('0/0')
+      expect(el).not.toHaveTextContent('Fix')
+    }
+    expect(screen.getByTestId('cl-screens')).toHaveTextContent('Screens: after you pick an option')
+  })
 })

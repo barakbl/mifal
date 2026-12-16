@@ -64,3 +64,43 @@ describe('layoutMap', () => {
     expect(block.count).toBe(12)
   })
 })
+
+describe('layoutMap frames follow saved positions', () => {
+  const notes = [HUB, ...many(12)]
+  const auto = layoutMap(notes)
+  const inside = (f: { x: number; y: number; w: number; h: number }, id: string, l: ReturnType<typeof layoutMap>) => {
+    const p = l.positions[id]
+    const b = BOX[l.sizes[id]]
+    return p.x >= f.x && p.y >= f.y + 48 && p.x + b.w <= f.x + f.w && p.y + b.h <= f.y + f.h
+  }
+  const target = notes[3]
+
+  it('keeps a note saved far outside the grid inside its frame', () => {
+    const l = layoutMap(notes, { [target.id]: { x: 5000, y: -4000 } })
+    const frame = l.blocks.find((b) => b.cluster === target.cluster)!
+    for (const n of notes.filter((x) => x.cluster === target.cluster)) expect(inside(frame, n.id, l)).toBe(true)
+    expect(frame.y + 48).toBeLessThanOrEqual(-4000)
+    expect(frame.w).toBeGreaterThan(auto.blocks.find((b) => b.cluster === target.cluster)!.w)
+  })
+
+  it('shrinks and grows with the notes', () => {
+    const a = auto.blocks.find((b) => b.cluster === target.cluster)!
+    const peers = notes.filter((x) => x.cluster === target.cluster)
+    const tight = Object.fromEntries(peers.map((n) => [n.id, { x: 0, y: 0 }]))
+    const t = layoutMap(notes, tight).blocks.find((b) => b.cluster === target.cluster)!
+    expect(t.w).toBeLessThan(a.w)
+    const far = layoutMap(notes, { ...tight, [peers[0].id]: { x: 3000, y: 3000 } }).blocks.find((b) => b.cluster === target.cluster)!
+    expect(far.w).toBeGreaterThan(t.w)
+    expect(far.h).toBeGreaterThan(t.h)
+  })
+
+  it('leaves the other clusters and the counts alone', () => {
+    const l = layoutMap(notes, { [target.id]: { x: 5000, y: -4000 } })
+    for (const b of l.blocks) {
+      const o = auto.blocks.find((x) => x.cluster === b.cluster)!
+      expect(b.count).toBe(o.count)
+      if (b.cluster !== target.cluster) expect(b).toEqual(o)
+    }
+    expect(layoutMap(notes, {})).toEqual(auto)
+  })
+})

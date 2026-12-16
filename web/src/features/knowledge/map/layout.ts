@@ -6,6 +6,18 @@ const CELL_W = 280
 const CELL_H = 124
 const LABEL_H = 48
 const GAP = 60
+const PAD = 20
+
+export interface Rect { x: number; y: number; w: number; h: number }
+
+/** the frame around some boxes: their bounding box plus padding, with room for the label above */
+export function frameOf(rects: Rect[]): Rect {
+  const x0 = Math.min(...rects.map((r) => r.x))
+  const y0 = Math.min(...rects.map((r) => r.y))
+  const x1 = Math.max(...rects.map((r) => r.x + r.w))
+  const y1 = Math.max(...rects.map((r) => r.y + r.h))
+  return { x: x0 - PAD, y: y0 - LABEL_H, w: x1 - x0 + 2 * PAD, h: y1 - y0 + LABEL_H + PAD }
+}
 
 export interface ClusterBlock { cluster: Cluster; x: number; y: number; w: number; h: number; count: number }
 export interface MapLayout {
@@ -64,6 +76,12 @@ export function layoutMap(notes: BrainMapNote[], saved: Record<string, BrainMapP
   for (const n of notes) {
     const s = saved[n.id]
     if (s) positions[n.id] = s
+  }
+  // a frame follows its notes once one of them was moved; the others keep the automatic frame
+  for (const b of blocks) {
+    const list = groups.get(b.cluster)!
+    if (!list.some((n) => saved[n.id])) continue
+    Object.assign(b, frameOf(list.map((n) => ({ ...positions[n.id], w: BOX[sizes[n.id]].w, h: BOX[sizes[n.id]].h }))))
   }
   return { positions, sizes, blocks }
 }

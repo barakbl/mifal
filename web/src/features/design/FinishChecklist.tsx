@@ -1,6 +1,6 @@
 // "Before Finish": what is still missing, always visible. Each item links to the step where it is fixed.
 import { useState } from 'react'
-import { CheckIcon, ChevronDownIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, ClockIcon, TriangleAlertIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { cn } from '@/lib/utils'
 import type { ChecklistItem } from './studioSteps'
@@ -30,14 +30,16 @@ export function FinishChecklist({ items, hrefFor }: { items: ChecklistItem[]; hr
           {items.map((it) => (
             <li key={it.id}>
               <Link
-                to={hrefFor(it)} data-action="nav" data-testid={`cl-${it.id}`} data-done={it.done}
+                to={hrefFor(it)} data-action="nav" data-testid={`cl-${it.id}`} data-done={it.done} data-pending={it.pending ?? false}
                 className="cl-item flex min-h-11 items-center gap-2 rounded-lg px-1.5 py-1.5 text-sm outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
               >
                 {it.done
                   ? <CheckIcon className="size-4 shrink-0 text-status-ok-text" aria-hidden />
-                  : <TriangleAlertIcon className="size-4 shrink-0 text-status-warn-text" aria-hidden />}
+                  : it.pending
+                    ? <ClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    : <TriangleAlertIcon className="size-4 shrink-0 text-status-warn-text" aria-hidden />}
                 <span className="min-w-0 flex-1">{it.label}</span>
-                {!it.done && <span className="shrink-0 text-xs font-medium text-brand">Fix ›</span>}
+                {!it.done && !it.pending && <span className="shrink-0 text-xs font-medium text-brand">Fix ›</span>}
               </Link>
             </li>
           ))}

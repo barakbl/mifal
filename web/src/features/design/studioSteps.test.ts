@@ -76,4 +76,12 @@ describe('checklistItems', () => {
     ])
     expect(items.find((i) => i.id === 'screens')?.label).toBe('Screens approved 1/3')
   })
+  it('with no screens yet, screens and screenshots are pending, not 0/0 or done', () => {
+    for (const hasOption of [false, true]) {
+      const items = checklistItems({ ...ready, hasOption, screensDone: 0, screensTotal: 0 })
+      const rows = items.filter((i) => i.id === 'screens' || i.id === 'shots')
+      expect(rows.every((i) => !i.done && i.pending && !i.label.includes('0/0'))).toBe(true)
+      expect(rows[0].label).toBe(hasOption ? 'Screens: building' : 'Screens: after you pick an option')
+    }
+  })
 })
