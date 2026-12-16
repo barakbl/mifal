@@ -236,7 +236,9 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
     ran: set[str] = set()
     for argv, expected in _cases(local, vault):
         result = runner.invoke(app, [*argv, "--json"])
-        assert result.exit_code == 0, (argv, result.stdout, result.stderr)
+        # doctor exits 1 when a check fails, and that depends on the machine running the test
+        allowed = (0, 1) if argv[0] == "doctor" else (0,)
+        assert result.exit_code in allowed, (argv, result.stdout, result.stderr)
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
