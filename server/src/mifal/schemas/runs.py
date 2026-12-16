@@ -599,11 +599,14 @@ class ActivationError(BaseModel):
 
 
 class DoctorCheck(BaseModel):
-    id: str  # "git" | "repo" | "gh" | "gh_auth" | "sdk" | "claude_auth" | "workflow" | "disk"
+    id: str  # stable: "git" | "gh" | "gh_auth" | "uv" | "node" | "npm" | "claude" | "path" | "mifal_home" | "server" | "port" | "repo" | "sdk" | ...
     label: str
     status: Literal["ok", "warn", "error"]
     detail: str
     fix: str | None = None  # a command or short instruction
+    #: the fix needs a person (a browser login, a password, a choice): an agent hands it over, never runs it
+    fix_needs_person: bool = False
+    docs: str | None = None  # the troubleshooting page for this check id
 
 
 class DoctorReport(BaseModel):

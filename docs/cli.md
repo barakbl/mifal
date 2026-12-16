@@ -133,3 +133,26 @@ toolchain or binary to build and update. Textual (a Python TUI framework) is imp
 other command starts slower. A Rust CLI would need its own HTTP client and models kept in step with the API, and its
 own install path; its faster startup does not matter for a long-lived full-screen app, and the other commands are
 already quick. Textual is a normal dependency: after upgrading, reinstall the tool (`uv tool install --reinstall`).
+
+## `mifal doctor --json`
+
+`mifal doctor --json` prints every check and the command that fixes a failure, so an agent can loop: run doctor, apply
+the fixes, run it again. It exits 0 when no check failed and 1 otherwise (a warning counts as passing).
+
+```json
+{"schema": 1, "ok": false, "checks": [
+  {"id": "gh_auth", "ok": false, "detail": "gh is installed but not logged in",
+   "fix": "gh auth login", "fix_needs_person": true,
+   "docs": "https://barakbl.github.io/mifal/agents/troubleshooting.md#gh_auth"}]}
+```
+
+- `fix` is a command, or `null`. `fix_needs_person: true` means a person must do it (a browser login, a password,
+  a choice): hand it over, do not run it.
+- Order: `git`, `gh`, `gh_auth`, `uv`, `node` (20 or newer), `npm`, `claude`, `path` (`~/.local/bin`), `mifal_home`,
+  `server` (its URL is in `detail`), `port`, then `github_transport`, `sdk`, `claude_auth`, `agent_shell`, `tailscale`
+  (only when on). With `--repo` the repo checks follow: `repo`, `workflow`, `disk`, `merge_tests`, `tests_in`.
+- Fixes follow the OS: `brew install X` where brew exists, else `sudo apt-get install -y X` (needs a person: sudo).
+- A failing check has no `fix` only when the machine has neither brew nor apt-get; `detail` then says so.
+- `server` fails when `mifal serve` is down (fix: `mifal serve`). `port` fails only when another program holds the
+  configured port.
+- An unknown `--repo` still exits 4, with the message on stderr.

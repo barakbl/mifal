@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import threading
@@ -677,20 +678,22 @@ def _print_report(checks: list[Any]) -> None:
     for c in checks:
         typer.echo(f"{_STATUS_MARK[c.status]}  {c.label.ljust(width)}  {c.detail}")
         if c.fix and c.status != "ok":
-            typer.echo(f"       {' ' * width}  fix: {c.fix}")
+            who = "  (needs a person)" if c.fix_needs_person else ""
+            typer.echo(f"       {' ' * width}  fix: {c.fix}{who}")
 
 
 @app.command()
-@doc(changes="nothing (read-only)", needs="", output="text: one line per check, with a fix line for each failing one", example="mifal doctor --repo owner-name", exit="0 all checks pass, 1 a check failed, 4 no such repo")
+@doc(changes="nothing (read-only)", needs="", output="text: one line per check, with a fix line for each failing one; --json: {schema, ok, checks: [{id, ok, detail, fix, fix_needs_person, docs}]}", example="mifal doctor --json", exit="0 all checks pass, 1 a check failed, 4 no such repo")
 def doctor(
     repo: Annotated[Optional[str], typer.Option("--repo", "-r", help="Also check this repo.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print every check with its result and fix command as JSON.")] = False,
     home: HomeOpt = None,
 ) -> None:
     """Check that this machine (and with --repo, that repo) is ready to run workflows."""
     from . import doctor as doctor_mod
 
     h = _open_home(home)
-    machine = doctor_mod.run_machine()
+    machine = doctor_mod.run_local(h.root)
     checks = list(machine.checks)
     ok = machine.ok
     if repo:
@@ -716,7 +719,14 @@ def doctor(
         seen = {c.id for c in checks}
         checks += [c for c in report.checks if c.id not in seen]
         ok = ok and report.ok
-    _print_report(checks)
+    if as_json:
+        typer.echo(json.dumps({"schema": 1, "ok": ok, "checks": [
+            {"id": c.id, "ok": c.status != "error", "detail": c.detail, "fix": c.fix,
+             "fix_needs_person": c.fix_needs_person, "docs": c.docs}
+            for c in checks
+        ]}))
+    else:
+        _print_report(checks)
     if not ok:
         raise typer.Exit(1)
 
