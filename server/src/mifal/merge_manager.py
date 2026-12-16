@@ -715,7 +715,8 @@ def _decide(
     elif verified != pr.head_sha:
         return _mismatch(gh, engine, out, number, pr, verified), False
     try:
-        gh.merge_pr(pr_number, rules.method, sha=expected_head or pr.head_sha)  # never a commit nobody checked
+        title = f"{pr.title.strip()} (#{pr_number})" if (pr.title or "").strip() else None  # GitHub's own squash format
+        gh.merge_pr(pr_number, rules.method, sha=expected_head or pr.head_sha, title=title)  # never a commit nobody checked
     except GitHubError as exc:
         if "HTTP 409" in str(exc):  # GitHub: the head moved between the check and the merge
             return _mismatch(gh, engine, out, number, pr, verified or "", moved=True), False

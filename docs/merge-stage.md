@@ -24,7 +24,9 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   per main commit. When no Fix can start, the card is Can't merge: "moving onto main conflicts in ...", with Send back.
 - **What the turn does,** holding the line until it ends: rebase onto `origin/<base>` (the Coder resolves conflicts);
   the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
-  wait for CI (`required_checks`); merge. The turn ends at the merge. On a board with a Prod verify node it ends after
+  wait for CI (`required_checks`); merge. mifal sets the squash (and merge-commit) title itself to `<PR title> (#n)`,
+  GitHub's own format, whatever the repo's default-message setting; a `rebase` merge keeps the commits and sends no
+  title. The `(#n)` suffix is what "which PR moved the base" reads. The turn ends at the merge. On a board with a Prod verify node it ends after
   Verifying (`docs/prod.md`): the merged PR keeps the turn until its verify run is over (`Runtime.verify_turns`).
 - **Failing tests in the turn.** Failed targeted tests are rerun once (only the failed tests when their ids can be read
   from the output); a pass is recorded as a flake. A failing CI test job is rerun once per head (`CiRecovery`). If they

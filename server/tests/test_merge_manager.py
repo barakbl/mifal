@@ -223,6 +223,28 @@ def test_rules_can_make_every_level_auto_or_review(live):
     live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "auto"}, "method": "merge"})
     assert merge(live) == {14: "merged"}
     assert f"merge_pr {pr} merge" in fake(live).state.calls
+    assert fake(live).merge_titles[pr] == f"T14 (#{pr})"
+
+
+def test_a_squash_merge_sends_the_pr_title_with_its_number(live):
+    pr = seed(live, 16, "low")
+    assert merge(live) == {16: "merged"}
+    assert fake(live).merge_titles[pr] == f"T16 (#{pr})"
+
+
+def test_a_rebase_merge_sends_no_title(live):
+    pr = seed(live, 17, "low")
+    live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "auto"}, "method": "rebase"})
+    assert merge(live) == {17: "merged"}
+    assert fake(live).merge_titles[pr] is None
+
+
+def test_an_empty_pr_title_sends_no_title(live):
+    pr = seed(live, 18, "low")
+    with fake(live)._mutate() as s:
+        next(p for p in s.prs if p.number == pr).title = ""
+    assert merge(live) == {18: "merged"}
+    assert fake(live).merge_titles[pr] is None
 
 
 def test_conflict_is_never_merged_even_when_reviewed(live):
@@ -286,7 +308,7 @@ def test_mergeable_unknown_is_retried_then_reported(live, monkeypatch):
 def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     seed(live, 21, "low")
 
-    def refuse(self, number, method="squash", sha=None):
+    def refuse(self, number, method="squash", sha=None, title=None):
         raise GitHubError("GitHub returned HTTP 405: not mergeable")
 
     monkeypatch.setattr(type(fake(live)), "merge_pr", refuse)
