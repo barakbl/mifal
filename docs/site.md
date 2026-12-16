@@ -9,11 +9,11 @@ https://barakbl.github.io/mifal/ (see Hosting).
 
 | File | What |
 |---|---|
-| `index.html` | the page: hero, how it works (inline SVG), features, screenshot gallery, install, footer |
+| `index.html` | the page: hero with numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, screenshot gallery, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons and the lightbox (a native `<dialog>`); without JS the code is selectable and each screenshot links to its image |
 | `favicon.svg` | the icon |
-| `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard` and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
+| `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard`, `brainmap` (the Knowledge map, grouped by note type), `studio` (the design studio's Build step), `manager` (a board manager proposal in the Inbox), `daily` (a finished daily), `toggles` (the Toggles page), `triage` (one ticket's triage screen with Haiku's suggestion), `net` (a safety net mid-run) and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
 
 The page shows the light or dark image that matches the visitor's theme (`<picture>` with a `prefers-color-scheme`
 source). The install commands are the ones in the README's Install and Usage blocks;
@@ -30,7 +30,7 @@ Opening `public/index.html` directly works too.
 ## Refresh the screenshots
 
 ```sh
-scripts/site-screenshots.sh           # rewrites public/img/*, about a minute
+scripts/site-screenshots.sh           # rewrites public/img/*, about five minutes
 ```
 
 The script builds the web UI, starts mifal in **fake mode** (fake GitHub and fake agents, no network, no cost) on a
@@ -38,8 +38,13 @@ throwaway home with a demo repo (`acme/orbit`, invented tickets and authors), br
 (five running in the Planner and Coder steps, one queued, the rest waiting in Backlog), and saves 1440 px desktop and 390 px phone shots, light and dark,
 with Playwright (`web/e2e/site-shots.ts`). It never touches `~/.mifal` or `.sandbox*`, and it refuses to save a shot
 whose page text contains the home folder, the user name or `/Users/`. The merge-line shot draws a rewritten board response over the real board, since fake mode runs no real merge
-stage. Everything on screen comes from the seed in
-`site-shots.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
+stage. The second set (`site-extras.ts`) is set up after the first is saved: a brain vault with invented notes and
+usage records, a design ticket with two options built, a ticket whose Coder fails so the board manager proposes what
+to do (scripted in the fake agent), and a daily. Drawn over mocked answers in the browser: the two studio demos (the
+fake designer writes a bare page), the daily's texts (the fake agents say one fixed sentence), the inbox (the failed run's proposal first, and one of the three identical "PR waits for review" ones), the Triage page (fake mode stores no board suggestions), the
+Toggles page (its API proxies to a live service) and the safety net (a real net needs real coverage tools). The
+studio, toggles and net shots are as tall as their page (up to 1400 px). Everything on screen comes from the seed in
+`site-shots.ts` and `site-extras.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
 `release` workflow later.
 
 ## Quality bar
@@ -54,8 +59,9 @@ npx lighthouse http://127.0.0.1:8931/index.html --preset=desktop --view
 npx lighthouse http://127.0.0.1:8931/index.html --view
 ```
 
-Last measured (Lighthouse, headless Chrome, after the phone nav and lightbox controls): 100 / 100 / 100 / 100 for
-performance, accessibility, best practices and SEO, on both desktop and mobile. A cold first desktop run once gave a
+Last measured (Lighthouse, headless Chrome, 16 Dec 2026, after the Triage, Studio, manager, brain, safety net, toggles and
+under-the-hood sections): 100 / 100 / 100 / 100 for performance, accessibility, best practices and SEO on desktop, and
+99 / 100 / 100 / 100 on mobile. A cold first desktop run once gave a
 performance score of 69; three reruns gave 100 each, so report the median of three.
 
 ## Phones

@@ -158,6 +158,69 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 .features h3 { margin: 1rem 0 0; font-size: 1.05rem; letter-spacing: -0.01em; }
 .features p { margin: 0.4rem 0 0; color: var(--muted-foreground); font-size: 0.95rem; }
 
+/* numbers under the hero: mifal on its own repo */
+.stats-card { margin: clamp(2rem, 5vw, 3rem) auto 0; max-width: 64rem; padding: 1.25rem clamp(1rem, 3vw, 1.75rem); border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.6); background: var(--card); text-align: start; }
+.stats-lead { margin: 0; font-weight: 600; }
+.stats { margin: 1rem 0 0; display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
+.stats div { display: flex; flex-direction: column-reverse; gap: 0.15rem; padding-inline-start: 0.85rem; border-inline-start: 2px solid var(--brand); }
+.stats dd { margin: 0; font-family: var(--mono); font-size: clamp(1.5rem, 3.4vw, 2rem); font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stats dt { color: var(--muted-foreground); font-size: 0.85rem; line-height: 1.35; }
+.stats-note { margin: 1rem 0 0; color: var(--muted-foreground); font-size: 0.8rem; }
+
+/* a list next to a screenshot; stacks on narrow screens */
+.split { margin-block-start: 2.5rem; display: grid; gap: 2rem; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+@media (max-width: 60rem) { .split { grid-template-columns: minmax(0, 1fr); } }
+.split .lede { margin-block-start: 0; }
+.feature-shot { margin: 0; position: sticky; inset-block-start: 5rem; }
+@media (max-width: 60rem) { .feature-shot { position: static; } }
+.feature-shot .shot img { aspect-ratio: auto; object-fit: contain; }
+.feature-shot figcaption { margin-block-start: 0.6rem; color: var(--muted-foreground); font-size: 0.88rem; }
+
+.stages { counter-reset: st; list-style: none; margin: 0; padding: 0; display: grid; gap: 1.1rem; }
+.stages li { counter-increment: st; display: grid; grid-template-columns: 2rem 1fr; gap: 0 0.9rem; }
+.stages li::before { content: counter(st, decimal-leading-zero); grid-row: span 2; font-family: var(--mono); font-size: 0.85rem; font-weight: 650; color: var(--brand); padding-block-start: 0.15rem; }
+.stages h3 { margin: 0; font-size: 1.02rem; }
+.stages p { margin: 0.25rem 0 0; color: var(--muted-foreground); font-size: 0.94rem; }
+
+.timeline { list-style: none; margin: 2.25rem 0 0; padding: 0; display: grid; gap: 0; max-width: 52rem; }
+.timeline li { position: relative; display: grid; grid-template-columns: 5.5rem 1fr; gap: 1.25rem; padding-block: 0 1.4rem; }
+.timeline li::before { content: ""; position: absolute; inset-block: 0.55rem 0; inset-inline-start: 6.1rem; border-inline-start: 1px dashed var(--border); }
+.timeline li:last-child::before { display: none; }
+.timeline .when { font-family: var(--mono); font-size: 0.8rem; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--brand); padding-block-start: 0.2rem; }
+.timeline p { margin: 0; padding-inline-start: 1rem; color: var(--muted-foreground); }
+@media (max-width: 36rem) {
+  .timeline li { grid-template-columns: 1fr; gap: 0.25rem; }
+  .timeline li::before { display: none; }
+  .timeline p { padding-inline-start: 0; }
+}
+
+.duo { margin-block-start: 2.5rem; display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
+.duo article { padding: 1.5rem; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); background: var(--card); display: flex; flex-direction: column; }
+.duo h3 { margin: 1rem 0 0; font-size: 1.15rem; letter-spacing: -0.01em; }
+.duo p { margin: 0.5rem 0 0; color: var(--muted-foreground); font-size: 0.95rem; }
+.duo .feature-shot { position: static; margin-block-start: auto; padding-block-start: 1.25rem; }
+
+.ticks { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; gap: 0.75rem; }
+.ticks li { position: relative; padding-inline-start: 1.6rem; color: var(--muted-foreground); font-size: 0.97rem; }
+.ticks li::before { content: ""; position: absolute; inset-inline-start: 0.1rem; inset-block-start: 0.55em; width: 0.6rem; height: 0.35rem; border-inline-start: 2px solid var(--brand); border-block-end: 2px solid var(--brand); rotate: -45deg; }
+.ticks strong { color: var(--foreground); }
+
+/* under the hood */
+.hood { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); border-block-start: 1px solid var(--border); }
+.hood li { padding: 1.25rem 1.25rem 1.25rem 0; border-block-end: 1px solid var(--border); }
+.hood h3 { margin: 0; font-family: var(--mono); font-size: 0.92rem; font-weight: 650; letter-spacing: -0.01em; }
+.hood p { margin: 0.4rem 0 0; color: var(--muted-foreground); font-size: 0.92rem; }
+.term { margin-block-start: 2.5rem; border-radius: calc(var(--radius) * 1.4); overflow: hidden; background: oklch(0.17 0.01 265); color: oklch(0.93 0.005 260); box-shadow: var(--shadow); border: 1px solid oklch(1 0 0 / 8%); }
+.term-title { margin: 0; padding: 0.6rem 1rem; font-family: var(--mono); font-size: 0.78rem; color: oklch(0.72 0.01 260); border-block-end: 1px solid oklch(1 0 0 / 8%); background: oklch(0.21 0.01 265); }
+.term pre { margin: 0; padding: 1.1rem 1.25rem; overflow-x: auto; font-size: 0.88rem; line-height: 1.65; }
+.term .c { color: oklch(0.65 0.02 260); }
+.term .p { color: oklch(0.78 0.13 275); user-select: none; }
+.term .k { color: oklch(0.78 0.13 275); }
+.term .s { color: oklch(0.82 0.12 150); }
+.duo .ticks { margin-block-start: 1rem; }
+.duo .ticks li { font-size: 0.93rem; }
+.duo + .term { margin-block-start: 1.25rem; }
+
 /* gallery */
 .gallery { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
 .gallery li.phone { grid-column: 1 / -1; }
@@ -224,3 +287,5 @@ footer p { margin: 0; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+kbd { display: inline-block; min-width: 1.4em; padding: 0 0.35em; border: 1px solid var(--border); border-block-end-width: 2px; border-radius: 0.3rem; background: var(--muted); color: var(--foreground); font: 600 0.8em/1.5 var(--mono); text-align: center; }
+.hood p code { overflow-wrap: anywhere; }

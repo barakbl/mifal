@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { chromium, type BrowserContext, type Page } from '@playwright/test'
+import { FAKE_AGENT_RULES, seedBrain, setupExtras, shootExtras, type Demo } from './site-extras.ts'
 
 const OUT = path.resolve(process.argv[2] ?? '../public/img')
 const WEB_DIST = path.resolve(process.cwd(), 'dist')
@@ -22,6 +23,7 @@ const AGENT = path.join(ROOT, 'agent.yaml')
 const REPO = 'orbit'
 const GH = { owner: 'acme', name: 'orbit' }
 const BOARD = `/r/${REPO}/w/default`
+const BRAIN_DIR = path.join(ROOT, 'brain')
 
 const ISSUES: [string, string, string[]][] = [
   ['Add a search box to the orbit list', 'Filter the list by name as you type and keep the filter in the URL.', ['enhancement', 'ui']],
@@ -104,7 +106,7 @@ function seed() {
     AGENT,
     `defaults: {delay_s: 0.3, cost_usd: 0.04, turns: 6}
 responses:
-  - match: {issue: 1, role: coder}
+${FAKE_AGENT_RULES}  - match: {issue: 1, role: coder}
     delay_s: 3600
   - match: {issue: 2, role: coder}
     delay_s: 3600
@@ -124,6 +126,7 @@ responses:
   execFileSync('uv', ['run', 'mifal', 'repo', 'add', REPO_DIR, '--id', REPO, '--no-explore', '--home', HOME], { cwd: SERVER, stdio: 'inherit', env })
   // The origin is a local bare repo, which carries no GitHub slug: name it as an override (as the e2e setup does).
   fs.appendFileSync(path.join(REPO_DIR, '.mifal', 'config.yaml'), `runtime:\n  repo: ${slug}\n  max_concurrent: 5\n`)
+  seedBrain({ server: SERVER, brainDir: BRAIN_DIR, slug, home: HOME })
 }
 
 async function startServer(port: number): Promise<ChildProcess> {
@@ -131,7 +134,7 @@ async function startServer(port: number): Promise<ChildProcess> {
     cwd: SERVER, stdio: 'ignore', detached: true,
     env: {
       ...process.env, MIFAL_WEB_DIST: WEB_DIST, MIFAL_FAKE: '1', MIFAL_HOME: HOME, MIFAL_FAKE_AGENT: AGENT, MIFAL_POLL_INTERVAL_S: '1',
-      MIFAL_CLAUDE_DIR: path.join(ROOT, 'claude'), MIFAL_BRAIN_DIR: path.join(ROOT, 'brain'),
+      MIFAL_CLAUDE_DIR: path.join(ROOT, 'claude'), MIFAL_BRAIN_DIR: BRAIN_DIR,
     },
   })
   child.unref()
@@ -178,6 +181,13 @@ async function main() {
         return running ? c?.run?.status === 'running' : !!c?.run && c.run.status !== 'running' && c.run.status !== 'queued' && kind !== 'ready'
       })
     }
+    // the tickets nobody starts wait in the board's Backlog (a new issue is untriaged until a board claims it)
+    for (const n of [9, 10, 11, 12]) {
+      await until(`#${n} in the Backlog`, async () => {
+        await post(`/issues/${n}/move`, { to: 'backlog', workflow: 'default' })
+        return (await board()).cards.some((c) => c.number === n)
+      }, 60_000)
+    }
     // #4 and #5 run to the end; only then do the others start (the concurrency cap)
     for (const n of [4, 5]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
     await until('the first demo runs to finish', () => settled([4, 5], false), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
@@ -219,6 +229,25 @@ async function main() {
     } finally {
       await card.close()
     }
+
+    // the second set (brain map, design studio, manager, daily): set up only now, since it adds tickets and runs
+    const demo: Demo = { base, api, repo: REPO, repoDir: REPO_DIR, home: HOME, brainDir: BRAIN_DIR, server: SERVER, slug: `${GH.owner}/${GH.name}`, until }
+    const { daily } = await setupExtras(demo)
+    const extras = await chromium.launch()
+    try {
+      for (const scheme of ['light', 'dark'] as const) {
+        const ctx = await extras.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, deviceScaleFactor: 1 })
+        try {
+          await quiet(ctx)
+          const page = await ctx.newPage()
+          await shootExtras(page, demo, scheme, daily, save, settle)
+        } finally {
+          await ctx.close()
+        }
+      }
+    } finally {
+      await extras.close()
+    }
   } finally {
     stopServer(server)
     fs.rmSync(ROOT, { recursive: true, force: true })
@@ -227,7 +256,7 @@ async function main() {
 
 /** No update banner (it names this checkout's branch) and no "verify this repo" hint: neither says anything about mifal. */
 async function quiet(ctx: BrowserContext) {
-  await ctx.addInitScript(`localStorage.setItem('mifal:verify-banner-dismissed:${REPO}', '1')`)
+  await ctx.addInitScript(`localStorage.setItem('mifal:verify-banner-dismissed:${REPO}', '1'); localStorage.setItem('mifal.design.tour', 'done')`)
   await ctx.route('**/api/update', (route) => route.fulfill({ json: { status: 'current' } }))
 }
 
