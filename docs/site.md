@@ -24,6 +24,8 @@ The page shows the light or dark image that matches the visitor's theme (`<pictu
 source). The install commands are the ones in the README's Install and Usage blocks;
 `server/tests/test_site.py` fails when they drift apart.
 
+The install card "Ask Claude to install it" comes first in `#install` (the one-line prompt, copied by its button), then "Or install by hand"; the hero has an "Install with Claude" button and the footer links `agents/install.md` and `llms.txt`.
+
 ## Regenerate `agents/cli.md`
 
 ```sh

@@ -257,6 +257,13 @@ dialog.lightbox::backdrop { background: oklch(0.1 0.01 260 / 72%); -webkit-backd
 /* install */
 .reqs { list-style: none; padding: 0; margin: 1.75rem 0 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .reqs li { padding: 0.35rem 0.85rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 0.9rem; }
+.ask-card { margin: 2rem 0 0; max-width: 46rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.ask-card h3 { margin: 0 0 0.4rem; font-size: 1.1rem; }
+.ask-card p { margin: 0 0 0.9rem; color: var(--muted-foreground); font-size: 0.93rem; }
+.ask-card .code pre { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline-end: 1.1rem; padding-block-end: 3.9rem; }
+.ask-card .code pre::before { content: none; }
+.ask-card .copy { inset-block-start: auto; inset-block-end: 0.5rem; translate: none; }
+.or { margin: 2.25rem 0 0; font-size: 1.1rem; }
 .install-steps { list-style: none; counter-reset: i; padding: 0; margin: 2rem 0 0; display: grid; gap: 1.25rem; max-width: 46rem; }
 .install-steps > li { counter-increment: i; display: grid; grid-template-columns: 2rem 1fr; gap: 0 1rem; align-items: start; }
 .install-steps > li::before { content: counter(i); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--border); background: var(--card); font-weight: 700; font-size: 0.9rem; }
