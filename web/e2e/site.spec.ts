@@ -65,7 +65,7 @@ test('the phone screenshot keeps its own aspect ratio', async ({ page }) => {
   expect(Math.abs(r.shown - r.natural)).toBeLessThan(0.02)
 })
 
-const PROMPT = 'Install mifal for me: follow https://barakbl.github.io/mifal/agents/install.md'
+const PROMPT = 'Install mifal for me: follow https://mifal.app/agents/install.md'
 
 test('the Ask Claude card copies the exact prompt and the hero jumps to it', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
