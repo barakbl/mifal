@@ -225,6 +225,78 @@ async def open_quarantine_pr(rt: Any, git: Any, hub: Any, test_id: str) -> int |
         return None
 
 
+async def _comment(hub: Any, number: int, body: str) -> None:
+    try:
+        await asyncio.to_thread(hub.create_comment, number, body)
+    except GitHubError as exc:
+        log.warning("merge: comment on #%s failed: %s", number, exc)
+
+
+def _brain_note(env: Any, row: Any) -> None:
+    """A raw note for the librarian: agents learn that this test is flaky. Never raises."""
+    try:
+        from .runtime import librarian
+
+        title, body = flaky.brain_note(row)
+        repo = librarian.repo_name(env)
+        librarian.vault_of(env).write_raw("memory", title, body, repo=repo)
+        env.bus.brain()
+        librarian.schedule(env, repo)
+    except Exception:  # noqa: BLE001 - the brain never fails the stage
+        log.exception("merge: could not write the brain note of %s", row.test_id)
+
+
+async def _quarantine(engine: Any, hub: Any, rt: Any, pr_git: Any, test_id: str, ticket: int | None) -> None:
+    """The marker goes to the repo in a small mifal PR of its own, which the person merges. The registry flips to
+    `quarantined` (the targeted tests then skip the test) only once that PR exists; without one it stays `active`
+    and the next flake tries again."""
+    pr = await open_quarantine_pr(rt, pr_git, hub, test_id)
+    if pr is None:
+        if ticket:
+            await _comment(hub, ticket, f"`{test_id}` should be quarantined, but mifal could not open the PR that "
+                                        "adds the marker. Add `@pytest.mark.quarantine` by hand; mifal tries again "
+                                        "at the next flake.")
+        return
+    if not await asyncio.to_thread(flaky.quarantine, engine, test_id):
+        return
+    if ticket:
+        await _comment(
+            hub, ticket, f"`{test_id}` failed both attempts of the CI job twice in a week and passed on a rerun of the "
+                         f"same commit, so it is quarantined: the marker is in PR #{pr}. Once it merges the test no "
+                         "longer blocks merges and runs in the non-blocking quarantine step of CI. "
+                         f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
+
+
+async def record_ci_flake(
+    engine: Any, hub: Any, rt: Any, git: Any, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
+    both: bool, excerpt: str = "", run: str = "", step: str = "", label: str | None = None,
+    attention: Any = None, brain_env: Any = None, git_for_pr: Any = None, tickets: Any = None,
+) -> None:
+    """One flake seen in CI: record it, then the brain note, the fix ticket when due, a comment on an open one, and the
+    quarantine when due. Shared by the merge stage and the run's CI step (#1006) so the two cannot drift apart.
+    `rt` opens the tickets and the quarantine PR (`rt.paths`, `rt.git`); `git_for_pr` gives the git the PR is made with.
+    `tickets(ids)` (the run's `env.flake_tickets`) opens the due ticket where `rt` cannot move issues."""
+    test_id = flaky.clean_id(test_id)
+    rec = await asyncio.to_thread(
+        flaky.record_flake, engine, test_id, pr=pr, head=head, run_url=run_url, source=source,
+        both_attempts_failed=both, excerpt=excerpt, run=run, step=step)
+    if not rec.added:
+        return
+    if rec.new and brain_env is not None:
+        await asyncio.to_thread(_brain_note, brain_env(), rec.row)
+    if tickets is not None:
+        await tickets([test_id])
+    elif await asyncio.to_thread(flaky_tickets.claim_due, engine, git, test_id, None, attention):
+        await flaky_tickets.open_fix_ticket(engine, hub, rt, test_id, excerpt)
+    if rec.row.fix_ticket and not rec.new:
+        where = f"on PR #{pr}, " if pr else "on main, "
+        await _comment(hub, rec.row.fix_ticket, f"`{test_id}` flaked again ({label or source}) {where}"
+                                                f"`{head[:7]}`" + (f": {run_url}" if run_url else "") + ".")
+    fresh = await asyncio.to_thread(flaky.get, engine, test_id)
+    if fresh is not None and flaky.quarantine_due(fresh):
+        await _quarantine(engine, hub, rt, git_for_pr() if git_for_pr else git, test_id, fresh.fix_ticket or None)
+
+
 class CiRecovery:
     def __init__(self, stage: "MergeStage") -> None:
         self.s = stage
@@ -332,70 +404,13 @@ class CiRecovery:
             bus.attention()
 
     async def _flake(self, test_id: str, head: str, run_url: str, source: str, both: bool, excerpt: str = "") -> None:
-        test_id = flaky.clean_id(test_id)
-        rec = await asyncio.to_thread(
-            flaky.record_flake, self.engine, test_id, pr=self.s.req.pr, head=head, run_url=run_url, source=source,
-            both_attempts_failed=both, excerpt=excerpt)
-        if not rec.added:
-            return
-        if rec.new:
-            await asyncio.to_thread(self._brain_note, rec.row)
-        git = getattr(getattr(self.s.rt, "ports", None), "git", None)
-        if await asyncio.to_thread(flaky_tickets.claim_due, self.engine, git, test_id, None, self._attention):
-            await self._open_fix_ticket(test_id, excerpt)
-        elif rec.row.fix_ticket and not rec.new:
-            where = f"on PR #{self.s.req.pr}, " if self.s.req.pr else "on main, "
-            await self._comment(rec.row.fix_ticket, f"`{test_id}` flaked again ({source}) {where}"
-                                                    f"`{head[:7]}`" + (f": {run_url}" if run_url else "") + ".")
-        fresh = await asyncio.to_thread(flaky.get, self.engine, test_id)
-        if fresh is not None and flaky.quarantine_due(fresh):
-            await self._quarantine(test_id, fresh.fix_ticket or None)
-
-    def _brain_note(self, row: Any) -> None:
-        """A raw note for the librarian: agents learn that this test is flaky. Never raises."""
-        try:
-            from .runtime import librarian
-
-            env = self.s.rt._exec_env()
-            title, body = flaky.brain_note(row)
-            repo = librarian.repo_name(env)
-            librarian.vault_of(env).write_raw("memory", title, body, repo=repo)
-            env.bus.brain()
-            librarian.schedule(env, repo)
-        except Exception:  # noqa: BLE001 - the brain never fails the stage
-            log.exception("merge: could not write the brain note of %s", row.test_id)
-
-    async def _open_fix_ticket(self, test_id: str, excerpt: str = "") -> bool:
-        """"Fix flaky test <id>" in Ready with low priority (`flaky_tickets.py`)."""
-        return await flaky_tickets.open_fix_ticket(self.engine, self.hub, self.s.rt, test_id, excerpt)
+        await record_ci_flake(
+            self.engine, self.hub, self.s.rt, getattr(getattr(self.s.rt, "ports", None), "git", None), test_id,
+            pr=self.s.req.pr, head=head, run_url=run_url, source=source, both=both, excerpt=excerpt,
+            attention=self._attention, brain_env=self.s.rt._exec_env, git_for_pr=lambda: self.s.git)
 
     async def _comment(self, number: int, body: str) -> None:
-        try:
-            await asyncio.to_thread(self.hub.create_comment, number, body)
-        except GitHubError as exc:
-            log.warning("merge: comment on #%s failed: %s", number, exc)
-
-    # ---- quarantine -----------------------------------------------------------------------
-
-    async def _quarantine(self, test_id: str, ticket: int | None) -> None:
-        """The marker goes to the repo in a small mifal PR of its own, which the person merges. The registry flips to
-        `quarantined` (the targeted tests then skip the test) only once that PR exists; without one it stays `active`
-        and the next flake tries again."""
-        pr = await self._quarantine_pr(test_id)
-        if pr is None:
-            if ticket:
-                await self._comment(ticket, f"`{test_id}` should be quarantined, but mifal could not open the PR that "
-                                            "adds the marker. Add `@pytest.mark.quarantine` by hand; mifal tries again "
-                                            "at the next flake.")
-            return
-        if not await asyncio.to_thread(flaky.quarantine, self.engine, test_id):
-            return
-        if ticket:
-            await self._comment(
-                ticket, f"`{test_id}` failed both attempts of the CI job twice in a week and passed on a rerun of the "
-                        f"same commit, so it is quarantined: the marker is in PR #{pr}. Once it merges the test no "
-                        "longer blocks merges and runs in the non-blocking quarantine step of CI. "
-                        f"It stays quarantined for at most {flaky.DEADLINE.days} days; this ticket's PR removes the marker.")
+        await _comment(self.hub, number, body)
 
     async def _quarantine_pr(self, test_id: str) -> int | None:
         return await open_quarantine_pr(self.s.rt, self.s.git, self.hub, test_id)
