@@ -21,7 +21,7 @@ https://barakbl.github.io/mifal/ (see Hosting).
 | `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard`, `brainmap` (the Knowledge map, grouped by note type), `studio` (the design studio's Build step), `manager` (a board manager proposal in the Inbox), `daily` (a finished daily), `toggles` (the Toggles page), `triage` (one ticket's triage screen with Haiku's suggestion), `net` (a safety net mid-run) and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
 
 The page shows the light or dark image that matches the visitor's theme (`<picture>` with a `prefers-color-scheme`
-source). The install commands are the ones in the README's Install and Usage blocks;
+source). The install commands are the ones in the README's Install and Use it blocks;
 `server/tests/test_site.py` fails when they drift apart.
 
 The install card "Ask Claude to install it" comes first in `#install` (the one-line prompt, copied by its button), then "Or install by hand"; the hero has an "Install with Claude" button and the footer links `agents/install.md` and `llms.txt`.
