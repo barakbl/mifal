@@ -109,6 +109,8 @@ class BriefContext:
     toggle: tuple[str, str] | None = None
     migration: bool = False
     migration_reason: str = ""
+    #: issue #987 (coder and reviewer steps): the files the latest plan lists
+    plan_files: list[str] = field(default_factory=list)
     #: issue #249 (reviewers): the "Where to look" block of the run so far, as Markdown
     where_to_look: str = ""
     #: the reviewers' `## Declared stubs` section (issue #532)
@@ -804,6 +806,34 @@ def _spec_rule_section(ctx: BriefContext) -> str:
     )
 
 
+_AGENT_SURFACE_PREFIXES = ("server/src/mifal/cli", "server/src/mifal/doctor", "public/agents/", "plugins/mifal/")
+
+
+def _touches_agent_surface(files: list[str]) -> bool:
+    """A plan file is the CLI, a doctor check, the agent docs or the mifal plugin."""
+    return any(f.lstrip("./").startswith(_AGENT_SURFACE_PREFIXES) for f in files)
+
+
+def _agent_friendly_section(ctx: BriefContext) -> str:
+    """#987: keep mifal agent-friendly. Only in mifal's own repo, only when the plan touches the CLI or agent docs."""
+    if ctx.role not in ("coder", "reviewer") or not _touches_agent_surface(ctx.plan_files) or not _is_mifal_repo(ctx):
+        return ""
+    items = (
+        "- a new or changed command declares `@doc(changes, needs, output, example)` and `exit`, has `--json` with "
+        "`schema`, uses the shared exit codes, and has `--dry-run` if it writes;\n"
+        "- its errors use the one-line `error: ... next: ...` form;\n"
+        "- `public/agents/cli.md` is regenerated (command in `docs/site.md`);\n"
+        "- a new concept is in `public/agents/concepts.md`, a new doctor check in `public/agents/troubleshooting.md` "
+        "(anchor equal to its `id`), a new command Claude would use in `plugins/mifal/skills/run/SKILL.md`."
+    )
+    if ctx.role == "reviewer":
+        return (
+            "## Agent-friendly\n\nThe plan touches the CLI or agent docs. Check that the change did all of this; each "
+            "miss is a `blocking` finding that names the command or the file:\n\n" + items
+        )
+    return "## Agent-friendly\n\nThe plan touches the CLI or agent docs. Before you finish:\n\n" + items + "\n\nThe tests (`test_cli_agent_help.py`, `test_cli_json.py`, `test_site_agents.py`) fail on a miss."
+
+
 def _migration_section(ctx: BriefContext) -> str:
     """The migration rules of the plan. "" when the plan flagged none."""
     if not ctx.migration or ctx.role not in ("coder", "reviewer"):
@@ -1446,6 +1476,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),
+            ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
             ("net", "Safety net", "runtime", ctx.net_section.strip()),
@@ -1468,6 +1499,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),
+            ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
             ("net", "Safety net", "runtime", ctx.net_section.strip()),

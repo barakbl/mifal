@@ -223,3 +223,14 @@ the fixes, run it again. It exits 0 when no check failed and 1 otherwise (a warn
 - `server` fails when `mifal serve` is down (fix: `nohup mifal serve >/dev/null 2>&1 &`, which starts it in the background and returns). `port` fails only when another program holds the
   configured port.
 - An unknown `--repo` still exits 4, with the message on stderr.
+
+## Adding a command
+
+Checklist for a new or changed command (the Coder and reviewer briefs carry the same list for tickets that touch the CLI):
+
+- [ ] `@doc(changes, needs, output, example)` and `exit` in `cli.py` (`test_cli_agent_help.py` names the missing field).
+- [ ] `--json` with `schema`, and the `output:` field names its shape (`test_cli_json.py`).
+- [ ] The shared exit codes; `--dry-run` if the command writes.
+- [ ] Errors in the one-line `error: ... next: ...` form.
+- [ ] Regenerate `public/agents/cli.md` with `scripts/agent-docs.sh` (`test_site_agents.py` fails on drift).
+- [ ] New concept: `public/agents/concepts.md`. New doctor check: `public/agents/troubleshooting.md` with an anchor equal to its `id`. New command Claude would use: `plugins/mifal/skills/run/SKILL.md`.

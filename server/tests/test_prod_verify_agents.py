@@ -145,6 +145,27 @@ def test_briefs_have_sections_only_when_needed(project, tmp_path: Path):
     assert "Behind a toggle:" not in prompt("planner")
 
 
+def test_agent_friendly_section_only_for_mifal_plans_that_touch_the_cli(project, tmp_path: Path):
+    from test_runner_brief import make_ctx  # noqa: PLC0415
+
+    ctx = make_ctx(project, tmp_path)
+    feat = project.root / "server" / "src" / "mifal" / "features.py"
+    feat.parent.mkdir(parents=True, exist_ok=True)
+    feat.write_text("")
+
+    def prompt(role: str, files: list[str]) -> str:
+        return build_brief(replace(ctx, role=role, plan_files=files)).prompt
+
+    for role in ("coder", "reviewer"):
+        text = prompt(role, ["server/src/mifal/cli.py"])
+        assert "## Agent-friendly" in text and "--dry-run" in text and "cli.md" in text
+        assert "## Agent-friendly" not in prompt(role, ["server/src/mifal/runtime/executor.py"])
+    assert "`blocking`" in prompt("reviewer", ["server/src/mifal/cli_help.py"]).split("## Agent-friendly")[1]
+    assert "## Agent-friendly" not in prompt("planner", ["server/src/mifal/cli.py"])
+    feat.unlink()
+    assert "## Agent-friendly" not in prompt("coder", ["server/src/mifal/cli.py"])
+
+
 def test_cleanup_ticket_brief_checks_the_smoke_spec(project, tmp_path: Path):
     from test_runner_brief import make_ctx  # noqa: PLC0415
 

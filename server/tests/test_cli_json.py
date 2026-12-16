@@ -71,9 +71,9 @@ def test_every_command_but_the_exempt_four_accepts_json_and_documents_it():
             assert not any("--json" in p.opts for p in cmd.params if hasattr(p, "opts")) or path == "phone-audit", path
             assert "json: not available:" in text, path
         else:
-            assert any("--json" in getattr(p, "opts", ()) for p in cmd.params), f"{path} has no --json"
+            assert any("--json" in getattr(p, "opts", ()) for p in cmd.params), f"`mifal {path}` has no --json: add the option, with a `schema` field in its output (docs/cli.md, Adding a command)"
             output = next(line for line in text.splitlines() if line.startswith("output:"))
-            assert "--json" in output, f"{path}: the output: line does not name its --json shape"
+            assert "--json" in output, f"`mifal {path}`: its `output:` agent help field does not name the --json shape; add it to its @doc(...)"
 
 
 def test_the_root_help_explains_json():
