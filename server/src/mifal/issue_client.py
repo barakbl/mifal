@@ -7,13 +7,17 @@ lines (`format_status`), previous run + current run -> lines (`diff_lines`), so 
 from __future__ import annotations
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, TextIO
+
+from . import cli_json
 from .runtime.states import is_cancelled_or_interrupted, is_finished
 
 #: at most one `--trace` line this often (seconds)
@@ -368,6 +372,7 @@ def watch(
     out: TextIO,
     *,
     trace: bool = False,
+    json_lines: bool = False,
     backoff: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0),
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -376,13 +381,40 @@ def watch(
 
     Returns 0 for `succeeded`, 1 for `failed`/`cancelled`, 4 when the server answers 404. Reconnects (with backoff) when the server or the
     stream drops, and follows a retry to the issue's new run.
+
+    `json_lines`: one JSON object per line instead of text, `{schema, event: "update", ticket, seq, status, at, message}` for
+    each change and a last `{schema, event: "end", ticket, seq, status, at}` (docs/cli.md).
     """
     ticket = str(number)
 
-    def emit(lines: list[str]) -> None:
+    def now() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def emit(lines: list[str], rec: dict[str, Any] | None = None) -> None:
+        rec = rec if rec is not None else prev
         for line in lines:
-            out.write(line + "\n")
+            if json_lines:
+                obj = {"schema": cli_json.SCHEMA, "event": "update", "ticket": ticket, "seq": rec["seq"] if rec else None, "status": rec["status"] if rec else None, "at": now(), "message": line}
+                out.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            else:
+                out.write(line + "\n")
         out.flush()
+
+    def finish(rec: dict[str, Any]) -> int:
+        if json_lines:
+            obj = {"schema": cli_json.SCHEMA, "event": "end", "ticket": ticket, "seq": rec["seq"], "status": rec["status"], "at": now()}
+            out.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            out.flush()
+        return exit_code_for(rec["status"])
+
+    def fail(code: int, message: str) -> int:
+        if json_lines:
+            name = "not_found" if code == 4 else "refused"
+            out.write(json.dumps(cli_json.error_object(name, message, "mifal repo list" if code == 4 else "mifal issue status " + ticket), ensure_ascii=False) + "\n")
+            out.flush()
+        else:
+            emit([f"error: {message}"])
+        return code
 
     prev: dict[str, Any] | None = None
     announced_down = False
@@ -397,18 +429,18 @@ def watch(
             header = "state" if first else "reconnected"
             first = False
             if detail is None:
-                emit([f"state: issue #{number} has no run yet"])
+                emit([f"state: issue #{number} has no run yet"], None)
                 prev = None
             else:
                 rec = _record(detail)
                 if prev is not None and (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
-                    emit([f"new run: {_label(rec)} (a retry)"])
-                    emit(state_lines(detail, header="state")[1:])
+                    emit([f"new run: {_label(rec)} (a retry)"], rec)
+                    emit(state_lines(detail, header="state")[1:], rec)
                 else:
-                    emit(state_lines(detail, header=header))
+                    emit(state_lines(detail, header=header), rec)
                 prev = rec
                 if is_finished(rec["status"]):
-                    return exit_code_for(rec["status"])
+                    return finish(rec)
             offsets: dict[str, int] = {}
             last_trace = -TRACE_INTERVAL_S
             for event in events:
@@ -422,13 +454,13 @@ def watch(
                     rec = _record(detail)
                     if prev is None or (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
                         if prev is not None:
-                            emit([f"new run: {_label(rec)} (a retry)"])
-                        emit(state_lines(detail, header="state")[1:] if prev is not None else state_lines(detail))
+                            emit([f"new run: {_label(rec)} (a retry)"], rec)
+                        emit(state_lines(detail, header="state")[1:] if prev is not None else state_lines(detail), rec)
                     else:
-                        emit(diff_lines(prev, rec))
+                        emit(diff_lines(prev, rec), rec)
                     prev = rec
                     if is_finished(rec["status"]):
-                        return exit_code_for(rec["status"])
+                        return finish(rec)
                 elif kind == "trace" and trace and prev is not None and "step" in event:
                     now = clock()
                     if now - last_trace < TRACE_INTERVAL_S or event.get("agent") is not None:
@@ -446,10 +478,13 @@ def watch(
             raise ServerUnreachable("event stream ended")
         except (ServerUnreachable, ApiError) as exc:
             if isinstance(exc, ApiError) and exc.status in (400, 401, 403, 404):
-                emit([f"error: {exc.detail}"])
-                return 4 if exc.status == 404 else 1
+                return fail(4 if exc.status == 404 else 1, str(exc.detail))
             if not announced_down:
-                emit([f"mifal server unreachable ({exc}); retrying (is `mifal serve` running?)"])
+                notice = f"mifal server unreachable ({exc}); retrying (is `mifal serve` running?)"
+                if json_lines:  # stdout holds JSON only: a warning goes to stderr
+                    print(notice, file=sys.stderr, flush=True)
+                else:
+                    emit([notice])
                 announced_down = True
             sleep(backoff[min(failures, len(backoff) - 1)])
             failures += 1

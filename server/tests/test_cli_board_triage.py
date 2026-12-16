@@ -95,7 +95,7 @@ def test_merged(fake):
     out = runner.invoke(app, ["merged", "--last", "3", "-r", "o-r"])
     assert out.exit_code == 0 and "#9 Done" in out.output and "PR #12" in out.output
     assert ("GET", "/api/time-report?last=3&repo=o-r", None) in fake.calls
-    assert json.loads(runner.invoke(app, ["merged", "--json"]).output)[0]["number"] == 9
+    assert json.loads(runner.invoke(app, ["merged", "--json"]).output)["tickets"][0]["number"] == 9
 
 
 def test_server_down_exits_3(fake):

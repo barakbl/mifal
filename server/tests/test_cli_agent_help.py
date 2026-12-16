@@ -86,7 +86,7 @@ def test_help_is_the_same_in_a_terminal_wide_narrow_and_with_colour(monkeypatch)
 def test_the_format_follows_the_issue():
     text = _help("mifal issue watch")
     lines = text.splitlines()
-    assert lines[0] == "mifal issue watch N [--trace] [-r REPO] [--url URL] [--home PATH]"
+    assert lines[0] == "mifal issue watch N [--trace] [-r REPO] [--url URL] [--home PATH] [--json]"
     assert lines[2] == "args:" and lines[3].lstrip().startswith("N ") and "int, required" in lines[3]
     assert "options:" in lines
     order = [next(i for i, line in enumerate(lines) if line.startswith(f)) for f in ("output:", "exit:", "changes:", "needs:", "example:")]
@@ -98,7 +98,8 @@ def test_the_format_follows_the_issue():
 
 def test_an_empty_field_is_left_out():
     text = _help("mifal version")
-    assert "needs:" not in text and "args:" not in text and "options:" not in text
+    assert "needs:" not in text and "args:" not in text
+    assert [line.split()[0] for line in text.split("options:\n", 1)[1].splitlines() if line.startswith("  ")] == ["--json"]
 
 
 def test_help_human_prints_the_boxed_help():
