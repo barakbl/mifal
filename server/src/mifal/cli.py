@@ -16,11 +16,20 @@ import typer
 from .runtime.states import is_stopped
 from . import __version__, self_update, service, tailscale as ts_mod
 from .app import BIND_HOST_ENV
+from .cli_help import (
+    EXIT_INTERRUPTED,
+    EXIT_NOT_FOUND,
+    EXIT_REFUSED,
+    EXIT_UNREACHABLE,
+    EXIT_USAGE,
+    AgentTyper,
+    doc,
+)
 from .home import HOME_ENV, Home, load_global_settings, open_home, save_global_settings
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
 from .schemas import AddRepoRequest, UpdateRepoRequest
 
-app = typer.Typer(
+app = AgentTyper(
     help="mifal: a factory that builds and manages AI workflows.",
     epilog="Tab completion: `mifal completion zsh` or `mifal completion fish` (docs/cli.md). `mifal tui` opens the full-screen app.",
     no_args_is_help=True,
@@ -40,22 +49,22 @@ def _active_workflow_labels(project, ids: list[str]) -> list[str]:
             version = None
         labels.append(f"{wid}·v{version}" if version else wid)
     return labels
-repo_app = typer.Typer(help="Register and manage repos.", no_args_is_help=True)
+repo_app = AgentTyper(help="Register and manage repos.", no_args_is_help=True)
 app.add_typer(repo_app, name="repo")
 
-brain_app = typer.Typer(help="Search the brain (the local knowledge vault).", no_args_is_help=True)
+brain_app = AgentTyper(help="Search the brain (the local knowledge vault).", no_args_is_help=True)
 app.add_typer(brain_app, name="brain")
 
-issue_app = typer.Typer(help="Watch and drive the run behind a board card (talks to a running `mifal serve`).", no_args_is_help=True)
+issue_app = AgentTyper(help="Watch and drive the run behind a board card (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(issue_app, name="issue")
 
-report_app = typer.Typer(help="Reports on how the factory spends its time.", no_args_is_help=True)
+report_app = AgentTyper(help="Reports on how the factory spends its time.", no_args_is_help=True)
 app.add_typer(report_app, name="report")
 
-board_app = typer.Typer(help="View the kanban boards of a repo's workflows (talks to a running `mifal serve`).", no_args_is_help=True)
+board_app = AgentTyper(help="View the kanban boards of a repo's workflows (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(board_app, name="board")
 
-triage_app = typer.Typer(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal serve`).", no_args_is_help=True)
+triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(triage_app, name="triage")
 
 HomeOpt = Annotated[
@@ -66,6 +75,7 @@ RepoOpt = Annotated[Optional[list[str]], typer.Option("--repo", "-r", help="Repo
 
 
 @report_app.command("time")
+@doc(changes="nothing (read-only)", needs="a registered repo", output="text table", example="mifal report time --last 10", exit="0 ok, 2 bad usage, 4 unknown repo")
 def report_time(
     repo: RepoOpt = None,
     last: Annotated[int, typer.Option("--last", min=1, max=200, help="How many of the last merged tickets.")] = 20,
@@ -78,7 +88,7 @@ def report_time(
     unknown = [r for r in repo or [] if r not in hub.ids()]
     if unknown:
         typer.echo(f"Unknown repo: {', '.join(unknown)}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(EXIT_NOT_FOUND)
     typer.echo(time_report.render_table(time_report.build(hub, repo or [], last)))
 
 
@@ -88,6 +98,7 @@ def _root() -> None:
 
 
 @app.command()
+@doc(changes="nothing (read-only)", needs="", output="the version number, one line", example="mifal version", exit="0 ok")
 def version() -> None:
     """Print the version."""
     typer.echo(__version__)
@@ -124,6 +135,7 @@ _PORT_HELP = "Bind port (default: global settings, 8765)."
 
 
 @app.command()
+@doc(changes="local files: <home>/server.json and logs; starts the server and may save the tailscale setting", needs="", output="text: the URL, then the server log until interrupted", example="mifal serve --open", exit="0 stopped, 1 another server owns this home or tailscale failed, 2 bad usage, 130 interrupted")
 def serve(
     host: Annotated[Optional[str], typer.Option(help=_HOST_HELP)] = None,
     port: Annotated[Optional[int], typer.Option(help=_PORT_HELP)] = None,
@@ -137,6 +149,7 @@ def serve(
 
 
 @app.command(hidden=True)
+@doc(changes="same as mifal serve", needs="", output="same as mifal serve", example="mifal serve", exit="same as mifal serve")
 def ui(
     host: Annotated[Optional[str], typer.Option(help=_HOST_HELP)] = None,
     port: Annotated[Optional[int], typer.Option(help=_PORT_HELP)] = None,
@@ -216,7 +229,7 @@ def _serve(
         )
     except KeyboardInterrupt:
         if not self_update.restart_requested():
-            raise
+            raise typer.Exit(EXIT_INTERRUPTED) from None
     finally:
         if not self_update.restart_requested():  # a re-exec keeps the pid and rewrites the file
             service.clear_server_file(h.root)
@@ -225,7 +238,7 @@ def _serve(
 
 # -- mifal service: run `mifal serve` in the background (launchd) ------------------------------------
 
-service_app = typer.Typer(help="Keep mifal running in the background (macOS launchd user agent).", no_args_is_help=True)
+service_app = AgentTyper(help="Keep mifal running in the background (macOS launchd user agent).", no_args_is_help=True)
 app.add_typer(service_app, name="service")
 
 
@@ -247,6 +260,7 @@ def _run_service(call) -> None:
 
 
 @service_app.command("install")
+@doc(changes="local files: the launchd agent plist; starts the service; may save the tailscale setting", needs="macOS", output="text lines", example="mifal service install", exit="0 ok, 1 failed, 2 bad usage")
 def service_install(
     host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
     port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
@@ -271,36 +285,42 @@ def service_install(
 
 
 @service_app.command("uninstall")
+@doc(changes="local files: removes the launchd agent plist; stops the service", needs="macOS", output="text lines", example="mifal service uninstall", exit="0 ok, 1 failed")
 def service_uninstall(home: HomeOpt = None) -> None:
     """Stop the agent and remove its plist. The home is not touched."""
     _run_service(_service(home).uninstall)
 
 
 @service_app.command("start")
+@doc(changes="the running server: loads the launchd agent", needs="macOS, the service installed", output="text lines", example="mifal service start", exit="0 ok, 1 failed")
 def service_start(home: HomeOpt = None) -> None:
     """Load the agent (says who owns the home when another server runs)."""
     _run_service(_service(home).start)
 
 
 @service_app.command("stop")
+@doc(changes="the running server: unloads the launchd agent (stops it)", needs="macOS, the service installed", output="text lines", example="mifal service stop", exit="0 ok, 1 failed")
 def service_stop(home: HomeOpt = None) -> None:
     """Unload the agent. A plain kill would be restarted by launchd (KeepAlive)."""
     _run_service(_service(home).stop)
 
 
 @service_app.command("restart")
+@doc(changes="the running server: restarts it", needs="macOS, the service installed", output="text lines", example="mifal service restart", exit="0 ok, 1 failed")
 def service_restart(home: HomeOpt = None) -> None:
     """Restart the server."""
     _run_service(_service(home).restart)
 
 
 @service_app.command("status")
+@doc(changes="nothing (read-only)", needs="macOS", output="text lines: running or not, pid, uptime, URL, version", example="mifal service status", exit="0 ok, 1 not running or failed")
 def service_status(home: HomeOpt = None) -> None:
     """Running or not, pid, uptime, URL, version and whether self-update is available."""
     _run_service(_service(home).status)
 
 
 @service_app.command("logs")
+@doc(changes="nothing (read-only)", needs="macOS, the service installed", output="the log text; with -f it follows until interrupted", example="mifal service logs -n 100", exit="0 ok, 1 failed, 130 interrupted")
 def service_logs(
     lines: Annotated[int, typer.Option("-n", "--lines", help="How many lines to show.")] = 50,
     follow: Annotated[bool, typer.Option("-f", "--follow", help="Keep following the log.")] = False,
@@ -463,6 +483,7 @@ async def _run_headless(home: Home, repos: list[str] | None, once: bool, timeout
 
 
 @app.command()
+@doc(changes="local files and GitHub: runs the workflow engine (worktrees, branches, PRs, run state)", needs="a registered repo, gh logged in, Claude credentials", output="text: one log line per event", example="mifal run --once --repo owner-name", exit="0 ok, 1 nothing to run or timed out, 130 interrupted")
 def run(
     repo: RepoOpt = None,
     once: Annotated[bool, typer.Option("--once", help="Process the queue until empty, then exit.")] = False,
@@ -476,6 +497,7 @@ def run(
 
 
 @app.command("phone-audit")
+@doc(changes="local files: screenshots and a report under --out or a temp folder; opens the contact sheet unless --no-open", needs="mifal's web/ folder and Playwright", output="text lines; --json: one JSON object", example="mifal phone-audit --no-open --json", exit="0 ok, 1 the audit broke, 2 bad usage")
 def phone_audit_cmd(
     url: Annotated[Optional[str], typer.Option(help="Audit a running app (no seed, report only) instead of the fake server.")] = None,
     route: Annotated[Optional[list[str]], typer.Option("--route", help="Only this route pattern, e.g. '/r/:repo' (repeatable).")] = None,
@@ -548,6 +570,7 @@ async def _repo_add(home: Home, req: AddRepoRequest) -> int:
 
 
 @repo_app.command("add")
+@doc(changes="local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore", needs="a git repo", output="text lines", example="mifal repo add . --no-explore", exit="0 ok, 1 cannot add, 2 bad usage")
 def repo_add(
     path: Annotated[Path, typer.Argument(help="Path of the git repo (its top level).")],
     id: Annotated[Optional[str], typer.Option("--id", help="Repo id (default: slug of the folder name).")] = None,
@@ -567,6 +590,7 @@ def repo_add(
 
 
 @repo_app.command("list")
+@doc(changes="nothing (read-only)", needs="", output="text table: ID NAME STATE GITHUB PATH", example="mifal repo list", exit="0 ok")
 def repo_list(home: HomeOpt = None) -> None:
     """List registered repos."""
 
@@ -586,6 +610,7 @@ def repo_list(home: HomeOpt = None) -> None:
 
 
 @repo_app.command("remove")
+@doc(changes="local files: removes the repo from the registry (its files stay)", needs="", output="one text line", example="mifal repo remove owner-name", exit="0 ok, 1 cannot remove, 4 no such repo")
 def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: HomeOpt = None) -> None:
     """Unregister a repo (its files, including .mifal/, are left untouched)."""
 
@@ -595,7 +620,7 @@ def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: Hom
             await hub.remove(repo_id)
         except RepoNotFound:
             typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
-            return 1
+            return EXIT_NOT_FOUND
         except RepoConflictError as e:
             typer.echo(f"Cannot remove {repo_id}: {e}", err=True)
             return 1
@@ -610,6 +635,7 @@ def repo_remove(repo_id: Annotated[str, typer.Argument(metavar="ID")], home: Hom
 
 
 @repo_app.command("rename")
+@doc(changes="local files: changes the repo id in the registry", needs="", output="one text line", example="mifal repo rename old-id new-id", exit="0 ok, 1 cannot rename, 2 bad usage, 4 no such repo")
 def repo_rename(
     repo_id: Annotated[str, typer.Argument(metavar="ID")],
     new_id: Annotated[str, typer.Argument(metavar="NEW")],
@@ -623,7 +649,7 @@ def repo_rename(
             await hub.update(repo_id, UpdateRepoRequest(id=new_id))
         except RepoNotFound:
             typer.echo(f"No repo {repo_id!r} (see `mifal repo list`).", err=True)
-            return 1
+            return EXIT_NOT_FOUND
         except (RepoConflictError, RepoInvalid) as e:
             typer.echo(f"Cannot rename {repo_id}: {e}", err=True)
             return 1
@@ -655,6 +681,7 @@ def _print_report(checks: list[Any]) -> None:
 
 
 @app.command()
+@doc(changes="nothing (read-only)", needs="", output="text: one line per check, with a fix line for each failing one", example="mifal doctor --repo owner-name", exit="0 all checks pass, 1 a check failed, 4 no such repo")
 def doctor(
     repo: Annotated[Optional[str], typer.Option("--repo", "-r", help="Also check this repo.")] = None,
     home: HomeOpt = None,
@@ -678,10 +705,10 @@ def doctor(
                 return doctor_mod.run(ctx.project, None, ctx.engine)
             except RepoNotFound:
                 typer.echo(f"No repo {repo!r} (see `mifal repo list`).", err=True)
-                raise typer.Exit(2) from None
+                raise typer.Exit(EXIT_NOT_FOUND) from None
             except RepoUnavailable as e:
                 typer.echo(str(e), err=True)
-                raise typer.Exit(2) from None
+                raise typer.Exit(EXIT_NOT_FOUND) from None
             finally:
                 await hub.stop()
 
@@ -699,6 +726,7 @@ if __name__ == "__main__":
 
 
 @brain_app.command("search")
+@doc(changes="nothing (read-only)", needs="a brain folder", output="text: path: title, then a snippet", example="mifal brain search \"worktree\" --repo owner/name", exit="0 ok, 1 no brain yet")
 def brain_search(
     query: Annotated[str, typer.Argument(help="Words to search for.")],
     repo: Annotated[Optional[str], typer.Option("--repo", help="owner/name: only that repo's notes and topics/.")] = None,
@@ -726,6 +754,7 @@ def brain_search(
 
 
 @brain_app.command("scope-notes")
+@doc(changes="local files: edits notes on the brain's pending branch", needs="a brain folder", output="text: one path per changed note", example="mifal brain scope-notes --repo owner/name", exit="0 ok, 1 no brain yet")
 def brain_scope_notes(
     repo: Annotated[str, typer.Option("--repo", help="owner/name of the repo whose notes get `paths`.")],
     repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
@@ -756,6 +785,7 @@ def brain_scope_notes(
 
 
 @brain_app.command("rebuild-usage")
+@doc(changes="local files: the repo's mifal.db usage counters", needs="a repo checkout (current folder or --repo-dir)", output="one text line", example="mifal brain rebuild-usage", exit="0 ok, 1 failed")
 def brain_rebuild_usage(
     repo_dir: Annotated[Optional[Path], typer.Option("--repo-dir", help="The repo checkout (default: the current folder).")] = None,
     home: HomeOpt = None,
@@ -777,6 +807,7 @@ def brain_rebuild_usage(
 
 
 @brain_app.command("path")
+@doc(changes="nothing (read-only)", needs="", output="the brain folder path, one line", example="mifal brain path", exit="0 ok")
 def brain_path(home: HomeOpt = None) -> None:
     """Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain)."""
     from . import brain
@@ -792,8 +823,8 @@ def brain_path(home: HomeOpt = None) -> None:
 # -- mifal issue ---------------------------------------------------------------------------------
 
 AGENT_ENV = "MIFAL_AGENT"
-EXIT_NOT_WAITING = 2
-EXIT_AGENT_REFUSED = 3
+EXIT_NOT_WAITING = EXIT_REFUSED  # the server answered 409 (shared exit codes, docs/cli.md)
+EXIT_AGENT_REFUSED = EXIT_REFUSED
 
 IssueArg = Annotated[int, typer.Argument(metavar="N", help="Issue number.")]
 def _complete_repo(incomplete: str) -> list[str]:
@@ -812,6 +843,7 @@ UrlOpt = Annotated[Optional[str], typer.Option("--url", help="Server URL (defaul
 
 
 @app.command()
+@doc(changes="local files: a report folder under <repo>/.mifal/runtime/smoke; calls the repo's deployed service", needs="a registered repo with prod.yaml", output="text; --json: the report", example="mifal smoke --repo owner-name --json", exit="0 ok, 1 a check failed, 4 no such repo")
 def smoke(
     repo: Annotated[str, typer.Option("--repo", "-r", help="Registered repo id (its prod.yaml and smoke/ folder are used).")],
     ticket: Annotated[Optional[str], typer.Option("--ticket", help="Ticket number: adds smoke/tickets/<n>.spec.ts.")] = None,
@@ -827,7 +859,7 @@ def smoke(
     repos = {r.id: r.path for r in Hub(h, mode="headless", start_runtime=False).summaries().repos}
     if repo not in repos:
         typer.echo(f"Unknown repo {repo!r}: see `mifal repo list`.", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(EXIT_NOT_FOUND)
     root = Path(repos[repo])
     out_dir = out or root / ".mifal" / "runtime" / "smoke" / datetime.now().strftime("%Y%m%d-%H%M%S")
     report = run_smoke(root, out_dir, repo=repo, ticket=ticket, toggle=toggle)
@@ -865,7 +897,7 @@ def _issue_client(repo: str | None, url: str | None, home: Path | None):
         repo_id = ic.resolve_repo(repos, Path.cwd(), repo)
     except ic.RepoSelectionError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(EXIT_NOT_FOUND if isinstance(e, ic.NoRepoMatched) else EXIT_USAGE) from e
     return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
 
 
@@ -877,20 +909,20 @@ def _server_client(url: str | None, home: Path | None):
 
 
 def _issue_call(fn):
-    """Run `fn()`; turn a server that is down or an API error into a clear message and exit code 1."""
+    """Run `fn()`; turn a server that is down or an API error into a clear message and a shared exit code (3, 4, 5, else 1)."""
     from . import issue_client as ic
 
     try:
         return fn()
     except ic.ServerUnreachable as e:
         typer.echo(f"Cannot reach the mifal server ({e}): start it with `mifal serve`.", err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(EXIT_UNREACHABLE) from e
     except ic.ApiError as e:
         if e.reason == "not_waiting":
             typer.echo(f"The run is not waiting for a review: {e.detail}", err=True)
             raise typer.Exit(EXIT_NOT_WAITING) from e
         typer.echo(f"Server error {e.status}: {e.detail}", err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit({404: EXIT_NOT_FOUND, 409: EXIT_REFUSED}.get(e.status, 1)) from e
 
 
 def _status_line(summary: dict[str, Any]) -> str:
@@ -898,6 +930,7 @@ def _status_line(summary: dict[str, Any]) -> str:
 
 
 @issue_app.command("status")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: the run detail as JSON", example="mifal issue status 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run")
 def issue_status(
     number: IssueArg,
     as_json: Annotated[bool, typer.Option("--json", help="Print the raw run detail.")] = False,
@@ -915,7 +948,7 @@ def issue_status(
     detail = _issue_call(lambda: client.latest_run(number))
     if detail is None:
         typer.echo(f"Issue #{number} has no run yet.", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(EXIT_NOT_FOUND)
     if step:
         rec = detail["record"]
         sd = _issue_call(lambda: client.get(f"/runs/{rec['ticket']}/{rec['seq']}/steps/{step}"))
@@ -929,6 +962,7 @@ def issue_status(
 
 
 @issue_app.command("watch")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
 def issue_watch(
     number: IssueArg,
     trace: Annotated[bool, typer.Option("--trace", help="Also print tool-call summaries (at most one line every 2 s).")] = False,
@@ -950,6 +984,7 @@ def issue_watch(
 
 
 @issue_app.command("answer")
+@doc(changes="the running server: answers the User review the run waits at", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_answer(
     number: IssueArg,
     answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one).')] = None,
@@ -966,6 +1001,7 @@ def issue_answer(
 
 
 @issue_app.command("close")
+@doc(changes="the running server: closes the review and the GitHub issue", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line", example="mifal issue close 42 --note \"already done\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_close(
     number: IssueArg,
     note: Annotated[str, typer.Option("--note", help="Why nothing is left to do.")] = "",
@@ -981,6 +1017,7 @@ def issue_close(
 
 
 @issue_app.command("cancel")
+@doc(changes="the running server: cancels the active run", needs="mifal serve running, an active run; a person (refused inside a mifal agent)", output="one text line", example="mifal issue cancel 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_cancel(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Cancel the issue's active run."""
     _refuse_for_agents("cancel")
@@ -990,6 +1027,7 @@ def issue_cancel(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None
 
 
 @issue_app.command("retry")
+@doc(changes="the running server: starts a new run of the issue", needs="mifal serve running; a person (refused inside a mifal agent)", output="one text line", example="mifal issue retry 42 --mode scratch", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_retry(
     number: IssueArg,
     mode: Annotated[str, typer.Option("--mode", help="resume (from the failed step) or scratch (a fresh run).")] = "resume",
@@ -1008,6 +1046,7 @@ def issue_retry(
 
 
 @issue_app.command("accept-design")
+@doc(changes="the running server and GitHub: closes the design umbrella with the reason", needs="mifal serve running, a design umbrella; a person (refused inside a mifal agent)", output="one text line", example="mifal issue accept-design 42 --reason \"fine as it is\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_accept_design(
     number: IssueArg,
     reason: Annotated[str, typer.Option("--reason", help="Why the design is accepted as it is (required).")],
@@ -1048,7 +1087,8 @@ def _print_json(data: Any) -> None:
     typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
 
 
-@board_app.command("list", epilog="Example: mifal board list --repo owner-name")
+@board_app.command("list")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: JSON", example="mifal board list --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """List the workflows of the repo, each with its active version and card counts."""
     client = _issue_client(repo, url, home)
@@ -1061,7 +1101,8 @@ def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt 
     _print_lines(format_workflows(workflows, color=_color()))
 
 
-@board_app.command("show", epilog="Example: mifal board show default --column ready")
+@board_app.command("show")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text: the columns with their cards; --json: JSON", example="mifal board show default --column ready", exit="0 ok, 2 pass a workflow id, 3 mifal serve not reachable, 4 no such repo or workflow")
 def board_show(
     workflow: Annotated[Optional[str], typer.Argument(help="Workflow id (default: the only workflow with an active version).")] = None,
     column: Annotated[Optional[str], typer.Option("--column", "-c", help="Show only this column (id or title, e.g. ready).")] = None,
@@ -1089,7 +1130,8 @@ def board_show(
     _print_lines(format_board(board, color=_color(), column=column))
 
 
-@triage_app.command("list", epilog="Example: mifal triage list --all-repos")
+@triage_app.command("list")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: JSON", example="mifal triage list --all-repos", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def triage_list(
     recent: Annotated[bool, typer.Option("--recent", help="List the recently triaged tickets (with undo) instead of the untriaged ones.")] = False,
     all_repos: Annotated[bool, typer.Option("--all-repos", help="Every open repo, not just one.")] = False,
@@ -1113,7 +1155,8 @@ def triage_list(
     _print_lines(format_triage(listing, color=_color(), recent=recent, show_repo=all_repos))
 
 
-@triage_app.command("set", epilog="Example: mifal triage set 12 --board default --priority high --label bug")
+@triage_app.command("set")
+@doc(changes="the running server and GitHub: moves the ticket to a board with a priority and labels", needs="mifal serve running; a person (refused inside a mifal agent)", output="one text line", example="mifal triage set 12 --board default --priority high --label bug", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def triage_set(
     number: IssueArg,
     board: Annotated[str, typer.Option("--board", "-b", help="Workflow (board) id the ticket goes to.")],
@@ -1133,7 +1176,8 @@ def triage_set(
     typer.echo(f"Triaged #{number} -> {board} ({priority}).")
 
 
-@triage_app.command("apply", epilog="Example: mifal triage apply 12 13 14")
+@triage_app.command("apply")
+@doc(changes="the running server and GitHub: triages the tickets with their stored suggestion", needs="mifal serve running; a person (refused inside a mifal agent)", output="text lines: applied, then the skipped", example="mifal triage apply 12 13 14", exit="0 all applied, 1 some skipped, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def triage_apply(
     numbers: Annotated[list[int], typer.Argument(metavar="N...", help="Issue numbers whose stored suggestion to apply.")],
     repo: IssueRepoOpt = None,
@@ -1153,7 +1197,8 @@ def triage_apply(
         raise typer.Exit(1)
 
 
-@triage_app.command("undo", epilog="Example: mifal triage undo 12")
+@triage_app.command("undo")
+@doc(changes="the running server and GitHub: undoes a triage", needs="mifal serve running, the undo window open; a person (refused inside a mifal agent)", output="one text line", example="mifal triage undo 12", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def triage_undo(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Undo the triage of a ticket (while the undo window is open)."""
     _refuse_for_agents("triage undo")
@@ -1162,7 +1207,8 @@ def triage_undo(number: IssueArg, repo: IssueRepoOpt = None, url: UrlOpt = None,
     typer.echo(f"Undid the triage of #{number}.")
 
 
-@app.command("merged", epilog="Example: mifal merged --last 5 --repo owner-name")
+@app.command("merged")
+@doc(changes="nothing (read-only)", needs="mifal serve running", output="text lines; --json: JSON", example="mifal merged --last 5 --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def merged(
     last: Annotated[int, typer.Option("--last", "-n", min=1, max=200, help="How many tickets.")] = 10,
     repo: Annotated[Optional[list[str]], typer.Option("--repo", "-r", help="Repo id (repeatable; default: all repos).", autocompletion=_complete_repo)] = None,
@@ -1182,7 +1228,8 @@ def merged(
     _print_lines(format_merged(report, color=_color()))
 
 
-@app.command("completion", epilog="Example: mifal completion fish > ~/.config/fish/completions/mifal.fish")
+@app.command("completion")
+@doc(changes="nothing (read-only)", needs="", output="the shell script on stdout", example="mifal completion fish > ~/.config/fish/completions/mifal.fish", exit="0 ok, 2 bad usage")
 def completion(shell: Annotated[str, typer.Argument(help="zsh or fish.")]) -> None:
     """Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps."""
     from typer._completion_shared import get_completion_script
@@ -1194,6 +1241,7 @@ def completion(shell: Annotated[str, typer.Argument(help="zsh or fish.")]) -> No
 
 
 @app.command("tui")
+@doc(changes="the running server, as the person drives it in the app", needs="mifal serve running, a terminal (TTY)", output="a full-screen app", example="mifal tui", exit="0 ok, 1 no terminal, 3 mifal serve not reachable, 4 no such repo")
 def tui(
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
@@ -1211,13 +1259,41 @@ def tui(
     MifalApp(TuiData(client)).run()
 
 
+# -- mifal help ---------------------------------------------------------------------------------------
+
+
+@app.command("help")
+@doc(changes="nothing (read-only)", needs="", output="text; --markdown: Markdown", example="mifal help --all --markdown", exit="0 ok, 2 bad usage, 4 no such command")
+def help_cmd(
+    command: Annotated[Optional[list[str]], typer.Argument(metavar="COMMAND...", help="The command path, e.g. `issue watch` (default: the command list).")] = None,
+    all_commands: Annotated[bool, typer.Option("--all", help="Print the agent help of every command.")] = False,
+    markdown: Annotated[bool, typer.Option("--markdown", help="With --all: Markdown, one section per command.")] = False,
+) -> None:
+    """Print the agent help of a command, or of every command with --all."""
+    from . import cli_help
+
+    root = typer.main.get_command(app)
+    if all_commands:
+        typer.echo(cli_help.render_all(root, markdown=markdown), color=False)
+        return
+    if markdown:
+        typer.echo("--markdown needs --all.", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    found = cli_help.find_command(root, command or [])
+    if found is None:
+        typer.echo(f"No command {' '.join(command or [])!r}: see `mifal help`.", err=True)
+        raise typer.Exit(EXIT_NOT_FOUND)
+    typer.echo(cli_help.agent_help(*found), nl=False, color=False)
+
+
 # -- mifal tailscale ---------------------------------------------------------------------------------
 
-tailscale_app = typer.Typer(help="Reach mifal from your devices over the tailnet (tailscale serve).", no_args_is_help=True)
+tailscale_app = AgentTyper(help="Reach mifal from your devices over the tailnet (tailscale serve).", no_args_is_help=True)
 app.add_typer(tailscale_app, name="tailscale")
 
 
 @tailscale_app.command("status")
+@doc(changes="nothing (read-only)", needs="tailscale logged in", output="text lines", example="mifal tailscale status", exit="0 ok, 1 tailscale not ready")
 def tailscale_status(home: HomeOpt = None) -> None:
     """The tailnet URL, mifal's serve entry and who is allowed in."""
     settings = load_global_settings(open_home(home))
@@ -1238,6 +1314,7 @@ def tailscale_status(home: HomeOpt = None) -> None:
 
 
 @tailscale_app.command("off")
+@doc(changes="local files: the global tailscale setting; removes mifal's tailscale serve entry", needs="tailscale logged in", output="text lines", example="mifal tailscale off", exit="0 ok, 1 tailscale failed")
 def tailscale_off(home: HomeOpt = None) -> None:
     """Remove mifal's serve entry and turn the setting off (other serve entries stay)."""
     h = open_home(home)
@@ -1260,6 +1337,7 @@ def tailscale_off(home: HomeOpt = None) -> None:
 
 
 @tailscale_app.command("allow")
+@doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line", example="mifal tailscale allow you@example.com", exit="0 ok, 1 empty login")
 def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, e.g. you@example.com.")], home: HomeOpt = None) -> None:
     """Let another Tailscale login in (besides the node owner). Applies after a restart."""
     h = open_home(home)
@@ -1274,6 +1352,7 @@ def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, 
 
 
 @tailscale_app.command("disallow")
+@doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line", example="mifal tailscale disallow you@example.com", exit="0 ok")
 def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale login to remove.")], home: HomeOpt = None) -> None:
     """Remove a login added with `mifal tailscale allow`. Applies after a restart."""
     h = open_home(home)

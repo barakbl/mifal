@@ -41,6 +41,10 @@ class RepoSelectionError(Exception):
     """No repo, or more than one, matched."""
 
 
+class NoRepoMatched(RepoSelectionError):
+    """No registered repo contains the current folder (exit 4: not found)."""
+
+
 # -- repo + url -----------------------------------------------------------------------------------
 
 
@@ -59,7 +63,7 @@ def resolve_repo(repos: list[tuple[str, str]], cwd: Path, explicit: str | None =
         if here == root or root in here.parents:
             matches.append(repo_id)
     if not matches:
-        raise RepoSelectionError(
+        raise NoRepoMatched(
             f"No registered repo contains {here}: run it inside a repo from `mifal repo list`, or pass --repo ID."
         )
     if len(matches) > 1:
@@ -370,7 +374,7 @@ def watch(
 ) -> int:
     """Print one line per meaningful change of the issue's run until it reaches a final status.
 
-    Returns 0 for `succeeded`, 1 for `failed`/`cancelled`. Reconnects (with backoff) when the server or the
+    Returns 0 for `succeeded`, 1 for `failed`/`cancelled`, 4 when the server answers 404. Reconnects (with backoff) when the server or the
     stream drops, and follows a retry to the issue's new run.
     """
     ticket = str(number)
@@ -443,7 +447,7 @@ def watch(
         except (ServerUnreachable, ApiError) as exc:
             if isinstance(exc, ApiError) and exc.status in (400, 401, 403, 404):
                 emit([f"error: {exc.detail}"])
-                return 1
+                return 4 if exc.status == 404 else 1
             if not announced_down:
                 emit([f"mifal server unreachable ({exc}); retrying (is `mifal serve` running?)"])
                 announced_down = True

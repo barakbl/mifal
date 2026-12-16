@@ -87,12 +87,12 @@ def test_repo_rename_and_remove(tmp_path):
     out = runner.invoke(app, ["repo", "list"]).output
     assert out.split("\n")[1].startswith("uno")
 
-    assert runner.invoke(app, ["repo", "rename", "nope", "x"]).exit_code == 1
+    assert runner.invoke(app, ["repo", "rename", "nope", "x"]).exit_code == 4
     result = runner.invoke(app, ["repo", "remove", "uno"])
     assert result.exit_code == 0 and "Removed repo uno" in result.output
     assert (root / ".mifal").is_dir()  # files untouched
     assert "No repos registered" in runner.invoke(app, ["repo", "list"]).output
-    assert runner.invoke(app, ["repo", "remove", "uno"]).exit_code == 1
+    assert runner.invoke(app, ["repo", "remove", "uno"]).exit_code == 4
 
 
 def test_repo_rename_conflict(tmp_path):

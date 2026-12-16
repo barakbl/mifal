@@ -32,7 +32,7 @@ def test_doctor_machine_checks_need_no_repo():
 
 def test_doctor_unknown_repo(tmp_path):
     result = runner.invoke(app, ["doctor", "--repo", "nope"])
-    assert result.exit_code == 2 and "nope" in result.output
+    assert result.exit_code == 4 and "nope" in result.output
 
 
 def test_doctor_repo_checks_the_active_workflow(tmp_path):
