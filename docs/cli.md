@@ -102,7 +102,7 @@ A command whose result is a failure keeps its document and its exit code instead
 | `repo add` | `{schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}\|null}` |
 | `repo list` | `{schema, repos[{id,name,state,github,path}]}` |
 | `repo remove` / `repo rename` | `{schema, ok, removed}` / `{schema, ok, renamed{from,to}}` |
-| `doctor` | `{schema, ok, checks[{id,name,status,ok,detail,fix}]}` (`status`: ok, warn or error) |
+| `doctor` | `{schema, ok, checks[{id,ok,detail,fix,fix_needs_person,docs}]}` (see "mifal doctor --json") |
 | `brain search` | `{schema, results[{path,title,snippet}]}` |
 | `brain scope-notes` / `brain rebuild-usage` / `brain path` | `{schema, ok, changed[]}` / `{schema, ok, steps}` / `{schema, path}` |
 | `smoke` | the smoke report plus `schema` |

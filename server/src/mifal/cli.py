@@ -924,7 +924,6 @@ def smoke(
     home: HomeOpt = None,
 ) -> None:
     """Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL."""
-    import json
 
     from .smoke import run_smoke
 
