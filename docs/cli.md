@@ -153,6 +153,6 @@ the fixes, run it again. It exits 0 when no check failed and 1 otherwise (a warn
   (only when on). With `--repo` the repo checks follow: `repo`, `workflow`, `disk`, `merge_tests`, `tests_in`.
 - Fixes follow the OS: `brew install X` where brew exists, else `sudo apt-get install -y X` (needs a person: sudo).
 - A failing check has no `fix` when the machine has neither brew nor apt-get, and for checks whose remedy is a choice in the UI (`workflow`, `disk`, `tests_in`, `merge_tests`): `detail` then holds the advice. `fix` is always a command or null, never prose.
-- `server` fails when `mifal serve` is down (fix: `mifal serve`). `port` fails only when another program holds the
+- `server` fails when `mifal serve` is down (fix: `nohup mifal serve >/dev/null 2>&1 &`, which starts it in the background and returns). `port` fails only when another program holds the
   configured port.
 - An unknown `--repo` still exits 4, with the message on stderr.

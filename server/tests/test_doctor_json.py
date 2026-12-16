@@ -165,7 +165,7 @@ def test_server_down(monkeypatch):
     monkeypatch.setattr(doctor, "_listening", lambda host, port: False)
     code, report = run_json()
     server = by_id(report)["server"]
-    assert code == 1 and server["ok"] is False and server["fix"] == "mifal serve"
+    assert code == 1 and server["ok"] is False and server["fix"] == "nohup mifal serve >/dev/null 2>&1 &"
     assert "http://127.0.0.1:8765" in server["detail"]
     assert by_id(report)["port"]["ok"] is True  # nothing listens: the port is free
 

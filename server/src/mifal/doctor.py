@@ -523,7 +523,8 @@ def _check_server(root: Path) -> DoctorCheck:
     url = f"http://{'[%s]' % host if ':' in host else host}:{port}"
     if _probe_health(host, port) is not None:
         return _check("server", "mifal server", "ok", f"mifal serve answers at {url}")
-    return _check("server", "mifal server", "error", f"mifal serve is not reachable at {url}.", "mifal serve")
+    return _check("server", "mifal server", "error", f"mifal serve is not reachable at {url}.",
+                  "nohup mifal serve >/dev/null 2>&1 &")
 
 
 def _check_port(root: Path) -> DoctorCheck:
