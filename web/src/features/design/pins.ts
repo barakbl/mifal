@@ -120,14 +120,14 @@ export function demoHash(screen?: string, state?: string): string {
   return `#screen=${slug(screen)}${state ? `&state=${slug(state)}` : ''}`
 }
 
-export type ChangeFilters = { source: PinSource | 'all'; severity: FindingSeverity | 'all'; screen: string; status: PinStatus | 'all' }
+export type ChangeFilters = { source: PinSource | 'all'; severity: FindingSeverity | 'all'; screen: string; status: PinStatus | 'open' | 'all' }
 export const NO_FILTERS: ChangeFilters = { source: 'all', severity: 'all', screen: 'all', status: 'all' }
 
 /** The list under the filters: by source, severity, screen and status. */
 export function filterChanges(pins: Pin[], f: ChangeFilters): Pin[] {
   return pins.filter((p) =>
     (f.source === 'all' || p.source === f.source) && (f.severity === 'all' || (p.severity ?? 'should_fix') === f.severity)
-    && (f.screen === 'all' || (p.screen ?? '') === f.screen) && (f.status === 'all' || p.status === f.status))
+    && (f.screen === 'all' || (p.screen ?? '') === f.screen) && (f.status === 'all' || (f.status === 'open' ? p.status === 'proposed' || p.status === 'approved' : p.status === f.status)))
 }
 
 // -- the focus view's URL (docs/design-studio.md, "Focus view") ----------------------------------------------------

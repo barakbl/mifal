@@ -32,8 +32,10 @@ const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.mess
 
 const DEMO_FIX_TEXT = (version: string) => `The demo of ${version} does not load: its page fails to open. Find the cause and fix it, so every screen opens again.`
 
-export function RefineStep({ number, state, option, name = '', direction = '', versions, onGo }: {
+export function RefineStep({ number, state, option, name = '', direction = '', versions, onGo, statusRequest = null }: {
   number: number; state: StudioState; option: string; versions: string[]; onGo: (step: StepId) => void
+  /** show only this status in the changes list, again on each new nonce */
+  statusRequest?: { status: 'open'; nonce: number } | null
   /** the option's name and its one sentence (from the options plan) */
   name?: string; direction?: string
 }) {
@@ -174,6 +176,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
 
       <div id="changes-list">
         <ChangesPanel
+          statusRequest={statusRequest}
           pins={pins} loading={pinsQ.isPending} error={pinsQ.isError ? errorText(pinsQ.error, 'Could not load the changes') : null}
           editable={editable} draft={null} saving={false} focused={focused} deciding={decide.isPending || decideMany.isPending}
           job={building?.kind === 'apply' ? { startedAt: building.started_at } : null}

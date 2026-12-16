@@ -373,10 +373,12 @@ export function useScreenApproval(number: number, option: string) {
   const repo = useRepoId()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ screen, reopen }: { screen: string; reopen?: boolean }) =>
-      reopen ? api.reopenScreen(repo, number, option, screen) : api.approveScreen(repo, number, option, screen),
-    onSuccess: (data) => {
+    mutationFn: ({ screen, reopen, leaveOut }: { screen: string; reopen?: boolean; leaveOut?: boolean }) =>
+      reopen ? api.reopenScreen(repo, number, option, screen) : api.approveScreen(repo, number, option, screen, leaveOut),
+    onSuccess: (data, vars) => {
       qc.setQueryData(qk.screens(repo, number, option), data)
+      // approving anyway rejected the screen's open changes: the changes list and the brief decisions moved
+      if (vars.leaveOut) void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number] })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
     },

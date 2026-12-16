@@ -43,3 +43,5 @@ class ScreenRequest(BaseModel):
     """`POST .../options/{option}/screens/approve` and `.../reopen`."""
 
     screen: str = Field(min_length=1, max_length=200)
+    #: approve only: reject the screen's open changes with the reason "approved as is" instead of refusing
+    leave_out_open: bool = False

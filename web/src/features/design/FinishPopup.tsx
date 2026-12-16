@@ -12,7 +12,7 @@ import { approvable, cardsOf } from './approveModel'
 import { FinishDialog } from './FinishDialog'
 import { useDecideFindings, useShotOverride } from './hooks'
 import { OpenQuestions } from './OpenQuestions'
-import type { StepId } from './studioSteps'
+import { FIX, type FocusTarget } from './studioSteps'
 import { useApproveMany } from './useApproveMany'
 
 export interface FinishState {
@@ -74,7 +74,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   gate: FinishGate | undefined; screens: ScreensState | undefined; pins: Pin[]
   state: FinishState
   /** open a step of the studio (the popup closes) */
-  onGo: (step: StepId, anchor?: string) => void
+  onGo: (target: FocusTarget) => void
   onDone: () => void
 }) {
   const [stage, setStage] = useState<'fixes' | 'recommended' | 'split'>('fixes')
@@ -113,7 +113,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
     // never go to the split with a known blocker: the fixes list shows what is left
     setStage(still.length === 0 ? 'split' : 'fixes')
   }
-  const go = (step: StepId, anchor?: string) => { onOpenChange(false); onGo(step, anchor) }
+  const go = (target: FocusTarget) => { onOpenChange(false); onGo(target) }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-testid="finish-popup" className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
@@ -133,7 +133,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               )}
               {!state.briefApproved && (
                 <Row id="brief" title="The brief is not approved">
-                  <Button size="sm" variant="outline" className="max-md:h-11" data-testid="fix-brief" onClick={() => go('brief', 'brief')}>Open the brief</Button>
+                  <Button size="sm" variant="outline" className="max-md:h-11" data-testid="fix-brief" onClick={() => go(FIX.brief)}>Open the brief</Button>
                 </Row>
               )}
               {state.briefApproved && state.openQuestions > 0 && (
@@ -153,7 +153,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                         {many.running ? <Loader2Icon className="animate-spin" /> : <CheckCircle2Icon />} Approve {toApprove.length}
                       </Button>
                     </DisabledReason>
-                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('approve')}>Look at them first</Button>
+                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.screens)}>Look at them first</Button>
                   </div>
                   {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved.</p>}
                 </Row>
@@ -161,7 +161,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               {missingShots.length > 0 && (
                 <Row id="shots" title={`${plural(missingShots.length, 'state', 'states')} with no screenshot`}>
                   <MissingShotFix number={number} option={option} version={version} shots={missingShots} />
-                  <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('refine')}>Fix in Refine</Button>
+                  <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.shots)}>Fix on the screens</Button>
                 </Row>
               )}
               {open_.length > 0 && (
@@ -175,7 +175,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                         Coder decides
                       </Button>
                     </DisabledReason>
-                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go('refine')}>Open in Refine</Button>
+                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.changes)}>Open in Refine</Button>
                   </div>
                 </Row>
               )}

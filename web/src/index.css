@@ -394,3 +394,13 @@
     }
   }
 }
+
+/* A "Fix ›" link that lands on a section: the section is outlined for a moment (the studio sets data-focus-flash, then removes it). */
+@keyframes focus-flash {
+  0%, 60% { outline: 2px solid var(--brand); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}
+[data-focus-flash] { animation: focus-flash 1.4s ease-out; border-radius: var(--radius-lg, 0.5rem); }
+@media (prefers-reduced-motion: reduce) {
+  [data-focus-flash] { animation: none; outline: 2px solid var(--brand); outline-offset: 3px; }
+}

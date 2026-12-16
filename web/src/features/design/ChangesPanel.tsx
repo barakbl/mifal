@@ -122,8 +122,8 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
   const bumps = pin.bumps ?? 0
   return (
     <li
-      data-testid={`pin-${pin.id}`}
-      className={cn('space-y-2 rounded-lg border p-2.5 text-sm', focused && 'border-brand ring-1 ring-brand/40', (pin.status === 'rejected' || pin.status === 'applied') && 'opacity-75')}
+      id={`change-${pin.id}`} data-testid={`pin-${pin.id}`}
+      className={cn('scroll-mt-24 space-y-2 rounded-lg border p-2.5 text-sm', focused && 'border-brand ring-1 ring-brand/40', (pin.status === 'rejected' || pin.status === 'applied') && 'opacity-75')}
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {editable && (undecided || (undoable && canSelectUndo)) && (
@@ -274,7 +274,7 @@ function Select({ id, label, value, options, onChange }: {
 
 export function ChangesPanel({
   pins, loading, error, editable, draft, saving, focused, deciding, onFocus, onJump, onSaveDraft, onCancelDraft, onHold, onDecide, onBulk,
-  bringChoices = [], blocked, job = null, empty, foot, children,
+  bringChoices = [], blocked, job = null, statusRequest = null, empty, foot, children,
 }: {
   pins: Pin[]; loading: boolean; error: string | null
   /** changes can be added and decided only on the version you can still change (the latest one) */
@@ -290,6 +290,8 @@ export function ChangesPanel({
   blocked?: 'needsPick' | 'archived'
   /** an Apply is running (its start): the approved changes say Applying, the ones added since say Next round */
   job?: { startedAt: string } | null
+  /** a request to show only one status (the checklist's "Fix ›"); applied again on each new nonce */
+  statusRequest?: { status: ChangeFilters['status']; nonce: number } | null
   /** replaces the empty-list line (the Refine step says what to do first) */
   empty?: ReactNode
   /** under the list: the Apply row */
@@ -297,7 +299,14 @@ export function ChangesPanel({
   /** the review controls, above the list */
   children?: ReactNode
 }) {
-  const [rawFilters, setFilters] = useState<ChangeFilters>(NO_FILTERS)
+  const [rawFilters, setFilters] = useState<ChangeFilters>(() => (statusRequest ? { ...NO_FILTERS, status: statusRequest.status } : NO_FILTERS))
+  const requested = statusRequest?.nonce ?? null
+  const lastNonce = useRef(requested)
+  useEffect(() => {
+    if (requested === lastNonce.current) return
+    lastNonce.current = requested
+    if (statusRequest) setFilters({ ...NO_FILTERS, status: statusRequest.status })
+  }, [requested, statusRequest])
   const screens = [...new Set(pins.map((p) => p.screen ?? '').filter(Boolean))]
   // a screen filter whose screen is gone (a refetch, another version) counts as "all screens", so the list is never empty by a stale filter
   const filters = rawFilters.screen !== 'all' && !screens.includes(rawFilters.screen) ? { ...rawFilters, screen: 'all' } : rawFilters
@@ -326,7 +335,7 @@ export function ChangesPanel({
   const toDecide = pins.filter((p) => p.status === 'proposed').length
   const approved = pins.filter((p) => p.status === 'approved').length
   return (
-    <section aria-label="Changes" data-testid="changes-panel" className="space-y-2.5 rounded-xl border bg-card p-3.5">
+    <section id="changes-panel" aria-label="Changes" data-testid="changes-panel" className="scroll-mt-24 space-y-2.5 rounded-xl border bg-card p-3.5">
       <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
         <ListChecksIcon className="size-4 text-muted-foreground" aria-hidden /> Changes
         <span data-testid="changes-count" className="text-xs font-normal text-muted-foreground tabular-nums">
@@ -354,7 +363,7 @@ export function ChangesPanel({
               <Select id="screen" label="Screen" value={filters.screen} onChange={(v) => setFilters({ ...filters, screen: v })}
                 options={[['all', 'All screens'], ...screens.map((s): [string, string] => [s, s])]} />
               <Select id="status" label="Status" value={filters.status} onChange={(v) => setFilters({ ...filters, status: v as ChangeFilters['status'] })}
-                options={[['all', 'All statuses'], ...(Object.entries(STATUS_LABEL) as [string, string][])]} />
+                options={[['all', 'All statuses'], ['open', 'Open (to decide, approved)'], ...(Object.entries(STATUS_LABEL) as [string, string][])]} />
             </div>
           )}
           {editable && !undoFilter && pins.some((p) => p.status === 'carried' || p.status === 'rejected') && (

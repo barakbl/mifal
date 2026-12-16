@@ -4,13 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { FinishGate, ScreenStatus, ScreensState } from '@/lib/api/types'
+import type { FinishGate, Pin, ScreenStatus, ScreensState } from '@/lib/api/types'
 import { ApproveGrid } from './ApproveGrid'
 import { FinishPopup } from './FinishPopup'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), getBrief: vi.fn() } }
+  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), decideFinding: vi.fn(), getBrief: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('./FinishDialog', () => ({ FinishDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="split-stub" /> : null) }))
@@ -85,6 +85,64 @@ describe('ApproveGrid', () => {
     await user.click(screen.getByTestId('card-override'))
     await waitFor(() => expect(m.setShotOverride).toHaveBeenCalled())
     expect(m.setShotOverride.mock.calls[0][3]).toEqual({ screen: 'Saved searches', state: 'error', reason: 'Only reachable with a server error' })
+  })
+
+  describe('a screen with open changes', () => {
+    const pin = (id: string, text: string): Pin => ({ id, selector: '#x', rx: 0.5, ry: 0.5, text, status: 'proposed', reason: '', created_at: '2026-01-01T00:00:00Z', source: 'ui', screen: 'Board' } as Pin)
+    const open = () => {
+      screens = { ...screens, screens: screens.screens.map((x) => (x.screen === 'Board' ? { ...x, open_items: 2, status: 'has open items' as const } : x)) }
+    }
+
+    it('lists the changes, with Reject and Show, and starts unticked for Approve all', async () => {
+      open()
+      const onShow = vi.fn()
+      m.decideFinding.mockResolvedValue({})
+      const user = userEvent.setup()
+      grid({ pins: [pin('p1', 'Make the heading bigger'), pin('p2', 'Tighten the spacing')], onShow })
+      const cards = await screen.findAllByTestId('approve-card')
+      expect(within(cards[0]).getByTestId('card-open-changes')).toHaveTextContent('2 open changes')
+      expect(within(cards[0]).getAllByTestId('card-change')).toHaveLength(2)
+      expect(within(cards[0]).getByTestId('card-tick')).not.toBeChecked()
+      expect(screen.getByTestId('approve-all')).toHaveTextContent('1 ticked')
+      await user.click(within(cards[0]).getAllByTestId('card-change-show')[1])
+      expect(onShow).toHaveBeenCalledWith(expect.objectContaining({ id: 'p2' }))
+      await user.click(within(cards[0]).getAllByTestId('card-change-reject')[0])
+      expect(within(cards[0]).getByTestId('card-change-reject-confirm')).toBeDisabled()
+      await user.type(within(cards[0]).getByTestId('card-change-reason'), 'Not for this release')
+      await user.click(within(cards[0]).getByTestId('card-change-reject-confirm'))
+      await waitFor(() => expect(m.decideFinding).toHaveBeenCalled())
+      expect(m.decideFinding.mock.calls[0].slice(4)).toEqual(['p1', { action: 'reject', reason: 'Not for this release' }])
+    })
+
+    it('Approve anyway approves the screen and asks the server to leave its changes out', async () => {
+      open()
+      const user = userEvent.setup()
+      grid({ pins: [pin('p1', 'Make the heading bigger')] })
+      const cards = await screen.findAllByTestId('approve-card')
+      expect(within(cards[0]).queryByTestId('card-approve')).toBeNull()
+      await user.click(within(cards[0]).getByTestId('card-approve-anyway'))
+      await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(1))
+      expect(m.approveScreen.mock.calls[0].slice(3)).toEqual(['Board', true])
+    })
+
+    it('Approve all leaves changes out only for the screens that were ticked', async () => {
+      open()
+      const user = userEvent.setup()
+      grid({ pins: [pin('p1', 'Make the heading bigger')] })
+      const cards = await screen.findAllByTestId('approve-card')
+      await user.click(within(cards[0]).getByTestId('card-tick'))
+      await user.click(screen.getByTestId('approve-all'))
+      await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(2))
+      const byScreen = Object.fromEntries(m.approveScreen.mock.calls.map((c) => [c[3], c[4]]))
+      expect(byScreen).toEqual({ Board: true, 'Save dialog': false })
+    })
+
+    it('shows only the filter that a link asked for', async () => {
+      grid({ filterRequest: { filter: 'no-shot', nonce: 1 } })
+      await screen.findAllByTestId('approve-card')
+      expect(screen.getAllByTestId('approve-card')).toHaveLength(1)
+      expect(screen.getByTestId('filter-no-shot')).toHaveAttribute('aria-pressed', 'true')
+    })
   })
 
   it('turns Approve all off while a job runs', async () => {

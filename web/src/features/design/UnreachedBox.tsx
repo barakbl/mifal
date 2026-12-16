@@ -21,7 +21,7 @@ export function UnreachedBox({
   const missing = meta?.shots_checked ? meta.unreached : []
   if (missing.length === 0) return null
   return (
-    <div data-testid="version-warnings" className="space-y-2 rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm">
+    <div id="unreached" data-testid="version-warnings" className="scroll-mt-24 space-y-2 rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm">
       <p className="flex items-center gap-2 font-medium" data-testid="unreached-title">
         <TriangleAlertIcon className="size-4 shrink-0" aria-hidden />
         {missing.length} state{missing.length === 1 ? '' : 's'} could not be reached in this demo

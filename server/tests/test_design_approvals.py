@@ -145,6 +145,43 @@ def test_an_approved_screen_is_frozen_for_apply_and_for_approving_a_change(tmp_p
     run(main())
 
 
+def test_approving_a_screen_anyway_leaves_its_open_changes_out_with_the_reason(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        mine = [p for p in found if p.screen == "Main screen"]
+        other = [p for p in found if p.screen != "Main screen"]
+        assert mine
+        rv.decide(n, "a", "v1", mine[0].id, DecisionRequest(action="approve"))  # an approved one blocks a plain approval
+        with pytest.raises(dr.BadPin, match="apply or reject the approved changes"):
+            _approve(rv, n, "Main screen")
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", leave_out_open=True))
+        after = {p.id: p for p in rv.review_state(n, "a", "v1").findings}
+        for p in mine:
+            assert after[p.id].status == "rejected" and after[p.id].reason == "approved as is"
+        for p in other:
+            assert after[p.id].status == p.status  # the other screens' changes are untouched
+        assert _by_name(rv, n)["Main screen"].status == "approved"
+        brief = (design_of(h, n) / "brief.md").read_text()
+        assert "rejected: approved as is" in brief
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_approving_anyway_a_screen_that_cannot_be_approved_leaves_the_changes_alone(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        with pytest.raises(dr.BadPin):
+            rv.approve_screen(n, "a", ScreenRequest(screen="No such screen", leave_out_open=True))
+        after = {p.id: p.status for p in rv.review_state(n, "a", "v1").findings}
+        assert after == {p.id: p.status for p in found}
+        await h.rt.stop()
+
+    run(main())
+
+
 def _review_jobs(h, n):
     return [j for j in h.record(n).studio_jobs if j.kind == "review"]
 

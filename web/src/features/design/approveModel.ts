@@ -62,7 +62,13 @@ export function filterCounts(cards: ScreenCard[]): Record<CardFilter, number> {
   return out
 }
 
-/** The screens to approve: the approvable cards whose tick is on (a tick is on unless it was turned off). */
-export function toApprove(cards: ScreenCard[], off: ReadonlySet<string>): string[] {
-  return cards.filter((c) => approvable(c) && !off.has(c.screen)).map((c) => c.screen)
+/**
+ * The screens to approve: the approvable cards whose tick is on. A tick is on unless it was turned off, except for a screen
+ * with open changes: approving it leaves them out, so it starts unticked and is in only when `on` holds it.
+ */
+export function toApprove(cards: ScreenCard[], off: ReadonlySet<string>, on: ReadonlySet<string> = new Set()): string[] {
+  return cards.filter((c) => approvable(c) && (c.openItems > 0 ? on.has(c.screen) : !off.has(c.screen))).map((c) => c.screen)
 }
+
+/** Whether a pin is about this screen (case and spacing aside, like the server's screen_key). */
+export const sameScreen = (a: string, b: string) => a.toLowerCase().split(/\s+/).filter(Boolean).join(' ') === b.toLowerCase().split(/\s+/).filter(Boolean).join(' ')

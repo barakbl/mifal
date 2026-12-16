@@ -1,17 +1,29 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FinishChecklist } from './FinishChecklist'
 import { checklistItems, type StudioInput } from './studioSteps'
 
 const ready: StudioInput = {
   briefApproved: true, openQuestions: 0, planned: true, built: 1, hasOption: true, busy: false, screensDone: 2, screensTotal: 2, noShot: 0, openChanges: 0,
 }
+const onGo = vi.fn()
 const show = (i: StudioInput) => render(
-  <MemoryRouter><FinishChecklist items={checklistItems(i)} hrefFor={(it) => `?step=${it.step}`} /></MemoryRouter>,
+  <MemoryRouter><FinishChecklist items={checklistItems(i)} hrefFor={(t) => `?step=${t.step}`} onGo={onGo} /></MemoryRouter>,
 )
 
 describe('FinishChecklist', () => {
+  it('a click goes to the item\'s target; a done item is not a link', async () => {
+    onGo.mockClear()
+    show({ ...ready, openChanges: 2 })
+    await userEvent.click(screen.getByTestId('cl-changes'))
+    expect(onGo).toHaveBeenCalledWith({ step: 'refine', anchor: 'changes-panel', filter: 'open' })
+    expect(screen.getByTestId('cl-changes')).toHaveTextContent('Fix ›')
+    const done = screen.getByTestId('cl-brief')
+    expect(done.tagName).not.toBe('A')
+    expect(done).not.toHaveTextContent('Fix')
+  })
   it('says everything is ready when nothing is missing', () => {
     show(ready)
     expect(screen.getByTestId('checklist-ready')).toHaveTextContent('Everything is ready to finish')

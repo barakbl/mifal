@@ -1,5 +1,5 @@
 // The design studio at /r/:repo/design/:issue: the stage, the run budget, a canvas for demos and "Close design".
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -36,7 +36,7 @@ import { activeOptions, optionJobState, planFromState } from './options'
 import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
 import { FinishChecklist } from './FinishChecklist'
 import { StudioStepper } from './StudioStepper'
-import { STEPS, checklistItems, deriveSteps, nextAction, shownStep, type ChecklistItem, type StepId, type StudioInput } from './studioSteps'
+import { STEPS, askedLock, checklistItems, deriveSteps, nextAction, shownStep, type FocusTarget, type StepId, type StudioInput } from './studioSteps'
 
 export { budgetMeter } from './BudgetBar'
 
@@ -70,7 +70,7 @@ function CloseDesignDialog({ open, onOpenChange, number, onClosed }: {
  */
 function FinishDesign({ number, option, version, open, setOpen, onDone, screens, pins, state, onGo }: {
   number: number; option: string; version: string; open: boolean; setOpen: (o: boolean) => void; onDone: () => void
-  screens: ScreensState | undefined; pins: Pin[]; state: FinishState; onGo: (step: StepId, anchor?: string) => void
+  screens: ScreensState | undefined; pins: Pin[]; state: FinishState; onGo: (target: FocusTarget) => void
 }) {
   const gate = useFinishGate(number, option)
   const can = gate.data?.can_finish === true
@@ -220,6 +220,8 @@ export default function DesignStudioPage() {
     built: builtIds.length,
     failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
     hasOption: gateOption !== null,
+    archived: gateOption !== null && !roundOptions.some((o) => o.id === gateOption),
+    needsPick,
     busy: s?.jobs.some((j) => j.status === 'running') ?? false,
     building: s?.jobs.some((j) => j.status === 'running' && j.kind === 'build') ?? false,
     screensDone: screens.filter((x) => x.status === 'approved' || x.status === 'not needed').length,
@@ -230,18 +232,51 @@ export default function DesignStudioPage() {
   const steps = deriveSteps(input)
   const asked = params.get('step')
   const shown: StepId = shownStep(steps, asked)
-  const goStep = (id: StepId, anchor?: string) => {
+  const lock = askedLock(steps, asked)
+  // A "Fix ›" asks for a step, a section of it and maybe a filter. The nonce makes every ask new: the same link twice, or a
+  // link to the step already shown, still scrolls and highlights (the URL does not have to change).
+  const [focus, setFocus] = useState<{ target: FocusTarget; nonce: number } | null>(null)
+  const nonce = useRef(0)
+  const request = (target: FocusTarget) => setFocus({ target, nonce: ++nonce.current })
+  const goTarget = (target: FocusTarget) => {
+    const why = steps.find((x) => x.id === target.step)?.locked
+    if (why) { // never a silent no-op: say why, and where to go instead
+      toast(why)
+      return
+    }
     const next = new URLSearchParams(params)
-    next.set('step', id)
-    navigate({ search: `?${next.toString()}`, hash: anchor ? `#${anchor}` : '' })
+    next.set('step', target.step)
+    navigate({ search: `?${next.toString()}`, hash: '' })
+    request(target)
   }
-  const itemHref = (it: ChecklistItem) => `?step=${it.step}${it.anchor ? `#${it.anchor}` : ''}`
-  // an item that links to a part of a step: scroll there once the step has rendered
+  const goStep = (id: StepId, anchor?: string) => goTarget({ step: id, anchor })
+  const itemHref = (t: FocusTarget) => `?step=${t.step}${t.anchor ? `#${t.anchor}` : ''}`
+  // a link with a #anchor (or a deep link): ask for that section
+  useEffect(() => { if (hash) request({ step: shown, anchor: hash.slice(1) }) }, [hash]) // oxlint-disable-line react-hooks/exhaustive-deps
+  // scroll the section into view once it has rendered (a deadline poll, not a sleep), then flash it
   useEffect(() => {
-    if (!hash) return
-    const t = window.setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' }), 0)
-    return () => window.clearTimeout(t)
-  }, [hash, shown])
+    const id = focus?.target.anchor
+    if (!id) return
+    let frame = 0
+    let flash = 0
+    const until = performance.now() + 3000
+    const look = () => {
+      const el = document.getElementById(id)
+      if (el) {
+        el.scrollIntoView?.({ block: 'start' })
+        el.setAttribute('data-focus-flash', '')
+        flash = window.setTimeout(() => el.removeAttribute('data-focus-flash'), 1400)
+      } else if (performance.now() < until) {
+        frame = window.requestAnimationFrame(look)
+      }
+    }
+    frame = window.requestAnimationFrame(look)
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(flash) }
+  }, [focus])
+  const filterNonce = focus?.nonce ?? 0
+  const cardFilter = focus?.target.step === 'approve' && (focus.target.filter === 'to-approve' || focus.target.filter === 'no-shot')
+    ? { filter: focus.target.filter, nonce: filterNonce } : null
+  const changesFilter = focus?.target.step === 'refine' && focus.target.filter === 'open' ? { status: 'open' as const, nonce: filterNonce } : null
   // Options and Build once directions exist: a card per option; Canvas keeps the rest
   const showCards = shellOn && roundOptions.length > 0 && (shown === 'options' || shown === 'build')
   if (!valid) return <NotFound />
@@ -284,7 +319,7 @@ export default function DesignStudioPage() {
           {(parked || finishing) && !noUi && gateOption && (
             <FinishDesign
               number={number} option={gateOption} version={latest} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))}
-              screens={screensQ.data} pins={pinsQ.data ?? []} onGo={goStep}
+              screens={screensQ.data} pins={pinsQ.data ?? []} onGo={goTarget}
               state={{ briefApproved: input.briefApproved, openQuestions: input.openQuestions, busy: input.busy }}
             />
           )}
@@ -310,6 +345,16 @@ export default function DesignStudioPage() {
         <div className={shellOn ? 'grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_19rem]' : 'space-y-4'}>
           <div className="min-w-0 space-y-4 max-md:order-2">
             {shellOn && <StepHeading step={shown} />}
+            {shellOn && lock && (
+              <div role="status" data-testid="step-locked" className="flex flex-wrap items-center gap-2 rounded-xl border border-status-warn/40 bg-status-warn/5 px-3.5 py-2.5 text-sm">
+                <span className="min-w-0 flex-1"><strong className="font-medium">{STEPS.find((x) => x.id === lock.step)?.title} is not open yet.</strong> {lock.reason}</span>
+                {lock.link && (
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="step-locked-go" onClick={() => goTarget(lock.link as FocusTarget)}>
+                    Go to {STEPS.find((x) => x.id === lock.link?.step)?.title}
+                  </Button>
+                )}
+              </div>
+            )}
             {parked && (!shellOn || shown === 'brief') && (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />
@@ -324,7 +369,8 @@ export default function DesignStudioPage() {
             {shellOn && shown === 'approve' && gateOption !== null && (
               <ApproveGrid
                 number={number} option={gateOption} version={latest} editable={!input.busy} lockedReason={input.busy ? 'A job is running. Wait for it to finish.' : null}
-                onRefine={() => goStep('refine')}
+                onRefine={() => goStep('refine')} pins={pinsQ.data ?? []} filterRequest={cardFilter}
+                onShow={(p) => goTarget({ step: 'refine', anchor: `change-${p.id}`, filter: 'open' })}
               />
             )}
             {!s && design.isError ? (
@@ -340,14 +386,14 @@ export default function DesignStudioPage() {
               />
             ) : s ? (!shellOn || (shown !== 'brief' && shown !== 'finish')) && (
               shellOn && shown === 'refine' && gateOption !== null && latest !== ''
-                ? <RefineStep number={number} state={s} option={gateOption} name={planned?.name} direction={planned?.direction} versions={s.options.find((o) => o.id === gateOption)?.versions ?? []} onGo={goStep} />
+                ? <RefineStep number={number} state={s} option={gateOption} name={planned?.name} direction={planned?.direction} versions={s.options.find((o) => o.id === gateOption)?.versions ?? []} onGo={goStep} statusRequest={changesFilter} />
                 : <Canvas number={number} state={s} />
             )
               : <div className="min-h-[22rem] animate-pulse rounded-xl bg-muted/40" aria-busy="true" />}
           </div>
           {shellOn && s && (
             <div className="space-y-4 max-md:order-1 md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto">
-              <FinishChecklist items={checklistItems(input)} hrefFor={itemHref} />
+              <FinishChecklist items={checklistItems(input)} hrefFor={itemHref} onGo={goTarget} />
               <StudioChat
                 number={number} option={gateOption} version={latest} step={shown} screen={params.get('screen') ?? ''} state={params.get('state') ?? ''}
                 busy={input.busy} needsPick={needsPick}

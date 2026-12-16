@@ -368,7 +368,7 @@ describe('several options', () => {
   it('asks to pick an option first when none is picked', async () => {
     m.getOptionsPlan.mockResolvedValue(plan(null))
     renderPage()
-    expect(await screen.findByText('Pick an option first.')).toBeInTheDocument()
+    expect(await screen.findByTestId('finish-blockers')).toHaveTextContent('Pick an option first.')
     expect(screen.getByTestId('finish-design')).toBeDisabled()
     expect(m.getFinishGate).not.toHaveBeenCalled()
   })

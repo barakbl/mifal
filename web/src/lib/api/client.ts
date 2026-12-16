@@ -426,8 +426,9 @@ export const api = {
     req<FinishGate>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides/clear`), body),
   getScreens: (repo: string, n: number, option: string) =>
     req<ScreensState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/screens`)),
-  approveScreen: (repo: string, n: number, option: string, screen: string) =>
-    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/approve`), { screen }),
+  /** `leaveOut`: approve anyway: the screen's open changes are rejected ("approved as is") */
+  approveScreen: (repo: string, n: number, option: string, screen: string, leaveOut = false) =>
+    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/approve`), leaveOut ? { screen, leave_out_open: true } : { screen }),
   reopenScreen: (repo: string, n: number, option: string, screen: string) =>
     req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/reopen`), { screen }),
   getFinishGate: (repo: string, n: number, option: string) =>

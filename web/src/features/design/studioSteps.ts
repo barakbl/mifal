@@ -33,6 +33,24 @@ export interface StudioInput {
   noShot: number
   /** changes still waiting (proposed or approved, not applied) */
   openChanges: number
+  /** the option in use belongs to an earlier round: view only */
+  archived?: boolean
+  /** several options are built and none is picked */
+  needsPick?: boolean
+}
+
+/** Where a "Fix ›" goes: a step, a section of it (an element id), and the filter to apply there. */
+export type FocusFilter = 'to-approve' | 'no-shot' | 'open'
+export interface FocusTarget { step: StepId; anchor?: string; filter?: FocusFilter }
+
+/** Where each missing item is fixed: the checklist and the Finish popup share these, so they behave the same. */
+export const FIX: Record<'brief' | 'questions' | 'screens' | 'shots' | 'changes', FocusTarget> = {
+  brief: { step: 'brief', anchor: 'brief' },
+  questions: { step: 'brief', anchor: 'open-questions' },
+  screens: { step: 'approve', anchor: 'approve-screens', filter: 'to-approve' },
+  // the override of a state with no screenshot lives on the Approve card
+  shots: { step: 'approve', anchor: 'approve-screens', filter: 'no-shot' },
+  changes: { step: 'refine', anchor: 'changes-panel', filter: 'open' },
 }
 
 export interface StepInfo {
@@ -42,8 +60,10 @@ export interface StepInfo {
   state: StepState
   /** what is still missing in this step (0 when nothing) */
   missing: number
-  /** why a not-started step cannot be opened yet; null when it can */
+  /** why a not-started step cannot be opened yet (the real reason); null when it can */
   locked: string | null
+  /** the way forward from the lock reason, when there is one */
+  lockLink?: FocusTarget
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -68,20 +88,30 @@ export function deriveSteps(i: StudioInput): StepInfo[] {
     approve: Math.max(0, i.screensTotal - i.screensDone),
     finish: checklistItems(i).filter((c) => !c.done).length,
   }
-  const lock: Record<StepId, string> = {
-    brief: '',
-    options: '',
-    build: 'Plan the options first.',
-    refine: 'Build an option first.',
-    approve: 'Build and review an option first.',
-    finish: '',
+  const building = i.building ?? i.busy
+  const states = (n: number): StepState => (n < at ? 'done' : n === at ? 'current' : 'not-started')
+  // why Refine / Approve cannot be opened, the first true reason. Open changes are never one: review is optional.
+  const why = (what: 'refine' | 'approve'): { text: string; link?: FocusTarget } | null => {
+    if (i.archived) return { text: 'This option is from an earlier round: view only.' }
+    if (i.needsPick) return { text: 'Pick an option first.', link: { step: 'refine' } }
+    if (building) return { text: 'A build is running. Wait for it to finish.' }
+    if (i.built === 0 || !i.hasOption) return { text: 'Build an option first.', link: { step: 'build' } }
+    if (what === 'approve' && i.screensTotal === 0) return { text: 'Screens appear once the build has screenshots.' }
+    return null
   }
   return STEPS.map((s, n) => {
-    const state: StepState = n < at ? 'done' : n === at ? 'current' : 'not-started'
-    return {
-      id: s.id, title: s.title, blurb: s.blurb, state, missing: missing[s.id],
-      locked: state === 'not-started' ? lock[s.id] || null : null,
+    const state = states(n)
+    let locked: string | null = null
+    let lockLink: FocusTarget | undefined
+    if (state === 'not-started') {
+      if (s.id === 'build') locked = 'Plan the options first.'
+      else if (s.id === 'refine' || s.id === 'approve') {
+        const w = why(s.id)
+        locked = w?.text ?? null
+        lockLink = w?.link
+      }
     }
+    return { id: s.id, title: s.title, blurb: s.blurb, state, missing: missing[s.id], locked, ...(lockLink ? { lockLink } : {}) }
   })
 }
 
@@ -112,7 +142,8 @@ export function nextAction(steps: StepInfo[], i: StudioInput): NextAction {
   }
 }
 
-export interface ChecklistItem { id: string; label: string; done: boolean; count: number; step: StepId; anchor?: string; pending?: boolean }
+/** `target` is where the item is fixed; absent when the item is done or still waiting (no "Fix ›", not a link). */
+export interface ChecklistItem { id: string; label: string; done: boolean; count: number; target?: FocusTarget; pending?: boolean }
 
 /** What is still missing before Finish; each item says where it is fixed (a step and an anchor on it). */
 export function checklistItems(i: StudioInput): ChecklistItem[] {
@@ -120,16 +151,17 @@ export function checklistItems(i: StudioInput): ChecklistItem[] {
   const c = i.openChanges
   const s = i.screensTotal - i.screensDone
   const none = i.screensTotal === 0 // no screens yet, so no states either: both rows wait, they are not broken
+  const fix = (done: boolean, t: FocusTarget): { target?: FocusTarget } => (done ? {} : { target: t })
   return [
-    { id: 'brief', label: i.briefApproved ? 'Brief approved' : 'Brief not approved', done: i.briefApproved, count: i.briefApproved ? 0 : 1, step: 'brief', anchor: 'brief' },
-    { id: 'questions', label: q === 0 ? 'No open questions' : plural(q, 'open question', 'open questions'), done: q === 0, count: q, step: 'brief', anchor: 'open-questions' },
+    { id: 'brief', label: i.briefApproved ? 'Brief approved' : 'Brief not approved', done: i.briefApproved, count: i.briefApproved ? 0 : 1, ...fix(i.briefApproved, FIX.brief) },
+    { id: 'questions', label: q === 0 ? 'No open questions' : plural(q, 'open question', 'open questions'), done: q === 0, count: q, ...fix(q === 0, FIX.questions) },
     none
-      ? { id: 'screens', label: i.hasOption ? 'Screens: building' : 'Screens: after you pick an option', done: false, count: 0, step: 'refine', pending: true }
-      : { id: 'screens', label: `Screens approved ${i.screensDone}/${i.screensTotal}`, done: s <= 0, count: Math.max(0, s), step: 'approve' },
+      ? { id: 'screens', label: i.hasOption ? 'Screens: building' : 'Screens: after you pick an option', done: false, count: 0, pending: true }
+      : { id: 'screens', label: `Screens approved ${i.screensDone}/${i.screensTotal}`, done: s <= 0, count: Math.max(0, s), ...fix(s <= 0, FIX.screens) },
     none
-      ? { id: 'shots', label: 'Screenshots: after the screens exist', done: false, count: 0, step: 'refine', pending: true }
-      : { id: 'shots', label: i.noShot === 0 ? 'Every state has a screenshot' : `${plural(i.noShot, 'state', 'states')} with no screenshot`, done: i.noShot === 0, count: i.noShot, step: 'refine' },
-    { id: 'changes', label: c === 0 ? 'No open changes' : plural(c, 'open change', 'open changes'), done: c === 0, count: c, step: 'refine' },
+      ? { id: 'shots', label: 'Screenshots: after the screens exist', done: false, count: 0, pending: true }
+      : { id: 'shots', label: i.noShot === 0 ? 'Every state has a screenshot' : `${plural(i.noShot, 'state', 'states')} with no screenshot`, done: i.noShot === 0, count: i.noShot, ...fix(i.noShot === 0, FIX.shots) },
+    { id: 'changes', label: c === 0 ? 'No open changes' : plural(c, 'open change', 'open changes'), done: c === 0, count: c, ...fix(c === 0, FIX.changes) },
   ]
 }
 
@@ -142,6 +174,13 @@ export function shownStep(steps: StepInfo[], asked: string | null): StepId {
   if (!isStepId(asked)) return current
   const s = steps.find((x) => x.id === asked)
   return s && s.locked === null ? asked : current
+}
+
+/** The asked step when it is locked: why, and the way forward. Null when it opens (or nothing valid was asked). */
+export function askedLock(steps: StepInfo[], asked: string | null): { step: StepId; reason: string; link?: FocusTarget } | null {
+  if (!isStepId(asked)) return null
+  const s = steps.find((x) => x.id === asked)
+  return s && s.locked !== null ? { step: s.id, reason: s.locked, link: s.lockLink } : null
 }
 
 /** Whether the budget is near the cap (a warning) before it is used up. */
