@@ -125,11 +125,28 @@ def test_gh_not_logged_in_needs_a_person(monkeypatch):
     assert by_id(report)["gh"]["ok"] is True
 
 
-def test_path_missing(monkeypatch):
+def test_path_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin")
     monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setattr(doctor.Path, "home", lambda: tmp_path / "h")
     path = by_id(run_json()[1])["path"]
     assert path["ok"] is False and ".local/bin" in path["fix"] and "~/.zshrc" in path["fix"]
+    assert path["fix"].startswith("grep -qs")  # guarded: a loop does not append twice
+
+
+def test_path_already_in_rc_file_says_open_a_new_shell(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / ".zshrc").write_text('export PATH="$HOME/.local/bin:$PATH"\n')
+    monkeypatch.setattr(doctor.Path, "home", lambda: tmp_path / "h")
+    path = by_id(run_json()[1])["path"]
+    assert path["ok"] is False and path["fix"] == "exec $SHELL -l"
+    assert "open a new shell" in path["detail"]
+
+
+def test_prose_advice_is_not_a_fix(tmp_path):
+    assert doctor._check("x", "X", "warn", "advice in the detail").fix is None
 
 
 def test_mifal_home_not_writable(tmp_path, monkeypatch):

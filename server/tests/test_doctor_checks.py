@@ -53,7 +53,7 @@ def test_not_a_git_repo_and_no_workflow(project, engine, clean_env, monkeypatch)
     monkeypatch.setattr(doctor, "_check_git", lambda p: [doctor._check("git", "Git", "error", "not a repo", "git init")])
     report = doctor.run(project, None, engine)
     c = by_id(report)
-    assert c["git"].fix == "git init" and c["workflow"].status == "error" and c["workflow"].fix
+    assert c["git"].fix == "git init" and c["workflow"].status == "error" and c["workflow"].fix is None
     assert not report.ok
 
 

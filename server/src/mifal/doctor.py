@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import pwd
+import shlex
 import shutil
 import socket
 import subprocess
@@ -276,26 +277,24 @@ def _check_workflows(project: Project, engine: Engine, active: list[str]) -> Doc
     """Every active workflow's active version must pass the activation rules (agent and check files can vanish)."""
     label = "Active workflows"
     if not active:
-        return _check("workflow", label, "error", "No workflow is active, so no issue will run.",
-                      "Open Workflows and activate one (or create one from the default template).", True)
+        return _check("workflow", label, "error", "No workflow is active, so no issue will run. Open Workflows and activate one "
+                      "(or create one from the default template).")
     store = WorkflowStore(project)
     for wid in active:
         try:
             version = store.active(wid)
             if version is None:
-                return _check("workflow", label, "error", f"The workflow {wid!r} has no active version.",
-                              "Activate a version of it.", True)
+                return _check("workflow", label, "error", f"The workflow {wid!r} has no active version. Activate a version of it.")
             issues = validate_for_activation(project, engine, version.graph)
         except WorkflowNotFound:
-            return _check("workflow", label, "error", f"The active workflow {wid!r} no longer exists.",
-                          "Activate another workflow.", True)
+            return _check("workflow", label, "error", f"The active workflow {wid!r} no longer exists. Activate another workflow.")
         except WorkflowInvalid as exc:
-            return _check("workflow", label, "error", str(exc), "Fix or recreate the workflow files.", True)
+            return _check("workflow", label, "error", f"{exc} Fix or recreate the workflow files.")
         errors = [i for i in issues if i.severity == "error"]
         if errors:
             s = "" if len(errors) == 1 else "s"
-            return _check("workflow", label, "error", f"{wid!r} has {len(errors)} error{s}: {errors[0].message}",
-                          "Open the workflow in the editor, fix the errors and publish a new version.", True)
+            return _check("workflow", label, "error", f"{wid!r} has {len(errors)} error{s}: {errors[0].message}. "
+                          "Open the workflow in the editor, fix the errors and publish a new version.")
     names = ", ".join(repr(w) for w in active)
     return _check("workflow", label, "ok", f"{names} {'is' if len(active) == 1 else 'are'} valid.")
 
@@ -369,8 +368,8 @@ def _check_disk(project: Project, runtime: DoctorRuntime | None) -> DoctorCheck:
     else:
         detail += f"; the cleanup would remove {count} worktree{'' if count == 1 else 's'}."
     if size >= _DISK_WARN_BYTES:
-        return _check("disk", "Disk", "warn", detail,
-                      "Worktrees of finished runs are removed after `worktree_keep_days` (Repo settings).", True)
+        return _check("disk", "Disk", "warn",
+                      detail + " Worktrees of finished runs are removed after `worktree_keep_days` (Repo settings).")
     return _check("disk", "Disk", "ok", detail)
 
 
@@ -383,8 +382,8 @@ def _check_tests_in(project: Project, engine: Engine) -> list[DoctorCheck]:
         return []
     return [_check(
         "tests_in", "Tests run in", "warn",
-        f"tickets test locally and in CI ({default.reason}).",
-        "Set Repo settings → Tests run in to 'GitHub CI', or remove the override.", True,
+        f"tickets test locally and in CI ({default.reason}). "
+        "Set Repo settings → Tests run in to 'GitHub CI', or remove the override.",
     )]
 
 
@@ -398,8 +397,8 @@ def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
         return []
     return [_check(
         "merge_tests", "Tests after a rebase", "warn",
-        f"merge tests run locally and in CI ({default.reason}).",
-        "Set Repo settings → Merge → Tests after a rebase to 'In GitHub CI only', or remove the override.", True,
+        f"merge tests run locally and in CI ({default.reason}). "
+        "Set Repo settings → Merge → Tests after a rebase to 'In GitHub CI only', or remove the override.",
     )]
 
 
@@ -443,8 +442,10 @@ def _check_node() -> DoctorCheck:
     version = _tool_version("node") or ""
     digits = version.lstrip("v").split(".")[0]
     if not digits.isdigit():
-        return _check("node", "Node.js", "error", f"Could not read the node version ({version or 'no output'}).",
-                      "node --version", True)
+        fix, person, why = _install_fix("node@20", "nodejs")
+        return _check("node", "Node.js", "error",
+                      f"Could not read the node version ({version or 'no output'}); reinstall node 20 or newer.{why}",
+                      fix, person)
     if int(digits) < 20:
         fix, person, why = _install_fix("node@20", "nodejs")
         return _check("node", "Node.js", "error", f"node {version} is too old (20 or newer is needed).{why}", fix, person)
@@ -466,17 +467,27 @@ def _check_path() -> DoctorCheck:
     if any(e == local_bin for e in entries):
         return _check("path", "PATH", "ok", f"{local_bin} is on PATH.")
     rc = ".zshrc" if Path(os.environ.get("SHELL", "")).name == "zsh" else ".bashrc"
+    try:
+        configured = ".local/bin" in (Path.home() / rc).read_text()
+    except OSError:
+        configured = False
+    if configured:
+        return _check(
+            "path", "PATH", "error",
+            f"{local_bin} is already set up in ~/{rc}, but this shell does not have it: open a new shell.",
+            "exec $SHELL -l",
+        )
     return _check(
         "path", "PATH", "error", f"{local_bin} is not on PATH (mifal and uv tools install there).",
-        f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/{rc}",
+        f"grep -qs '.local/bin' ~/{rc} || echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/{rc}",
     )
 
 
 def _check_mifal_home(root: Path) -> DoctorCheck:
     if not root.is_dir():
-        return _check("mifal_home", "mifal home", "error", f"{root} does not exist.", f"mkdir -p {root}")
+        return _check("mifal_home", "mifal home", "error", f"{root} does not exist.", f"mkdir -p {shlex.quote(str(root))}")
     if not os.access(root, os.W_OK | os.X_OK):
-        return _check("mifal_home", "mifal home", "error", f"{root} is not writable.", f"chmod u+rwx {root}")
+        return _check("mifal_home", "mifal home", "error", f"{root} is not writable.", f"chmod u+rwx {shlex.quote(str(root))}")
     return _check("mifal_home", "mifal home", "ok", f"{root} exists and is writable.")
 
 
