@@ -2,7 +2,7 @@
 
 The model you need to drive mifal. Each section says which CLI command reads or drives it; the options are in the [CLI reference](cli.md). When something fails, see [troubleshooting](troubleshooting.md). To install, see [install](install.md).
 
-Most commands run from inside a repo (it is detected from the current directory) or take `--repo ID`. Most take `--json` (one JSON document with `"schema": 1`). Exit codes are in each command's `exit:` line in the reference.
+Most commands run from inside a repo (it is detected from the current directory) or take `--repo ID`. Every command takes `--json` except `completion`, `serve`, `ui`, `tui` and `phone-audit`. Exit codes are in each command's `exit:` line in the reference; the shapes are in [Output and errors](#output-and-errors).
 
 ## Repos
 
@@ -61,4 +61,13 @@ Feature toggles switch a new behaviour per repo, so a change can ship dark and b
 
 ## Health
 
-`mifal doctor --json` checks the machine (and with `--repo`, a repo) and gives a `fix` for each failing check. Each check id has a section in [troubleshooting](troubleshooting.md).
+`mifal doctor --json` checks the machine (and with `--repo`, a repo) and gives a `fix` for each failing check: `{schema, ok, checks[{id, ok, detail, fix, fix_needs_person, docs}]}`. It exits 1 when a check failed. Each check id has a section in [troubleshooting](troubleshooting.md), and `docs` links to it.
+
+## Output and errors
+
+- **`--json`**: stdout holds one JSON document (JSON Lines for the streams `issue watch` and `service logs -f`), and every object has `"schema": 1`. Progress and warnings go to stderr.
+- **Lists are wrapped**: `board list` gives `{schema, workflows}` and `merged` gives `{schema, tickets}`.
+- **No shape of its own**: a command such as `service install` or `tailscale status` gives `{schema, ok, lines[]}`, the text it would print.
+- **Errors**: one line on stderr, `error: <what happened>. next: <what to try>`, with a shared exit code (1 failed, 2 usage, 3 server unreachable, 4 not found, 5 refused, 130 interrupted). With `--json` stdout holds `{"schema": 1, "error": {"code", "message", "next"}}` with the same text. Run the `next` command when it is safe. A server answer of 404 (an issue or workflow that does not exist) exits 4 with `next: mifal board list`; an unknown repo exits 4 with `next: mifal repo list`.
+- **`--dry-run`** is on every command that changes something. It changes nothing and exits 0. It prints `dry run: would <thing>` lines, or with `--json` `{"schema": 1, "dry_run": true, "would": [...]}`. Use it before `repo add`, `service install` and the other commands that cost money or change the machine.
+- **Idempotent**: `repo add` on a registered path and `service install` on a running service say there is nothing to do and exit 0.

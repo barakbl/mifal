@@ -31,12 +31,13 @@ Rules:
 
 ## 3. Verify
 
-Run `mifal doctor --json`. The output is `{schema, ok, checks[{id, name, status, ok, detail, fix}]}`.
+Run `mifal doctor --json`. The output is `{schema, ok, checks[{id, ok, detail, fix, fix_needs_person, docs}]}`. It exits 1 when a check failed.
 
-- For each check that is not ok, read `fix`. If the fix needs no person, run it. If it needs a person (a login, `sudo`), hand it over.
+- For each check that is not ok, read `fix`. If `fix_needs_person` is false, run it. If it is true (a login, `sudo`), hand it over. `fix` is `null` when there is no command: read `detail`.
+- The `server` check fails until step 5 has run, and `path` until `~/.local/bin` is on PATH: expect both here.
 - Run `mifal doctor --json` again. Repeat until `ok` is true, or until the only failures need a person.
 - The `repo` and `workflow` checks are about a registered repo. They can fail before step 4; run `mifal doctor --repo <id> --json` after it.
-- Each check `id` has a section in [troubleshooting](troubleshooting.md), for example [gh_auth](troubleshooting.md#gh_auth).
+- `docs` links to the check's section in [troubleshooting](troubleshooting.md), for example [gh_auth](troubleshooting.md#gh_auth).
 
 ## 4. Register the repo you are working in
 

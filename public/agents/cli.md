@@ -144,10 +144,10 @@ options:
   -r, --repo  str   Also check this repo.
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: text: one line per check, with a fix line for each failing one; --json: {schema, ok, checks[{id,name,status,ok,detail,fix}]}
+output: text: one line per check, with a fix line for each failing one; --json: {schema, ok, checks: [{id, ok, detail, fix, fix_needs_person, docs}]}
 exit: 0 all checks pass, 1 a check failed, 4 no such repo
 changes: nothing (read-only)
-example: mifal doctor --repo owner-name
+example: mifal doctor --json
 ```
 
 ## mifal smoke

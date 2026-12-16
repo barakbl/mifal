@@ -1,6 +1,18 @@
 # Troubleshooting mifal (for an agent)
 
-One section per `mifal doctor` check (the heading is the check `id`, so the anchor is `#<id>`), then the common errors. Each gives the symptom, the cause and the fix. Run `mifal doctor --json` first: its `fix` field is the command to try. Back to [install](install.md), [concepts](concepts.md), [CLI reference](cli.md).
+One section per `mifal doctor` check (the heading is the check `id`, so the anchor is `#<id>`), then the common errors. Each gives the symptom, the cause and the fix. Back to [install](install.md), [concepts](concepts.md), [CLI reference](cli.md).
+
+## How doctor reports
+
+Run `mifal doctor --json`. Each check is `{id, ok, detail, fix, fix_needs_person, docs}`:
+
+- `ok` is false only for an `error`; a warning counts as passing.
+- `fix` is a command to try, or `null`. When `fix_needs_person` is true (a login, `sudo`), hand the command to the person and do not run it.
+- `docs` is the link to the section below for that `id`.
+- The command exits 1 when a check failed, and 0 otherwise. `mifal doctor --repo <id>` adds the checks of one registered repo.
+- The machine checks (`uv`, `node`, `npm`, `claude`, `path`, `mifal_home`, `server`, `port`) exist in the CLI `mifal doctor` only. `GET /api/doctor` does not run them, because the server must not probe itself.
+- `server` and `port` probe the host and port saved in the global settings (default `127.0.0.1:8765`), not a fixed port.
+- Fixes that name a folder (`mifal_home`) quote it for the shell, so you can run them as printed.
 
 ## git
 
@@ -19,6 +31,54 @@ Fix: `brew install gh` on macOS, `sudo apt install gh` on Debian or Ubuntu, or h
 Symptom: `gh_auth` is `error`: not logged in to GitHub.
 Cause: `gh` has no login.
 Fix: hand `gh auth login` to the person; it is interactive. Check with `gh auth status`.
+
+## uv
+
+Symptom: `uv` is `error`: "uv is not installed or not on PATH."
+Cause: `uv` (the Python tool installer) is missing, or its folder is not on PATH.
+Fix: the `fix` field: `brew install uv` where brew exists, otherwise the vendor's installer (https://docs.astral.sh/uv/). Open a new shell if it was just installed.
+
+## node
+
+Symptom: `node` is `error`: node is missing, or "is too old (20 or newer is needed)".
+Cause: Node.js is not installed, or older than 20. The web UI is built with it.
+Fix: `brew install node@20` on macOS. On Debian or Ubuntu the fix is `sudo apt-get install -y nodejs`, which needs a person; if apt gives a version older than 20, use https://nodejs.org. Without brew or apt-get there is no `fix`: install node by hand.
+
+## npm
+
+Symptom: `npm` is `error`: npm is not installed or not on PATH.
+Cause: npm normally comes with node. Some Linux packages ship it apart.
+Fix: install node (see [node](#node)); on Debian or Ubuntu `sudo apt-get install -y npm` (needs a person).
+
+## claude
+
+Symptom: `claude` is `error`: "claude is not on PATH."
+Cause: the Claude Code CLI is not installed, or its folder is not on PATH.
+Fix: `npm install -g @anthropic-ai/claude-code`, then open a new shell. For the login, see [claude_auth](#claude_auth).
+
+## path
+
+Symptom: `path` is `error`: `~/.local/bin` is not on PATH, or is set up in the shell profile but this shell does not have it.
+Cause: `scripts/install.sh` puts the `mifal` command in `~/.local/bin`.
+Fix: run the `fix` field. It either adds an `export PATH=...` line to `~/.zshrc` or `~/.bashrc`, or (when the line is already there) runs `exec $SHELL -l` to open a fresh login shell. For this session, `export PATH="$HOME/.local/bin:$PATH"`.
+
+## mifal_home
+
+Symptom: `mifal_home` is `error`: the mifal home folder (`~/.mifal`, or `MIFAL_HOME`) does not exist or is not writable.
+Cause: the folder was removed, or belongs to another user.
+Fix: the `fix` field: `mkdir -p '<folder>'` or `chmod u+rwx '<folder>'`. The folder is shell-quoted. If it belongs to another user, hand it to the person.
+
+## server
+
+Symptom: `server` is `error`: "mifal serve is not reachable at <url>."
+Cause: `mifal serve` is not running, or it answers on another host and port than the global settings say.
+Fix: `nohup mifal serve >/dev/null 2>&1 &`, then poll `/api/health` of the URL in `detail`. Before the first start this failure is expected. See also [server-unreachable](#server-unreachable).
+
+## port
+
+Symptom: `port` is `error`: "Port N is used by another program."
+Cause: something other than mifal listens on the configured port.
+Fix: stop that program (`lsof -i :N` names it; it needs a person's decision), or start mifal on a free port: `mifal serve --port <a free port>`. If mifal itself holds the port, the check is ok.
 
 ## github_transport
 

@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 from cli_helpers import runner
 
+from mifal import doctor
 from mifal.cli import app
+from mifal.config import Project
+from mifal.db import create_tables, make_engine
 from test_site import PUBLIC, ROOT, SITE_URL
 
 AGENTS = PUBLIC / "agents"
@@ -108,12 +111,31 @@ def test_no_private_path_or_address(path: Path) -> None:
     assert owners <= {("barakbl", "mifal"), ("OWNER", "NAME")}, owners
 
 
-def test_every_doctor_check_has_a_troubleshooting_section() -> None:
-    src = (ROOT / "server/src/mifal/doctor.py").read_text(encoding="utf-8")
-    ids = set(re.findall(r'_check\(\s*"([a-z_]+)"', src))
-    assert {"git", "gh_auth", "workflow", "disk"} <= ids, ids
+def _doctor_ids(project: Project) -> set[str]:
+    """The check ids `mifal doctor --json --repo` really returns: the CLI's machine checks and a repo's checks."""
+    engine = make_engine(project.db_path)
+    create_tables(engine)
+    try:
+        repo_ids = {c.id for c in doctor.run(project, None, engine).checks}
+    finally:
+        engine.dispose()
+    return repo_ids | {c.id for c in doctor.run_local(project.root).checks}
+
+
+def test_every_doctor_check_has_a_troubleshooting_section(project: Project) -> None:
+    ids = _doctor_ids(project)
+    assert {"git", "gh_auth", "uv", "node", "npm", "claude", "path", "mifal_home", "server", "port", "workflow"} <= ids, ids
     anchors = _anchors(AGENTS / "troubleshooting.md")
     assert not ids - anchors, f"troubleshooting.md has no section for {sorted(ids - anchors)}"
+
+
+def test_doctor_json_links_to_the_troubleshooting_anchors() -> None:
+    result = runner.invoke(app, ["doctor", "--json"])
+    checks = json.loads(result.stdout)["checks"]
+    anchors = _anchors(AGENTS / "troubleshooting.md")
+    for c in checks:
+        assert c["docs"] == f"{SITE_URL}agents/troubleshooting.md#{c['id']}", c
+        assert c["id"] in anchors, c["id"]
 
 
 def test_install_md_plugin_commands_match_the_marketplace() -> None:
