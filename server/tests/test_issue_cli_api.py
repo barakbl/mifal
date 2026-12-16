@@ -82,7 +82,7 @@ def test_status_answer_and_not_waiting_against_real_app(served):
 
     rt.answer_review = not_waiting
     res = runner.invoke(app, ["issue", "answer", "12", "--answer", "x", "--url", url])
-    assert res.exit_code == 2, res.output
+    assert res.exit_code == 5, res.output
 
     res = runner.invoke(app, ["issue", "cancel", "12", "--url", url])
     assert res.exit_code == 0 and ("cancel", 12) in rt.calls

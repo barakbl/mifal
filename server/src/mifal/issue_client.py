@@ -41,6 +41,10 @@ class RepoSelectionError(Exception):
     """No repo, or more than one, matched."""
 
 
+class NoRepoMatched(RepoSelectionError):
+    """No registered repo contains the current folder (exit 4: not found)."""
+
+
 # -- repo + url -----------------------------------------------------------------------------------
 
 
@@ -59,7 +63,7 @@ def resolve_repo(repos: list[tuple[str, str]], cwd: Path, explicit: str | None =
         if here == root or root in here.parents:
             matches.append(repo_id)
     if not matches:
-        raise RepoSelectionError(
+        raise NoRepoMatched(
             f"No registered repo contains {here}: run it inside a repo from `mifal repo list`, or pass --repo ID."
         )
     if len(matches) > 1:

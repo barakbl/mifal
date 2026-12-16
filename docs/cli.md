@@ -1,6 +1,65 @@
 # The mifal command line
 
-`mifal --help` lists every command; each command and option has its own `--help` with an example.
+`mifal --help` lists every command, one line each, with the shared exit codes. Every `--help` is written for coding agents (see below); `--help-human` prints the boxed help for people.
+
+## Help for agents
+
+`mifal <command> --help` prints compact plain text in a terminal too: no boxes, no colour, no wrapping. The fields come in a fixed order and a field is left out when it is empty:
+
+```
+mifal issue watch N [--trace] [-r REPO] [--url URL] [--home PATH]
+Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
+args:
+  N  int, required  Issue number.
+options:
+  --trace           Also print tool-call summaries (at most one line every 2 s).
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+output: text lines, one per change of the run
+exit: 0 run succeeded, 1 run failed or was cancelled, 3 mifal serve not reachable, 4 no such repo or issue, 130 interrupted
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal issue watch 42 --trace
+```
+
+- usage, then a one-sentence summary, then `args:` and `options:` (type, `required`, `default: ...` when the help does not say it).
+- `output`: what the command prints; `--json` is named here where a command has it.
+- `exit`: the exit codes this command uses (the table below).
+- `changes`: what the command writes. `nothing (read-only)`, `local files: ...`, `GitHub: ...` or `the running server: ...`. An agent asks the person first when it is not read-only.
+- `needs`: what must be true first, such as `mifal serve running`, `a registered repo` or `gh logged in`.
+- `example`: one command to copy.
+
+`mifal issue --help` (a group) lists its commands with one line each. `mifal help issue watch` prints the same as `mifal issue watch --help`. `mifal help --all` prints every command's help, and `mifal help --all --markdown` the same as Markdown (one `##` section per command; the agents' `cli.md` page is generated from it). `mifal <command> --help-human` prints the boxed Rich help.
+
+A command declares `changes`, `needs`, `output`, `example` (and `exit`) with the `@doc(...)` decorator of `mifal/cli_help.py`, right under its `@app.command(...)` line in `cli.py`. `server/tests/test_cli_agent_help.py` walks every command and fails when one lacks a field, or when the text has an ANSI code or a box character.
+
+## Exit codes
+
+Shared by every command and shown in `mifal --help`:
+
+| code | meaning |
+|---|---|
+| 0 | ok |
+| 1 | the command ran and the result is a failure (a check failed, the run failed) |
+| 2 | bad usage (Click's default) |
+| 3 | mifal serve is not reachable |
+| 4 | not found (repo, issue, workflow) |
+| 5 | refused in this state (the server answered 409) |
+| 130 | interrupted |
+
+Changed from the earlier exits:
+
+| situation | was | now |
+|---|---|---|
+| `issue`, `board`, `triage`, `merged`, `tui`: `mifal serve` not reachable | 1 | 3 |
+| server answered 404 (no such issue, workflow or repo) | 1 | 4 |
+| server answered 409 (`issue answer/close/...` when the run is not waiting) | 2 or 1 | 5 |
+| a write refused inside a mifal agent (`MIFAL_AGENT=1`) | 3 | 5 |
+| `issue status`: the issue has no run yet | 1 | 4 |
+| no registered repo contains the current folder | 1 | 4 |
+| several registered repos contain the current folder | 1 | 2 |
+| `repo remove`, `repo rename`, `smoke`: unknown repo | 1 | 4 |
+| `doctor --repo`, `report time --repo`: unknown repo | 2 | 4 |
+| `mifal serve` interrupted | 1 | 130 |
 
 `mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
 
