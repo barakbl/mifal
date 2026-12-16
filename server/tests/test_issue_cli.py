@@ -430,3 +430,19 @@ def test_agents_only_load_mifal_brain():
 
     plugins = _brain_plugins()
     assert [Path(p["path"]).name for p in plugins] == ["mifal-brain"]
+
+
+def test_watch_404_exits_4_and_other_client_errors_exit_1():
+    class Stub:
+        repo = "r"
+
+        def __init__(self, status):
+            self.status = status
+
+        def events(self):
+            raise ic.ApiError(self.status, "no such issue")
+
+    for status, expected in ((404, 4), (403, 1)):
+        out = io.StringIO()
+        assert ic.watch(Stub(status), 12, out) == expected
+        assert "error: no such issue" in out.getvalue()

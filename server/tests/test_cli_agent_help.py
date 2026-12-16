@@ -91,7 +91,7 @@ def test_the_format_follows_the_issue():
     assert "options:" in lines
     order = [next(i for i, line in enumerate(lines) if line.startswith(f)) for f in ("output:", "exit:", "changes:", "needs:", "example:")]
     assert order == sorted(order)
-    assert "exit: 0 run succeeded, 1 run failed or was cancelled, 3 mifal serve not reachable" in text
+    assert "exit: 0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue" in text
     assert "changes: nothing (read-only)" in text
     assert "example: mifal issue watch 42 --trace" in text
 
