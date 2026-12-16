@@ -53,7 +53,7 @@ def test_not_a_git_repo_and_no_workflow(project, engine, clean_env, monkeypatch)
     monkeypatch.setattr(doctor, "_check_git", lambda p: [doctor._check("git", "Git", "error", "not a repo", "git init")])
     report = doctor.run(project, None, engine)
     c = by_id(report)
-    assert c["git"].fix == "git init" and c["workflow"].status == "error" and c["workflow"].fix
+    assert c["git"].fix == "git init" and c["workflow"].status == "error" and c["workflow"].fix is None
     assert not report.ok
 
 
@@ -79,6 +79,7 @@ def test_repo_from_settings_origin_or_missing(project, clean_env):
 
 def test_gh_missing_and_auth_states(clean_env, monkeypatch):
     monkeypatch.setattr(doctor, "gh_version", lambda: None)
+    monkeypatch.setattr(doctor, "_installer", lambda: "brew")
     gh, auth, _transport = doctor._check_gh()
     assert gh.status == auth.status == "error" and "brew install gh" in gh.fix
     monkeypatch.setattr(doctor, "gh_version", lambda: "2.50.0")

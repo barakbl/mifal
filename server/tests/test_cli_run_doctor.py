@@ -20,6 +20,10 @@ def fake_env(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("MIFAL_FAKE", "1")
     monkeypatch.delenv("MIFAL_FAKE_GITHUB", raising=False)
     monkeypatch.setenv("MIFAL_HOME", str(tmp_path / "home"))
+    # these tests are about the repo checks: the machine's own tools, PATH and server are covered in test_doctor_json.py
+    from mifal import doctor
+
+    monkeypatch.setattr(doctor, "run_local", lambda root: doctor.run_machine())
     yield
     dispose_home_engines()
 

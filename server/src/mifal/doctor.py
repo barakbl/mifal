@@ -11,8 +11,11 @@ import importlib.util
 import json
 import os
 import pwd
+import shlex
 import shutil
+import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Literal, Protocol
@@ -56,14 +59,51 @@ def _fake_agent() -> bool:
     return bool(os.environ.get("MIFAL_FAKE") or os.environ.get("MIFAL_FAKE_AGENT"))
 
 
-def _check(id: str, label: str, status: Status, detail: str, fix: str | None = None) -> DoctorCheck:
-    return DoctorCheck(id=id, label=label, status=status, detail=detail, fix=fix)
+DOCS_URL = "https://barakbl.github.io/mifal/agents/troubleshooting.md"
+
+
+def _check(
+    id: str, label: str, status: Status, detail: str, fix: str | None = None, needs_person: bool = False
+) -> DoctorCheck:
+    return DoctorCheck(
+        id=id, label=label, status=status, detail=detail, fix=fix,
+        fix_needs_person=bool(fix) and needs_person, docs=f"{DOCS_URL}#{id}",
+    )
+
+
+def _platform() -> str:
+    """"macos" or "linux" (anything else counts as linux)."""
+    return "macos" if sys.platform == "darwin" else "linux"
+
+
+def _installer() -> str | None:
+    """The package manager to build install commands with: brew (macOS, or Linuxbrew) or apt-get, else None."""
+    if shutil.which("brew"):
+        return "brew"
+    if _platform() == "linux" and shutil.which("apt-get"):
+        return "apt"
+    return None
+
+
+def _install_fix(brew: str, apt: str | None = None) -> tuple[str | None, bool, str]:
+    """(fix, needs_person, why_none): the install command for this OS. apt needs sudo, so it needs a person."""
+    how = _installer()
+    if how == "brew":
+        return f"brew install {brew}", False, ""
+    if how == "apt":
+        return f"sudo apt-get install -y {apt or brew}", True, ""
+    return None, False, f" No package manager found (brew or apt-get): install {brew} by hand."
+
+
+def _missing(id: str, label: str, detail: str, brew: str, apt: str | None = None) -> DoctorCheck:
+    fix, person, why = _install_fix(brew, apt)
+    return _check(id, label, "error", detail + why, fix, person)
 
 
 def _check_git(project: Project) -> list[DoctorCheck]:
     version = git_version()
     if version is None:
-        return [_check("git", "Git", "error", "git is not installed or not on PATH.", "brew install git")]
+        return [_missing("git", "Git", "git is not installed or not on PATH.", "git")]
     try:
         inside = subprocess.run(
             ["git", "rev-parse", "--is-inside-work-tree"], cwd=project.root, capture_output=True, text=True,
@@ -79,7 +119,7 @@ def _check_git(project: Project) -> list[DoctorCheck]:
 def _check_git_installed() -> DoctorCheck:
     version = git_version()
     if version is None:
-        return _check("git", "Git", "error", "git is not installed or not on PATH.", "brew install git")
+        return _missing("git", "Git", "git is not installed or not on PATH.", "git")
     return _check("git", "Git", "ok", f"git {version}")
 
 
@@ -96,7 +136,7 @@ def _check_tailscale() -> list[DoctorCheck]:
     try:
         node = tailscale.Tailscale().status()
     except tailscale.TailscaleError as exc:
-        return [_check("tailscale", "Tailscale", "warn", f"Serving on the tailnet is on, but {exc}.", "mifal tailscale status")]
+        return [_check("tailscale", "Tailscale", "warn", f"Serving on the tailnet is on, but {exc}.", "mifal tailscale status", True)]
     return [_check("tailscale", "Tailscale", "ok", f"mifal is on the tailnet at {tailscale.url_for(node)}")]
 
 
@@ -113,6 +153,7 @@ def _check_repo(project: Project) -> DoctorCheck:
         "repo", "GitHub repository", "error",
         "No GitHub remote named origin and no repository set in settings.",
         "git remote add origin git@github.com:OWNER/NAME.git",
+        needs_person=True,  # OWNER/NAME is a choice
     )
 
 
@@ -125,10 +166,11 @@ def _check_gh() -> list[DoctorCheck]:
         ]
     version = gh_version()
     if version is None:
+        gh = _missing("gh", "GitHub CLI", "The GitHub CLI (gh) is not installed.", "gh")
         return [
-            _check("gh", "GitHub CLI", "error", "The GitHub CLI (gh) is not installed.", "brew install gh"),
-            _check("gh_auth", "GitHub login", "error", "Needs the GitHub CLI (gh).", "brew install gh && gh auth login"),
-            _check("github_transport", "GitHub transport", "error", "Needs the GitHub CLI (gh).", "brew install gh"),
+            gh,
+            _check("gh_auth", "GitHub login", "error", "Needs the GitHub CLI (gh).", "gh auth login", True),
+            _check("github_transport", "GitHub transport", "error", "Needs the GitHub CLI (gh)." + _install_fix("gh")[2], gh.fix, gh.fix_needs_person),
         ]
     ok, _login, detail = gh_auth_login()
     transport_status = "ok"
@@ -141,7 +183,7 @@ def _check_gh() -> list[DoctorCheck]:
         transport_status = "warn"
     return [
         _check("gh", "GitHub CLI", "ok", f"gh {version}"),
-        _check("gh_auth", "GitHub login", "ok" if ok else "error", detail, None if ok else "gh auth login"),
+        _check("gh_auth", "GitHub login", "ok" if ok else "error", detail, None if ok else "gh auth login", True),
         _check("github_transport", "GitHub transport", transport_status, transport),
     ]
 
@@ -193,23 +235,23 @@ def _check_claude_auth(cli: str | None) -> DoctorCheck:
     for var in _CLAUDE_ENV_PROVIDERS:
         if os.environ.get(var):
             return _check("claude_auth", label, "ok", f"Using a cloud provider ({var}).")
-    fix = "claude auth login (or set ANTHROPIC_API_KEY)"
+    fix = "claude auth login"
     if cli is None:
-        return _check("claude_auth", label, "warn", "Cannot check: no Claude CLI found.", fix)
+        return _check("claude_auth", label, "warn", "Cannot check: no Claude CLI found.", fix, True)
     try:
         proc = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
-        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix, True)
     try:
         info = json.loads(proc.stdout)
     except ValueError:
-        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+        return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix, True)
     if isinstance(info, dict) and info.get("loggedIn") is True:
         method = info.get("authMethod") or "unknown method"
         return _check("claude_auth", label, "ok", f"Logged in to Claude ({method}).")
     if isinstance(info, dict) and info.get("loggedIn") is False:
-        return _check("claude_auth", label, "error", "Not logged in to Claude.", fix)
-    return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix)
+        return _check("claude_auth", label, "error", "Not logged in to Claude (or set ANTHROPIC_API_KEY).", fix, True)
+    return _check("claude_auth", label, "warn", "Could not determine the Claude login status.", fix, True)
 
 
 def _check_agent_shell() -> DoctorCheck:
@@ -235,25 +277,23 @@ def _check_workflows(project: Project, engine: Engine, active: list[str]) -> Doc
     """Every active workflow's active version must pass the activation rules (agent and check files can vanish)."""
     label = "Active workflows"
     if not active:
-        return _check("workflow", label, "error", "No workflow is active, so no issue will run.",
-                      "Open Workflows and activate one (or create one from the default template).")
+        return _check("workflow", label, "error", "No workflow is active, so no issue will run. Open Workflows and activate one "
+                      "(or create one from the default template).")
     store = WorkflowStore(project)
     for wid in active:
         try:
             version = store.active(wid)
             if version is None:
-                return _check("workflow", label, "error", f"The workflow {wid!r} has no active version.",
-                              "Activate a version of it.")
+                return _check("workflow", label, "error", f"The workflow {wid!r} has no active version. Activate a version of it.")
             issues = validate_for_activation(project, engine, version.graph)
         except WorkflowNotFound:
-            return _check("workflow", label, "error", f"The active workflow {wid!r} no longer exists.",
-                          "Activate another workflow.")
+            return _check("workflow", label, "error", f"The active workflow {wid!r} no longer exists. Activate another workflow.")
         except WorkflowInvalid as exc:
-            return _check("workflow", label, "error", str(exc), "Fix or recreate the workflow files.")
+            return _check("workflow", label, "error", f"{exc} Fix or recreate the workflow files.")
         errors = [i for i in issues if i.severity == "error"]
         if errors:
             s = "" if len(errors) == 1 else "s"
-            return _check("workflow", label, "error", f"{wid!r} has {len(errors)} error{s}: {errors[0].message}",
+            return _check("workflow", label, "error", f"{wid!r} has {len(errors)} error{s}: {errors[0].message}. "
                           "Open the workflow in the editor, fix the errors and publish a new version.")
     names = ", ".join(repr(w) for w in active)
     return _check("workflow", label, "ok", f"{names} {'is' if len(active) == 1 else 'are'} valid.")
@@ -328,8 +368,8 @@ def _check_disk(project: Project, runtime: DoctorRuntime | None) -> DoctorCheck:
     else:
         detail += f"; the cleanup would remove {count} worktree{'' if count == 1 else 's'}."
     if size >= _DISK_WARN_BYTES:
-        return _check("disk", "Disk", "warn", detail,
-                      "Worktrees of finished runs are removed after `worktree_keep_days` (Repo settings).")
+        return _check("disk", "Disk", "warn",
+                      detail + " Worktrees of finished runs are removed after `worktree_keep_days` (Repo settings).")
     return _check("disk", "Disk", "ok", detail)
 
 
@@ -342,7 +382,7 @@ def _check_tests_in(project: Project, engine: Engine) -> list[DoctorCheck]:
         return []
     return [_check(
         "tests_in", "Tests run in", "warn",
-        f"tickets test locally and in CI ({default.reason}).",
+        f"tickets test locally and in CI ({default.reason}). "
         "Set Repo settings → Tests run in to 'GitHub CI', or remove the override.",
     )]
 
@@ -357,7 +397,7 @@ def _check_merge_tests(project: Project, engine: Engine) -> list[DoctorCheck]:
         return []
     return [_check(
         "merge_tests", "Tests after a rebase", "warn",
-        f"merge tests run locally and in CI ({default.reason}).",
+        f"merge tests run locally and in CI ({default.reason}). "
         "Set Repo settings → Merge → Tests after a rebase to 'In GitHub CI only', or remove the override.",
     )]
 
@@ -366,6 +406,150 @@ def run_machine() -> DoctorReport:
     """Machine-level checks only (git, gh, gh auth, Claude SDK, Claude login): `GET /api/doctor`."""
     sdk, cli = _check_sdk()
     checks = [_check_git_installed(), *_check_gh(), sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale()]
+    return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
+
+
+# -- machine checks for `mifal doctor` (agent-friendly: stable ids, a fix per failure) ------------------
+
+
+def _which_fix(id: str, label: str, binary: str, brew: str, apt: str | None = None) -> DoctorCheck:
+    path = shutil.which(binary)
+    if path is None:
+        return _missing(id, label, f"{binary} is not installed or not on PATH.", brew, apt)
+    return _check(id, label, "ok", f"{binary} at {path}")
+
+
+def _tool_version(binary: str) -> str | None:
+    try:
+        proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _check_uv() -> DoctorCheck:
+    if shutil.which("uv") is not None:
+        return _check("uv", "uv", "ok", f"{_tool_version('uv') or 'uv'}")
+    how = _installer()
+    if how == "brew":
+        return _check("uv", "uv", "error", "uv is not installed or not on PATH.", "brew install uv")
+    return _check("uv", "uv", "error", "uv is not installed or not on PATH.", "curl -LsSf https://astral.sh/uv/install.sh | sh")
+
+
+def _check_node() -> DoctorCheck:
+    if shutil.which("node") is None:
+        return _missing("node", "Node.js", "node is not installed or not on PATH (20 or newer is needed).", "node@20", "nodejs")
+    version = _tool_version("node") or ""
+    digits = version.lstrip("v").split(".")[0]
+    if not digits.isdigit():
+        fix, person, why = _install_fix("node@20", "nodejs")
+        return _check("node", "Node.js", "error",
+                      f"Could not read the node version ({version or 'no output'}); reinstall node 20 or newer.{why}",
+                      fix, person)
+    if int(digits) < 20:
+        fix, person, why = _install_fix("node@20", "nodejs")
+        return _check("node", "Node.js", "error", f"node {version} is too old (20 or newer is needed).{why}", fix, person)
+    return _check("node", "Node.js", "ok", f"node {version}")
+
+
+def _check_claude_on_path() -> DoctorCheck:
+    if _fake_agent():
+        return _check("claude", "Claude Code CLI", "ok", "ok (fake)")
+    path = shutil.which("claude")
+    if path is None:
+        return _check("claude", "Claude Code CLI", "error", "claude is not on PATH.", "npm install -g @anthropic-ai/claude-code")
+    return _check("claude", "Claude Code CLI", "ok", f"claude at {path}")
+
+
+def _check_path() -> DoctorCheck:
+    local_bin = Path.home() / ".local" / "bin"
+    entries = [Path(p).expanduser() for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if any(e == local_bin for e in entries):
+        return _check("path", "PATH", "ok", f"{local_bin} is on PATH.")
+    rc = ".zshrc" if Path(os.environ.get("SHELL", "")).name == "zsh" else ".bashrc"
+    try:
+        configured = ".local/bin" in (Path.home() / rc).read_text()
+    except OSError:
+        configured = False
+    if configured:
+        return _check(
+            "path", "PATH", "error",
+            f"{local_bin} is already set up in ~/{rc}, but this shell does not have it: open a new shell.",
+            "exec $SHELL -l",
+        )
+    return _check(
+        "path", "PATH", "error", f"{local_bin} is not on PATH (mifal and uv tools install there).",
+        f"grep -qs '.local/bin' ~/{rc} || echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/{rc}",
+    )
+
+
+def _check_mifal_home(root: Path) -> DoctorCheck:
+    if not root.is_dir():
+        return _check("mifal_home", "mifal home", "error", f"{root} does not exist.", f"mkdir -p {shlex.quote(str(root))}")
+    if not os.access(root, os.W_OK | os.X_OK):
+        return _check("mifal_home", "mifal home", "error", f"{root} is not writable.", f"chmod u+rwx {shlex.quote(str(root))}")
+    return _check("mifal_home", "mifal home", "ok", f"{root} exists and is writable.")
+
+
+def _listening(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def _probe_health(host: str, port: int) -> dict | None:
+    from .service import http_get_json
+
+    return http_get_json(f"http://{host}:{port}/api/health")
+
+
+def _server_target(root: Path) -> tuple[str, int]:
+    from .home import Home, load_global_settings
+
+    try:
+        s = load_global_settings(Home(root))
+        host, port = s.host, int(s.port)
+    except Exception:  # an unreadable home is reported by mifal_home
+        from .config import DEFAULT_PORT
+
+        host, port = "127.0.0.1", DEFAULT_PORT
+    return ("127.0.0.1" if host in ("0.0.0.0", "::", "") else host), port
+
+
+def _check_server(root: Path) -> DoctorCheck:
+    host, port = _server_target(root)
+    url = f"http://{'[%s]' % host if ':' in host else host}:{port}"
+    if _probe_health(host, port) is not None:
+        return _check("server", "mifal server", "ok", f"mifal serve answers at {url}")
+    return _check("server", "mifal server", "error", f"mifal serve is not reachable at {url}.",
+                  "nohup mifal serve >/dev/null 2>&1 &")
+
+
+def _check_port(root: Path) -> DoctorCheck:
+    host, port = _server_target(root)
+    if not _listening(host, port):
+        return _check("port", "Port", "ok", f"Port {port} is free.")
+    if _probe_health(host, port) is not None:
+        return _check("port", "Port", "ok", f"Port {port} is used by mifal.")
+    return _check(
+        "port", "Port", "error", f"Port {port} is used by another program.",
+        f"lsof -i :{port}  # then stop that program, or run: mifal serve --port <a free port>", True,
+    )
+
+
+def run_local(root: Path) -> DoctorReport:
+    """The checks `mifal doctor` runs (ticket order): the tools, PATH, home, server and port, then the rest of the
+    machine checks. Not used by `GET /api/doctor`: the server must not probe itself from a request handler."""
+    gh = _check_gh()
+    sdk, cli = _check_sdk()
+    checks = [
+        _check_git_installed(), gh[0], gh[1],
+        _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
+        _check_path(), _check_mifal_home(root), _check_server(root), _check_port(root),
+        *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
+    ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 
 

@@ -115,7 +115,7 @@ def test_doctor_warns_when_the_repo_has_ci_but_local_is_set(project, engine):
     assert doctor._check_merge_tests(project, engine) == []  # nothing set
     save_repo_settings(project, RepoSettings(merge_tests="local"))
     [check] = doctor._check_merge_tests(project, engine)
-    assert check.status == "warn" and "merge tests run locally and in CI" in check.detail and check.fix
+    assert check.status == "warn" and "merge tests run locally and in CI" in check.detail and check.fix is None
 
 
 def test_doctor_is_quiet_for_local_without_ci_and_for_ci(project, engine):

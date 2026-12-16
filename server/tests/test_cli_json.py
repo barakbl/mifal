@@ -236,7 +236,9 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
     ran: set[str] = set()
     for argv, expected in _cases(local, vault):
         result = runner.invoke(app, [*argv, "--json"])
-        assert result.exit_code == 0, (argv, result.stdout, result.stderr)
+        # doctor exits 1 when a check fails, and that depends on the machine running the test
+        allowed = (0, 1) if argv[0] == "doctor" else (0,)
+        assert result.exit_code in allowed, (argv, result.stdout, result.stderr)
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
@@ -253,7 +255,7 @@ def test_the_documents_of_help_and_doctor(fake_client, local):
     assert {"mifal", "mifal version", "mifal issue watch"} <= {c["path"] for c in doc["commands"]}
     doc = doc_of(runner.invoke(app, ["doctor", "--json"]))
     assert isinstance(doc["ok"], bool) and doc["checks"]
-    assert set(doc["checks"][0]) == {"id", "name", "status", "ok", "detail", "fix"}
+    assert set(doc["checks"][0]) == {"id", "ok", "detail", "fix", "fix_needs_person", "docs"}
 
 
 def test_issue_watch_prints_json_lines(fake_client):
