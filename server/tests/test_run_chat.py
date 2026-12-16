@@ -3,13 +3,33 @@
 from __future__ import annotations
 
 import pytest
-from api_helpers import R, ctx_of, step, write_run
-from test_api_integration import live  # noqa: F401  (fixture)
+from api_helpers import R, app_client, ctx_of, step, write_run
+from cli_helpers import make_git_repo
 
+from mifal.config import load_project
 from mifal.run_chat import MAX_ROUNDS, build_state
 from mifal.runtime.paths import RuntimePaths
-from mifal.runtime.ports import AgentResult
+from mifal.runtime.ports import AgentResult, FakeGitHubState, GhIssueDetail
 from mifal.schemas import RunChatMessage, RunChatRequest, RunError
+
+
+@pytest.fixture
+def live(tmp_path, web_dist, monkeypatch):
+    """A frozen app (no hub or runtime loop): these tests hand-write runs, so nothing may move them (docs/flaky-tests.md)."""
+    monkeypatch.setenv("MIFAL_FAKE", "1")
+    monkeypatch.setenv("MIFAL_RUNTIME", "1")
+    root = make_git_repo(tmp_path / "repo", origin=True)
+    with app_client(load_project(root), web_dist) as c:
+        ctx = ctx_of(c)
+        state = FakeGitHubState(issues=[
+            GhIssueDetail(number=3, title="Add a thing", body="please", url="https://github.com/acme/widgets/issues/3", labels=["mifal:wf:default"]),
+            GhIssueDetail(number=4, title="Another", body="", url="https://github.com/acme/widgets/issues/4", labels=["mifal:wf:default"]),
+        ])
+        path = RuntimePaths(ctx.project).fake_github_state
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(state.model_dump_json())
+        assert c.put(f"{R}/workflows/default/active", json={"version": 1}).status_code == 200
+        yield c
 
 
 def _failed_run(live, ticket="3", seq=1, status="failed"):
