@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mifal: a factory for AI workflows on your GitHub issues</title>
-  <meta name="description" content="mifal (מפעל, factory) runs AI workflows on your GitHub issues: Claude agents do the work, checks validate it, outcomes route the issue to a PR and the merge line. Local, with a board per workflow.">
+  <meta name="description" content="mifal (מפעל, factory) runs AI workflows on your GitHub issues: Claude agents plan, design, code and review, checks validate the work, and a merge line lands it. A Design Studio, a board manager and a brain that learns your repo. Local and open source.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1013" media="(prefers-color-scheme: dark)">
@@ -35,6 +35,13 @@
       <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20.5 5.4 16A8 8 0 1 1 21 12z"/></symbol>
       <symbol id="i-skills" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
       <symbol id="i-prod" viewBox="0 0 24 24"><path d="M12 3c3.5 2 5.5 5.5 5 10l-2.5 2.5h-5L7 13c-.5-4.5 1.5-8 5-10z"/><circle cx="12" cy="9.5" r="1.5"/><path d="M9.5 18.5L8 21.5M14.5 18.5l1.5 3"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><circle cx="19" cy="19" r="1.8"/><path d="M8.3 7l7.4.6M7 8.3l1.4 7.3M11.4 17l5.2-7M11.5 18.3l5.8.6"/></symbol>
+      <symbol id="i-spec" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></symbol>
+      <symbol id="i-net" viewBox="0 0 24 24"><path d="M3 6c3 2 6 2 9 0s6-2 9 0M3 12c3 2 6 2 9 0s6-2 9 0M3 18c3 2 6 2 9 0s6-2 9 0M7 4v16M12 4v16M17 4v16"/></symbol>
+      <symbol id="i-toggle" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="3"/></symbol>
       <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
     </defs>
   </svg>
@@ -48,7 +55,7 @@
       </a>
       <nav aria-label="Sections">
         <a href="#how">How it works</a>
-        <a href="#features">Features</a>
+        <a href="#studio">Studio</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#install">Install</a>
         <a href="https://github.com/barakbl/mifal">GitHub</a>
@@ -72,6 +79,17 @@
             <img src="img/board-light.png" alt="The mifal board with work in progress: two tickets in the Planner step, three in the Coder step, one queued in Ready and four waiting in Backlog" width="1440" height="642" fetchpriority="high" decoding="async">
           </picture>
         </div>
+        <div class="stats-card">
+          <p class="stats-lead">mifal builds mifal. Its own repo, run by itself since 22 Nov 2026:</p>
+          <dl class="stats">
+            <div><dt>tickets shipped</dt><dd>433</dd></div>
+            <div><dt>pull requests merged</dt><dd>466</dd></div>
+            <div><dt>median cost per ticket</dt><dd>$3.44</dd></div>
+            <div><dt>median run, plan to PR</dt><dd>25 min</dd></div>
+            <div><dt>approved by every reviewer in round 1</dt><dd>57%</dd></div>
+          </dl>
+          <p class="stats-note">Counted from the run records on 16 Dec 2026. A ticket is shipped when its run succeeded; cost is the agents' API cost of every run of that ticket.</p>
+        </div>
       </div>
     </div>
 
@@ -85,11 +103,207 @@
           <svg class="flow flow-narrow" viewBox="0 0 320 760" role="img" aria-labelledby="flowv-t flowv-d" xmlns="http://www.w3.org/2000/svg"><title id="flowv-t">How mifal works</title><desc id="flowv-d">A GitHub issue enters a workflow graph where agents do the work, checks validate it and outcomes route the issue. The result is a pull request, which waits in the merge line and lands on main.</desc><defs><marker id="ahv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l8 4-8 4z" class="head"/></marker></defs><rect class="node plain" x="100" y="8" width="120" height="52" rx="10"/><text class="lbl" x="160.0" y="31.0" text-anchor="middle">GitHub issue</text><text class="sub" x="160.0" y="48.0" text-anchor="middle">#42</text><path class="edge" d="M160 62V90" marker-end="url(#ahv)"/><rect class="group" x="20" y="94" width="280" height="356" rx="16"/><text class="grp" x="40" y="122">Workflow graph</text><rect class="node agent" x="90" y="138" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="159.0" text-anchor="middle">Planner</text><text class="sub" x="160.0" y="176.0" text-anchor="middle">agent</text><rect class="node agent" x="90" y="214" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="235.0" text-anchor="middle">Coder</text><text class="sub" x="160.0" y="252.0" text-anchor="middle">agent</text><rect class="node check" x="90" y="290" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="311.0" text-anchor="middle">Run tests</text><text class="sub" x="160.0" y="328.0" text-anchor="middle">check</text><rect class="node agent" x="90" y="366" width="140" height="48" rx="10"/><text class="lbl" x="160.0" y="387.0" text-anchor="middle">Review</text><text class="sub" x="160.0" y="404.0" text-anchor="middle">agent</text><path class="edge" d="M160 188V212" marker-end="url(#ahv)"/><path class="edge" d="M160 264V288" marker-end="url(#ahv)"/><path class="edge" d="M160 340V364" marker-end="url(#ahv)"/><text class="out" x="172" y="204">done</text><text class="out" x="172" y="280">done</text><text class="out" x="172" y="356">pass</text><path class="edge fail" d="M232 314C282 314 282 238 232 238" marker-end="url(#ahv)"/><text class="out fail" x="252" y="278" text-anchor="end" transform="translate(0,0)">fail</text><path class="edge" d="M160 452V484" marker-end="url(#ahv)"/><rect class="node plain" x="100" y="488" width="120" height="52" rx="10"/><text class="lbl" x="160.0" y="511.0" text-anchor="middle">Pull request</text><text class="sub" x="160.0" y="528.0" text-anchor="middle">opened</text><path class="edge" d="M160 542V572" marker-end="url(#ahv)"/><rect class="node plain" x="90" y="576" width="140" height="52" rx="10"/><text class="lbl" x="160.0" y="607.0" text-anchor="middle">Merge line</text><circle class="car" cx="136" cy="612" r="6"/><circle class="car" cx="160" cy="612" r="6"/><circle class="car" cx="184" cy="612" r="6"/><path class="edge" d="M160 630V664" marker-end="url(#ahv)"/><rect class="node main" x="110" y="668" width="100" height="48" rx="24"/><text class="lbl" x="160.0" y="697.0" text-anchor="middle">main</text></svg>
         </div>
         <ol class="steps">
-          <li><h3>Mark an issue Ready</h3><p>Drag it on the board, or add the <code>mifal:ready</code> label on GitHub.</p></li>
+          <li><h3>Triage it, mark it Ready</h3><p>Send a new issue to a board from Triage, then drag it to Ready, or add the <code>mifal:ready</code> label on GitHub.</p></li>
           <li><h3>The workflow runs</h3><p>Agents plan and code in their own git worktree. Checks pass or fail, and a fail loops back.</p></li>
           <li><h3>A pull request opens</h3><p>Reviewers weigh in. If an agent needs a decision, it asks you and waits.</p></li>
           <li><h3>The merge line lands it</h3><p>PRs merge one at a time, rebased, tested and green on CI, onto <code>main</code>.</p></li>
         </ol>
+      </div>
+    </section>
+
+    <section id="triage" aria-labelledby="triage-h">
+      <div class="wrap">
+        <p class="kicker">Triage</p>
+        <h2 id="triage-h">Every new issue gets a home, and you make the call</h2>
+        <div class="split">
+          <div class="prose">
+            <p class="lede">A new GitHub issue does not land on a board by itself. It waits in Triage with a suggestion: a small, fast model reads it and proposes the board, with its reason, its confidence and up to two runner-ups, plus how far the work may go without asking you.</p>
+            <ul class="ticks">
+              <li><strong>One at a time, at keyboard speed.</strong> <kbd>1</kbd>–<kbd>9</kbd> picks a board, <kbd>Enter</kbd> accepts and opens the next ticket, <kbd>S</kbd> skips, <kbd>X</kbd> closes. Customise priority and labels when it matters.</li>
+              <li><strong>Or all at once.</strong> Select a batch and apply every stored suggestion in one click.</li>
+              <li><strong>Close what should not be done.</strong> Not planned, completed or duplicate, with a comment that goes to GitHub.</li>
+              <li><strong>Undo for 10 minutes.</strong> A triage or a close can be taken back while nothing has started.</li>
+              <li><strong>Nothing assigned behind your back.</strong> An unsure suggestion is not shown, an old backlog is not flooded in, and tickets mifal opens itself (main is red, a manager finding, a toggle cleanup) skip the queue.</li>
+              <li>Or from the terminal: <code>mifal triage list</code>, <code>mifal triage set</code>, <code>mifal triage undo</code>.</li>
+            </ul>
+          </div>
+          <figure class="feature-shot">
+            <a class="shot" href="img/triage-light.png" data-title="Triage">
+              <picture>
+                <source srcset="img/triage-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/triage-light.png" alt="Triaging a new ticket: the suggested board Feature design at 86% with its reason, Development as runner-up, the autonomy choice, keyboard shortcuts and Accept and save" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption>One new ticket: the suggested board with its reason and confidence, a runner-up, and how much the Planner may decide alone.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="studio" aria-labelledby="studio-h">
+      <div class="wrap">
+        <p class="kicker">Design Studio</p>
+        <h2 id="studio-h">From a one-line idea to a spec the code is checked against</h2>
+        <p class="lede">Some tickets need a design before they need code. The Design Studio turns a rough ask into working demos, lets you shape them, and hands the result to the dev workflow as tickets with requirement IDs. Then it checks that what gets built matches.</p>
+        <div class="split">
+          <ol class="stages">
+            <li><h3>Brief</h3><p>A grill (quick, normal or deep) asks what the feature is for, who uses it, which screens and states it has. Skip it and the designer decides; answer later, up to Finish.</p></li>
+            <li><h3>Options</h3><p>Two or three distinct directions, each built in parallel as a clickable demo with realistic fake data, in your app's own look. Pick one; bring an idea over from another.</p></li>
+            <li><h3>Refine</h3><p>Open a demo full screen at phone or desktop size, click an element and ask about it or request a change. Chat, pins and reviewer findings land in one changes list; Apply builds the next version and the designer checks its own work against fresh screenshots.</p></li>
+            <li><h3>Approve and finish</h3><p>Approve the screens, all at once or one by one. Finish never blocks: what is missing is listed with the recommended choice. It writes a spec (R1, R2, …), splits it into tickets that each ship something usable, and opens a docs PR with the brief, demo and screenshots.</p></li>
+            <li><h3>Built to match</h3><p>Every requirement is owned by exactly one ticket. A Spec review ticks them off one by one, with the built app's screenshots next to the design's, and sends gaps back to the Coder.</p></li>
+          </ol>
+          <figure class="feature-shot">
+            <a class="shot" href="img/studio-light.png" data-title="The Design Studio">
+              <picture>
+                <source srcset="img/studio-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1110" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption>Options built from one brief as live demos, the step bar and what is left before Finish.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="itself" aria-labelledby="itself-h">
+      <div class="wrap">
+        <p class="kicker">It builds itself</p>
+        <h2 id="itself-h">mifal's Design Studio was redesigned in mifal's Design Studio</h2>
+        <p class="lede">The studio was heavy: too many panels, no clear next step, a Finish button that stayed grey. So it went through itself.</p>
+        <ol class="timeline">
+          <li><span class="when">Design</span><p>One design ticket (<a href="https://github.com/barakbl/mifal/issues/943">#943</a>) with the owner's decisions: a step bar, an always-visible checklist, a Finish that never blocks, optional grill and review, an always-on chat. Three directions were built; one was picked and refined.</p></li>
+          <li><span class="when">Split</span><p>Finish wrote the spec and split it into six tickets under one umbrella (<a href="https://github.com/barakbl/mifal/issues/951">#951</a>): shell and checklist, Start and Brief, Options, Refine and auto review, the chat dock, Approve and the Finish popup.</p></li>
+          <li><span class="when">Build</span><p>The six were tightly coupled, so the umbrella inspector proposed running them <em>as one</em>: every sub-PR merged into an integration branch, and <code>main</code> never saw half a studio.</p></li>
+          <li><span class="when">Land</span><p>One final PR (<a href="https://github.com/barakbl/mifal/pull/964">#964</a>), reviewed on the whole diff by six reviewers, the Spec review included, then merged. The page you would use to design the next feature is the one it designed.</p></li>
+          <li><span class="when">Learn</span><p>Every problem met on the way (CI that never ran on the integration branch, a final PR the merge line never picked up, screenshots no step took) became a ticket, and mifal fixed those too, through the same workflow.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="operate" aria-labelledby="operate-h">
+      <div class="wrap">
+        <p class="kicker">Runs itself</p>
+        <h2 id="operate-h">A manager watches the board, a stand-up reports on it</h2>
+        <p class="lede">With a dozen runs going, something is always stuck, red or waiting. mifal notices before you do.</p>
+        <div class="duo">
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-shield"/></svg></span>
+            <h3>The board manager</h3>
+            <p>An agent that watches every board: a step stuck too long, a run that failed, a merge that could not land, a question nobody answered. It reads the run, says what it thinks went wrong, and offers a few fixes with one recommended: retry, send back to the Coder with a note, rebase, park, wait. You choose how much it may do alone, per kind of action; whatever it does can be undone, and every decision is in its log with its reasons and cost. Low confidence goes to a stronger model, or to you.</p>
+            <figure class="feature-shot">
+              <a class="shot" href="img/manager-light.png" data-title="The board manager">
+                <picture>
+                  <source srcset="img/manager-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="862" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>What went wrong, why, and the options, one recommended. It shows in your Inbox.</figcaption>
+            </figure>
+          </article>
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-sun"/></svg></span>
+            <h3>The daily</h3>
+            <p>A stand-up for your agents. One click and a scrum-master agent asks every agent with an active ticket what it did, what is next and what blocks it, answers you if you join, then writes a summary with action items. Nothing is created until you say so. Since-last-daily counts tell you what moved overnight.</p>
+            <figure class="feature-shot">
+              <a class="shot" href="img/daily-light.png" data-title="The daily">
+                <picture>
+                  <source srcset="img/daily-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/daily-light.png" alt="A finished daily: the scrum master asking each agent what it did and what blocks it, and beside it what changed since the last daily, the summary and the action items" width="1440" height="900" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>The agents' reports, the summary and its action items.</figcaption>
+            </figure>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="brain" aria-labelledby="brain-h">
+      <div class="wrap">
+        <p class="kicker">The brain</p>
+        <h2 id="brain-h">Every run leaves the next one smarter</h2>
+        <div class="split">
+          <div class="prose">
+            <p class="lede">When an agent trips on something (a test that needs a flag, a module with a line cap, a convention nobody wrote down) a librarian turns it into a note: a gotcha, a convention, a decision, with the evidence and the runs it came from. You approve the change as one diff before it is saved.</p>
+            <ul class="ticks">
+              <li>A failing check pulls in the notes that match its error, so the Coder sees the fix before it guesses.</li>
+              <li>Planners, reviewers and chat search the brain; Claude Code can too, through the <code>mifal-brain</code> plugin.</li>
+              <li>The <strong>Brain Map</strong> shows the vault as boxes and links: what each note says, who uses it, when it was last confirmed, and what is stale, broken or never opened. Ask about any note.</li>
+              <li>Plain markdown in a folder. Open it in Obsidian.</li>
+            </ul>
+          </div>
+          <figure class="feature-shot">
+            <a class="shot" href="img/brainmap-light.png" data-title="The Brain Map">
+              <picture>
+                <source srcset="img/brainmap-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/brainmap-light.png" alt="The Brain Map of a demo repo: the hub with 18 notes linked to clusters for How to run, Gotchas, Conventions and Decisions, with stale and never-opened markers and link counts" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption>A repo's brain: clusters by type, links, health and usage.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="safety" aria-labelledby="safety-h">
+      <div class="wrap">
+        <p class="kicker">Ship without fear</p>
+        <h2 id="safety-h">Change it without breaking it</h2>
+        <p class="lede">Agents write a lot of code. Two features keep it from breaking what already works: a net of black-box tests that pins today's behavior, and toggles that keep every new feature dark until you turn it on.</p>
+        <div class="duo">
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-net"/></svg></span>
+            <h3>The safety net</h3>
+            <p>Point it at a repo, a folder or an area. A survey lists every surface (HTTP routes, CLI commands, pages and actions, files and tables written, outside calls), and mifal builds a suite of black-box end-to-end tests that pins what they do today, with fakes at the boundary.</p>
+            <ul class="ticks">
+              <li><strong>Gauges, not guesses.</strong> Surfaces covered for any language; code reached and mutants killed where there is an adapter (Python, TypeScript). Each against a target you set. The net keeps filing scenario tickets until the targets are met, the gains plateau or the budget runs out.</li>
+              <li><strong>A check on every change.</strong> In the dev workflow, the scenarios a change can reach run before review. A broken scenario, or a new surface with no scenario, goes back to the Coder.</li>
+              <li><strong>No silent rewrites.</strong> An agent may change a scenario only with a note saying why. The note goes in the PR, and the Spec review blocks a reason that does not follow from the ticket.</li>
+              <li><strong>Net first for refactors.</strong> A refactor waits until a net covers the files it touches. The net is then frozen: the refactor has to pass it unchanged.</li>
+              <li><strong>Findings on the side.</strong> Suspected bugs and dead code the net runs into are listed for you to file or dismiss.</li>
+            </ul>
+            <figure class="feature-shot">
+              <a class="shot" href="img/net-light.png" data-title="The safety net">
+                <picture>
+                  <source srcset="img/net-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/net-light.png" alt="A safety net mid-run: gauges for surface coverage 78%, code reach 71% and mutation score 64% against their targets, three rounds with gains and cost, the budget and the seven tickets it filed" width="1440" height="1340" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>A net mid-run: the three gauges against their targets, the rounds and the tickets it filed.</figcaption>
+            </figure>
+          </article>
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-toggle"/></svg></span>
+            <h3>Feature toggles</h3>
+            <p>Every user-facing change ships behind a toggle, Off by default. The Planner names one per ticket, the Coder keeps the old path as the default, the reviewer checks both, and a smoke test for the new path comes with the PR. Turn it on for testers first (by IP), then for everyone.</p>
+            <ul class="ticks">
+              <li><strong>One button to add it to an existing repo.</strong> In the repo's Production settings, <em>Add feature toggle support</em> opens one setup ticket and mifal builds it: the small <code>/__mifal/</code> contract, the tables through your migrations, an <code>is_on()</code> helper and its tests. For FastAPI there is a reference module; any other stack follows the same short contract.</li>
+              <li><strong>Keys stay local.</strong> mifal generates the access keys into your local <code>.env</code>; they never go into the ticket, a log or GitHub. You paste them into prod with a copy button. The card follows the setup to <em>Connected</em>.</li>
+              <li><strong>Every service, one page.</strong> All toggles of all your services, with history, who changed what, and the tester list.</li>
+              <li><strong>No toggle debt.</strong> After 14 days On, one click opens a cleanup ticket that removes the toggle and the old code path, and keeps the smoke test as a lasting flow.</li>
+            </ul>
+            <figure class="feature-shot">
+              <a class="shot" href="img/toggles-light.png" data-title="Feature toggles">
+                <picture>
+                  <source srcset="img/toggles-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/toggles-light.png" alt="The Toggles page: mifal's own toggles, then a demo service's toggles in Off, Testers and On with tickets, pull requests and ages, a cleanup action on one On for 34 days, and the testers list" width="1440" height="1355" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>Every toggle of every service, its state, ticket and PR, and a cleanup ticket when it is time.</figcaption>
+            </figure>
+          </article>
+        </div>
+        <div class="term" role="group" aria-label="Code behind a toggle">
+          <p class="term-title">app/routes/export.py, as the Coder leaves it</p>
+<pre tabindex="0"><span class="k">from</span> app.toggles <span class="k">import</span> is_on
+
+<span class="k">@router.get</span>(<span class="s">"/export"</span>)
+<span class="k">def</span> export(request: Request):
+    <span class="k">if</span> is_on(request, <span class="s">"orbit-57-bulk-export"</span>):        <span class="c"># planned by mifal for #57, Off on deploy</span>
+        <span class="k">return</span> bulk_export(request)
+    <span class="k">return</span> single_export(request)                     <span class="c"># the old path stays the default</span></pre>
+        </div>
       </div>
     </section>
 
@@ -109,7 +323,45 @@
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-chat"/></svg></span><h3>Telegram chat</h3><p>Drive mifal from your phone: see what needs you, answer a review question, approve, retry or cancel.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-skills"/></svg></span><h3>Skills</h3><p>A library of skills agents can use. Import from GitHub or this machine, pin a snapshot, update with a diff and roll back.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-prod"/></svg></span><h3>Production verify</h3><p>After a merge, run your own deploy script and verify the change in production. The setup stays local and agents cannot read it.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-spec"/></svg></span><h3>Spec review</h3><p>A reviewer that judges nothing but the ask: one row per requirement or acceptance criterion, met, partial or missing, each with evidence (<code>file:line</code>, a test, a screenshot).</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-palette"/></svg></span><h3>Umbrellas</h3><p>Big work splits into sub-tickets with blockers. A sub-ticket can stack on its blocker's PR, or the whole umbrella can run as one on an integration branch and land in a single PR.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-map"/></svg></span><h3>Risk and autonomy</h3><p>The Planner rates each ticket; rules on the diff can only raise it. Per board and per ticket you set how far mifal goes alone: what merges by itself and what waits for your mark.</p></li>
         </ul>
+      </div>
+    </section>
+
+    <section id="hood" aria-labelledby="hood-h">
+      <div class="wrap">
+        <p class="kicker">Under the hood</p>
+        <h2 id="hood-h">Boring where it matters</h2>
+        <p class="lede">An engine you can reason about: files you can read, steps you can replay, nothing that merges by luck.</p>
+        <ul class="hood">
+          <li><h3>One worktree per run</h3><p>Every run gets its own git worktree and branch. Runs never share a checkout, and a crash leaves the worktree to resume from.</p></li>
+          <li><h3>Run files are the truth</h3><p><code>.mifal/runtime/&lt;ticket&gt;/runs/&lt;n&gt;/run.json</code> holds every step, prompt, output, cost and verdict. The database is only an index, rebuilt from them.</p></li>
+          <li><h3>Immutable workflow versions</h3><p>Publishing a graph makes a new version. A run keeps the version it started on, so a change never moves a run mid-flight.</p></li>
+          <li><h3>A merge line per base branch</h3><p>One PR at a time: rebase onto the base, run the tests that matter, wait for CI, merge. A conflict goes to a resolver agent with both sides.</p></li>
+          <li><h3>Checks without opinion</h3><p>Lint, typecheck and tests are shell scripts with an exit code. Targeted tests pick what the diff touches; CI runs the rest and sends a red run back with the failing test and its log.</p></li>
+          <li><h3>Every call on the bill</h3><p>Cost, usage and cache reads per step, per run and per ticket. Studio jobs hold their cap against a run budget before they start.</p></li>
+          <li><h3>Sandboxed demos</h3><p>Design demos run in an opaque-origin iframe under a strict CSP: no cookies and no access to the app around it.</p></li>
+          <li><h3>Local first</h3><p>The engine, UI and brain run on your machine and talk to GitHub and the Claude API (and Telegram, if you connect it). Reach it from your phone over your tailnet if you like.</p></li>
+        </ul>
+        <div class="term" role="group" aria-label="Terminal examples">
+          <p class="term-title">Drive it from the terminal</p>
+<pre tabindex="0"><span class="c"># a board in the terminal, then follow one ticket live</span>
+<span class="p">$</span> mifal board show default
+<span class="p">$</span> mifal issue watch 42 --trace
+
+<span class="c"># answer the question a run is waiting on</span>
+<span class="p">$</span> mifal issue answer 42 -a merge --note "tests-only fix is fine here"
+
+<span class="c"># send a new issue to a board, or ask the brain</span>
+<span class="p">$</span> mifal triage set 57 --board default --priority high
+<span class="p">$</span> mifal brain search "database is locked"
+
+<span class="c"># where the time went, and what merged</span>
+<span class="p">$</span> mifal report time --last 20
+<span class="p">$</span> mifal merged -n 10</pre>
+        </div>
       </div>
     </section>
 
@@ -172,6 +424,83 @@
               </picture>
             </a>
             <figcaption><strong>The dashboard</strong>Runs, success rate and cost across all your repos, on a timeline.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/triage-light.png" data-title="Triage">
+              <picture>
+                <source srcset="img/triage-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/triage-light.png" alt="Triaging a new ticket: the suggested board Feature design at 86% with its reason, Development as runner-up, the autonomy choice, keyboard shortcuts and Accept and save" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>Triage</strong>A new issue with its suggested board, reason, confidence and runner-up.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/studio-light.png" data-title="The Design Studio">
+              <picture>
+                <source srcset="img/studio-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1110" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The Design Studio</strong>Options built from one brief, side by side, with what is left before Finish.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/brainmap-light.png" data-title="The Brain Map">
+              <picture>
+                <source srcset="img/brainmap-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/brainmap-light.png" alt="The Brain Map of a demo repo: the hub with 18 notes linked to clusters for How to run, Gotchas, Conventions and Decisions, with stale and never-opened markers and link counts" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The Brain Map</strong>What the agents learned about a repo, and how it connects.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/manager-light.png" data-title="The board manager">
+              <picture>
+                <source srcset="img/manager-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="862" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The board manager</strong>A stuck or failed run, diagnosed, with a recommended fix you can apply or undo.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/daily-light.png" data-title="The daily">
+              <picture>
+                <source srcset="img/daily-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/daily-light.png" alt="A finished daily: the scrum master asking each agent what it did and what blocks it, and beside it what changed since the last daily, the summary and the action items" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The daily</strong>A stand-up for your agents, with a summary and action items.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/net-light.png" data-title="The safety net">
+              <picture>
+                <source srcset="img/net-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/net-light.png" alt="A safety net mid-run: gauges for surface coverage 78%, code reach 71% and mutation score 64% against their targets, three rounds with gains and cost, the budget and the seven tickets it filed" width="1440" height="1340" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The safety net</strong>Gauges, rounds and the scenario tickets a net files until it meets its targets.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <a class="shot" href="img/toggles-light.png" data-title="Feature toggles">
+              <picture>
+                <source srcset="img/toggles-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/toggles-light.png" alt="The Toggles page: mifal's own toggles, then a demo service's toggles in Off, Testers and On with tickets, pull requests and ages, a cleanup action on one On for 34 days, and the testers list" width="1440" height="1355" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>Feature toggles</strong>Toggles across your services, with testers, history and cleanup.</figcaption>
           </figure>
         </li>
         <li class="phone">
