@@ -129,10 +129,11 @@ export function FolderVerdict({ name, verdict, loading, failed, blocked, onGo, o
           </Offer>
         )}
         {v.verdict === 'added' && v.repo_id && (
-          <Offer icon={CheckIcon} title={`Already added as ‘${v.repo_id}’`} testId="offer-added">
+          <Offer icon={CheckIcon} title={`Already added as ‘${v.repo_name ?? v.repo_id}’`} testId="offer-added">
             <p className={text}>{v.github ?? v.repo_name ?? name} is in mifal.</p>
             <Button
               render={<Link to={repoPath(v.repo_id)} onClick={onNavigate} data-testid="open-repo" />}
+              nativeButton={false}
               className="max-md:h-11"
             >
               Open {v.repo_id}<ChevronRightIcon aria-hidden />

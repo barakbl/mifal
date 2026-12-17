@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { LoaderCircleIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { api } from '@/lib/api/client'
 import type { MkdirResult } from '@/lib/api/types'
 import { BAD_NAME_TEXT, newFolderProblem, newFolderText, validFolderName } from './copy'
@@ -17,6 +18,7 @@ export function NewFolderRow({ parent, parentName, onCreated, onCancel }: {
   onCancel: () => void
 }) {
   const uid = useId()
+  const autoFocusOk = useAutoFocus()
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const make = useMutation({
@@ -41,7 +43,7 @@ export function NewFolderRow({ parent, parentName, onCreated, onCancel }: {
         <Input
           id={`${uid}-name`}
           data-testid="new-folder-input"
-          autoFocus
+          autoFocus={autoFocusOk}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
