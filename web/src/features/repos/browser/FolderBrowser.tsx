@@ -49,6 +49,9 @@ function Crumbs({ listing, onGo }: { listing: FolderListing; onGo: (p: string) =
           </span>
         )
       })}
+      {open && crumbs.length > 4 && (
+        <button type="button" data-testid="crumbs-less" onClick={() => setOpen(false)} className={cn(btn, 'text-xs text-muted-foreground')}>Fewer</button>
+      )}
     </nav>
   )
 }
@@ -108,6 +111,7 @@ export function FolderBrowser({ initialPath = '', onBack, onChoose, onNavigate, 
   const b = useFolderBrowser(initialPath)
   const qc = useQueryClient()
   const [newFolder, setNewFolder] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(true)
   const [bar, setBar] = useState(initialPath)
   const listRef = useRef<HTMLDivElement>(null)
   const shown = b.listing ?? b.stale
@@ -209,7 +213,7 @@ export function FolderBrowser({ initialPath = '', onBack, onChoose, onNavigate, 
           </div>
         )}
 
-        {shown && !problem && <Crumbs listing={shown} onGo={go} />}
+        {shown && !problem && <Crumbs key={shown.path} listing={shown} onGo={go} />}
 
         {!problem && (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -248,6 +252,17 @@ export function FolderBrowser({ initialPath = '', onBack, onChoose, onNavigate, 
         aria-label="Folder verdict"
         className="min-w-0 max-md:sticky max-md:bottom-0 max-md:-mx-4 max-md:-mb-4 max-md:rounded-t-2xl max-md:border-t max-md:bg-background max-md:p-4 max-md:shadow-[var(--shadow-card)] md:border-l md:pl-5"
       >
+        <button
+          type="button"
+          data-testid="sheet-toggle"
+          aria-expanded={sheetOpen}
+          onClick={() => setSheetOpen((v) => !v)}
+          className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm font-medium md:hidden"
+        >
+          <span className="min-w-0 truncate">{nameOfCurrent}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{sheetOpen ? 'Hide details' : 'Show details'}</span>
+        </button>
+        <div className={cn(!sheetOpen && 'max-md:hidden')}>
         <FolderVerdict
           name={nameOfCurrent}
           verdict={b.verdict}
@@ -260,6 +275,7 @@ export function FolderBrowser({ initialPath = '', onBack, onChoose, onNavigate, 
           onCreate={onCreate}
           onClone={onClone}
         />
+        </div>
       </aside>
     </div>
   )
