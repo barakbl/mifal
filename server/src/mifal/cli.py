@@ -10,7 +10,7 @@ import threading
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, NoReturn, Optional
 
 import typer
 
@@ -30,7 +30,7 @@ from .cli_help import (
 from .cli_safe import DryRunOpt, YesOpt, confirm, dry_run_report, fail
 from .home import HOME_ENV, Home, load_global_settings, open_home, save_global_settings
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
-from .schemas import AddRepoRequest, UpdateRepoRequest
+from .schemas import AddJobRequest, AddRepoRequest, UpdateRepoRequest
 
 app = AgentTyper(
     help="mifal: a factory that builds and manages AI workflows.",
@@ -652,17 +652,132 @@ async def _repo_add(home: Home, req: AddRepoRequest, dry_run: bool = False) -> i
         await hub.stop()
 
 
+def _split_error(message: str) -> tuple[str, str]:
+    """`error: <what>. next: <what to do>` (the job and route messages) -> (what, next)."""
+    text = message.removeprefix("error: ")
+    what, sep, next_ = text.partition(" next: ")
+    return what.rstrip().rstrip("."), next_.strip() if sep else "mifal repo add --help"
+
+
+def _fail_message(message: str, exit_code: int) -> NoReturn:
+    what, next_ = _split_error(message)
+    fail(what, next_, exit_code)
+
+
+async def _repo_add_job(home: Home, req: AddJobRequest, dry_run: bool = False) -> int:
+    """Create or clone through the job of the dialog (#1019), in this process: no `mifal serve` needed. Running the
+    same command again resumes a job that stopped (the steps are idempotent)."""
+    from . import add_repo as add_repo_mod, fs_browse, repo_job
+    from .api.add_routes import _validate_job
+    from .api.deps import ApiError
+
+    # a clone is explored like any added repo, so its hub needs a runtime to queue the run; a new repo is not
+    hub = Hub(home, mode="headless", start_runtime=req.kind == "clone" and not dry_run)
+    loop = asyncio.get_running_loop()
+    hub.bus.bind_loop(loop)
+    try:
+        jobs = add_repo_mod.jobs_of(hub, loop)
+        try:
+            folder = await asyncio.to_thread(_validate_job, hub, req)
+        except ApiError as e:
+            if e.status == 409 and e.body.get("reason") == "already_added" and e.body.get("repo_id"):
+                known = hub.summary(str(e.body["repo_id"]))
+                if cli_json.active():
+                    cli_json.emit({"ok": True, "already": True, "repo": _repo_row(known)})
+                else:
+                    typer.echo(f"Repo {known.id} is already registered at {known.path}; nothing to do.")
+                return 0
+            _fail_message(e.detail, {409: EXIT_REFUSED, 404: EXIT_NOT_FOUND}.get(e.status, EXIT_USAGE if e.status == 422 else 1))
+        except repo_job.JobError as e:
+            _fail_message(e.message, 1)
+        except fs_browse.FsError as e:
+            fail(e.message.rstrip("."), "pass a folder inside your home folder", EXIT_USAGE)
+        steps = list(repo_job.steps_for(req.kind))
+        if dry_run:
+            what = "create a GitHub repo from" if req.kind == "create" else "clone into"
+            dry_run_report([f"{what} {folder}", *[f"run step {sid}" for sid in steps]])
+            return 0
+        try:
+            job = await asyncio.to_thread(jobs.create_job, req, folder)
+        except repo_job.JobError as e:
+            _fail_message(e.message, EXIT_REFUSED if e.status == 409 else 1)
+        if req.kind == "create":
+            add_repo_mod.remember(hub, req.owner, req.visibility, str(folder.parent))
+        jobs.spawn(job.id)
+        try:
+            # Wait until the job thread ends: a slow clone or push must not be reported as failed.
+            while jobs._alive(job.id):
+                await asyncio.to_thread(jobs.join, job.id, 1)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            # hub.stop() (finally) stops the job after its current step; it stays resumable.
+            fail("interrupted: the job is paused", "run the same command again to resume", EXIT_INTERRUPTED)
+        done = jobs.get(job.id) or job
+        steps_out = [{"id": s.id, "status": s.status, "error": s.error} for s in done.steps]
+        if done.status != "done":
+            bad = next((s for s in done.steps if s.status == "failed" and s.error), None)
+            what, next_ = _split_error(bad.error if bad and bad.error else done.error or "error: the job stopped. next: run the same command again")
+            if cli_json.active():
+                cli_json.fail_as("failed", next_)
+            fail(what, next_, 1)
+        repo = hub.summary(done.repo_id) if done.repo_id else None
+        if cli_json.active():
+            cli_json.emit({
+                "ok": True, "kind": done.kind, "folder": str(folder), "github": done.github,
+                "repo": _repo_row(repo) if repo is not None else None, "steps": steps_out, "status": done.status,
+            })
+            return 0
+        verb = "Created" if done.kind == "create" else "Cloned"
+        typer.echo(f"{verb} {done.github or folder} and added it as repo {done.repo_id} at {folder}")
+        return 0
+    finally:
+        await hub.stop()
+
+
 @repo_app.command("add")
-@doc(changes="local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore", needs="a git repo", output="text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}", example="mifal repo add . --no-explore", exit="0 ok, 1 cannot add, 2 bad usage")
+@doc(
+    changes="local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore. --create makes a GitHub repo from the folder (git init, gh repo create, first push); --clone clones one into it",
+    needs="a git repo, or for --create/--clone an authenticated gh (gh auth login) and network",
+    output="text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}",
+    example="mifal repo add . --no-explore  |  mifal repo add ~/dev/idea --create --owner me --dry-run  |  mifal repo add ~/dev/x --clone me/x",
+    exit="0 ok (also when already added), 1 cannot add or a step failed (run it again to resume), 2 bad usage, 4 not found, 5 refused (already added, inside another repo, folder not empty)",
+)
 def repo_add(
-    path: Annotated[Path, typer.Argument(help="Path of the git repo (its top level).")],
+    path: Annotated[Path, typer.Argument(help="Path of the git repo (its top level); with --create the folder to publish, with --clone the target folder.")],
     id: Annotated[Optional[str], typer.Option("--id", help="Repo id (default: slug of the folder name).")] = None,
-    name: Annotated[Optional[str], typer.Option("--name", help="Display name.")] = None,
+    name: Annotated[Optional[str], typer.Option("--name", help="Display name; with --create the GitHub repo name (default: the folder name).")] = None,
     explore: Annotated[bool, typer.Option("--explore/--no-explore", help="Queue the explorer agent run (a real agent run).")] = True,
+    create: Annotated[bool, typer.Option("--create", help="Turn the folder into a new GitHub repo (needs --owner).")] = False,
+    clone: Annotated[Optional[str], typer.Option("--clone", help="Clone this GitHub repo (owner/name or URL) into PATH (empty or new).")] = None,
+    owner: Annotated[Optional[str], typer.Option("--owner", help="With --create: the GitHub user or org that owns the repo.")] = None,
+    public: Annotated[bool, typer.Option("--public/--private", help="With --create: the repo visibility (default private).")] = False,
+    description: Annotated[Optional[str], typer.Option("--description", help="With --create: the GitHub repo description.")] = None,
+    seed_design: Annotated[bool, typer.Option("--seed-design", help="With --create: seed the design workflow.")] = False,
     dry_run: DryRunOpt = False,
     home: HomeOpt = None,
 ) -> None:
-    """Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore). Safe to run again."""
+    """Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore). Safe to run again. --create / --clone do it from a new GitHub repo; run the same command again to resume."""
+    if create and clone:
+        fail("--create and --clone cannot be used together", "pick one of them", EXIT_USAGE)
+    if not create and (owner or description or seed_design or public):
+        fail("--owner, --public, --description and --seed-design need --create", "add --create, or drop them", EXIT_USAGE)
+    if create or clone:
+        if id:
+            fail("--id is not used with --create or --clone", "drop --id", EXIT_USAGE)
+        if create and not owner:
+            fail("--create needs --owner", "mifal repo add PATH --create --owner OWNER", EXIT_USAGE)
+        try:
+            jreq = AddJobRequest(
+                kind="create" if create else "clone", folder=str(path), owner=owner or "",
+                name=(name or path.expanduser().resolve().name) if create else "",
+                visibility="public" if public else "private", description=description or "",
+                source=clone or "", seed_design=seed_design,
+            )
+        except ValueError as e:
+            fail(f"invalid argument: {e}", "mifal repo add --help", EXIT_USAGE)
+        code = asyncio.run(_repo_add_job(_open_home(home), jreq, dry_run))
+        if code:
+            raise typer.Exit(code)
+        return
     try:
         req = AddRepoRequest(path=str(path), id=id, name=name, explore=explore)
     except ValueError as e:

@@ -180,7 +180,7 @@ Nothing is changed in the repo. The phase-2 `.core/` and launcher are left alone
 ## 9. CLI
 
 `mifal serve [--host --port --open]` (all repos), `mifal run [--repo ID]… [--once --timeout]` (headless; all repos
-by default; `--once` skips paused repos instead of waiting for them), `mifal repo add PATH [--id --name --no-explore]`, `mifal repo list`, `mifal repo remove ID`,
+by default; `--once` skips paused repos instead of waiting for them), `mifal repo add PATH [--id --name --no-explore]` (`--create --owner O` or `--clone owner/name` make or clone a GitHub repo first, #1020), `mifal repo list`, `mifal repo remove ID`,
 `mifal repo rename ID NEW`, `mifal doctor [--repo ID]`, `mifal version`. `mifal init` is removed.
 `--home` / `$MIFAL_HOME` everywhere.
 

@@ -17,6 +17,8 @@ Before you drive mifal beyond one run, read what mifal is and what each command 
 - Every command, option, output and exit code: https://barakbl.github.io/mifal/agents/cli.md
 - When something fails: https://barakbl.github.io/mifal/agents/troubleshooting.md
 
+To add a repo from GitHub, run `mifal repo add FOLDER --clone owner/name` (FOLDER empty or new), or turn a local folder into a new GitHub repo with `mifal repo add FOLDER --create --owner OWNER [--public] [--seed-design]`. Both need `gh auth login`. Run it with `--dry-run` first. If a step fails it prints `error: ... next: ...`: fix that and run the same command again, it resumes. Before the first push of `--create`, check the folder for private files (the dialog's file review does this; the CLI does not ask).
+
 The usual flow: read the board (`mifal board show`), triage waiting tickets (`mifal triage list`, `mifal triage set`), watch a run (`mifal issue watch`), answer its review (`mifal issue answer`) and retry a failed one (`mifal issue retry`). The sections below cover the run commands.
 
 ## 1. Find the issue and its state

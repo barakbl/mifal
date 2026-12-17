@@ -239,22 +239,28 @@ example: mifal help --all --markdown
 ## mifal repo add
 
 ```text
-mifal repo add PATH [--id ID] [--name NAME] [--explore/--no-explore] [--dry-run] [--home PATH] [--json]
+mifal repo add PATH [--id ID] [--name NAME] [--explore/--no-explore] [--create] [--clone CLONE] [--owner OWNER] [--public/--private] [--description DESCRIPTION] [--seed-design] [--dry-run] [--home PATH] [--json]
 Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore).
 args:
-  PATH  path, required  Path of the git repo (its top level).
+  PATH  path, required  Path of the git repo (its top level); with --create the folder to publish, with --clone the target folder.
 options:
   --id                    str   Repo id (default: slug of the folder name).
-  --name                  str   Display name.
+  --name                  str   Display name; with --create the GitHub repo name (default: the folder name).
   --explore/--no-explore        Queue the explorer agent run (a real agent run).
+  --create                      Turn the folder into a new GitHub repo (needs --owner).
+  --clone                 str   Clone this GitHub repo (owner/name or URL) into PATH (empty or new).
+  --owner                 str   With --create: the GitHub user or org that owns the repo.
+  --public/--private            With --create: the repo visibility (default private).
+  --description           str   With --create: the GitHub repo description.
+  --seed-design                 With --create: seed the design workflow.
   --dry-run                     Print what it would do and change nothing.
   --home                  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json                        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}
-exit: 0 ok, 1 cannot add, 2 bad usage
-changes: local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore
-needs: a git repo
-example: mifal repo add . --no-explore
+output: text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}
+exit: 0 ok (also when already added), 1 cannot add or a step failed (run it again to resume), 2 bad usage, 4 not found, 5 refused (already added, inside another repo, folder not empty)
+changes: local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore. --create makes a GitHub repo from the folder (git init, gh repo create, first push); --clone clones one into it
+needs: a git repo, or for --create/--clone an authenticated gh (gh auth login) and network
+example: mifal repo add . --no-explore  |  mifal repo add ~/dev/idea --create --owner me --dry-run  |  mifal repo add ~/dev/x --clone me/x
 ```
 
 ## mifal repo list

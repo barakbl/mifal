@@ -9,6 +9,7 @@ Most commands run from inside a repo (it is detected from the current directory)
 A repo is a local git repo registered with mifal. One server and one UI serve every registered repo. A repo keeps its state in `<repo>/.mifal/` (config, agents, checks, workflows). The registry and global settings live in `~/.mifal/`.
 
 - `mifal repo list` lists them. `mifal repo add <path>` registers one, and queues the explorer, a real agent run that costs money (`--no-explore` skips it). `mifal repo remove` unregisters and leaves files alone.
+- `mifal repo add <folder> --create --owner <owner>` turns a folder into a new GitHub repo (git init, a README, `gh repo create`, the first push) and registers it. `mifal repo add <folder> --clone <owner/name>` clones one into an empty folder and registers it. Both run the same job as the web dialog. They need `gh auth login` and the network, and the folder must be inside your home folder. Check the folder for private files and `.gitignore` before `--create`, because the first push publishes it. The job is resumable: if a step fails, fix the cause and run the same command again. Use `--dry-run` first.
 
 ## Boards and workflows
 
