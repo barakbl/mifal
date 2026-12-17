@@ -10,7 +10,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, HttpError, qk } from '@/lib/api/client'
 import { REPO_ID_RE, type FolderVerdict, type FolderVerdictKind } from '@/lib/api/types'
-import { repoPath } from '@/lib/repo'
+import { repoPath, RepoScope } from '@/lib/repo'
+import { NewTicketDialog } from '@/features/board/NewTicketDialog'
+import { Kickoff } from './create/Kickoff'
 import { cn } from '@/lib/utils'
 import { FolderBrowser } from './browser/FolderBrowser'
 import { CloneStep } from './create/CloneStep'
@@ -46,6 +48,9 @@ export type AddRepoView =
   | { name: 'create'; kind: RepoJobKind; path: string; display: string }
   | { name: 'clone'; path: string; display: string; empty: boolean }
   | { name: 'progress'; path: string; resumed: boolean }
+  | { name: 'kickoff'; repo: string; project: string }
+  /** the first ticket of the new project: the dialog hides and the New ticket flow opens in that repo */
+  | { name: 'ticket'; repo: string; project: string; text: string }
 
 function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: AddRepoView; setView: (v: AddRepoView) => void }) {
   const autoFocusOk = useAutoFocus()
@@ -144,7 +149,13 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
       />
     )
   }
-  if (view.name === 'progress') return <JobProgress path={view.path} resumed={view.resumed} onNavigate={onClose} />
+  if (view.name === 'progress') {
+    return <JobProgress path={view.path} resumed={view.resumed} onNavigate={onClose} onKickoff={(repo, project) => setView({ name: 'kickoff', repo, project })} />
+  }
+  if (view.name === 'kickoff') {
+    return <Kickoff name={view.project} onLater={onClose} onPlan={(text) => setView({ name: 'ticket', repo: view.repo, project: view.project, text })} />
+  }
+  if (view.name === 'ticket') return null
 
   const label = 'text-sm font-medium'
   return (
@@ -242,6 +253,8 @@ const VIEW_TEXT: Record<AddRepoView['name'], { title: string; description: strin
   create: { title: 'Create a repo', description: 'Create the GitHub repo and add it to mifal.' },
   clone: { title: 'Clone from GitHub', description: 'Pick a repo to clone and add to mifal.' },
   progress: { title: 'Your repo', description: 'Each step is kept, so a failed one can be retried.' },
+  kickoff: { title: 'Your first ticket', description: 'Tell the planner what you are building.' },
+  ticket: { title: 'New ticket', description: 'The first ticket for your new project.' },
 }
 
 /** Mounted once in RootLayout; open it with `useAddRepoDialog.getState().open()`. */
@@ -250,9 +263,11 @@ export function AddRepoDialog() {
   const [view, setView] = useState<AddRepoView>({ name: 'form' })
   useEffect(() => { if (!isOpen) setView({ name: 'form' }) }, [isOpen])
   const text = VIEW_TEXT[view.name]
+  const navigate = useNavigate()
   return (
+    <>
     <ResponsiveModal
-      open={isOpen}
+      open={isOpen && view.name !== 'ticket'}
       onOpenChange={(o) => !o && close()}
       title={text.title}
       description={text.description}
@@ -260,5 +275,15 @@ export function AddRepoDialog() {
     >
       <AddRepoForm onClose={close} view={view} setView={setView} />
     </ResponsiveModal>
+    {view.name === 'ticket' && (
+      <RepoScope repo={view.repo}>
+        <NewTicketDialog
+          open={isOpen}
+          kickoff={{ text: view.text, name: view.project }}
+          onOpenChange={(o) => { if (!o) { close(); navigate(repoPath(view.repo)) } }}
+        />
+      </RepoScope>
+    )}
+    </>
   )
 }

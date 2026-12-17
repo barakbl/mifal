@@ -37,10 +37,12 @@ export interface JobProgressProps {
   onNavigate: () => void
   /** the job finished and the repo is added; Kickoff hooks in here */
   onDone?: (repoId: string) => void
+  /** a new empty project is ready: "What are you building?" starts the kickoff (only for a `create` job) */
+  onKickoff?: (repoId: string, name: string) => void
   pollMs?: number
 }
 
-export function JobProgress({ path, resumed, onNavigate, onDone, pollMs }: JobProgressProps) {
+export function JobProgress({ path, resumed, onNavigate, onDone, onKickoff, pollMs }: JobProgressProps) {
   const qc = useQueryClient()
   const q = useRepoJob(path, pollMs)
   const job = q.data
@@ -138,8 +140,13 @@ export function JobProgress({ path, resumed, onNavigate, onDone, pollMs }: JobPr
         <div data-testid="done-card" className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><CheckIcon aria-hidden className="size-4 text-status-ok-text" />Added to mifal as ‘{job.repo_id}’</h3>
           <p className="font-mono text-xs [overflow-wrap:anywhere]">{job.display}</p>
-          <div>
-            <Button render={<Link to={repoPath(job.repo_id)} onClick={onNavigate} data-testid="open-repo" />} nativeButton={false} className="max-md:h-11">
+          <div className="flex flex-wrap gap-2">
+            {job.kind === 'create' && onKickoff && (
+              <Button type="button" data-testid="kickoff-btn" onClick={() => onKickoff(job.repo_id!, jobName(job))} className="max-md:h-11">
+                What are you building?<ChevronRightIcon aria-hidden />
+              </Button>
+            )}
+            <Button variant={job.kind === 'create' && onKickoff ? 'outline' : 'default'} render={<Link to={repoPath(job.repo_id)} onClick={onNavigate} data-testid="open-repo" />} nativeButton={false} className="max-md:h-11">
               Open {jobName(job)}<ChevronRightIcon aria-hidden />
             </Button>
           </div>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAutoFocus } from '@/hooks/use-mobile'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, qk } from '@/lib/api/client'
 import { DisabledReason, Hint } from '@/components/hint'
 import { useComposerKeys } from '@/lib/composer-keys'
 import { ArrowLeftIcon, ArrowRightIcon, BotMessageSquareIcon, CheckIcon, PresentationIcon, ClockIcon, LoaderCircleIcon, PlayIcon, PlusIcon, SendIcon, SparklesIcon, SplitIcon, XIcon } from 'lucide-react'
@@ -25,6 +27,8 @@ import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/compon
 import { useCreateIssue, useCreateIssues, useDraftChat, useSuggestBoard, useUpdateIssue } from '@/hooks/use-runtime'
 import { useRepoBoards, useTriageSave } from '@/features/triage/useTriage'
 import { NewTicketBoardStep } from './NewTicketBoardStep'
+import { KickoffChoices } from './KickoffChoices'
+import { developmentBoard, ensureDesignWorkflow, type KickoffChoice } from './kickoff'
 import { AutonomyField } from '@/features/autonomy/AutonomyField'
 import { CreatedNotPlacedAlert, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
@@ -72,13 +76,15 @@ function suggestionText(tasks: TicketTask[]): { title: string; body: string } {
  * starts from its current fields and one "Save changes" updates it in place.
  */
 export function NewTicketDialog({
-  open, onOpenChange, issue, repoControl,
+  open, onOpenChange, issue, repoControl, kickoff,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   issue?: EditableIssue
   /** a repo picker shown in the header (the Triage page covers every repo) */
   repoControl?: ReactNode
+  /** the first ticket of a new project (#1023): `text` is the first message to the planner; the board step offers run / design / backlog */
+  kickoff?: { text: string; name: string }
 }) {
   // the "Create task" tabs: one task by default; `draft` below is the active one so the form, chat and grill work on it
   const [tasks, setTasks] = useState<TicketTask[]>(() => [newTask()])
@@ -106,11 +112,15 @@ export function NewTicketDialog({
   const [step, setStep] = useState<'form' | 'board'>('form') // a new ticket ends with the board step
   const [board, setBoard] = useState<string | null>(null)
   const [autonomy, setAutonomy] = useState<Autonomy | null>(null) // #622: null = the board's default
+  const [choice, setChoice] = useState<KickoffChoice>('run') // kickoff: what happens to the ticket
+  const [installing, setInstalling] = useState(false)
+  const [kickError, setKickError] = useState<string | null>(null)
   const [sending, setSending] = useState(false) // covers the board export, before the request is pending
   const sendingRef = useRef(false)
   // the issue exists on GitHub but placing it failed: this draft is never created again (Save is gone)
   const [placed, setPlaced] = useState<CreatedNotPlaced | null>(null)
   const savingRef = useRef(false) // set at once on a click: `busy` only follows after the next render
+  const qc = useQueryClient()
   const create = useCreateIssue({ inlineNotPlaced: true })
   const createMany = useCreateIssues()
   const update = useUpdateIssue()
@@ -120,6 +130,9 @@ export function NewTicketDialog({
   const triageSave = useTriageSave(repo)
   const boards = useRepoBoards(repo)
   const skills = useActiveSkills(repo, 'ticket')
+  // kickoff: Feature design is offered only when the server has a design template to install
+  const designTemplates = useQuery({ queryKey: qk.workflowTemplates('design'), queryFn: () => api.listWorkflowTemplates('design'), enabled: open && !!kickoff })
+  const designTemplate = designTemplates.data?.[0] ?? null
   const [skill, setSkill] = useState<LoadedSkill | null>(null)
   const editing = issue !== undefined
   const initial = useMemo(() => (issue ? draftFromIssue(issue.title, issue.body) : EMPTY_DRAFT), [issue?.number, issue?.title, issue?.body])
@@ -154,6 +167,9 @@ export function NewTicketDialog({
       setToggle('auto')
       setStep('form')
       setBoard(null)
+      setChoice('run')
+      setKickError(null)
+      setInstalling(false)
       setItems([])
       setGrill(null)
       setSkill(null)
@@ -286,6 +302,32 @@ export function NewTicketDialog({
         },
       },
     )
+  }
+
+  /** kickoff's last move: run now / Backlog on the development board, or install the design workflow first and put it there */
+  const saveKickoff = async () => {
+    if (!titleOk || busy || installing || placed || savingRef.current) return
+    setKickError(null)
+    const boardsList = boards.data ?? []
+    if (choice === 'design') {
+      if (!designTemplate) return
+      setInstalling(true)
+      try {
+        // the list is refetched on every try, so a retry after a half install sees the workflow that was made
+        const fresh = (await qc.fetchQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), staleTime: 0 }).catch(() => null)) ?? boardsList
+        const id = await ensureDesignWorkflow(repo, fresh, designTemplate)
+        save(false, id)
+      } catch (e) {
+        setKickError(`Couldn’t add Feature design: ${e instanceof Error ? e.message : String(e)}. Nothing was saved; pick another choice or try again.`)
+      } finally {
+        void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
+        setInstalling(false)
+      }
+      return
+    }
+    const target = board ?? developmentBoard(boardsList)
+    if (!target) { setKickError('This repo has no active board yet.'); return }
+    save(choice === 'run', target)
   }
 
   const applySplit = (index: number) => {
@@ -421,6 +463,15 @@ export function NewTicketDialog({
     setPane(next ? 'board' : chatOpen ? 'chat' : 'form') // never leave a hidden pane selected
   }
 
+  // a kickoff opens on the planner chat with what the person said already sent
+  useEffect(() => {
+    if (!open || !kickoff) return
+    setChatOpen(true)
+    setPane('chat')
+    void send(kickoff.text)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
   // the board sits beside the chat, so opening it opens the chat too (the chat is how the bot sees it)
   const showChat = chatOpen || boardOpen
   const wide = boardOpen
@@ -501,6 +552,17 @@ export function NewTicketDialog({
                   retryError={triageSave.isError ? triageSave.error.message : null}
                 />
               )}
+              {kickoff ? (
+                <KickoffChoices
+                  name={kickoff.name}
+                  title={draft.title.trim() || tasks[0].draft.title.trim()}
+                  value={choice}
+                  onChange={setChoice}
+                  designOffered={designTemplate !== null}
+                  error={kickError}
+                  disabled={busy || installing}
+                />
+              ) : (<>
               <NewTicketBoardStep
                 suggestion={suggest.data?.suggestion ?? null}
                 pending={suggest.isPending}
@@ -518,6 +580,7 @@ export function NewTicketDialog({
                   testIdPrefix="ticket-autonomy"
                 />
               )}
+              </>)}
             </div>
           )}
 
@@ -674,7 +737,23 @@ export function NewTicketDialog({
               >
                 Choose board <ArrowRightIcon />
               </Button>
-            ) : placed ? null : (
+            ) : placed ? null : kickoff ? (
+              <>
+                <Button type="button" variant="ghost" onClick={() => setStep('form')} disabled={busy || installing} data-testid="ticket-board-back" className="max-sm:h-11">
+                  <ArrowLeftIcon /> Back
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => void saveKickoff()}
+                  disabled={busy || installing || boards.isPending}
+                  data-testid="kickoff-save"
+                  className="max-sm:h-11"
+                >
+                  {busy || installing ? <LoaderCircleIcon className="animate-spin" /> : choice === 'run' ? <PlayIcon /> : null}
+                  {choice === 'run' ? 'Run now' : choice === 'design' ? 'Open in Feature design' : 'Done'}
+                </Button>
+              </>
+            ) : (
               <>
                 <Button type="button" variant="ghost" onClick={() => setStep('form')} disabled={busy} data-testid="ticket-board-back" className="max-sm:h-11">
                   <ArrowLeftIcon /> Back
@@ -715,12 +794,12 @@ export function NewTicketDialog({
                 </Button>
               </>
             )}
-            {step === 'board' && !placed && !editing && !board && !busy ? (
+            {step === 'board' && !placed && !editing && !kickoff && !board && !busy ? (
               <p id="ticket-board-hint" data-testid="ticket-board-hint" className="w-full text-right text-xs text-muted-foreground">
                 Pick a board to save, or save untriaged
               </p>
             ) : null}
-            {step === 'board' && !placed && !editing && !coarse ? (
+            {step === 'board' && !placed && !editing && !kickoff && !coarse ? (
               <p data-testid="ticket-start-note" className="w-full text-right text-xs text-muted-foreground">
                 Save &amp; start begins a run now and can’t be undone from here. Pick a board first, then <kbd className="rounded border px-1 font-sans">{MOD_LABEL}+Enter</kbd> saves and starts.
               </p>

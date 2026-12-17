@@ -72,6 +72,21 @@ describe('JobProgress', () => {
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
+  it('done: "What are you building?" only for a new empty project (R36)', async () => {
+    const user = userEvent.setup()
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, D, D, D]))
+    const onKickoff = vi.fn()
+    const { unmount } = renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} onKickoff={onKickoff} />)
+    await user.click(await screen.findByTestId('kickoff-btn'))
+    expect(onKickoff).toHaveBeenCalledWith('new-idea', 'new-idea')
+    expect(screen.getByTestId('open-repo')).toBeInTheDocument()
+    unmount()
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, D, D, D], { kind: 'clone' }))
+    renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} onKickoff={onKickoff} />)
+    await screen.findByTestId('done-card')
+    expect(screen.queryByTestId('kickoff-btn')).not.toBeInTheDocument()
+  })
+
   it('an interrupted job (mifal stopped) offers Retry, resuming at the first step not done', async () => {
     m.getAddJobFor.mockResolvedValue(job([D, D, D, D, R], { status: 'interrupted' }))
     renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} pollMs={1_000_000} />)
