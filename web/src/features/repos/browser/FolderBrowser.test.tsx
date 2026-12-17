@@ -156,6 +156,7 @@ describe('Folder verdict', () => {
     renderBrowser()
     expect(await screen.findByTestId(`offer-${kind}`)).toHaveTextContent(title)
     expect(screen.queryByTestId('create-btn')).toBeNull()
+    expect(screen.getByTestId('cli-command-text')).toHaveTextContent(/^mifal repo add --create ~\//)
   })
 
   it('offers the create button when the create flow is plugged in', async () => {

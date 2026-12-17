@@ -111,6 +111,7 @@ export function FolderVerdict({ name, verdict, loading, failed, blocked, onGo, o
                 {offer.cta}<ChevronRightIcon aria-hidden />
               </Button>
             )}
+            <CliCommand command={`mifal repo add --create ${shellPath(v.display)}`} />
           </Offer>
         )}
         {v.verdict === 'inside_repo' && v.top && (
