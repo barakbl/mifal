@@ -1,43 +1,26 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, CheckIcon, FlameIcon, LoaderCircleIcon, MicroscopeIcon, RotateCcwIcon, XIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { CheckIcon, FlameIcon, LoaderCircleIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { useGrillFinish, useGrillQuestions, useGrillResearch } from '@/hooks/use-runtime'
 import type { GrillAnswer, GrillContext, GrillFinishResponse, GrillLevel, GrillQuestion, GrillResearchResponse } from '@/lib/api/types'
+import { CUSTOM, EMPTY, allAnswers, roundTitle, wireRounds, type Pick, type RoundState } from './grill-model'
+import { GrillRound } from './GrillRound'
+import { GrillAnswers } from './GrillSummary'
 
-const GRILL_LEVELS: { id: GrillLevel; label: string; count: number; hint: string }[] = [
-  { id: 'quick', label: 'Quick', count: 3, hint: 'The big gaps only' },
-  { id: 'normal', label: 'Normal', count: 6, hint: 'A solid review' },
-  { id: 'deep', label: 'Deep', count: 10, hint: 'Leave nothing unasked' },
+const GRILL_LEVELS: { id: GrillLevel; label: string; hint: string }[] = [
+  { id: 'shallow', label: 'Shallow', hint: 'One round: the decisions everything else depends on.' },
+  { id: 'in_depth', label: 'In depth', hint: 'Round after round until nothing is left open. It reads the repo to settle facts itself.' },
 ]
-const DEFAULT_GRILL_LEVEL: GrillLevel = 'normal'
-const CUSTOM = '__custom__'
-const COSTLY_HINT = 'Uses the Einstein model with web access: slower and costs more than a normal answer.'
-
-interface Pick {
-  choice: string | null // an option id, CUSTOM, or null (not answered)
-  custom: string
-  research?: GrillResearchResponse
-  useResearch: boolean // the person accepted the research (its notes go to the summary)
-}
-const EMPTY: Pick = { choice: null, custom: '', useResearch: false }
+const DEFAULT_GRILL_LEVEL: GrillLevel = 'in_depth'
+const DEFAULT_MAX_ROUNDS = 6
+const METHOD_URL = 'https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling'
 
 type Phase = 'level' | 'loading' | 'asking' | 'finishing' | 'summary' | 'applied'
 
-const answered = (p: Pick) => (p.choice === CUSTOM ? p.custom.trim().length > 0 : p.choice !== null)
-
-function toAnswer(q: GrillQuestion, p: Pick): GrillAnswer | null {
-  if (!answered(p)) return null
-  const option = q.options.find((o) => o.id === p.choice)
-  const notes = p.useResearch ? p.research?.context_notes.trim() : ''
-  const source: GrillAnswer['source'] = p.useResearch ? 'research' : option ? 'option' : 'custom'
-  return { question: q.text, answer: option ? option.label : p.custom.trim(), source, ...(notes ? { notes } : {}) }
-}
-
 /**
- * "Grill me": the planner interviews the person (level, then one question at a time with selectable options and an
- * optional costly "Deep research"), then shows a summary and a proposal. Nothing is applied until `onApply` is
- * triggered by the person's approval. State lives here; closing resets everything.
+ * "Grill me": the planner interviews the person (depth, then rounds of questions with a recommended and a runner-up
+ * answer, answered from the keyboard, and an optional costly "Deep research"), then shows a summary and a proposal.
+ * Nothing is applied until `onApply` is triggered by the person's approval. State lives here; closing resets everything.
  */
 export function GrillFlow({
   getContext, text, preview, canApply, stale = false, applyLabel, onApply, onClose,
@@ -61,9 +44,7 @@ export function GrillFlow({
   const finishM = useGrillFinish()
   const [level, setLevel] = useState<GrillLevel>(DEFAULT_GRILL_LEVEL)
   const [phase, setPhase] = useState<Phase>('level')
-  const [questions, setQuestions] = useState<GrillQuestion[]>([])
-  const [picks, setPicks] = useState<Record<string, Pick>>({})
-  const [index, setIndex] = useState(0)
+  const [rounds, setRounds] = useState<RoundState[]>([]) // the last one is the current round
   const [result, setResult] = useState<GrillFinishResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [researchError, setResearchError] = useState<string | null>(null)
@@ -71,6 +52,7 @@ export function GrillFlow({
   const ctx = useRef<GrillContext | null>(null)
   const alive = useRef(true)
   const run = useRef(0) // bumped by every start / cancel, so an answer to an older request is dropped
+  const retry = useRef<(() => void) | null>(null)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     alive.current = true
@@ -79,34 +61,35 @@ export function GrillFlow({
     }
   }, [])
   useEffect(() => {
+    if (phase === 'asking') return // the round puts the focus on its first option itself
     root.current?.scrollIntoView?.({ block: 'nearest' })
     root.current?.focus({ preventScroll: true }) // keep keyboard and screen-reader users in the flow
-  }, [phase, index])
+  }, [phase])
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'Unknown error')
+  const current = rounds[rounds.length - 1] as RoundState | undefined
 
   const start = async () => {
     const mine = ++run.current
+    retry.current = () => void start()
     setError(null)
     setPhase('loading')
     try {
       ctx.current = getContext()
-      const res = await questionsM.mutateAsync({ context: ctx.current, level, text })
+      const res = await questionsM.mutateAsync({ context: ctx.current, level, text, rounds: [] })
       if (!alive.current || run.current !== mine) return
-      setQuestions(res.questions)
-      setPicks({})
-      setIndex(0)
+      setRounds([{ n: res.round ?? 1, questions: res.questions, picks: {}, last: res.done }])
       setPhase('asking')
     } catch (e) {
       if (!alive.current || run.current !== mine) return
-      setPhase('level') // back to the picker so the level can be changed
+      setPhase('level') // back to the picker so the depth can be changed
       fail(e)
     }
   }
 
-  const finish = async (qs = questions, ps = picks) => {
+  const finish = async (answers: GrillAnswer[]) => {
     const mine = ++run.current
-    const answers = qs.map((q) => toAnswer(q, ps[q.id] ?? EMPTY)).filter((a): a is GrillAnswer => a !== null)
+    retry.current = () => void finish(answers)
     setError(null)
     setPhase('finishing')
     try {
@@ -120,6 +103,29 @@ export function GrillFlow({
     }
   }
 
+  /** Send the current round: Shallow goes to the summary, In depth asks for the next round (or finishes when the server is done) */
+  const sendRound = async () => {
+    if (!current) return
+    const answers = allAnswers(rounds)
+    if (level === 'shallow' || current.last) return void finish(answers)
+    const mine = ++run.current
+    retry.current = () => void sendRound()
+    setError(null)
+    setPhase('loading')
+    try {
+      const res = await questionsM.mutateAsync({ context: ctx.current ?? getContext(), level, text, rounds: wireRounds(rounds) })
+      if (!alive.current || run.current !== mine) return
+      if (res.questions.length === 0) return void finish(answers)
+      // a `done` round that still has questions is the last one: ask them, then finish
+      setRounds((rs) => [...rs, { n: res.round ?? current.n + 1, questions: res.questions, picks: {}, last: res.done }])
+      setPhase('asking')
+    } catch (e) {
+      if (!alive.current || run.current !== mine) return
+      setPhase('asking') // back to the round, which is still there
+      fail(e)
+    }
+  }
+
   const research = async (q: GrillQuestion) => {
     const mine = run.current
     setResearchError(null)
@@ -127,7 +133,7 @@ export function GrillFlow({
     try {
       const res = await researchM.mutateAsync({ context: ctx.current ?? getContext(), question: q, text })
       if (!alive.current || run.current !== mine) return
-      setPicks((cur) => ({ ...cur, [q.id]: { ...(cur[q.id] ?? EMPTY), research: res, useResearch: false } }))
+      update(q, () => ({ research: res, useResearch: false }))
     } catch (e) {
       if (!alive.current || run.current !== mine) return
       setResearchError(e instanceof Error ? e.message : 'Unknown error')
@@ -146,34 +152,32 @@ export function GrillFlow({
     onClose()
   }
 
-  const update = (q: GrillQuestion, patch: Partial<Pick>) =>
-    setPicks((cur) => ({ ...cur, [q.id]: { ...(cur[q.id] ?? EMPTY), ...patch } }))
+  /** Change the current round's pick of a question */
+  const update = (q: GrillQuestion, patch: (cur: Pick) => Partial<Pick>) =>
+    setRounds((rs) => rs.map((r, i) => (i === rs.length - 1 ? { ...r, picks: { ...r.picks, [q.id]: { ...(r.picks[q.id] ?? EMPTY), ...patch(r.picks[q.id] ?? EMPTY) } } } : r)))
 
   const acceptSuggestion = (q: GrillQuestion, r: GrillResearchResponse) => {
     const fits = r.suggested_option_id && q.options.some((o) => o.id === r.suggested_option_id)
-    update(q, fits ? { choice: r.suggested_option_id, useResearch: true } : { choice: CUSTOM, custom: r.answer, useResearch: true })
+    update(q, () => (fits ? { choice: r.suggested_option_id, useResearch: true } : { choice: CUSTOM, custom: r.answer, useResearch: true }))
   }
 
-  const q = questions[index]
-  const pick = (q && picks[q.id]) || EMPTY
-  const last = index === questions.length - 1
-  const answeredCount = questions.filter((x) => answered(picks[x.id] ?? EMPTY)).length
   const busy = phase === 'loading' || phase === 'finishing'
+  const showRound = current && (phase === 'asking' || busy)
 
-  const next = () => {
-    if (last) void finish()
-    else setIndex((i) => i + 1)
-  }
-  const skip = () => {
-    if (!q) return
-    const ps = { ...picks, [q.id]: EMPTY }
-    setPicks(ps)
-    if (last) void finish(questions, ps)
-    else setIndex((i) => i + 1)
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') e.stopPropagation() // closing is the × button: a stray key never loses answers
+    if (phase !== 'level' || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === '1' || e.key === '2') {
+      e.preventDefault()
+      setLevel(GRILL_LEVELS[Number(e.key) - 1].id)
+    } else if (e.key === 'Enter' && !(e.target as HTMLElement).closest('button')) {
+      e.preventDefault()
+      void start()
+    }
   }
 
   return (
-    <div ref={root} tabIndex={-1} role="group" aria-label="Grill me" data-testid="grill-flow" className="@container w-full rounded-xl outline-none border bg-card p-3 text-sm shadow-xs">
+    <div ref={root} tabIndex={-1} role="group" aria-label="Grill me" data-testid="grill-flow" onKeyDown={onKeyDown} className="@container w-full min-w-0 rounded-xl outline-none border bg-card p-3 text-sm shadow-xs">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="inline-flex items-center gap-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
           <FlameIcon className="size-3.5" aria-hidden /> Grill me
@@ -186,7 +190,7 @@ export function GrillFlow({
       {error && (
         <div role="alert" className="mb-2 space-y-2" data-testid="grill-error">
           <p className="break-words text-status-fail-text">Could not get an answer: {error}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void (phase === 'finishing' || result ? finish() : start())} data-testid="grill-retry">
+          <Button type="button" variant="outline" size="sm" onClick={() => retry.current?.()} data-testid="grill-retry" className="max-md:min-h-11">
             <RotateCcwIcon /> Retry
           </Button>
         </div>
@@ -196,123 +200,52 @@ export function GrillFlow({
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium">How hard should I grill?</legend>
           {text.trim() && <p className="mb-2 line-clamp-3 text-xs break-words text-muted-foreground">Starting from: “{text.trim()}”</p>}
-          <div className="grid grid-cols-1 gap-2 @xs:grid-cols-3">
-            {GRILL_LEVELS.map((l) => (
+          <div className="grid grid-cols-1 gap-2 @xs:grid-cols-2">
+            {GRILL_LEVELS.map((l, i) => (
               <label
                 key={l.id}
                 className="flex min-h-11 cursor-pointer flex-col rounded-lg border p-2.5 has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:ring-2 has-focus-visible:ring-ring"
               >
                 <input type="radio" name="grill-level" value={l.id} checked={level === l.id} onChange={() => setLevel(l.id)} className="sr-only" data-testid={`grill-level-${l.id}`} />
-                <span className="font-medium">{l.label} <span className="font-normal text-muted-foreground">· {l.count} questions</span></span>
+                <span className="font-medium"><span aria-hidden className="mr-1.5 text-muted-foreground tabular-nums">{i + 1}</span>{l.label}</span>
                 <span className="text-xs text-muted-foreground">{l.hint}</span>
               </label>
             ))}
           </div>
-          <Button type="button" size="sm" onClick={() => void start()} data-testid="grill-start" className="mt-1">
+          <Button type="button" size="sm" onClick={() => void start()} data-testid="grill-start" className="mt-1 max-md:min-h-11">
             <FlameIcon /> Start grilling
           </Button>
+          <p className="text-xs text-muted-foreground" data-testid="grill-credit">
+            Method: <a href={METHOD_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2"><em>grilling</em></a> by Matt Pocock
+          </p>
+          <p className="hidden text-xs text-muted-foreground [@media(hover:hover)]:block" data-testid="grill-key-hint">1 / 2 pick · Enter starts</p>
         </fieldset>
       )}
 
       {busy && !error && (
-        <p className="inline-flex items-center gap-2 text-muted-foreground" data-testid="grill-pending" role="status">
+        <p className="mb-2 inline-flex items-center gap-2 text-muted-foreground" data-testid="grill-pending" role="status">
           <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-          {phase === 'loading' ? 'The planner is preparing questions…' : 'The planner is summarizing your answers…'}
+          {phase === 'finishing' ? 'The planner is summarizing your answers…' : current ? 'The planner is preparing the next round…' : 'The planner is preparing questions…'}
         </p>
       )}
 
-      {phase === 'asking' && q && (
-        <div className="space-y-3">
-          <p className="text-xs text-muted-foreground" data-testid="grill-progress">Question {index + 1} of {questions.length}</p>
-          <fieldset className="space-y-2">
-            <legend className="font-medium break-words" data-testid="grill-question">{q.text}</legend>
-            {q.why && <p className="text-xs break-words text-muted-foreground">{q.why}</p>}
-            {[...q.options.map((o) => ({ id: o.id, label: o.label })), { id: CUSTOM, label: 'Something else…' }].map((o) => (
-              <label
-                key={o.id}
-                className="flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border p-2.5 has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:ring-2 has-focus-visible:ring-ring md:min-h-9"
-              >
-                <input
-                  type="radio"
-                  name={`grill-${q.id}`}
-                  value={o.id}
-                  checked={pick.choice === o.id}
-                  onChange={() => update(q, { choice: o.id, useResearch: pick.useResearch && pick.research?.suggested_option_id === o.id })}
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
-                  data-testid={o.id === CUSTOM ? 'grill-option-custom' : `grill-option-${o.id}`}
-                />
-                <span className="break-words">{o.label}</span>
-              </label>
-            ))}
-            {pick.choice === CUSTOM && (
-              <Textarea
-                aria-label="Your answer"
-                data-testid="grill-custom"
-                value={pick.custom}
-                rows={2}
-                maxLength={1500}
-                placeholder="Your answer"
-                onChange={(e) => update(q, { custom: e.target.value, useResearch: false })}
-                className="min-h-16"
-              />
-            )}
-          </fieldset>
-
-          <div className="space-y-1.5 rounded-lg border border-dashed p-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={researching !== null}
-                onClick={() => void research(q)}
-                data-testid="grill-research"
-                aria-describedby="grill-costly-hint"
-               
-              >
-                {researching === q.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" /> : <MicroscopeIcon />}
-                {researching === q.id ? 'Researching (up to a few minutes)…' : pick.research ? 'Research again' : 'Deep research'}
-                <span data-testid="grill-costly" className="ml-1 rounded-full bg-status-fail/10 px-1.5 text-[11px] font-medium text-status-fail-text">Costly</span>
-              </Button>
-              {researching === q.id && (
-                <Button type="button" variant="ghost" size="sm" onClick={cancelResearch} data-testid="grill-research-cancel">
-                  Cancel
-                </Button>
-              )}
-              <span id="grill-costly-hint" className="text-xs text-muted-foreground">{COSTLY_HINT}</span>
-            </div>
-            {researchError && <p role="alert" className="text-xs break-words text-status-fail-text" data-testid="grill-research-error">Deep research failed: {researchError}</p>}
-            {pick.research && (
-              <div className="space-y-2 text-xs" data-testid="grill-research-result">
-                <p className="font-medium text-foreground">Suggested answer</p>
-                <p className="break-words whitespace-pre-wrap">{pick.research.answer}</p>
-                {pick.research.context_notes && <p className="break-words whitespace-pre-wrap text-muted-foreground">{pick.research.context_notes}</p>}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={pick.useResearch ? 'secondary' : 'default'}
-                  onClick={() => acceptSuggestion(q, pick.research as GrillResearchResponse)}
-                  data-testid="grill-use-research"
-                 
-                >
-                  {pick.useResearch ? <CheckIcon /> : null} {pick.useResearch ? 'Using this answer' : 'Use this answer'}
-                </Button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={index === 0} onClick={() => setIndex((i) => i - 1)} data-testid="grill-back">
-              <ArrowLeftIcon /> Back
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={skip} disabled={last && answeredCount === 0 && !answered(pick)} data-testid="grill-skip">
-              {answered(pick) ? 'Skip (clear answer)' : 'Skip'}
-            </Button>
-            <Button type="button" size="sm" disabled={!answered(pick)} onClick={next} data-testid="grill-next" className="ml-auto">
-              {last ? 'Finish' : 'Next'}
-            </Button>
-          </div>
-        </div>
+      {showRound && (
+        <>
+          <p role="status" className="sr-only" data-testid="grill-round-status">{roundTitle(current.n, current.questions.length)}</p>
+          <GrillRound
+            key={current.n}
+            round={current}
+            previous={rounds.slice(0, -1)}
+            level={level}
+            maxRounds={level === 'in_depth' ? DEFAULT_MAX_ROUNDS : null}
+            busy={busy}
+            onPick={(q, choice) => update(q, (cur) => ({ choice, useResearch: cur.useResearch && cur.research?.suggested_option_id === choice }))}
+            onCustomText={(q, t) => update(q, () => ({ custom: t, useResearch: false }))}
+            onSend={() => void sendRound()}
+            onFinishNow={() => void finish(allAnswers(rounds))}
+            research={{ busyId: researching, error: researchError, run: (q) => void research(q), cancel: cancelResearch, accept: acceptSuggestion }}
+          />
+        </>
       )}
 
       {phase === 'summary' && result && (
@@ -323,18 +256,7 @@ export function GrillFlow({
           </div>
           <div>
             <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Your answers</p>
-            <ul className="space-y-1.5" data-testid="grill-answers">
-              {questions.map((x) => {
-                const a = toAnswer(x, picks[x.id] ?? EMPTY)
-                return (
-                  <li key={x.id} className="break-words">
-                    <span className="text-muted-foreground">{x.text}</span>
-                    <br />
-                    <span className={a ? 'font-medium' : 'text-muted-foreground italic'}>{a ? a.answer : 'Skipped'}</span>
-                  </li>
-                )
-              })}
-            </ul>
+            <GrillAnswers rounds={rounds} />
           </div>
           {result.suggestions.length > 0 && (
             <div>
@@ -355,10 +277,10 @@ export function GrillFlow({
               )}
               <p className="text-xs text-muted-foreground">Nothing is applied until you approve.</p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => { onApply(result); setPhase('applied') }} data-testid="grill-approve">
+                <Button type="button" size="sm" className="max-md:min-h-11" onClick={() => { onApply(result); setPhase('applied') }} data-testid="grill-approve">
                   <CheckIcon /> {stale ? 'Approve anyway' : applyLabel}
                 </Button>
-                <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard">
+                <Button type="button" size="sm" variant="outline" className="max-md:min-h-11" onClick={cancel} data-testid="grill-discard">
                   Discard
                 </Button>
               </div>
@@ -366,7 +288,7 @@ export function GrillFlow({
           ) : (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground" data-testid="grill-no-proposal">No change was proposed, so there is nothing to apply.</p>
-              <Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-discard">Done</Button>
+              <Button type="button" size="sm" variant="outline" className="max-md:min-h-11" onClick={cancel} data-testid="grill-discard">Done</Button>
             </div>
           )}
         </div>
@@ -375,7 +297,7 @@ export function GrillFlow({
       {phase === 'applied' && (
         <div className="space-y-2" data-testid="grill-applied">
           <p className="inline-flex items-center gap-1.5"><CheckIcon className="size-4" aria-hidden /> Applied.</p>
-          <div><Button type="button" size="sm" variant="outline" onClick={cancel} data-testid="grill-done">Done</Button></div>
+          <div><Button type="button" size="sm" variant="outline" className="max-md:min-h-11" onClick={cancel} data-testid="grill-done">Done</Button></div>
         </div>
       )}
     </div>
