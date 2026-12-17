@@ -16,7 +16,6 @@ from .repo_job import AddJobs, Hooks
 from .runtime import explore_after_merge
 from .runtime.paths import RuntimePaths
 from .schemas import AddRepoRequest, GlobalSettings
-from .home import load_global_settings, save_global_settings
 from .util import iso
 from .workflows import WorkflowMeta, WorkflowStore
 
