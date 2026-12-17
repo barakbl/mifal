@@ -209,6 +209,8 @@ def verdict(rows: list[RepoRow], raw: str) -> FolderVerdict:
     _require_dir(path)
     top_raw = _git(path, "rev-parse", "--show-toplevel")
     top = Path(top_raw).resolve() if top_raw else None
+    if top is not None and top != path and _home() not in top.parents:
+        top = None  # ~ itself, or a repo above it, is not a project folder (and must not leak its path)
     if top is not None and top != path:
         return FolderVerdict(
             **base, verdict="inside_repo", is_git=True, top=FolderRef(path=str(top), display=display(top)),
