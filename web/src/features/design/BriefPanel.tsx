@@ -122,7 +122,7 @@ export function BriefPanel({ number, title, body = '' }: { number: number; title
   // "Skip questions": the brief is written without the interview and every open question is left to the designer
   const startSkipping = () => {
     setSkipError(null)
-    finish.mutate({ context: context(), level: 'normal', text: description.trim(), answers: [] }, {
+    finish.mutate({ context: context(), level: 'shallow', text: description.trim(), answers: [] }, {
       onSuccess: (r) => {
         if (!r.brief) { setSkipError('The designer did not return a brief. Try again, or use the full grill.'); return }
         if (!replaceOk()) return

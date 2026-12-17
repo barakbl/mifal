@@ -408,9 +408,9 @@ describe('NewTicketDialog editing an existing ticket', () => {
   })
 
   it('Grill me: asks questions, then fills the form only after the approval', async () => {
-    m.grillQuestions.mockResolvedValue({
+    m.grillQuestions.mockResolvedValueOnce({
       questions: [{ id: 'q1', text: 'Which scope?', why: '', options: [{ id: 'o1', label: 'Small' }, { id: 'o2', label: 'Large' }] }],
-    })
+    }).mockResolvedValueOnce({ questions: [], done: true })
     m.grillFinish.mockResolvedValue({
       summary: 'Small it is.', suggestions: ['Add a test'], proposal_graph: null,
       proposal_draft: { title: 'Grilled title', summary: 'Grilled summary', acceptance: ['It works'], context: '' },
@@ -423,9 +423,9 @@ describe('NewTicketDialog editing an existing ticket', () => {
     await user.click(await screen.findByRole('button', { name: 'Grill me' }))
     await user.click(screen.getByTestId('grill-start'))
     await user.click(await screen.findByTestId('grill-option-o1'))
-    await user.click(screen.getByTestId('grill-next'))
+    await user.keyboard('{Enter}{Enter}')
     await screen.findByTestId('grill-summary')
-    expect(m.grillQuestions.mock.calls[0][1]).toMatchObject({ level: 'normal', context: { kind: 'ticket', draft: { title: 'fix login' } } })
+    expect(m.grillQuestions.mock.calls[0][1]).toMatchObject({ level: 'in_depth', context: { kind: 'ticket', draft: { title: 'fix login' } } })
     expect(screen.getByTestId('ticket-title')).toHaveValue('fix login') // nothing applied yet
     await user.click(screen.getByTestId('grill-approve'))
     expect(screen.getByTestId('ticket-title')).toHaveValue('Grilled title')

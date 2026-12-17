@@ -233,19 +233,46 @@ open with the error, and the umbrella is made when at least two were created.
 Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button. Its method (design tree, frontier, rounds, a recommended answer) is adapted from the [`grilling` skill by Matt Pocock](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling) (MIT; see `THIRD_PARTY_NOTICES.md`).
 The button comes from the skill list (`GET /skills/active`, the built-in `grill-me` skill, see `docs/skills.md`), so it can be
 turned off or limited by scope; the chats show other active skills next to it. Pressing it starts the structured flow below.
-The person picks a depth: **Shallow** (one round of at most 5 questions, the decisions everything else hangs off, no repo access)
-or **In depth** (default): rounds until the frontier is empty, at most 6 rounds, 30 questions and 8 a round (enforced on the
-server), and the planner reads the repo read-only (`Read`, `Grep`, `Glob`) to settle facts, so only decisions become questions.
-The legacy levels `quick` / `normal` / `deep` are accepted for one release (`quick` is Shallow, the others In depth).
-The text typed in the chat input seeds it. Each round asks the whole frontier of the design tree, built from the context plus
-every earlier answer; the client sends the earlier rounds on each call. Every question carries a `recommended` and a `runner_up`
-answer (`{option_id, why}`), and its options come back recommended first. The planner asks each question with 2 to 5 selectable options plus "Something else…". Every
-question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in
+The person picks a depth: **Shallow** (one round: the decisions everything else depends on) or **In depth** (the default:
+round after round until nothing is left open, reading the repo to settle facts itself). `1` / `2` pick and Enter starts. A
+credit line links the method, *grilling* by Matt Pocock. The text typed in the chat input seeds it.
+
+The planner asks in **rounds**. A round is a strip of question tabs (Q1 … Qn) plus a last **Review** tab, like Claude
+Code's multi-question prompt; its header reads "Round 2 · 3 questions" (In depth adds "up to 6 rounds") and a status region
+announces each new round. Each question lists its options in the server's order: the **Recommended** one first, the
+**Runner-up** second (each with a badge and a one-line why), the others, then "Something else…". Every option shows its
+number. Nothing is checked in advance and focus starts on option 1, so one Enter accepts the recommendation and moves on.
+**Review** lists every question with its answer or "Skipped"; **Send round** (Enter) asks for the next round with the
+earlier questions and answers, and **Finish now** (any round) goes to the summary with the answers so far. Shallow goes to
+the summary after Send. When the server says it is done, the flow finishes by itself. Earlier rounds stay above the current
+one, collapsed ("Round 1 · 4 answered"); opening one is read-only (to change an answer, finish and grill again).
+
+Keys (they work only while focus is inside the grill card, and never while typing in a text box):
+
+| key | does |
+|---|---|
+| ↑ / ↓ | move between options |
+| 1–9 | pick option N; the last number is "Something else…", which opens and focuses its text box |
+| Enter | pick the focused option and go to the next question; on Review, send the round |
+| ← / → | previous / next question tab (Review included) |
+| Esc | in the text box: leave it and keep the text; elsewhere: nothing |
+
+Esc never closes the flow (closing is the × button), and no key starts Deep research. The key hint under the round shows on
+pointer devices only. The strip is a `tablist`, each question a `radiogroup`; on a phone the strip scrolls sideways inside
+itself and targets are at least 44 px.
+
+Limits (enforced on the server): Shallow is one round of at most 5 questions with no repo access; In depth is at most 6 rounds,
+8 questions a round and 30 in all, and the planner reads the repo read-only (`Read`, `Grep`, `Glob`) to settle facts. The legacy
+levels `quick` / `normal` / `deep` are still accepted for one release. Each question carries a `recommended` and a `runner_up`
+answer (`{option_id, why}`); the client sends the earlier rounds on each call.
+
+Every question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in
 `.mifal/agents/agent-einstein.md`, `claude-fable-5-2` if the file is missing) with `WebSearch` and `WebFetch`,
-and suggests an answer plus context notes. The suggestion is never preselected; the person accepts it with "Use this
-answer". After the last question the chat shows a summary, the answers, suggested improvements and a preview of the
-proposed change (a ticket rewrite, or a graph diff). Nothing is applied until the person presses the approve button
-(for a workflow it is one undoable edit).
+and suggests an answer and a runner-up, each with its why, plus context notes. The suggestion is never preselected; the
+person accepts it with "Use this answer". The summary shows the answers grouped by round, each tagged **Recommended**,
+**Runner-up**, **Other** or **Your own**, then suggested improvements and a preview of the proposed change (a ticket
+rewrite, or a graph diff). Nothing is applied until the person presses the approve button (for a workflow it is one undoable
+edit).
 
 API (stateless, nothing is stored; the client sends the context each time, `kind` is `ticket` with `draft` or
 `workflow` with `graph`): `POST /api/repos/{repo}/grill/questions` (`{context, level, text, rounds: [{questions, answers}]}` gives `{questions, round, done, reason}`; `reason` is `frontier_empty` or `cap` when `done`),

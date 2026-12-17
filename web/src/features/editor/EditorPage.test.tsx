@@ -366,9 +366,9 @@ describe('editor: chat panel', () => {
 
   it('Grill me: the edit is applied once, only after the approval, and undoably', async () => {
     const user = userEvent.setup()
-    m.grillQuestions.mockResolvedValue({
+    m.grillQuestions.mockResolvedValueOnce({
       questions: [{ id: 'q1', text: 'What if a check fails?', why: '', options: [{ id: 'o1', label: 'Retry' }, { id: 'o2', label: 'Stop' }] }],
-    })
+    }).mockResolvedValueOnce({ questions: [], done: true })
     m.grillFinish.mockResolvedValue({ summary: 'Retry on failure.', suggestions: ['Add a retry edge'], proposal_draft: null, proposal_graph: proposal() })
     m.activeSkills.mockResolvedValue([GRILL])
     renderEditor()
@@ -378,11 +378,11 @@ describe('editor: chat panel', () => {
     expect(screen.getByTestId('chat-input')).toHaveValue('')
     await user.click(screen.getByTestId('grill-start'))
     await user.click(await screen.findByTestId('grill-option-o1'))
-    await user.click(screen.getByTestId('grill-next'))
+    await user.keyboard('{Enter}{Enter}')
     await screen.findByTestId('grill-summary')
     const [repo, body] = m.grillQuestions.mock.calls[0]
     expect(repo).toBe('widgets')
-    expect(body).toMatchObject({ level: 'normal', text: 'harden it', context: { kind: 'workflow' } })
+    expect(body).toMatchObject({ level: 'in_depth', text: 'harden it', context: { kind: 'workflow' } })
     expect(screen.getByTestId('grill-diff')).toHaveTextContent('node')
     expect(screen.getByTestId('editor-root')).toHaveAttribute('data-node-count', String(withExtra().nodes.length))
     await user.click(screen.getByTestId('grill-approve'))
