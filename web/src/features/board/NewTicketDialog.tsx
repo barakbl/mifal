@@ -313,12 +313,14 @@ export function NewTicketDialog({
       if (!designTemplate) return
       setInstalling(true)
       try {
-        const id = await ensureDesignWorkflow(repo, boardsList, designTemplate)
-        void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
+        // the list is refetched on every try, so a retry after a half install sees the workflow that was made
+        const fresh = (await qc.fetchQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), staleTime: 0 }).catch(() => null)) ?? boardsList
+        const id = await ensureDesignWorkflow(repo, fresh, designTemplate)
         save(false, id)
       } catch (e) {
         setKickError(`Couldn’t add Feature design: ${e instanceof Error ? e.message : String(e)}. Nothing was saved; pick another choice or try again.`)
       } finally {
+        void qc.invalidateQueries({ queryKey: qk.workflows(repo) })
         setInstalling(false)
       }
       return

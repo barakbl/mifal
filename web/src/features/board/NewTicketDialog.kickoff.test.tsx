@@ -113,6 +113,28 @@ describe('NewTicketDialog kickoff', () => {
     expect(screen.getByTestId('kickoff-choice-run')).toBeChecked()
   })
 
+  it('a retry after a failed publish does not create the workflow again', async () => {
+    const user = userEvent.setup()
+    m.createWorkflow.mockResolvedValue({})
+    m.publishWorkflow.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({})
+    setup()
+    await toChoices(user)
+    await user.click(screen.getByTestId('kickoff-choice-design'))
+    await user.click(screen.getByTestId('kickoff-save'))
+    await screen.findByTestId('kickoff-error')
+    expect(m.createWorkflow).toHaveBeenCalledTimes(1)
+    // after the first try the server lists the half-made workflow (no active version yet)
+    m.listWorkflows.mockResolvedValue([
+      ...BOARDS,
+      { meta: { id: 'feature-design', name: 'Feature design', description: '', type: 'design', active_version: null } },
+    ])
+    await user.click(screen.getByTestId('kickoff-save'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createWorkflow).toHaveBeenCalledTimes(1)
+    expect(m.publishWorkflow).toHaveBeenCalledTimes(2)
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ workflow: 'feature-design' })
+  })
+
   it('a failed install says so and saves nothing', async () => {
     const user = userEvent.setup()
     m.createWorkflow.mockRejectedValue(new Error('boom'))
