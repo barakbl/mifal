@@ -106,6 +106,11 @@ from .prod import (
     TogglesSetupView,
 )
 from .coverage import CoverageNotice, PartCommand, PartKind, PartResult, PartSource, PendingCheckUpdate
+from .add_repo import (
+    AddJob, AddJobList, AddJobRequest, AddJobStep, AddOptions, GitHubOwners, GitHubRepoItem, GitHubRepoList,
+    IgnoreRequest, IgnoreResult, JobKind, JobStatus, JobStepId, JobStepStatus, NameFree, ParsedRef, ParseRefRequest,
+    ReviewFile, ReviewRequest, ReviewResult,
+)
 from .fs_browse import (
     Crumb, FolderEntry, FolderListing, FolderRef, FolderVerdict, FolderVerdictKind, MkdirRequest, MkdirResult, Shortcut,
 )
@@ -196,6 +201,9 @@ from .workflow import (
 )
 
 __all__ = [
+    "AddJob", "AddJobList", "AddJobRequest", "AddJobStep", "AddOptions", "GitHubOwners", "GitHubRepoItem", "GitHubRepoList",
+    "IgnoreRequest", "IgnoreResult", "JobKind", "JobStatus", "JobStepId", "JobStepStatus", "NameFree", "ParsedRef", "ParseRefRequest",
+    "ReviewFile", "ReviewRequest", "ReviewResult",
     "DesignSettings", "DesignSettingsPatch",
     "PhoneRouteShots", "PhoneShotPair", "PhoneShots", "PhoneSkip", "PhoneState",
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",

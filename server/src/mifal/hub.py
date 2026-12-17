@@ -306,6 +306,10 @@ class Hub:
         self._pool: ThreadPoolExecutor | None = None
         self._kick: asyncio.Task[None] | None = None
         self._home_engine = home_engine(home)
+        #: "Add repo" (#1019): the GitHub account (None = made on first use; tests set a fake) and the job runner
+        self.github_account: Any = None
+        self.add_jobs: Any = None
+        self.add_jobs_loop: asyncio.AbstractEventLoop | None = None
         self.updater = updater or SelfUpdater(self)
         from .chat.manager import ChatManager  # chat.core imports this module
 
@@ -571,6 +575,10 @@ class Hub:
                 self._toggles_task = asyncio.create_task(self._toggles_loop(), name="mifal-hub-toggles")
             if self._attention_task is None:
                 self._attention_task = asyncio.create_task(self._attention_loop(), name="mifal-hub-attention")
+        if (self.home.root / "add-jobs").is_dir():  # a job a stopped server left running is resumable (#1019)
+            from .add_repo import jobs_of
+
+            await asyncio.to_thread(jobs_of(self, self._loop).recover)
         self.bus.repos()
         await self.updater.finish_restart()
         if self.background:
@@ -671,6 +679,8 @@ class Hub:
         self._started = False
         await self.updater.stop()
         await self.chat.stop()
+        if self.add_jobs is not None:
+            await asyncio.to_thread(self.add_jobs.stop)
         for task in (self._health_task, self._profile_task, self._toggles_task, self._attention_task, self._kick,
                      self._chat_push_task):
             if task is not None:

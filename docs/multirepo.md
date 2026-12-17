@@ -137,6 +137,17 @@ Global:
 | GET | `/api/fs/browse?path=&show_hidden=` | `FolderListing` (folders under `~` only: entries, breadcrumbs, parent, shortcuts; 403 outside `~` after symlinks are resolved, 403 `unreadable`, 404) |
 | POST | `/api/fs/mkdir` | `{parent, name}` → `MkdirResult` (201; 409 `exists` never overwrites, 422 `bad_name`, 403 outside `~`) |
 | GET | `/api/fs/verdict?path=` | `FolderVerdict` (`ready`, `empty`, `files_no_git`, `git_no_remote`, `inside_repo` + `top`, `added` + repo) |
+| GET | `/api/add/options` | `AddOptions` (`design_available`, last owner/visibility/parent) |
+| GET | `/api/github/owners` | `GitHubOwners` (the user first, then orgs; 502 `github_error` with `error: ... next: ...`) |
+| GET | `/api/github/name-free?owner=&name=` | `NameFree` (404 on GitHub = free) |
+| GET | `/api/github/repos?q=` | `GitHubRepoList` (newest push first, `pushed_at`, `already_added` + `repo_id`) |
+| POST | `/api/github/parse` | `{text}` → `ParsedRef` (a URL, ssh URL or `owner/name`; 422 `bad_source`) |
+| POST | `/api/add/review` | `{folder, visibility}` → `ReviewResult` (files to commit, `secret` / `big` (>100 MB) flags, `warning` none/normal/strong; never a secret's value) |
+| POST | `/api/add/review/ignore` | `{folder, paths}` → `IgnoreResult` (appends `/path` to `.gitignore`; idempotent; files stay) |
+| POST | `/api/add/jobs` | `AddJobRequest` → `AddJob` (202; create or clone; 409 `already_added` + `repo_id`, `job_running`, `has_remote`, `not_empty`, `inside_repo`) |
+| GET | `/api/add/jobs?folder=` | `AddJobList` (the job of a folder, so a reopened dialog finds it) |
+| GET | `/api/add/jobs/{id}` | `AddJob` |
+| POST | `/api/add/jobs/{id}/retry` | `AddJob` (202; resumes at the first step that is not done) |
 | GET/PUT | `/api/settings` | `GlobalSettings` |
 | GET | `/api/doctor` | `DoctorReport` (machine checks only: git, gh, gh auth, sdk, claude auth) |
 | GET | `/api/events` | SSE for every repo (§7) |
@@ -211,3 +222,14 @@ Routes:
 - Tests: fakes only, `MIFAL_HOME` always a tmp dir. Server `client` fixture registers the tmp project as repo
   id `test`; repo endpoints are reached at `/api/repos/test/…` (`api_helpers.R`).
 - Playwright `prepare.ts` builds a fake home with two repos.
+
+## Add repo: the create/clone job (#1019)
+
+A job runs the steps `folder, git_init, starter_files, gh_repo_create, commit, push, add` (create) or `folder, clone, add`
+(clone) on a `mifal-add-job` thread. Its state is one file per folder in `~/.mifal/add-jobs/`, so the user's folder stays
+clean and a reopened dialog or a restarted server finds it (`running` becomes `interrupted` at start; retry resumes).
+Every step looks at what exists first, so a retry continues at the failed step. Nothing is deleted on failure: not files,
+not the folder, not the GitHub repo. Progress is the bus event `{"type": "add_job", "job": AddJob}`. A created repo is
+added without an explorer run; the marker `.mifal/runtime/explore-after-merge` starts it after the first merged PR.
+`seed_design` writes the `design` workflow (not activated) into the new repo when the packaged template exists
+(`design_available`).
