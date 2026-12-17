@@ -1,4 +1,4 @@
-import type { FolderVerdictKind, RepoJobKind } from '@/lib/api/types'
+import type { AddJob, AddJobStepId, FolderVerdictKind, GitHubOwners } from '@/lib/api/types'
 
 /** "github.com/owner/name(.git)", "git@github.com:owner/name", or "owner/name" → "owner/name"; null when it is none of those. */
 export function parseRepoRef(q: string): string | null {
@@ -14,7 +14,10 @@ export function fmtSize(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 
-/** The verdicts the create flow starts from, and the job each one runs. */
+/** create = new project in an empty folder, files = after review, history = existing git repo without a remote */
+export type RepoJobKind = 'create' | 'files' | 'history'
+
+/** The verdicts the create flow starts from, and the flow each one runs. */
 export function jobKindOf(v: FolderVerdictKind): RepoJobKind | null {
   if (v === 'empty') return 'create'
   if (v === 'files_no_git') return 'files'
@@ -46,4 +49,39 @@ export const LICENSES = ['None', 'MIT', 'Apache-2.0', 'GPL-3.0', 'BSD-3-Clause']
 /** What a failed job step shows: never a raw absolute home path. */
 export function scrubHome(text: string): string {
   return text.replace(/\/(?:Users|home)\/[^/\s'"]+/g, '~')
+}
+
+export interface OwnerOption { login: string; kind: 'user' | 'org' }
+
+/** The signed-in user first, then the organisations. */
+export function ownerOptions(o: GitHubOwners): OwnerOption[] {
+  const logins = [o.user, ...o.owners.filter((l) => l !== o.user)].filter(Boolean)
+  return logins.map((login) => ({ login, kind: login === o.user ? 'user' : 'org' }))
+}
+
+export const STEP_LABEL: Record<AddJobStepId, string> = {
+  folder: 'Make the folder',
+  git_init: 'Start git',
+  starter_files: 'Write the starter files',
+  gh_repo_create: 'Create the GitHub repo',
+  commit: 'Commit the files',
+  push: 'Push to GitHub',
+  clone: 'Clone from GitHub',
+  add: 'Add to mifal',
+}
+
+export const STEP_DETAIL: Record<AddJobStepId, string> = {
+  folder: 'The folder is created if it is missing',
+  git_init: 'git init, on the main branch',
+  starter_files: 'README and .gitignore, only if the folder has none',
+  gh_repo_create: 'Owner and name are checked, then the repo is created',
+  commit: 'One commit with the reviewed files',
+  push: 'Sets the new repo as origin',
+  clone: 'gh repo clone into the folder',
+  add: 'Registers the folder in mifal',
+}
+
+/** "owner/name" of a job, else the folder's name. */
+export function jobName(job: AddJob): string {
+  return job.github ? (job.github.split('/')[1] ?? job.github) : folderName(job.display)
 }

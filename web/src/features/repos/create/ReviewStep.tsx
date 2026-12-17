@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
-import type { ReviewFile, ReviewResult } from '@/lib/api/types'
+import type { ReviewFile } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import type { RepoDraft } from './NewRepoForm'
 import { fmtSize } from './lib'
@@ -25,26 +25,32 @@ const note = 'flex items-start gap-2 rounded-lg border p-3 text-sm'
 export function ReviewStep({ path, draft, onBack, onPush, starting, error }: ReviewStepProps) {
   const qc = useQueryClient()
   const [confirmed, setConfirmed] = useState(false)
-  const review = useQuery({ queryKey: qk.fsReview(path), queryFn: () => api.reviewFolder(path), retry: false, staleTime: 0, refetchOnWindowFocus: false })
+  // files added to .gitignore this visit: the review no longer lists them, but the person sees what happened
+  const [ignored, setIgnored] = useState<ReviewFile[]>([])
+  const key = qk.addReview(path, draft.visibility)
+  const review = useQuery({ queryKey: key, queryFn: () => api.reviewFolder(path, draft.visibility), retry: false, staleTime: 0, refetchOnWindowFocus: false })
   const ignore = useMutation({
-    mutationFn: (files: string[]) => api.addToGitignore(path, files),
-    onSuccess: (res: ReviewResult) => { qc.setQueryData(qk.fsReview(path), res); setConfirmed(false) },
+    mutationFn: async (files: ReviewFile[]) => {
+      await api.addToGitignore(path, files.map((f) => f.path))
+      return { files, fresh: await api.reviewFolder(path, draft.visibility) }
+    },
+    onSuccess: ({ files, fresh }) => { qc.setQueryData(key, fresh); setIgnored((a) => [...a, ...files]); setConfirmed(false) },
     onError: () => toast.error('Couldn’t update .gitignore. Check the folder’s permissions.'),
   })
 
   const files = review.data?.files ?? []
-  const flagged = files.filter((f) => f.flag)
-  const open = flagged.filter((f) => !f.ignored)
-  const secrets = open.filter((f) => f.flag === 'secret')
-  const big = open.filter((f) => f.flag === 'big')
-  const commit = files.filter((f) => !f.ignored)
-  const total = commit.reduce((a, f) => a + f.size, 0)
+  const open = files.filter((f) => f.secret || f.big)
+  const secrets = open.filter((f) => f.secret)
+  const big = open.filter((f) => f.big)
+  // `files` is cut at a limit when the folder is big; `total` is the real count
+  const count = review.data?.total ?? files.length
+  const size = files.reduce((a, f) => a + f.size, 0)
   const pub = draft.visibility === 'public'
   const full = `${draft.owner}/${draft.name}`
 
   let notes: React.ReactNode = null
   if (review.data) {
-    if (!flagged.length) {
+    if (!open.length && !ignored.length) {
       notes = (
         <div data-testid="review-clean" className={cn(note, 'bg-muted/40')}>
           <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-brand" />
@@ -55,7 +61,7 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
       notes = (
         <div data-testid="review-ignored" role="status" className={cn(note, 'bg-muted/40')}>
           <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-status-ok-text" />
-          <p><b>{flagged.length} {flagged.length === 1 ? 'file' : 'files'} added to .gitignore.</b> They stay on disk; git won’t commit them.</p>
+          <p><b>{ignored.length} {ignored.length === 1 ? 'file' : 'files'} added to .gitignore.</b> They stay on disk; git won’t commit them.</p>
         </div>
       )
     } else {
@@ -76,7 +82,7 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
             <div className="grid min-w-0 grid-cols-1 gap-2">
               <p><b>{parts}.</b></p>
               <div>
-                <Button type="button" variant="outline" size="sm" data-testid="ignore-all" disabled={ignore.isPending} onClick={() => ignore.mutate(open.map((f) => f.path))} className="max-md:h-11">
+                <Button type="button" variant="outline" size="sm" data-testid="ignore-all" disabled={ignore.isPending} onClick={() => ignore.mutate(open)} className="max-md:h-11">
                   {ignore.isPending && <LoaderCircleIcon className="animate-spin" aria-hidden />}
                   Add {open.length > 1 ? 'them' : 'it'} to .gitignore
                 </Button>
@@ -88,21 +94,20 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
     }
   }
 
+  const flag = (f: ReviewFile) => (f.big ? 'big' : f.secret ? 'secret' : null)
   const row = (f: ReviewFile) => (
-    <li key={f.path} data-testid="review-file" data-flag={f.flag ?? undefined} className={cn('grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 px-3 py-2 text-sm', f.flag && !f.ignored && 'bg-status-warn/10', f.ignored && 'opacity-60')}>
-      <span className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', f.ignored && 'line-through')}>{f.path}</span>
+    <li key={f.path} data-testid="review-file" data-flag={flag(f) ?? undefined} className={cn('grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 px-3 py-2 text-sm', flag(f) && 'bg-status-warn/10')}>
+      <span className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{f.path}</span>
       <span className="text-xs text-muted-foreground">{fmtSize(f.size)}</span>
-      {f.flag && (
+      {flag(f) && (
         <span className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-status-warn-text">
           <span className="flex min-w-0 items-center gap-1">
-            {f.flag === 'big' ? <AlertTriangleIcon aria-hidden className="size-3 shrink-0" /> : <ShieldIcon aria-hidden className="size-3 shrink-0" />}
-            <span className="min-w-0 [overflow-wrap:anywhere]">{f.ignored ? 'Ignored · ' : ''}{f.reason}</span>
+            {f.big ? <AlertTriangleIcon aria-hidden className="size-3 shrink-0" /> : <ShieldIcon aria-hidden className="size-3 shrink-0" />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{[f.big && 'Over 100 MB: GitHub refuses it', f.secret && f.reason].filter(Boolean).join(' · ')}</span>
           </span>
-          {!f.ignored && (
-            <button type="button" data-testid="ignore-one" disabled={ignore.isPending} onClick={() => ignore.mutate([f.path])} className="touch-target-inline font-medium underline underline-offset-2">
-              Add to .gitignore
-            </button>
-          )}
+          <button type="button" data-testid="ignore-one" disabled={ignore.isPending} onClick={() => ignore.mutate([f])} className="touch-target-inline font-medium underline underline-offset-2">
+            Add to .gitignore
+          </button>
         </span>
       )}
     </li>
@@ -128,7 +133,7 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
           {notes}
           <div className="overflow-hidden rounded-lg border" data-testid="file-list">
             <div className="flex justify-between border-b bg-muted/40 px-3 py-2 text-xs font-medium">
-              <span>{commit.length} {commit.length === 1 ? 'file' : 'files'} to commit</span><span>{fmtSize(total)}</span>
+              <span>{count} {count === 1 ? 'file' : 'files'} to commit{review.data?.truncated ? ` (showing ${files.length})` : ''}</span><span>{review.data?.truncated ? '' : fmtSize(size)}</span>
             </div>
             <ul className="max-h-72 divide-y overflow-y-auto">{files.map(row)}</ul>
           </div>
@@ -137,7 +142,7 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
             <span>
               {pub
                 ? <>I checked this list and it is fine for <b>anyone</b> to read.</>
-                : <>I checked this list. Commit these {commit.length} {commit.length === 1 ? 'file' : 'files'} and push.</>}
+                : <>I checked this list. Commit these {count} {count === 1 ? 'file' : 'files'} and push.</>}
             </span>
           </label>
         </>
@@ -159,7 +164,8 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
           Commit and push{pub ? ' publicly' : ''}
         </Button>
       </div>
-      {big.length > 0 && <p className="-mt-2 text-xs text-muted-foreground">Add the file over 100 MB to .gitignore first: GitHub would refuse the push.</p>}
+      {big.length > 0 ? <p className="-mt-2 text-xs text-muted-foreground">Add the file over 100 MB to .gitignore first: GitHub would refuse the push.</p>
+        : review.data && !confirmed && <p className="-mt-2 text-xs text-muted-foreground">Tick the box above to continue.</p>}
     </div>
   )
 }

@@ -1,29 +1,30 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { RepoJob, RepoJobStep } from '@/lib/api/types'
+import type { AddJob, AddJobStep } from '@/lib/api/types'
+import { applyServerEvent } from '@/lib/api/events'
 import { renderApp } from '../testUtils'
 import { JobProgress } from './JobProgress'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getRepoJob: vi.fn(), retryRepoJob: vi.fn() } }
+  return { ...mod, api: { getAddJobFor: vi.fn(), retryAddJob: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const PATH = '/Users/orenk/dev/new-idea'
-const KEYS = ['folder', 'git_init', 'starter', 'gh_create', 'commit', 'push', 'add'] as const
-function job(statuses: RepoJobStep['status'][], over: Partial<RepoJob> = {}): RepoJob {
-  const state = statuses.includes('failed') ? 'failed' : statuses.every((s) => s === 'done') ? 'done' : 'running'
+const IDS = ['folder', 'git_init', 'starter_files', 'gh_repo_create', 'commit', 'push', 'add'] as const
+function job(statuses: AddJobStep['status'][], over: Partial<AddJob> = {}): AddJob {
+  const status = statuses.includes('failed') ? 'failed' : statuses.length === IDS.length && statuses.every((s) => s === 'done') ? 'done' : 'running'
   return {
-    path: PATH, display: '~/dev/new-idea', kind: 'create', name: 'new-idea', owner: 'orenk', visibility: 'private', state,
-    started_at: '2026-12-18T14:02:00Z', repo_id: state === 'done' ? 'new-idea' : null,
-    steps: KEYS.map((key, i) => ({
-      key, label: key, detail: `detail ${key}`, status: statuses[i] ?? 'pending', seconds: statuses[i] === 'done' ? 0.2 : null,
+    id: 'job1', kind: 'create', folder: PATH, display: '~/dev/new-idea', github: 'orenk/new-idea', visibility: 'private', status,
+    repo_id: status === 'done' ? 'new-idea' : null, failed_step: IDS[statuses.indexOf('failed')] ?? null,
+    error: status === 'failed' ? "remote: Permission denied for '/Users/orenk/.ssh/id'" : null, updated_at: '2026-12-18T14:02:00Z',
+    steps: IDS.map((id, i) => ({
+      id, status: statuses[i] ?? 'pending',
       error: statuses[i] === 'failed' ? "remote: Permission denied for '/Users/orenk/.ssh/id'" : null,
-      next: statuses[i] === 'failed' ? 'Run gh auth refresh -s repo, then Retry from here.' : null,
     })),
     ...over,
   }
@@ -34,35 +35,35 @@ beforeEach(() => vi.resetAllMocks())
 
 describe('JobProgress', () => {
   it('shows the steps with their status (R32)', async () => {
-    m.getRepoJob.mockResolvedValue(job([D, D, R]))
+    m.getAddJobFor.mockResolvedValue(job([D, D, R]))
     renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} pollMs={1_000_000} />)
     expect(await screen.findByTestId('job-progress')).toHaveAttribute('data-state', 'running')
     expect(screen.getByTestId('step-folder')).toHaveAttribute('data-status', 'done')
-    expect(screen.getByTestId('step-starter')).toHaveAttribute('data-status', 'running')
+    expect(screen.getByTestId('step-starter_files')).toHaveAttribute('data-status', 'running')
     expect(screen.getByTestId('step-push')).toHaveAttribute('data-status', 'pending')
     expect(screen.queryByTestId('retry-btn')).not.toBeInTheDocument()
   })
 
   it('a failed step shows its error without the home path and retries from there (R33)', async () => {
-    m.getRepoJob.mockResolvedValue(job([D, D, D, D, D, F]))
-    m.retryRepoJob.mockResolvedValue(job([D, D, D, D, D, R]))
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, D, F]))
+    m.retryAddJob.mockResolvedValue(job([D, D, D, D, D, R]))
     renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} pollMs={1_000_000} />)
-    expect(await screen.findByTestId('job-failed')).toHaveTextContent('push failed. Nothing was deleted')
+    expect(await screen.findByTestId('job-failed')).toHaveTextContent('Push to GitHub failed. Nothing was deleted')
     expect(screen.getByTestId('step-error')).not.toHaveTextContent('/Users')
     await userEvent.click(screen.getByTestId('retry-btn'))
-    expect(m.retryRepoJob).toHaveBeenCalledWith(PATH)
+    expect(m.retryAddJob).toHaveBeenCalledWith('job1')
     await waitFor(() => expect(screen.getByTestId('step-push')).toHaveAttribute('data-status', 'running'))
     expect(screen.queryByTestId('retry-btn')).not.toBeInTheDocument()
   })
 
   it('a reopened job says it carries on (R34)', async () => {
-    m.getRepoJob.mockResolvedValue(job([D, D, D, D, D, R]))
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, D, R]))
     renderApp(<JobProgress path={PATH} resumed onNavigate={vi.fn()} pollMs={1_000_000} />)
-    expect(await screen.findByTestId('job-resumed')).toHaveTextContent('carries on from push')
+    expect(await screen.findByTestId('job-resumed')).toHaveTextContent('carries on from Push to GitHub')
   })
 
   it('done: links to the repo and tells the caller (R35)', async () => {
-    m.getRepoJob.mockResolvedValue(job([D, D, D, D, D, D, D]))
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, D, D, D]))
     const onDone = vi.fn()
     renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} onDone={onDone} />)
     expect(await screen.findByTestId('done-card')).toHaveTextContent('Added to mifal as ‘new-idea’')
@@ -71,8 +72,24 @@ describe('JobProgress', () => {
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
+  it('an interrupted job (mifal stopped) offers Retry, resuming at the first step not done', async () => {
+    m.getAddJobFor.mockResolvedValue(job([D, D, D, D, R], { status: 'interrupted' }))
+    renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} pollMs={1_000_000} />)
+    expect(await screen.findByTestId('job-interrupted')).toHaveTextContent('carries on from Commit the files')
+    expect(screen.getByTestId('retry-btn')).toBeEnabled()
+  })
+
+  it('follows the add_job bus event without a refetch', async () => {
+    m.getAddJobFor.mockResolvedValue(job([D, D, R]))
+    const { qc } = renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} pollMs={1_000_000} />)
+    await screen.findByTestId('job-progress')
+    act(() => applyServerEvent(qc, { type: 'add_job', job: job([D, D, D, F]) }))
+    expect(await screen.findByTestId('job-failed')).toBeInTheDocument()
+    expect(m.getAddJobFor).toHaveBeenCalledTimes(1)
+  })
+
   it('a missing job is said plainly', async () => {
-    m.getRepoJob.mockResolvedValue(null)
+    m.getAddJobFor.mockResolvedValue(null)
     renderApp(<JobProgress path={PATH} onNavigate={vi.fn()} />)
     expect(await screen.findByTestId('job-missing')).toBeInTheDocument()
   })

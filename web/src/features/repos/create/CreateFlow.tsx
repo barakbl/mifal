@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { RepoJobKind } from '@/lib/api/types'
 import { NewRepoForm, type RepoDraft } from './NewRepoForm'
 import { ReviewStep } from './ReviewStep'
-import { scrubHome } from './lib'
+import { scrubHome, type RepoJobKind } from './lib'
 
 export function startErrorText(e: unknown): string {
   if (e instanceof HttpError && e.status < 500) return scrubHome(e.message)
@@ -27,11 +26,11 @@ export function CreateFlow({ kind, path, display, onBack, onStarted }: CreateFlo
   const [reviewing, setReviewing] = useState(false)
   const start = useMutation({
     mutationFn: (d: RepoDraft) =>
-      api.startRepoJob({ kind, path, name: d.name, owner: d.owner, visibility: d.visibility, description: d.description, starter: d.starter, clone: null, into_new_folder: false }),
-    onSuccess: async (job) => {
-      qc.setQueryData(qk.repoJob(path), job)
-      // the server remembers owner and visibility for the next time (R45)
-      await qc.invalidateQueries({ queryKey: qk.globalSettings })
+      api.startAddJob({ kind: 'create', folder: path, owner: d.owner, name: d.name, visibility: d.visibility, description: d.description }),
+    onSuccess: (job) => {
+      qc.setQueryData(qk.addJob(path), job)
+      // the server remembers owner and visibility for the next time (R45): the form's defaults refetch
+      void qc.invalidateQueries({ queryKey: qk.addOptions })
       onStarted()
     },
   })
@@ -51,6 +50,7 @@ export function CreateFlow({ kind, path, display, onBack, onStarted }: CreateFlo
   return (
     <NewRepoForm
       kind={kind}
+      initial={draft}
       display={display}
       onBack={onBack}
       starting={start.isPending}

@@ -1,16 +1,18 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangleIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, GlobeIcon, LoaderCircleIcon, LockIcon, ShieldIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
-import type { GhOwner, RepoJobKind, RepoVisibility, StarterFiles } from '@/lib/api/types'
+import type { RepoVisibility } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { shellPath } from '../browser/copy'
 import { CliCommand } from '../browser/FolderVerdict'
 import { useDebounced } from '../PathField'
-import { folderName, GITIGNORE_TEMPLATES, LICENSES, validRepoName } from './lib'
+import { folderName, GITIGNORE_TEMPLATES, LICENSES, ownerOptions, validRepoName, type OwnerOption, type RepoJobKind } from './lib'
+
+export interface StarterFiles { readme: boolean; gitignore: string; license: string }
 
 export interface RepoDraft {
   owner: string
@@ -25,7 +27,7 @@ const field = 'grid grid-cols-1 gap-1.5'
 const inputCls = 'h-10 text-[15px] md:h-9 md:text-sm pointer-coarse:h-11'
 const selectCls = 'h-10 w-full rounded-lg border border-input bg-transparent px-2.5 text-[15px] md:h-9 md:text-sm pointer-coarse:h-11 dark:bg-input/30'
 
-function Avatar({ o }: { o: GhOwner }) {
+function Avatar({ o }: { o: OwnerOption }) {
   return (
     <span
       aria-hidden
@@ -36,11 +38,11 @@ function Avatar({ o }: { o: GhOwner }) {
   )
 }
 
-function OwnerPicker({ owners, value, onChange }: { owners: GhOwner[]; value: string; onChange: (login: string) => void }) {
+function OwnerPicker({ owners, value, onChange }: { owners: OwnerOption[]; value: string; onChange: (login: string) => void }) {
   const uid = useId()
   const [open, setOpen] = useState(false)
   const cur = owners.find((o) => o.login === value) ?? owners[0]
-  const opt = (o: GhOwner) => (
+  const opt = (o: OwnerOption) => (
     <li key={o.login} role="option" aria-selected={o.login === value}>
       <button
         type="button"
@@ -50,7 +52,6 @@ function OwnerPicker({ owners, value, onChange }: { owners: GhOwner[]; value: st
       >
         <Avatar o={o} />
         <span className="min-w-0 flex-1 truncate">{o.login}</span>
-        <span className="truncate text-xs text-muted-foreground">{o.name}</span>
         {o.login === value && <CheckIcon aria-hidden className="size-4 shrink-0 text-brand" />}
       </button>
     </li>
@@ -89,6 +90,8 @@ function OwnerPicker({ owners, value, onChange }: { owners: GhOwner[]; value: st
 export interface NewRepoFormProps {
   kind: RepoJobKind
   display: string
+  /** what was typed before (Back from the review comes here again) */
+  initial?: RepoDraft | null
   onBack: () => void
   onNext: (draft: RepoDraft) => void
   /** the job is being started (create / history go straight to it) */
@@ -101,23 +104,24 @@ export interface NewRepoFormProps {
 const TITLES: Partial<Record<RepoJobKind, string>> = { create: 'New GitHub repo', files: 'GitHub repo for these files', history: 'GitHub repo for this history' }
 const NEXT: Partial<Record<RepoJobKind, string>> = { create: 'Create and push', files: 'Review files', history: 'Create and push' }
 
-export function NewRepoForm({ kind, display, onBack, onNext, starting, error, debounceMs = 300 }: NewRepoFormProps) {
+export function NewRepoForm({ kind, display, initial, onBack, onNext, starting, error, debounceMs = 300 }: NewRepoFormProps) {
   const uid = useId()
   const owners = useQuery({ queryKey: qk.ghOwners, queryFn: api.ghOwners, staleTime: 60_000, retry: false })
-  const settings = useQuery({ queryKey: qk.globalSettings, queryFn: api.getGlobalSettings, staleTime: 60_000, retry: false })
-  const [owner, setOwner] = useState<string | null>(null)
-  const [name, setName] = useState(() => folderName(display).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''))
-  const [visibility, setVisibility] = useState<RepoVisibility | null>(null)
-  const [description, setDescription] = useState('')
+  // the owner and visibility used last time (R45); the server saves them when a job starts
+  const options = useQuery({ queryKey: qk.addOptions, queryFn: api.addOptions, staleTime: 60_000, retry: false })
+  const [owner, setOwner] = useState<string | null>(initial?.owner ?? null)
+  const [name, setName] = useState(() => initial?.name ?? folderName(display).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''))
+  const [visibility, setVisibility] = useState<RepoVisibility | null>(initial?.visibility ?? null)
+  const [description, setDescription] = useState(initial?.description ?? '')
   const [starterOpen, setStarterOpen] = useState(false)
-  const [starter, setStarter] = useState<StarterFiles>({ readme: true, gitignore: 'None', license: 'None' })
+  const [starter, setStarter] = useState<StarterFiles>(initial?.starter ?? { readme: true, gitignore: 'None', license: 'None' })
 
-  const last = settings.data
-  const list = owners.data ?? []
-  const lastOwner = last?.add_repo_owner
+  const last = options.data
+  const list = useMemo(() => (owners.data ? ownerOptions(owners.data) : []), [owners.data])
+  const lastOwner = last?.owner
   const ownerValue =
     owner ?? (lastOwner && list.some((o) => o.login === lastOwner) ? lastOwner : (list.find((o) => o.kind === 'user') ?? list[0])?.login ?? '')
-  const vis: RepoVisibility = visibility ?? last?.add_repo_visibility ?? 'private'
+  const vis: RepoVisibility = visibility ?? last?.visibility ?? 'private'
 
   const trimmed = name.trim()
   const key = `${ownerValue}/${trimmed}`
@@ -125,8 +129,8 @@ export function NewRepoForm({ kind, display, onBack, onNext, starting, error, de
   const settled = debounced === key
   const valid = trimmed !== '' && validRepoName(trimmed)
   const check = useQuery({
-    queryKey: qk.ghNameCheck(ownerValue, trimmed),
-    queryFn: () => api.ghNameCheck(ownerValue, trimmed),
+    queryKey: qk.ghNameFree(ownerValue, trimmed),
+    queryFn: () => api.ghNameFree(ownerValue, trimmed),
     enabled: valid && settled && ownerValue !== '',
     staleTime: 30_000,
     retry: false,
@@ -137,7 +141,6 @@ export function NewRepoForm({ kind, display, onBack, onNext, starting, error, de
   else if (!valid) state = 'bad'
   else if (check.isError && settled) state = 'unknown'
   else if (!settled || !check.data) state = 'checking'
-  else if (!check.data.valid) state = 'bad'
   else state = check.data.free ? 'free' : 'taken'
   const blocked = state !== 'free' && state !== 'unknown'
 
@@ -221,7 +224,7 @@ export function NewRepoForm({ kind, display, onBack, onNext, starting, error, de
         <div role="group" aria-labelledby={`${uid}-vis`} className="flex gap-1 rounded-lg bg-muted p-1">
           {seg('private', LockIcon, 'Private')}{seg('public', GlobeIcon, 'Public')}
         </div>
-        {lastOwner && <p className="text-xs text-muted-foreground">Starts with your last choice: {lastOwner} · {last?.add_repo_visibility ?? 'private'}.</p>}
+        {lastOwner && owner === null && visibility === null && <p className="text-xs text-muted-foreground">Starts with your last choice: {lastOwner} · {last?.visibility ?? 'private'}.</p>}
       </div>
 
       {vis === 'public' && (
@@ -229,7 +232,9 @@ export function NewRepoForm({ kind, display, onBack, onNext, starting, error, de
           <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-status-warn-text" />
           <p>
             <b>Public: anyone can read the code.</b>{' '}
-            {kind === 'create' ? 'Only the starter files are pushed now.' : `The secret guard lists every file in ${folderName(display)} and flags likely secrets before the push; you confirm the list.`}
+            {kind === 'create' && 'Only the starter files are pushed now.'}
+            {kind === 'files' && `The secret guard lists every file in ${folderName(display)} and flags likely secrets before the push; you confirm the list.`}
+            {kind === 'history' && `The whole commit history of ${folderName(display)} is pushed, and nothing in it is checked for secrets. Look through it first.`}
           </p>
         </div>
       )}

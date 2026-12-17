@@ -2,25 +2,21 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { GhOwner } from '@/lib/api/types'
 import { renderApp } from '../testUtils'
 import { NewRepoForm } from './NewRepoForm'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { ghOwners: vi.fn(), ghNameCheck: vi.fn(), getGlobalSettings: vi.fn() } }
+  return { ...mod, api: { ghOwners: vi.fn(), ghNameFree: vi.fn(), addOptions: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-const OWNERS: GhOwner[] = [
-  { login: 'orenk', kind: 'user', name: 'Oren K.' },
-  { login: 'harbor-tools', kind: 'org', name: 'Harbor Tools' },
-]
+const OWNERS = { user: 'orenk', owners: ['orenk', 'harbor-tools'] }
 
-function setup(over: Partial<React.ComponentProps<typeof NewRepoForm>> = {}, settings: Record<string, unknown> = { add_repo_owner: 'orenk', add_repo_visibility: 'private' }) {
+function setup(over: Partial<React.ComponentProps<typeof NewRepoForm>> = {}, options: Record<string, unknown> = { owner: 'orenk', visibility: 'private' }) {
   m.ghOwners.mockResolvedValue(OWNERS)
-  m.getGlobalSettings.mockResolvedValue(settings)
+  m.addOptions.mockResolvedValue({ design_available: false, parent: '', ...options })
   const onNext = vi.fn()
   const onBack = vi.fn()
   renderApp(<NewRepoForm kind="create" display="~/dev/new-idea" onBack={onBack} onNext={onNext} debounceMs={0} {...over} />)
@@ -29,17 +25,17 @@ function setup(over: Partial<React.ComponentProps<typeof NewRepoForm>> = {}, set
 
 beforeEach(() => {
   vi.resetAllMocks()
-  m.ghNameCheck.mockResolvedValue({ valid: true, free: true })
+  m.ghNameFree.mockResolvedValue({ owner: 'orenk', name: 'new-idea', free: true })
 })
 
 describe('NewRepoForm', () => {
   it('starts with the folder name, the last used owner and visibility, and says the name is free (R17, R45)', async () => {
-    setup({}, { add_repo_owner: 'harbor-tools', add_repo_visibility: 'public' })
+    setup({}, { owner: 'harbor-tools', visibility: 'public' })
     expect(await screen.findByTestId('name-free')).toHaveTextContent('harbor-tools/new-idea is free')
     expect(screen.getByTestId('repo-name')).toHaveValue('new-idea')
     expect(screen.getByTestId('owner-btn')).toHaveAccessibleName('Owner: harbor-tools')
     expect(screen.getByTestId('vis-public')).toHaveAttribute('aria-pressed', 'true')
-    expect(m.ghNameCheck).toHaveBeenCalledWith('harbor-tools', 'new-idea')
+    expect(m.ghNameFree).toHaveBeenCalledWith('harbor-tools', 'new-idea')
   })
 
   it('falls back to your own account and private without saved settings', async () => {
@@ -50,12 +46,12 @@ describe('NewRepoForm', () => {
   })
 
   it('a taken name shows the error, offers a suffix and blocks Continue (R18)', async () => {
-    m.ghNameCheck.mockResolvedValue({ valid: true, free: false })
+    m.ghNameFree.mockResolvedValue({ owner: 'orenk', name: 'new-idea', free: false })
     const { onNext } = setup()
     const taken = await screen.findByTestId('name-taken')
     expect(taken).toHaveTextContent('orenk/new-idea already exists on GitHub')
     expect(screen.getByTestId('form-next')).toBeDisabled()
-    m.ghNameCheck.mockResolvedValue({ valid: true, free: true })
+    m.ghNameFree.mockResolvedValue({ owner: 'orenk', name: 'new-idea-2', free: true })
     await userEvent.click(within(taken).getByRole('button', { name: 'Use new-idea-2' }))
     expect(screen.getByTestId('repo-name')).toHaveValue('new-idea-2')
     await waitFor(() => expect(screen.getByTestId('form-next')).toBeEnabled())
@@ -70,7 +66,7 @@ describe('NewRepoForm', () => {
     expect(within(list).getByText('Your organisations')).toBeInTheDocument()
     await userEvent.click(within(list).getByTestId('owner-harbor-tools'))
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    await waitFor(() => expect(m.ghNameCheck).toHaveBeenCalledWith('harbor-tools', 'new-idea'))
+    await waitFor(() => expect(m.ghNameFree).toHaveBeenCalledWith('harbor-tools', 'new-idea'))
   })
 
   it('starter files open on demand and go into the draft (R20)', async () => {
@@ -100,12 +96,28 @@ describe('NewRepoForm', () => {
   it('a name with a space is refused without asking GitHub', async () => {
     setup()
     await screen.findByTestId('name-free')
-    m.ghNameCheck.mockClear()
+    m.ghNameFree.mockClear()
     await userEvent.clear(screen.getByTestId('repo-name'))
     await userEvent.type(screen.getByTestId('repo-name'), 'bad name')
     expect(screen.getByRole('alert')).toHaveTextContent('Use letters, digits')
     expect(screen.getByTestId('form-next')).toBeDisabled()
-    expect(m.ghNameCheck).not.toHaveBeenCalledWith('orenk', 'bad name')
+    expect(m.ghNameFree).not.toHaveBeenCalledWith('orenk', 'bad name')
+  })
+
+  it('public warning for an existing history says nothing is checked for secrets', async () => {
+    setup({ kind: 'history' })
+    await screen.findByTestId('name-free')
+    await userEvent.click(screen.getByTestId('vis-public'))
+    expect(screen.getByTestId('public-warning')).toHaveTextContent('nothing in it is checked for secrets')
+    expect(screen.getByTestId('public-warning')).not.toHaveTextContent('secret guard')
+  })
+
+  it('opens with what was typed before (Back from the review)', async () => {
+    setup({ initial: { owner: 'harbor-tools', name: 'other', visibility: 'public', description: 'Hi', starter: { readme: false, gitignore: 'None', license: 'None' } } })
+    expect(await screen.findByTestId('name-free')).toHaveTextContent('harbor-tools/other is free')
+    expect(screen.getByTestId('repo-name')).toHaveValue('other')
+    expect(screen.getByTestId('repo-desc')).toHaveValue('Hi')
+    expect(screen.getByTestId('vis-public')).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows the start error and a disabled button while starting', async () => {

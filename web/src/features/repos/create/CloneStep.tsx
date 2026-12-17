@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeftIcon, DownloadIcon, InfoIcon, LoaderCircleIcon, SearchIcon } from 'lucide-react'
+import { DownloadIcon, InfoIcon, LoaderCircleIcon, SearchIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
-import type { GhRepo } from '@/lib/api/types'
+import type { GitHubRepoItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { shellPath } from '../browser/copy'
@@ -31,15 +31,15 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const [into, setInto] = useState<'new' | 'here'>('new')
-  const repos = useQuery({ queryKey: qk.ghRepos(''), queryFn: () => api.ghSearchRepos(''), retry: false, staleTime: 30_000 })
+  const repos = useQuery({ queryKey: qk.ghRepos(''), queryFn: async () => (await api.ghSearchRepos('')).repos, retry: false, staleTime: 30_000 })
 
   const ref = parseRepoRef(query)
   const q = query.trim().toLowerCase()
-  let list: GhRepo[] = []
+  let list: GitHubRepoItem[] = []
   if (repos.data) {
     if (ref) {
       const own = repos.data.filter((r) => r.full_name.toLowerCase() === ref.toLowerCase())
-      list = own.length ? own : [{ full_name: ref, private: false, description: 'Not one of yours: cloned as a public repo.', pushed_at: null, repo_id: null }]
+      list = own.length ? own : [{ full_name: ref, owner: ref.split('/')[0] ?? '', name: ref.split('/')[1] ?? '', private: false, description: 'Not one of yours: cloned as a public repo.', pushed_at: null, repo_id: null, already_added: false }]
     } else {
       list = repos.data.filter((r) => !q || r.full_name.toLowerCase().includes(q) || (r.description ?? '').toLowerCase().includes(q))
     }
@@ -96,12 +96,13 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
               <p>Recognised <b className="[overflow-wrap:anywhere]">{ref}</b> from the pasted {query.includes('github.com') ? 'URL' : 'name'}.</p>
             </div>
           )}
-          <ul role="listbox" aria-label="Your repos, most recently pushed first" data-testid="repo-list" className="grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto">
+          <ul aria-label="Your repos, most recently pushed first" data-testid="repo-list" className="grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto">
             {list.map((r) => (
-              <li key={r.full_name} role="option" aria-selected={sel?.full_name === r.full_name}>
+              <li key={r.full_name}>
                 <button
                   type="button"
                   data-testid="repo-option"
+                  aria-pressed={sel?.full_name === r.full_name}
                   data-repo={r.full_name}
                   onClick={() => setPicked(r.full_name)}
                   className={cn('flex w-full min-w-0 items-start gap-2 rounded-lg border p-3 text-left text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11', sel?.full_name === r.full_name && 'border-brand bg-brand/5')}
@@ -149,7 +150,7 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
       {error && <p role="alert" data-testid="clone-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{error}</p>}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" data-testid="clone-back" className="max-md:h-11" onClick={onBack}><ChevronLeftIcon aria-hidden />Cancel</Button>
+        <Button type="button" variant="outline" data-testid="clone-back" className="max-md:h-11" onClick={onBack}>Cancel</Button>
         <Button type="button" data-testid="clone-go" disabled={blocked} onClick={() => sel && onClone(sel.full_name, into === 'new')} className="max-md:h-11">
           {starting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <DownloadIcon aria-hidden />}
           Clone and add

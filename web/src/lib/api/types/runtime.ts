@@ -1,3 +1,4 @@
+import type { AddJob } from './repo-create'
 import type { RuntimeState, StepProgressData } from './runs'
 import type { Effort } from './workflow'
 
@@ -96,6 +97,8 @@ export type ServerEvent =
   | { type: 'brain'; repo: string }
   /** self-update state changed (global) */
   | { type: 'update' }
+  /** the Add repo job (#1019) moved a step: refetch its folder's job */
+  | { type: 'add_job'; job: AddJob }
   | { type: 'features' }
   /** the attention list changed (global): refetch `GET /api/attention` */
   | { type: 'attention' }

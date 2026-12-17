@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
-import type { GhRepo } from '@/lib/api/types'
+import type { GitHubRepoItem } from '@/lib/api/types'
 import { renderApp } from '../testUtils'
 import { CloneStep } from './CloneStep'
 
@@ -14,11 +14,12 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const NOW = Date.parse('2026-12-18T12:00:00Z')
-const repo = (full_name: string, over: Partial<GhRepo> = {}): GhRepo => ({
-  full_name, private: true, description: null, pushed_at: '2026-12-17T08:41:00Z', repo_id: null, ...over,
+const repo = (full_name: string, over: Partial<GitHubRepoItem> = {}): GitHubRepoItem => ({
+  full_name, owner: full_name.split('/')[0]!, name: full_name.split('/')[1]!, private: true, description: null,
+  pushed_at: '2026-12-17T08:41:00Z', repo_id: null, already_added: false, ...over,
 })
 const REPOS = [
-  repo('orenk/budget-bot', { repo_id: 'budget-bot', description: 'Telegram bot' }),
+  repo('orenk/budget-bot', { repo_id: 'budget-bot', already_added: true, description: 'Telegram bot' }),
   repo('harbor-tools/harbor-api', { description: 'Booking API for marina berths.' }),
   repo('orenk/dotfiles', { private: false }),
 ]
@@ -31,7 +32,7 @@ function setup(over: Partial<React.ComponentProps<typeof CloneStep>> = {}) {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  m.ghSearchRepos.mockResolvedValue(REPOS)
+  m.ghSearchRepos.mockResolvedValue({ query: '', repos: REPOS })
 })
 
 describe('CloneStep', () => {

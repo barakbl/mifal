@@ -9,14 +9,14 @@ import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { REPO_ID_RE, type FolderVerdict, type FolderVerdictKind, type RepoJobKind } from '@/lib/api/types'
+import { REPO_ID_RE, type FolderVerdict, type FolderVerdictKind } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FolderBrowser } from './browser/FolderBrowser'
 import { CloneStep } from './create/CloneStep'
 import { CreateFlow, startErrorText } from './create/CreateFlow'
 import { JobProgress } from './create/JobProgress'
-import { jobKindOf } from './create/lib'
+import { jobKindOf, type RepoJobKind } from './create/lib'
 import { isAddable, tildify } from './lib'
 import { InspectionCard, PathField, usePathInspection } from './PathField'
 
@@ -94,17 +94,13 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
   }
   /** A job already going (or failed) for the folder comes back instead of a new form (R34). */
   const resumeOr = async (p: string, otherwise: () => void) => {
-    const job = await qc.fetchQuery({ queryKey: qk.repoJob(p), queryFn: () => api.getRepoJob(p), staleTime: 0 }).catch(() => null)
-    if (job && job.state !== 'done') setView({ name: 'progress', path: p, resumed: true })
+    const job = await qc.fetchQuery({ queryKey: qk.addJob(p), queryFn: () => api.getAddJobFor(p), staleTime: 0 }).catch(() => null)
+    if (job && job.status !== 'done') setView({ name: 'progress', path: p, resumed: true })
     else otherwise()
   }
   const cloneStart = useMutation({
-    mutationFn: ({ path: p, full, into }: { path: string; full: string; into: boolean }) =>
-      api.startRepoJob({
-        kind: 'clone', path: p, name: full.split('/')[1] ?? full, owner: full.split('/')[0] ?? '', visibility: 'private',
-        description: '', starter: { readme: false, gitignore: 'None', license: 'None' }, clone: full, into_new_folder: into,
-      }),
-    onSuccess: (job, v) => { qc.setQueryData(qk.repoJob(v.path), job); setView({ name: 'progress', path: v.path, resumed: false }) },
+    mutationFn: ({ folder, full }: { folder: string; full: string }) => api.startAddJob({ kind: 'clone', folder, source: full }),
+    onSuccess: (job, v) => { qc.setQueryData(qk.addJob(v.folder), job); setView({ name: 'progress', path: v.folder, resumed: false }) },
     onError: (e) => setCloneError(startErrorText(e)),
   })
 
@@ -144,7 +140,7 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
         onNavigate={onClose}
         starting={cloneStart.isPending}
         error={cloneError}
-        onClone={(full, into) => { setCloneError(null); cloneStart.mutate({ path: view.path, full, into }) }}
+        onClone={(full, into) => { setCloneError(null); cloneStart.mutate({ folder: into ? `${view.path.replace(/\/$/, '')}/${full.split('/')[1] ?? ''}` : view.path, full }) }}
       />
     )
   }
