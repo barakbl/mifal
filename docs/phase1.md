@@ -230,11 +230,16 @@ open with the error, and the umbrella is made when at least two were created.
 
 ### Grill me
 
-Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button, inspired by the grill-me skill.
+Both chats (the editor's and the board's "New ticket" chat) have a **Grill me** button. Its method (design tree, frontier, rounds, a recommended answer) is adapted from the [`grilling` skill by Matt Pocock](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling) (MIT; see `THIRD_PARTY_NOTICES.md`).
 The button comes from the skill list (`GET /skills/active`, the built-in `grill-me` skill, see `docs/skills.md`), so it can be
 turned off or limited by scope; the chats show other active skills next to it. Pressing it starts the structured flow below.
-The person picks a level (quick 3 questions, normal 6 (default), deep 10); the text typed in the chat input seeds it.
-The planner asks the questions one at a time, each with 2 to 5 selectable options plus "Something else…". Every
+The person picks a depth: **Shallow** (one round of at most 5 questions, the decisions everything else hangs off, no repo access)
+or **In depth** (default): rounds until the frontier is empty, at most 6 rounds, 30 questions and 8 a round (enforced on the
+server), and the planner reads the repo read-only (`Read`, `Grep`, `Glob`) to settle facts, so only decisions become questions.
+The legacy levels `quick` / `normal` / `deep` are accepted for one release (`quick` is Shallow, the others In depth).
+The text typed in the chat input seeds it. Each round asks the whole frontier of the design tree, built from the context plus
+every earlier answer; the client sends the earlier rounds on each call. Every question carries a `recommended` and a `runner_up`
+answer (`{option_id, why}`), and its options come back recommended first. The planner asks each question with 2 to 5 selectable options plus "Something else…". Every
 question has a **Deep research** action, marked *Costly*: it runs the Einstein agent's model (`model` in
 `.mifal/agents/agent-einstein.md`, `claude-fable-5-2` if the file is missing) with `WebSearch` and `WebFetch`,
 and suggests an answer plus context notes. The suggestion is never preselected; the person accepts it with "Use this
@@ -243,7 +248,7 @@ proposed change (a ticket rewrite, or a graph diff). Nothing is applied until th
 (for a workflow it is one undoable edit).
 
 API (stateless, nothing is stored; the client sends the context each time, `kind` is `ticket` with `draft` or
-`workflow` with `graph`): `POST /api/repos/{repo}/grill/questions` (`{context, level, text}` gives `{questions}`),
-`/grill/research` (`{context, question, text}` gives `{suggested_option_id, answer, context_notes, model}`) and
-`/grill/finish` (`{context, level, text, answers}` gives `{summary, suggestions, proposal_draft, proposal_graph}`).
+`workflow` with `graph`): `POST /api/repos/{repo}/grill/questions` (`{context, level, text, rounds: [{questions, answers}]}` gives `{questions, round, done, reason}`; `reason` is `frontier_empty` or `cap` when `done`),
+`/grill/research` (`{context, question, text}` gives `{suggested_option_id, runner_up_option_id, runner_up_why, answer, context_notes, model}`) and
+`/grill/finish` (`{context, level, text, answers (30 at most, each with a `pick`: recommended, runner_up, other or custom), open_questions}` gives `{summary, suggestions, proposal_draft, proposal_graph}`).
 The run chat has no button: it has no ticket or workflow to apply to.

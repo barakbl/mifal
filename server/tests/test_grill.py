@@ -32,8 +32,8 @@ def _spy(live, structured: dict | None = None):
     return seen
 
 
-def test_question_count_follows_the_level(live):
-    for level, n in (("quick", 3), ("normal", 6), ("deep", 10)):
+def test_question_count_follows_the_depth(live):
+    for level, n in (("shallow", 5), ("in_depth", 8)):
         res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": level, "text": "hi"})
         assert res.status_code == 200, res.text
         qs = res.json()["questions"]
@@ -41,9 +41,11 @@ def test_question_count_follows_the_level(live):
         assert all(2 <= len(q["options"]) <= 5 for q in qs)
 
 
-def test_default_level_is_normal(live):
+def test_default_depth_is_in_depth(live):
+    seen = _spy(live)
     res = live.post(f"{R}/grill/questions", json={"context": _workflow()})
-    assert res.status_code == 200 and len(res.json()["questions"]) == 6
+    assert res.status_code == 200 and len(res.json()["questions"]) == 8
+    assert seen[0].tools == ["Read", "Grep", "Glob"]
 
 
 def test_options_are_deduplicated_ids_are_generated_and_extra_questions_dropped(live):
@@ -51,10 +53,10 @@ def test_options_are_deduplicated_ids_are_generated_and_extra_questions_dropped(
         {"id": "z", "label": "A"}, {"id": "z", "label": "a"}, {"id": "y", "label": "  "}, {"id": "k", "label": "B"}]}
     bad = {"id": "y", "text": "Only one option", "options": [{"id": "1", "label": "A"}, {"id": "2", "label": "a"}]}
     _spy(live, {"questions": [q, bad, q, q, q]})
-    res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": "quick"})
+    res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": "shallow"})
     assert res.status_code == 200, res.text
     qs = res.json()["questions"]
-    assert [x["id"] for x in qs] == ["q1", "q2", "q3"]  # the bad one was dropped, capped at 3
+    assert [x["id"] for x in qs] == ["q1", "q2", "q3", "q4"]  # the bad one was dropped
     assert qs[0]["text"] == "Which?"
     assert [o["label"] for o in qs[0]["options"]] == ["A", "B"]
     assert [o["id"] for o in qs[0]["options"]] == ["o1", "o2"]
@@ -165,7 +167,7 @@ def test_lenient_question_output_is_cleaned_not_rejected(live):
     long_q = {"text": "t" * 900, "options": many}
     one = {"text": "one option", "options": [{"id": "1", "label": "A"}]}
     _spy(live, {"questions": [one, long_q]})
-    res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": "quick"})
+    res = live.post(f"{R}/grill/questions", json={"context": _ticket(), "level": "shallow"})
     assert res.status_code == 200, res.text
     qs = res.json()["questions"]
     assert len(qs) == 1 and len(qs[0]["text"]) == 500 and len(qs[0]["options"]) == 5
@@ -182,7 +184,7 @@ def test_feature_context_needs_the_feature_payload(live):
 
 def test_feature_questions_follow_the_level_and_use_the_feature_prompt(live):
     seen = _spy(live)
-    for level, n in (("quick", 3), ("normal", 6), ("deep", 10)):
+    for level, n in (("shallow", 5), ("in_depth", 8)):
         res = live.post(f"{R}/grill/questions", json={"context": _feature(), "level": level})
         assert res.status_code == 200, res.text
         qs = res.json()["questions"]
@@ -224,7 +226,7 @@ def test_ticket_finish_has_no_brief(live):
 def test_the_feature_grill_sees_the_ticket_as_written_and_treats_its_decisions_as_constraints(live):
     seen = _spy(live)
     ctx = {"kind": "feature", "feature": {"title": "Safety net", "description": "", "ticket": "Decision 1: x.\nOut of scope: coverage pages"}}
-    assert live.post(f"{R}/grill/questions", json={"context": ctx, "level": "quick"}).status_code == 200
+    assert live.post(f"{R}/grill/questions", json={"context": ctx, "level": "shallow"}).status_code == 200
     assert "# The ticket as written\nDecision 1: x.\nOut of scope: coverage pages" in seen[0].prompt
     assert "constraints" in seen[0].system_prompt
     res = live.post(f"{R}/grill/finish", json={"context": ctx, "answers": []})
@@ -235,5 +237,5 @@ def test_the_feature_grill_sees_the_ticket_as_written_and_treats_its_decisions_a
 
 def test_a_feature_without_a_ticket_has_no_ticket_section(live):
     seen = _spy(live)
-    assert live.post(f"{R}/grill/questions", json={"context": _feature(), "level": "quick"}).status_code == 200
+    assert live.post(f"{R}/grill/questions", json={"context": _feature(), "level": "shallow"}).status_code == 200
     assert "The ticket as written" not in seen[0].prompt
