@@ -1,0 +1,54 @@
+name: skills-hub
+
+# mifal's built-in skills that are also on skills-hub.ai (HUB_PUBLISHED_BUILTINS in server/src/mifal/skills.py).
+# The repo's SKILL.md is the source; this only ever writes to the hub (docs/skills.md, "Built-ins on skills-hub.ai").
+# A pull request checks that each one is publishable and that a changed SKILL.md has a higher `version:`; a push to
+# main publishes what is new. Runs on GitHub's runners, not the self-hosted ones, so the hub key never touches the Mac.
+
+on:
+  pull_request:
+    paths:
+      - server/src/mifal/seeds/skills/**
+      - server/src/mifal/skills.py
+      - scripts/hub_skills.py
+      - .github/workflows/hub-skills.yml
+  push:
+    branches: [main]
+    paths:
+      - server/src/mifal/seeds/skills/**
+      - server/src/mifal/skills.py
+      - scripts/hub_skills.py
+      - .github/workflows/hub-skills.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-skills-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the hub skills
+        run: python3 scripts/hub_skills.py check
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish the hub skills
+        run: python3 scripts/hub_skills.py publish
+        env:
+          SKILLS_HUB_API_KEY: ${{ secrets.SKILLS_HUB_API_KEY }}
+          HUB_CHANGELOG: ${{ github.event.head_commit.message }}

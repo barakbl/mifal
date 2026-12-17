@@ -310,6 +310,11 @@ other flake. If the head is still red once the re-runs are used, the run stops w
 found nothing to change twice: re-run CI or look at it", without running lint, tests or reviews on the unchanged tree.
 A new commit is a new head and gets a new CI run as before.
 
+## Skills on skills-hub.ai
+
+`.github/workflows/hub-skills.yml` checks and publishes the built-in skills that are also on skills-hub.ai; see
+docs/skills.md, "Built-ins on skills-hub.ai".
+
 ## Nightly flake hunt and making the stability job required
 
 `.github/workflows/flake-hunt.yml` (schedule and `workflow_dispatch` only) runs the suite three times without retries;
