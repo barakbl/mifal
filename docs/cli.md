@@ -99,7 +99,7 @@ A command whose result is a failure keeps its document and its exit code instead
 | `report time` | the time report: `{schema, last, repos[], phases[], tickets[], total_ms, throughput, summary}` |
 | `service install/uninstall/start/stop/restart/status/logs` | `{schema, ok, lines[]}`; `logs -f`: JSON Lines `{schema, line}` |
 | `run` | `{schema, ok, once}` when it ends |
-| `repo add` | `{schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}\|null}` |
+| `repo add` | `{schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}\|null}`; with `--create`/`--clone`: `{schema, ok, kind, folder, github, repo, steps[{id,status,error}], status}` |
 | `repo list` | `{schema, repos[{id,name,state,github,path}]}` |
 | `repo remove` / `repo rename` | `{schema, ok, removed}` / `{schema, ok, renamed{from,to}}` |
 | `doctor` | `{schema, ok, checks[{id,ok,detail,fix,fix_needs_person,docs}]}` (see "mifal doctor --json") |
