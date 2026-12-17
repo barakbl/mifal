@@ -1,7 +1,7 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { LoaderCircleIcon } from 'lucide-react'
+import { FolderSearchIcon, LoaderCircleIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { create } from 'zustand'
@@ -12,6 +12,7 @@ import { api, HttpError, qk } from '@/lib/api/client'
 import { REPO_ID_RE } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { FolderBrowser } from './browser/FolderBrowser'
 import { isAddable } from './lib'
 import { InspectionCard, PathField, usePathInspection } from './PathField'
 
@@ -34,7 +35,7 @@ export function validateRepoId(id: string): string | null {
   return null
 }
 
-function AddRepoForm({ onClose }: { onClose: () => void }) {
+function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; browsing: boolean; setBrowsing: (b: boolean) => void }) {
   const autoFocusOk = useAutoFocus()
   const uid = useId()
   const qc = useQueryClient()
@@ -72,18 +73,36 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
     add.mutate()
   }
 
+  if (browsing) {
+    return (
+      <FolderBrowser
+        initialPath={path.trim()}
+        onBack={() => setBrowsing(false)}
+        onNavigate={onClose}
+        onChoose={(display) => { setPath(display); setServerError(null); setBrowsing(false) }}
+      />
+    )
+  }
+
   const label = 'text-sm font-medium'
   return (
     <form onSubmit={submit} noValidate className="grid grid-cols-1 gap-4" data-testid="add-repo-form">
       <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-path`} className={label}>Folder</label>
-        <PathField
-          id={`${uid}-path`}
-          testId="add-repo-path"
-          value={path}
-          autoFocus={autoFocusOk}
-          onChange={(v) => { setPath(v); setServerError(null) }}
-        />
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <PathField
+              id={`${uid}-path`}
+              testId="add-repo-path"
+              value={path}
+              autoFocus={autoFocusOk}
+              onChange={(v) => { setPath(v); setServerError(null) }}
+            />
+          </div>
+          <Button type="button" variant="outline" data-testid="add-repo-browse" onClick={() => setBrowsing(true)} className="h-10 shrink-0 md:h-9 pointer-coarse:h-11">
+            <FolderSearchIcon aria-hidden />Browse…
+          </Button>
+        </div>
       </div>
 
       <InspectionCard path={path} state={state} onUsePath={setPath} onNavigate={onClose} />
@@ -158,14 +177,17 @@ function AddRepoForm({ onClose }: { onClose: () => void }) {
 /** Mounted once in RootLayout; open it with `useAddRepoDialog.getState().open()`. */
 export function AddRepoDialog() {
   const { isOpen, close } = useAddRepoDialog()
+  const [browsing, setBrowsing] = useState(false)
+  useEffect(() => { if (!isOpen) setBrowsing(false) }, [isOpen])
   return (
     <ResponsiveModal
       open={isOpen}
       onOpenChange={(o) => !o && close()}
-      title="Add a repo"
-      description="Point mifal at a local git repository. Its files stay where they are."
+      title={browsing ? 'Choose a folder' : 'Add a repo'}
+      description={browsing ? 'Browse the folders under your home folder.' : 'Point mifal at a local git repository. Its files stay where they are.'}
+      wide={browsing}
     >
-      <AddRepoForm onClose={close} />
+      <AddRepoForm onClose={close} browsing={browsing} setBrowsing={setBrowsing} />
     </ResponsiveModal>
   )
 }
