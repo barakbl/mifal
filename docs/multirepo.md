@@ -134,6 +134,9 @@ Global:
 | PUT | `/api/last-repo` | `{id}` → 204 |
 | GET | `/api/fs/complete?prefix=` | `PathCompletion` |
 | GET | `/api/fs/inspect?path=` | `PathInspection` |
+| GET | `/api/fs/browse?path=&show_hidden=` | `FolderListing` (folders under `~` only: entries, breadcrumbs, parent, shortcuts; 403 outside `~` after symlinks are resolved, 403 `unreadable`, 404) |
+| POST | `/api/fs/mkdir` | `{parent, name}` → `MkdirResult` (201; 409 `exists` never overwrites, 422 `bad_name`, 403 outside `~`) |
+| GET | `/api/fs/verdict?path=` | `FolderVerdict` (`ready`, `empty`, `files_no_git`, `git_no_remote`, `inside_repo` + `top`, `added` + repo) |
 | GET/PUT | `/api/settings` | `GlobalSettings` |
 | GET | `/api/doctor` | `DoctorReport` (machine checks only: git, gh, gh auth, sdk, claude auth) |
 | GET | `/api/events` | SSE for every repo (§7) |

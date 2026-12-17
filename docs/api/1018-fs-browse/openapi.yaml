@@ -1,0 +1,64 @@
+openapi: 3.1.0
+info: {title: fs browse, version: 1.0.0}
+paths:
+  /api/fs/browse:
+    get:
+      parameters:
+        - {name: path, in: query, schema: {type: string}}
+        - {name: show_hidden, in: query, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: Folder listing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: {type: string}
+                  display: {type: string}
+                  parent: {type: [object, 'null']}
+                  breadcrumbs: {type: array, items: {type: object}}
+                  shortcuts: {type: array, items: {type: object}}
+                  entries: {type: array, items: {type: object}}
+              example: {path: /home/o/dev, display: ~/dev, parent: {path: /home/o, display: ~}, breadcrumbs: [{name: ~, path: /home/o}], shortcuts: [{label: Home, path: /home/o, kind: home}], entries: [{name: app, path: /home/o/dev/app, display: ~/dev/app, is_git: true, github: o/app, repo_id: app}]}
+        '403': {description: Outside home or unreadable}
+        '404': {description: Not found}
+  /api/fs/mkdir:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parent, name]
+              properties: {parent: {type: string}, name: {type: string}}
+            example: {parent: ~/dev, name: new-idea}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {type: object, properties: {path: {type: string}, display: {type: string}}}
+              example: {path: /home/o/dev/new-idea, display: ~/dev/new-idea}
+        '403': {description: Outside home}
+        '409': {description: Name exists}
+        '422': {description: Bad name}
+  /api/fs/verdict:
+    get:
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Folder verdict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verdict: {type: string, enum: [ready, empty, files_no_git, git_no_remote, inside_repo, added]}
+                  path: {type: string}
+                  github: {type: [string, 'null']}
+                  repo_id: {type: [string, 'null']}
+                  top: {type: [object, 'null']}
+              example: {verdict: inside_repo, path: /home/o/dev/app/src, github: null, repo_id: null, top: {path: /home/o/dev/app, display: ~/dev/app}}
+        '403': {description: Outside home}

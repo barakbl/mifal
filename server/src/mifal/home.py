@@ -111,6 +111,15 @@ def save_global_settings(home: Home | Path, settings: GlobalSettings) -> GlobalS
     return load_global_settings(home)
 
 
+def remember_add_repo(home: Home | Path, owner: str, visibility: str, parent: str) -> GlobalSettings:
+    """Store what the "Add repo" dialog offers next time: GitHub owner, visibility and parent folder."""
+    current = load_global_settings(home)
+    updated = current.model_copy(
+        update={"add_repo_owner": owner, "add_repo_visibility": visibility, "add_repo_parent": parent}
+    )
+    return save_global_settings(home, GlobalSettings.model_validate(updated.model_dump()))
+
+
 def get_last_repo(home: Home | Path) -> str | None:
     from .settings import get_setting
 
