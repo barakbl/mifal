@@ -309,6 +309,32 @@ export interface PathInspection {
 export interface PathEntry { name: string; path: string; display: string; is_git: boolean }
 export interface PathCompletion { prefix: string; entries: PathEntry[] }
 
+/** Sandboxed folder browser (`/api/fs/browse|mkdir|verdict`); mirrors server/src/mifal/schemas/fs_browse.py. */
+export interface Crumb { name: string; path: string }
+export interface FolderRef { path: string; display: string }
+export interface Shortcut { label: string; path: string; kind: 'home' | 'last_repo' | 'repo_parent' | 'last_parent' }
+export interface FolderEntry {
+  name: string; path: string; display: string; is_git: boolean; github: string | null
+  /** set when a registered repo lives in this folder */
+  repo_id: string | null
+}
+export interface FolderListing {
+  path: string; display: string
+  /** null at the home folder */
+  parent: FolderRef | null
+  breadcrumbs: Crumb[]; shortcuts: Shortcut[]; entries: FolderEntry[]
+  /** hidden folders left out (0 when show_hidden is on) */
+  hidden_count: number
+}
+export interface MkdirResult { path: string; display: string }
+export type FolderVerdictKind = 'ready' | 'empty' | 'files_no_git' | 'git_no_remote' | 'inside_repo' | 'added'
+export interface FolderVerdict {
+  path: string; display: string; verdict: FolderVerdictKind; is_git: boolean; github: string | null
+  repo_id: string | null; repo_name: string | null
+  /** `inside_repo`: the top folder of the repository */
+  top: FolderRef | null
+}
+
 export interface AddRepoRequest { path: string; id?: string | null; name?: string | null; explore: boolean }
 export interface AddRepoResult { repo: RepoSummary; explore_run: RunSummary | null; notes: string[] }
 export interface UpdateRepoRequest { id?: string; name?: string; path?: string; position?: number }

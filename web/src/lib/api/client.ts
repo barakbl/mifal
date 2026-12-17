@@ -2,7 +2,7 @@
 import type {
   DesignAcceptance,
   AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
-  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion,
+  ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion, FolderListing, FolderVerdict, MkdirResult,
   PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
@@ -100,6 +100,10 @@ export const api = {
   removeRepo: (repo: string) => req<void>('DELETE', r(repo, '')),
   setLastRepo: (id: string) => req<void>('PUT', '/api/last-repo', { id }),
   completePath: (prefix: string) => req<PathCompletion>('GET', `/api/fs/complete?prefix=${enc(prefix)}`),
+  browseFolder: (path: string, showHidden: boolean) =>
+    req<FolderListing>('GET', `/api/fs/browse?path=${enc(path)}&show_hidden=${showHidden}`),
+  folderVerdict: (path: string) => req<FolderVerdict>('GET', `/api/fs/verdict?path=${enc(path)}`),
+  makeFolder: (parent: string, name: string) => req<MkdirResult>('POST', '/api/fs/mkdir', { parent, name }),
   inspectPath: (path: string) => req<PathInspection>('GET', `/api/fs/inspect?path=${enc(path)}`),
   getGlobalSettings: () => req<GlobalSettings>('GET', '/api/settings'),
   getChatStatus: () => req<ChatStatus>('GET', '/api/chat/status'),
@@ -686,6 +690,8 @@ export const qk = {
   update: ['update'] as const,
   fsComplete: (prefix: string) => ['fs', 'complete', prefix] as const,
   fsInspect: (path: string) => ['fs', 'inspect', path] as const,
+  fsBrowse: (path: string, hidden: boolean) => ['fs', 'browse', path, hidden] as const,
+  fsVerdict: (path: string) => ['fs', 'verdict', path] as const,
   workflowTypes: ['workflow-types'] as const,
   skills: ['skills'] as const,
   skill: (id: string) => ['skills', id] as const,
