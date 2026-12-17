@@ -704,7 +704,13 @@ async def _repo_add_job(home: Home, req: AddJobRequest, dry_run: bool = False) -
         if req.kind == "create":
             add_repo_mod.remember(hub, req.owner, req.visibility, str(folder.parent))
         jobs.spawn(job.id)
-        await asyncio.to_thread(jobs.join, job.id)
+        try:
+            # Wait until the job thread ends: a slow clone or push must not be reported as failed.
+            while jobs._alive(job.id):
+                await asyncio.to_thread(jobs.join, job.id, 1)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            # hub.stop() (finally) stops the job after its current step; it stays resumable.
+            fail("interrupted: the job is paused", "run the same command again to resume", EXIT_INTERRUPTED)
         done = jobs.get(job.id) or job
         steps_out = [{"id": s.id, "status": s.status, "error": s.error} for s in done.steps]
         if done.status != "done":

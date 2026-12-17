@@ -121,3 +121,31 @@ def test_a_failed_step_then_the_same_command_resumes(env, monkeypatch):
     second = runner.invoke(app, ["repo", "add", str(folder), "--create", "--owner", "orenk", "--json"])
     assert second.exit_code == 0, second.output
     assert json.loads(second.stdout)["status"] == "done"
+
+
+def test_a_slow_step_outlasting_the_join_timeout_still_ends_done(env, monkeypatch):
+    import threading
+
+    from mifal import repo_job
+
+    uhome, fake = env
+    gate = threading.Event()
+    calls = {"n": 0}
+    orig_join = repo_job.AddJobs.join
+    orig_step = repo_job.AddJobs._step_git_init
+
+    def short_join(self, job_id, timeout=0):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            gate.set()  # the step finishes only after several join timeouts
+        orig_join(self, job_id, 0.01)
+
+    def slow_step(self, req, folder, state):
+        assert gate.wait(30)
+        orig_step(self, req, folder, state)
+
+    monkeypatch.setattr(repo_job.AddJobs, "join", short_join)
+    monkeypatch.setattr(repo_job.AddJobs, "_step_git_init", slow_step)
+    res = runner.invoke(app, ["repo", "add", str(uhome / "slow"), "--create", "--owner", "orenk", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["status"] == "done" and calls["n"] >= 3
