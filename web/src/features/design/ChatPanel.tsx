@@ -20,7 +20,9 @@ function elementChip(m: ChatMessage): string | null {
 }
 
 /** One suggestion: an editable line and "Add to changes". Added ones show as added. */
-function Suggestion({ id, s, canAdd, adding, onAdd }: { id: string; s: ChatSuggestion; canAdd: boolean; adding: boolean; onAdd: (text: string) => void }) {
+function Suggestion({ id, s, bringLabel, canAdd, adding, onAdd }: {
+  id: string; s: ChatSuggestion; bringLabel?: string; canAdd: boolean; adding: boolean; onAdd: (text: string) => void
+}) {
   const [text, setText] = useState(s.text)
   const added = !!s.added
   const line = useRef<HTMLInputElement>(null)
@@ -29,6 +31,11 @@ function Suggestion({ id, s, canAdd, adding, onAdd }: { id: string; s: ChatSugge
     <div data-testid={`suggestion-${id}`} className="w-full space-y-1.5 rounded-lg border border-brand/30 bg-card p-2">
       <p className="flex items-center gap-1.5 text-xs font-semibold"><SparklesIcon className="size-3.5 text-brand" aria-hidden /> Suggested change</p>
       {where && <p className="text-xs text-muted-foreground">{where}</p>}
+      {s.bring_from && (
+        <p className="text-xs text-muted-foreground" data-testid={`suggestion-bring-${id}`}>
+          Brings an idea over from {bringLabel ?? `Option ${s.bring_from.option.toUpperCase()}`}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={line} aria-label="Suggested change" data-testid={`suggestion-text-${id}`} value={text} maxLength={1000} disabled={added}
@@ -115,6 +122,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
               {(m.suggestions ?? []).map((sg, i) => (
                 <Suggestion
                   key={`${m.id}-${i}`} id={`${m.id}-${i}`} s={sg} canAdd={editable && !!onAddSuggestion} adding={addingSuggestion}
+                  bringLabel={sg.bring_from ? bringChoices.find((c) => c.id === sg.bring_from!.option)?.label : undefined}
                   onAdd={(text) => onAddSuggestion?.(m, i, text)}
                 />
               ))}

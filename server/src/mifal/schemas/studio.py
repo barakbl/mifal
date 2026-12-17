@@ -308,6 +308,8 @@ class ChatSuggestion(BaseModel):
     selector: str | None = None
     #: the id of the item the click made (None: not added yet)
     added: str | None = None
+    #: the message asked to bring an idea over from another option: the item the click makes carries it to Apply
+    bring_from: BringFrom | None = None
 
 
 class ChatMessage(BaseModel):

@@ -10,9 +10,10 @@ from test_design_build import BRIEF, _wait, design_of, parked
 from test_design_run import run
 
 from mifal import design_build as db
+from mifal import design_review as dr
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
-from mifal.schemas import AddPinRequest, ApplyRequest, ApproveBriefRequest, BringFrom, DirectionDraft
+from mifal.schemas import AddPinRequest, ApplyRequest, ApproveBriefRequest, BringFrom, DecisionRequest, DirectionDraft
 from mifal.studio import StudioBudgetExceeded
 
 DIRS = [
@@ -239,6 +240,36 @@ def test_an_idea_can_be_brought_over_from_another_option(tmp_path):
         assert "<!-- brought over from b -->" in (v2 / "index.html").read_text()
         assert not (v2 / "_ref").exists()
         assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_chat_bring_over_reaches_the_agent_and_the_change_it_suggests(tmp_path):
+    """The chat agent reads the other option's files, and "Add to changes" on its suggestion keeps the bring-over for Apply."""
+    async def main():
+        h, studio, b, n = await two(tmp_path)
+        b.pick(n, "a")
+        state = await b.send_chat(n, "a", "v1", "take B's header [fake:suggest]", BringFrom(option="b"))
+        design = design_of(h, n)
+        chat_job = [j for j in studio.state(n).jobs if j.kind == "chat"][-1]
+        prompt = (design / "jobs" / chat_job.id / "prompt.md").read_text()
+        assert "bring an idea over from option b (v1)" in prompt
+        assert str((design / "options" / "b" / "v1").resolve()) in prompt
+        reply = state.messages[-1]
+        assert reply.role == "assistant" and [s.bring_from for s in reply.suggestions] == [BringFrom(option="b", version="v1")]
+        pin = b.add_pin(n, "a", "v1", AddPinRequest(
+            selector="h1", text="Bigger, like B", source="chat", from_suggestion={"message": reply.id, "index": 0},
+        ))
+        assert pin.bring_from == BringFrom(option="b", version="v1")
+        # a suggestion from a plain message brings nothing over
+        plain = await b.send_chat(n, "a", "v1", "and the footer [fake:suggest]")
+        assert plain.messages[-1].suggestions[0].bring_from is None
+        dr.DesignReview(b).decide(n, "a", "v1", pin.id, DecisionRequest(action="approve"))
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        apply_prompt = (design / "jobs" / job.id / "prompt.md").read_text()
+        assert "bring over an idea from option b (v1)" in apply_prompt and "_ref/b/" in apply_prompt
+        await db.drain()
         await h.rt.stop()
 
     run(main())

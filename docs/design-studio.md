@@ -748,7 +748,10 @@ A round of one option is picked when its build lands. Options of an earlier roun
 
 **Bring over.** A pin or a chat message may carry `bring_from {option, version?}` (another built option of the active round;
 422 `bad_bring_over`). Apply copies that version to `<staging>/_ref/<option>/` for the agent to read, says so in the change
-request, and removes `_ref` before the demo is checked, so it never becomes part of a version.
+request, and removes `_ref` before the demo is checked, so it never becomes part of a version. The UI offers it as
+**Bring an idea over from** in the inspector box (Ask and Request change) and in both chats. For a chat message the chat
+agent may read that version's folder (read only) and is told where it is; each suggestion of its answer carries the same
+`bring_from`, and "Add to changes" on one keeps it on the item (unless the request names its own), so Apply gets the files.
 
 **Rebuild options from brief** (`POST .../design/options/rebuild`, 202, same body) starts a fresh round (409 `option_busy`
 while a demo job runs). The earlier rounds, their versions, pins and chat stay on disk and are shown read-only under
