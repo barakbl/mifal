@@ -7,6 +7,7 @@ path: they say `~/...` or nothing at all, and never an OS error text.
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -188,8 +189,10 @@ def mkdir(parent: str, name: str) -> MkdirResult:
         raise FsError(409, "exists", f"{name} already exists here") from None
     except PermissionError:
         raise FsError(403, "unreadable", f"{display(base)} can't be written to") from None
-    except OSError:
-        raise FsError(422, "bad_name", "That name can't be used for a folder") from None
+    except OSError as e:
+        if e.errno in (errno.ENAMETOOLONG, errno.EINVAL):
+            raise FsError(422, "bad_name", "That name can't be used for a folder") from None
+        raise FsError(403, "write_failed", f"Can't create the folder in {display(base)}") from None
     return MkdirResult(path=str(target), display=display(target))
 
 

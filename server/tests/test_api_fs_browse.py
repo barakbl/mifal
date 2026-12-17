@@ -185,6 +185,29 @@ def test_mkdir_bad_names_are_422(api, uhome, name):
     assert os.listdir(uhome) == []
 
 
+def test_mkdir_other_os_errors_are_not_bad_name(api, uhome, monkeypatch):
+    import errno
+
+    def boom(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "mkdir", boom)
+    r = api.post("/api/fs/mkdir", json={"parent": str(uhome), "name": "x"})
+    assert r.status_code == 403 and r.json()["reason"] == "write_failed"
+    assert str(uhome) not in r.text and "space" not in r.text
+
+
+def test_mkdir_name_too_long_for_the_filesystem_is_bad_name(api, uhome, monkeypatch):
+    import errno
+
+    def boom(*a, **k):
+        raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    monkeypatch.setattr(os, "mkdir", boom)
+    r = api.post("/api/fs/mkdir", json={"parent": str(uhome), "name": "x"})
+    assert r.status_code == 422 and r.json()["reason"] == "bad_name"
+
+
 def test_mkdir_missing_parent_is_404(api, uhome):
     r = api.post("/api/fs/mkdir", json={"parent": str(uhome / "nope"), "name": "x"})
     assert r.status_code == 404
