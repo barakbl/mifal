@@ -200,7 +200,11 @@ export interface ChatElement {
   viewport: '360' | 'desktop'; theme: 'light' | 'dark'
 }
 /** A change the chat agent proposes: one editable line with "Add to changes". `added` is the id of the item the click made. */
-export interface ChatSuggestion { text: string; screen: string; state: string; selector?: string | null; added?: string | null }
+export interface ChatSuggestion {
+  text: string; screen: string; state: string; selector?: string | null; added?: string | null
+  /** the message asked to bring an idea over: the change "Add to changes" makes keeps it for Apply */
+  bring_from?: BringFrom | null
+}
 export interface ChatMessage {
   id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null; bring_from?: BringFrom | null
   element?: ChatElement | null; suggestions?: ChatSuggestion[]
