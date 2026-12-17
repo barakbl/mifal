@@ -200,6 +200,64 @@ describe('the inspector', () => {
     expect(screen.queryByTestId('inspector-box')).not.toBeInTheDocument()
   })
 
+  describe('bringing an idea over from another option', () => {
+    const twoOptions = () => {
+      m.getDesign.mockResolvedValue(studio(['v1', 'v2'], { options: [{ id: 'a', versions: ['v1', 'v2'] }, { id: 'c', versions: ['v1'] }] }))
+      m.getOptionsPlan.mockResolvedValue({
+        ...plan(),
+        rounds: [{ n: 1, brief_sha: 'x', options: [{ id: 'a', name: 'Columns', direction: '', round: 1 }, { id: 'c', name: 'Cards', direction: '', round: 1 }] }],
+      })
+    }
+    const openBox = async () => {
+      renderPage('/r/test/design/9/view?option=a&version=v2&screen=Main&state=Empty')
+      await screen.findByTestId('demo-frame')
+      await userEvent.click(screen.getByTestId('inspect-toggle'))
+      fromFrame(elementClick)
+      await userEvent.type(await screen.findByTestId('inspector-text'), 'Show the CLI like C')
+      const box = screen.getByTestId('inspector-box')
+      await userEvent.selectOptions(within(box).getByTestId('bring-select'), 'c')
+    }
+
+    it('Request change carries it to the item', async () => {
+      twoOptions()
+      m.addPin.mockResolvedValue(pin('p1'))
+      await openBox()
+      await userEvent.click(screen.getByTestId('inspector-request'))
+      await waitFor(() => expect(m.addPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', expect.objectContaining({
+        text: 'Show the CLI like C', bring_from: { option: 'c' },
+      })))
+    })
+
+    it('Ask carries it to the chat message', async () => {
+      twoOptions()
+      m.sendDesignChat.mockResolvedValue(chat())
+      await openBox()
+      await userEvent.click(screen.getByTestId('inspector-ask'))
+      await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'Show the CLI like C', { option: 'c' }, expect.anything()))
+    })
+
+    it('a suggestion from such a message says where the idea comes from', async () => {
+      twoOptions()
+      m.getDesignChat.mockResolvedValue(chat({
+        messages: [{
+          id: 'm2', role: 'assistant', text: 'Yes.', at: '', applied_in: null,
+          suggestions: [{ text: 'Add a CLI row', screen: 'Main', state: 'Empty', bring_from: { option: 'c', version: 'v1' } }],
+        }],
+      }))
+      renderPage()
+      await userEvent.click(await screen.findByTestId('panel-tab-chat'))
+      expect(await screen.findByTestId('suggestion-bring-m2-0')).toHaveTextContent('Brings an idea over from C · Cards')
+    })
+
+    it('is not offered with only one built option', async () => {
+      renderPage()
+      await screen.findByTestId('demo-frame')
+      await userEvent.click(screen.getByTestId('inspect-toggle'))
+      fromFrame(elementClick)
+      expect(within(await screen.findByTestId('inspector-box')).queryByTestId('bring-select')).toBeNull()
+    })
+  })
+
   it('Esc closes the box', async () => {
     renderPage()
     await screen.findByTestId('demo-frame')
