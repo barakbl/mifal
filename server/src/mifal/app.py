@@ -19,6 +19,7 @@ from . import hub as hub_mod
 from . import logs as logs_mod
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
+from .api.add_routes import router as add_router
 from .api.brain_routes import router as brain_router
 from .api.context_routes import router as context_router
 from .api.global_routes import router as global_router
@@ -262,6 +263,7 @@ def create_app(
     async def _repo_invalid(_: Request, exc: hub_mod.RepoInvalid) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
+    app.include_router(add_router)
     app.include_router(global_router)
     app.include_router(repo_router)
     app.include_router(workflow_router)

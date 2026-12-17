@@ -46,7 +46,7 @@ from typing import Any
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
-from .runtime import integration, targeted_tests, testmap
+from .runtime import explore_after_merge, integration, targeted_tests, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -1535,10 +1535,20 @@ class MergeStage:
         mm.remember_outcomes(self.engine, [outcome])
         mm.line_leave(self.engine, self.req.number, force=True)  # merged: out of the line
         self.rt.bus.board(self.req.workflow_id)
+        await self._explore_after_first_merge()
         if verify is not None:  # the turn ends after Verifying: the runtime releases it when the verify run is over
             self.rt.hold_turn_for_verify(self.req.base, self.req.number, self.req.pr, self.turn_started)
         elif merged_here:
             mm.record_turn(self.engine, self.req.number, self.req.pr, time.monotonic() - self.turn_started)
+
+    async def _explore_after_first_merge(self) -> None:
+        """A repo made by "Add repo" from nothing gets no explorer run until its first PR is merged (#1019). The merge
+        has happened whatever goes wrong here, so a failure is logged, never raised."""
+        try:
+            if explore_after_merge.take(self.rt.paths):
+                await self.rt.start_explore()
+        except Exception:  # noqa: BLE001
+            log.exception("could not start the explorer after the first merged PR")
 
     async def _start_verify(self) -> Any:
         """Prod verify (docs/prod.md): the merge is done, so the task's `verify` run deploys the merge commit. Does
