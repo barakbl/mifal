@@ -118,6 +118,11 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     if (e.type === 'triage_new') for (const l of triageNewListeners) l(e)
     return
   }
+  if (e.type === 'add_job') {
+    qc.setQueryData(qk.addJob(e.job.folder), e.job) // the step list is in the event: no refetch
+    if (e.job.status === 'done') queue(qc, qk.repos)
+    return
+  }
   if (e.type === 'update') {
     queue(qc, qk.update)
     return

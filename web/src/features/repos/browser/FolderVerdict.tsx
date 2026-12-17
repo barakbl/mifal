@@ -63,7 +63,7 @@ export interface FolderVerdictProps {
   onChoose: (display: string) => void
   /** a link inside was followed (closes the dialog) */
   onNavigate: () => void
-  /** the create/clone flows arrive with #1022; without them the offers are text only */
+  /** the create/clone flows; without them the offers are text only */
   onCreate?: (kind: FolderVerdictKind, path: string) => void
   onClone?: (path: string) => void
 }
