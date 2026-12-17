@@ -1108,7 +1108,7 @@ def _orchestrator_default(req: AgentRequest) -> dict[str, Any]:
     return out
 
 
-_ASK_RE = re.compile(r"Ask exactly (\d+) questions")
+_ASK_RE = re.compile(r"Ask at most (\d+) questions")
 
 
 def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
@@ -1117,9 +1117,10 @@ def _grill_questions_default(req: AgentRequest) -> dict[str, Any]:
     feature = "# Feature to design" in req.prompt
     return {"questions": [
         {"id": f"fq{i}", "text": f"Fake question {i}: " + ("which screen states matter?" if feature else "what should happen here?"), "why": "It closes a gap.",
-         "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Handle every edge case"}]}
+         "options": [{"id": "a", "label": "Keep it simple"}, {"id": "b", "label": "Handle every edge case"}],
+         "recommended": {"option": 1, "why": "Smallest thing that works."}, "runner_up": {"option": 2, "why": "Safer, but slower to build."}}
         for i in range(1, n + 1)
-    ]}
+    ], "done": "# Earlier rounds" in req.prompt}
 
 
 _SKILL_NAME_RE = re.compile(r"^Skill name: (.+)$", re.M)

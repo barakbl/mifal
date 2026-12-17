@@ -8,7 +8,7 @@ This is tickets 1 and 2 of 5 (#136). Ticket 1 stores and describes skills. Ticke
 is active. A skill is off everywhere until a rule turns it on (the built-ins Grill me and Good, bad & ugly have a seeded global
 "on" rule).
 Ticket 3 adds the **chat buttons and the runner** (see "Running skills in chats"). The built-in `grill-me` skill
-drives the Grill me buttons of the ticket and workflow chats; their structured flow (`grill.py`) is unchanged.
+drives the Grill me buttons of the ticket and workflow chats; their structured flow (`grill.py`) asks in rounds by the frontier at two depths (Shallow, In depth) with a recommended and a runner-up answer per question. The method is adapted from the [`grilling` skill by Matt Pocock](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling) (MIT; see `THIRD_PARTY_NOTICES.md`), credited in the skill's Credits section and in `THIRD_PARTY_NOTICES.md` (the notice also lives in the seeded skill folder, so it ships in the package). Grill me stays off skills-hub.ai.
 
 The page is `/skills` (header nav "Skills"), with the Library and **Where active** tabs. `/skills?repo=<repo>` opens
 Where active with that repo selected; the repo's settings page has a "Skills" row that links there.

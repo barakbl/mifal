@@ -139,7 +139,7 @@ the third file; demos do not load it (see Pins).
 
 ## The Design brief
 
-The first stage is a **feature grill** (`kind: "feature"`, quick / normal / deep, with per-question research). Its
+The first stage is a **feature grill** (`kind: "feature"`, Shallow / In depth, with per-question research; asked in rounds by the frontier with a recommended and a runner-up answer per question, a method adapted from the [`grilling` skill by Matt Pocock](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling) (MIT; see `THIRD_PARTY_NOTICES.md`)). Its
 `finish` returns a structured brief instead of a ticket draft: goals, users, screens with their states, data shown,
 constraints, out of scope, open questions, and `has_ui` (the planner's call; the person can override it).
 

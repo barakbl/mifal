@@ -174,11 +174,17 @@ class FollowUpsChatResponse(BaseModel):
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
 
 
-GrillLevel = Literal["quick", "normal", "deep"]
+GrillLevel = Literal["shallow", "in_depth"]
+#: the levels of the old UI, accepted for one release
+_LEGACY_LEVELS = {"quick": "shallow", "normal": "in_depth", "deep": "in_depth"}
+
+#: shallow: one round of at most 5 questions. In depth: 8 a round, 6 rounds, 30 questions (all enforced on the server)
+GRILL_SHALLOW_MAX = 5
+GRILL_ROUND_MAX, GRILL_ROUNDS_MAX, GRILL_TOTAL_MAX = 8, 6, 30
 
 
-#: how many questions each level asks
-GRILL_QUESTIONS: dict[str, int] = {"quick": 3, "normal": 6, "deep": 10}
+def _legacy_level(v: Any) -> Any:
+    return _LEGACY_LEVELS.get(v, v) if isinstance(v, str) else v
 
 
 class FeatureGrillInput(BaseModel):
@@ -238,21 +244,51 @@ class GrillOption(BaseModel):
     label: str = Field(max_length=300)
 
 
+class GrillPick(BaseModel):
+    """A recommended or runner-up answer: an option id and one line on why."""
+
+    option_id: str = Field(max_length=64)
+    why: str = Field("", max_length=300)
+
+
 class GrillQuestion(BaseModel):
     id: str = Field(max_length=64)
     text: str = Field(max_length=500)
     options: list[GrillOption] = Field(min_length=2, max_length=5)
     why: str = Field("", max_length=500)
+    recommended: GrillPick | None = None
+    runner_up: GrillPick | None = None
+
+
+class GrillAnswer(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str = Field(max_length=2_000)
+    source: Literal["option", "custom", "research"] = "option"
+    notes: str = Field("", max_length=4_000)  # context a deep research added
+    pick: Literal["recommended", "runner_up", "other", "custom"] | None = None
+
+
+class GrillRound(BaseModel):
+    """An earlier round: the questions asked and the answers heard (a skipped question has no answer)."""
+
+    questions: list[GrillQuestion] = Field(max_length=GRILL_ROUND_MAX)
+    answers: list[GrillAnswer] = Field(default_factory=list, max_length=GRILL_ROUND_MAX)
 
 
 class GrillQuestionsRequest(BaseModel):
     context: GrillContext
-    level: GrillLevel = "normal"
+    level: GrillLevel = "in_depth"
     text: str = Field("", max_length=20_000)  # what the person typed in the chat input
+    rounds: list[GrillRound] = Field(default_factory=list, max_length=GRILL_ROUNDS_MAX + 1)
+
+    _legacy = field_validator("level", mode="before")(_legacy_level)
 
 
 class GrillQuestionsResponse(BaseModel):
     questions: list[GrillQuestion]
+    round: int = 1
+    done: bool = False
+    reason: Literal["frontier_empty", "cap"] | None = None
 
 
 class GrillResearchRequest(BaseModel):
@@ -266,20 +302,19 @@ class GrillResearchResponse(BaseModel):
     answer: str
     context_notes: str = ""
     model: str = ""
-
-
-class GrillAnswer(BaseModel):
-    question: str = Field(max_length=500)
-    answer: str = Field(max_length=2_000)
-    source: Literal["option", "custom", "research"] = "option"
-    notes: str = Field("", max_length=4_000)  # context a deep research added
+    runner_up_option_id: str | None = None
+    runner_up_why: str = ""
 
 
 class GrillFinishRequest(BaseModel):
     context: GrillContext
-    level: GrillLevel = "normal"
+    level: GrillLevel = "in_depth"
     text: str = Field("", max_length=20_000)
-    answers: list[GrillAnswer] = Field(max_length=20)
+    answers: list[GrillAnswer] = Field(max_length=GRILL_TOTAL_MAX)
+    #: questions still open when the person finished or the cap was reached
+    open_questions: list[str] = Field(default_factory=list, max_length=GRILL_TOTAL_MAX)
+
+    _legacy = field_validator("level", mode="before")(_legacy_level)
 
 
 class GrillFinishResponse(BaseModel):
