@@ -20,6 +20,7 @@ from .. import templates as templates_mod
 from .. import dashboard as dashboard_mod
 from .. import time_report as time_report_mod
 from .. import features
+from .. import fs_browse as fs_browse_mod
 from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
@@ -49,6 +50,10 @@ from ..schemas import (
     GlobalSettings,
     Health,
     LastRepoRequest,
+    FolderListing,
+    FolderVerdict,
+    MkdirRequest,
+    MkdirResult,
     PathCompletion,
     PathInspection,
     RepoList,
@@ -367,6 +372,35 @@ def fs_complete(prefix: Annotated[str, Query(max_length=4096)] = "") -> PathComp
 @router.get("/fs/inspect")
 def fs_inspect(request: Request, path: Annotated[str, Query(min_length=1, max_length=4096)]) -> PathInspection:
     return hub_mod.inspect_path(path, get_hub(request))
+
+
+@contextmanager
+def _fs_errors() -> Iterator[None]:
+    try:
+        yield
+    except fs_browse_mod.FsError as exc:
+        raise ApiError(exc.status, exc.message, exc.reason) from None
+
+
+@router.get("/fs/browse")
+def fs_browse(
+    request: Request, path: Annotated[str, Query(max_length=4096)] = "", show_hidden: bool = False
+) -> FolderListing:
+    hub = get_hub(request)
+    with _fs_errors():
+        return fs_browse_mod.browse(hub.home, hub._all_rows(), path, show_hidden)
+
+
+@router.post("/fs/mkdir", status_code=201)
+def fs_mkdir(body: MkdirRequest) -> MkdirResult:
+    with _fs_errors():
+        return fs_browse_mod.mkdir(body.parent, body.name)
+
+
+@router.get("/fs/verdict")
+def fs_verdict(request: Request, path: Annotated[str, Query(min_length=1, max_length=4096)]) -> FolderVerdict:
+    with _fs_errors():
+        return fs_browse_mod.verdict(get_hub(request)._all_rows(), path)
 
 
 # -- settings + doctor ---------------------------------------------------------------------------

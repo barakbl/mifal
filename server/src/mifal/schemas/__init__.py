@@ -106,6 +106,9 @@ from .prod import (
     TogglesSetupView,
 )
 from .coverage import CoverageNotice, PartCommand, PartKind, PartResult, PartSource, PendingCheckUpdate
+from .fs_browse import (
+    Crumb, FolderEntry, FolderListing, FolderRef, FolderVerdict, FolderVerdictKind, MkdirRequest, MkdirResult, Shortcut,
+)
 from .repos import (
     AddRepoRequest, AddRepoResult, EnvCandidate, ExploreRequest, KnowledgePrResult, LastRepoRequest,
     PathCompletion, PathEntry, PathInspection, RepoConflict, RepoCounts, RepoList, RepoProfile,
@@ -247,7 +250,8 @@ __all__ = [
     "MergeCheckNames", "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageStability", "MergeStageTestTime", "MergeStageRecord",
     "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
     "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
-    "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",
+    "Crumb", "FolderEntry", "FolderListing", "FolderRef", "FolderVerdict", "FolderVerdictKind", "MkdirRequest",
+    "MkdirResult", "Shortcut", "PROD_RELEASE_PATTERN", "PROD_SHA_PATTERN", "PathCompletion", "PathEntry", "PathInspection",
     "DeployAgentRequest", "DeployAgentResult", "DeployAgentTask", "DeployChatMessage", "DeployChatRequest",
     "DeployChatResponse", "DeployFile", "DeployRisk", "DeployRiskLevel", "DeploySummary", "DeployedCommit",
     "DeployCommit", "DeployJob", "DeployManagerView", "DeployRelease", "DeployRollbackRequest", "DeployStartRequest",

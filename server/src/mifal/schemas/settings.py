@@ -261,6 +261,10 @@ class GlobalSettings(BaseModel):
     #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
     #: board and the API and chat commands refuse it
     merge_manager: bool = False
+    #: "Add repo" remembers the last GitHub owner, visibility and parent folder (#1018)
+    add_repo_owner: str = Field("", max_length=100)
+    add_repo_visibility: Literal["private", "public"] = "private"
+    add_repo_parent: str = Field("", max_length=1000)
     #: kill switch: while on, no verify run deploys (docs/prod.md); runs wait before the deploy
     pause_deploys: bool = False
     #: the style of the TL;DR summary the built-in `tldr` skill adds to chat replies while it is On (docs/skills.md)
