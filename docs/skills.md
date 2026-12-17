@@ -5,7 +5,8 @@ a pinned snapshot of its files, and an agent writes a short summary with risk fl
 home (`~/.mifal`, or `$MIFAL_HOME`), not in a repo.
 
 This is tickets 1 and 2 of 5 (#136). Ticket 1 stores and describes skills. Ticket 2 adds **scopes**: where each skill
-is active. A skill is off everywhere until a rule turns it on (the built-in Grill me has a seeded global "on" rule).
+is active. A skill is off everywhere until a rule turns it on (the built-ins Grill me and Good, bad & ugly have a seeded global
+"on" rule).
 Ticket 3 adds the **chat buttons and the runner** (see "Running skills in chats"). The built-in `grill-me` skill
 drives the Grill me buttons of the ticket and workflow chats; their structured flow (`grill.py`) is unchanged.
 
@@ -63,7 +64,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
 otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
-outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off.
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off; Good, bad & ugly is seeded as approved with `ReadRepo` and On globally.
 
 ## Snapshots and pins
 
@@ -108,6 +109,8 @@ the Import button on a result imports it. Only the server calls the hub (`server
 - The bundle goes through the same limits and path checks as other sources, and each file's `sha256` is verified.
 - If the hub is unreachable, answers 4xx/5xx/429, or returns something unexpected, a readable error is shown and nothing is stored.
 - In fake mode (`MIFAL_FAKE=1`) the hub is replaced by two canned skills.
+- A hub copy of one of mifal's own built-ins (`HUB_PUBLISHED_BUILTINS`, see "Built-ins on skills-hub.ai") is refused
+  without a request: it would only duplicate the built-in.
 
 ## Limits and refused paths
 
@@ -207,6 +210,38 @@ prompt of every turn (`skill_runner.tldr_addendum`), so it follows the rules at 
   most 3 short lines that keep file names and ids; human is 2 to 3 plain sentences without jargon.
 - It is hidden from the skill buttons: `GET /skills/active` and the Telegram skill list leave it out.
 - It summarises the conversation, not text the person pastes in. The summary relies on the model following the prompt.
+
+### Good, bad & ugly
+
+The built-in skill **Good, bad & ugly** (`good-bad-ugly`, `seeds/skills/good-bad-ugly/SKILL.md`, `source_kind=builtin`,
+icon `scale`) judges an idea, plan, feature or decision in three short lists: **the good**, **the bad** (costs you can see
+now and plan for) and **the ugly** (what bites later, is built into the idea, or is uncomfortable to say), then a one-line
+bottom line. The SKILL.md holds the rule that tells bad from ugly, with examples. It is seeded like Grill me: approved
+with `ReadRepo` (it checks claims against the code) and a global On rule once (a removed rule stays removed). It is a
+plain, generic skill with no mifal-only parts, because the same file is published to skills-hub.ai (below).
+
+## Built-ins on skills-hub.ai
+
+Some built-ins are also published to skills-hub.ai, so people outside mifal can install them. The repo's `SKILL.md` is
+the only source: mifal reads the seed folder directly, and a GitHub Action copies it to the hub. Nothing is ever read
+back from the hub, so the hub copy is never edited by hand.
+
+- **Which skills.** `HUB_PUBLISHED_BUILTINS` in `skills.py` (hub slug -> built-in id; today `good-bad-ugly`). The same
+  map makes the hub importer refuse those slugs. A slug must equal the SKILL.md `name`.
+- **The hub's frontmatter.** On top of `name` and `description` (at most 500 characters, mifal's import limit), the hub
+  needs `version: x.y.z` and a `category` from its list; `tags` are optional. Claude ignores these fields.
+- **The Action** (`.github/workflows/hub-skills.yml`, on GitHub's runners) runs `scripts/hub_skills.py`:
+  - on a pull request that touches the seeds, `check`: each skill is publishable, and a SKILL.md whose text differs from
+    the hub's has a higher `version:` than the hub. No key is needed.
+  - on a push to `main` (and by hand), `publish`: a skill not on the hub yet is published; a higher version is uploaded
+    as a new version, with the commit subject as its changelog. A version held for the hub's review is not sent again.
+  - It fails, and changes nothing, when the text changed but the version did not, when the hub has a higher version than
+    the repo (someone published outside the repo), or when the slug belongs to another hub account.
+- **The key.** The repository secret `SKILLS_HUB_API_KEY` (a skills-hub.ai API key, Settings, API keys). The script
+  writes it to a temporary HOME for the pinned CLI (`@skills-hub-ai/cli@0.11.1`), never to a command line.
+- **To change a published built-in:** edit its SKILL.md and raise `version:` in the same pull request. mifal uses the new
+  text after its next restart; the hub lists it after its automatic review.
+- **Try it locally:** `python3 scripts/hub_skills.py check`, or `publish --dry-run` to see what a push to main would do.
 
 ## Updates, versions, usage and cost
 

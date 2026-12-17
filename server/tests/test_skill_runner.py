@@ -254,7 +254,7 @@ def test_grill_me_builtin_prepares_from_the_seed(live):
     assert res.status_code == 200, res.text
     assert "grill-me" in spy.files[0] and "probing questions" in spy.files[0]
     # the seeded global rule also makes it available to the run chat
-    assert [a.skill.id for a in skills_mod.active_for(_home(live), "test", "run")] == ["grill-me"]
+    assert "grill-me" in [a.skill.id for a in skills_mod.active_for(_home(live), "test", "run")]
 
 
 def test_build_options_for_a_skill_turn_only_sees_the_scratch_dir(live):

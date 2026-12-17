@@ -69,6 +69,10 @@ MAX_CANDIDATES = 100
 GRILL_ID = "grill-me"
 TOP5_ID = "top-5-follow-ups"
 TLDR_ID = "tldr"
+GBU_ID = "good-bad-ugly"
+#: built-in skills that mifal also publishes to skills-hub.ai (hub slug -> built-in id; docs/skills.md, "Built-ins on
+#: skills-hub.ai"). Importing one of these from the hub is refused: it would only duplicate the built-in.
+HUB_PUBLISHED_BUILTINS = {"good-bad-ugly": GBU_ID}
 #: built-in skills that are a mode of every chat reply, not a button (no skill chip, no Telegram session)
 MODE_SKILL_IDS = (TLDR_ID,)
 DEFAULT_ICON = "sparkles"
@@ -830,6 +834,7 @@ def seed_builtin_skills(engine: Engine) -> None:
             s.commit()
         _seed_top5(s)
         _seed_tldr(s)
+        _seed_good_bad_ugly(s)
 
 
 def _seed_top5(s: Session) -> None:
@@ -866,6 +871,27 @@ def _seed_tldr(s: Session) -> None:
     if row.approved_at is None:
         row.approved_at, row.approved_version, row.allowed_tools = utcnow(), row.current_version, "[]"
         s.add(row)
+        s.commit()
+
+
+def _seed_good_bad_ugly(s: Session) -> None:
+    """The built-in "Good, bad & ugly" skill, also published to skills-hub.ai from the same SKILL.md. Approved with read
+    access to the repo (it checks claims against the code) and turned on globally once; a later removal of that rule
+    sticks, because the seeding is keyed on `approved_at`."""
+    row = s.get(SkillRow, GBU_ID)
+    if row is None:
+        row = SkillRow(
+            id=GBU_ID, name="good-bad-ugly", source_kind="builtin", source="{}", label="Good, bad & ugly", icon="scale",
+            purpose="Judges an idea in three short lists: the good, the bad (costs you can plan for) and the ugly (what "
+                    "bites later, is built into the idea, or is uncomfortable to say).",
+            when_to_use="Before you commit to an idea, a plan or a ticket, when you want an honest take.",
+            does=json.dumps(["reads the repo"]), risks="[]", builtin=True, current_version=0,
+        )
+    if row.approved_at is None:
+        row.approved_at, row.approved_version, row.allowed_tools = utcnow(), row.current_version, json.dumps(["ReadRepo"])
+        s.add(row)
+        if s.get(SkillRuleRow, (GBU_ID, "global", "", "")) is None:
+            s.add(SkillRuleRow(skill_id=GBU_ID, scope="global", state="on"))
         s.commit()
 
 
@@ -1093,6 +1119,11 @@ def _fetch(source: SkillSource, picks: list[str]) -> tuple[list[FetchedSkill], l
         items: list[FetchedSkill] = []
         failures: list[SkillImportFailure] = []
         for slug in dict.fromkeys(picks):
+            if slug in HUB_PUBLISHED_BUILTINS:
+                failures.append(SkillImportFailure(path=slug, error=(
+                    f"{slug!r} is already built in to mifal, from the same file as the hub copy. "
+                    "Nothing was imported: find it at the top of the library.")))
+                continue
             try:
                 items.append(skill_hub.fetch(slug))
             except SkillError as exc:

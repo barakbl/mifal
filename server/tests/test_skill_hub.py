@@ -157,6 +157,15 @@ def test_import_failures_change_nothing(client, hub, name, bundle):
     assert _ids(client) == before
 
 
+
+def test_import_of_a_hub_copy_of_a_builtin_is_refused_without_a_request(client, hub):
+    before = _ids(client)
+    r = _import(client, "good-bad-ugly")
+    assert r.status_code == 200 and r.json()["imported"] == []
+    assert "already built in" in r.json()["failed"][0]["error"]
+    assert hub.urls == [] and _ids(client) == before
+
+
 def test_import_unreachable_and_bad_slug(client, hub):
     before = _ids(client)
     hub.routes["/install-bundle"] = skills_mod.SkillSourceError("skills-hub.ai could not be reached. Nothing was changed.")

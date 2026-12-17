@@ -101,7 +101,8 @@ def test_result_carries_the_deciding_rule_and_sorts_by_priority(client):
         put(client, sid, [G_ON, R("on")])
     client.patch("/api/skills/pdf-filler", json={"priority": 5})
     out = client.get("/api/skills/active?repo=a&chat=run").json()
-    assert [a["skill"]["id"] for a in out] == ["pdf-filler", "grill-me", "tidy"]
+    # the two seeded global built-ins sort by label between them: "Good, bad & ugly", then "Grill me"
+    assert [a["skill"]["id"] for a in out] == ["pdf-filler", "good-bad-ugly", "grill-me", "tidy"]
     assert out[0]["rule"] == {"scope": "repo", "repo": "a", "chat_type": None, "state": "on"}
     assert out[1]["rule"]["scope"] == "global"
 
@@ -190,7 +191,7 @@ def test_active_for_query_count_does_not_grow_with_skills(client):
                 s.add(SkillRuleRow(skill_id=f"extra-{i}", scope="global", state="on"))
             s.commit()
         counts[0] = 0
-        assert len(skills_mod.active_for(home_of(client), "a", "run")) == 8
+        assert len(skills_mod.active_for(home_of(client), "a", "run")) == 9  # 2 seeded built-ins + 2 + 5
         assert counts[0] == before
     finally:
         event.remove(engine, "before_cursor_execute", count)

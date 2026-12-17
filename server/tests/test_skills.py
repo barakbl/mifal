@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,12 @@ from mifal.schemas import SkillSource
 
 SKILL_A = "---\nname: Tidy Notes\ndescription: Tidies your notes\n---\n\n# Tidy\n\nTidy the notes.\n"
 SKILL_B = "---\nname: pdf-filler\ndescription: >\n  Fills in PDF forms\n---\n\nFill the form.\n"
+#: skills-hub.ai's category slugs (@skills-hub-ai/shared 0.11.0, CATEGORY_SLUGS); `publish` refuses any other
+HUB_CATEGORIES = {
+    "build", "test", "qa", "review", "deploy", "docs", "security", "ux", "analysis", "productivity", "integration", "ops",
+    "combo", "meta", "marketing", "product", "creative", "data", "business", "healthcare", "accessibility", "gamedev",
+    "research", "education",
+}
 TIDY_FILES = {
     "skills/tidy/SKILL.md": SKILL_A,
     "skills/tidy/notes/ref.md": "reference",
@@ -62,6 +69,29 @@ def test_builtin_grill_me_is_seeded_once(client):
     skills_mod.seed_builtin_skills(engine)
     with Session(engine) as s:
         assert len(s.exec(select(SkillRow).where(SkillRow.id == "grill-me")).all()) == 1
+
+
+
+def test_builtin_good_bad_ugly_is_seeded_on_and_removal_sticks(client):
+    gbu = next(s for s in client.get("/api/skills").json() if s["id"] == "good-bad-ugly")
+    assert gbu["builtin"] and gbu["active"] is True and gbu["icon"] == "scale" and gbu["allowed_tools"] == ["ReadRepo"]
+    assert client.put("/api/skills/good-bad-ugly/rules", json={"rules": []}).status_code == 200
+    engine = home_mod.home_engine(home_of(client))
+    skills_mod.seed_builtin_skills(engine)  # a restart
+    with Session(engine) as s:
+        assert len(s.exec(select(SkillRow).where(SkillRow.id == "good-bad-ugly")).all()) == 1
+    assert next(s for s in client.get("/api/skills").json() if s["id"] == "good-bad-ugly")["active"] is False
+
+
+def test_hub_published_builtins_meet_the_hub_publish_rules():
+    """scripts/hub_skills.py publishes these seeds to skills-hub.ai; its CLI refuses a SKILL.md without these fields."""
+    seeds = Path(skills_mod.__file__).parent / "seeds" / "skills"
+    for slug, builtin_id in skills_mod.HUB_PUBLISHED_BUILTINS.items():
+        fm = skills_mod.parse_frontmatter((seeds / builtin_id / "SKILL.md").read_text())
+        assert fm["name"] == slug == builtin_id
+        assert 0 < len(fm["description"]) <= 500  # mifal cuts imported descriptions at 500
+        assert re.fullmatch(r"\d+\.\d+\.\d+", str(fm["version"]))
+        assert fm["category"] in HUB_CATEGORIES
 
 
 def test_old_home_db_upgrades_in_place(tmp_path):
@@ -162,7 +192,7 @@ def test_reimport_is_a_noop_and_a_changed_skill_is_version_two(client, gh):
     assert [v["version"] for v in detail["versions"]] == [1, 2]
     assert detail["files"] == [{"path": "SKILL.md", "size": len((SKILL_A + "\nMore.\n").encode())}]
     assert (home_of(client).root / "skills" / "tidy-notes" / "1" / "SKILL.md").exists()  # older snapshots are kept
-    assert len(client.get("/api/skills").json()) == 4  # grill-me + top-5-follow-ups + tldr + tidy-notes
+    assert len(client.get("/api/skills").json()) == 5  # grill-me + top-5-follow-ups + tldr + good-bad-ugly + tidy-notes
 
 
 def test_two_skills_with_one_name_get_distinct_ids(client, gh):
