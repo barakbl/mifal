@@ -1,0 +1,614 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Folder browser: loading",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "loading",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Folder browser: folder with repos and plain folders",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "folder with repos and plain folders",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Folder browser: empty folder",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "empty folder",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Folder browser: refused (outside ~)",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "refused (outside ~)",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Folder browser: unreadable",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "unreadable",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Folder browser: Show hidden on",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "Show hidden on",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Folder browser: long path with overflowing breadcrumbs",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "long path with overflowing breadcrumbs",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Folder browser: New folder error: name exists",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "New folder error: name exists",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Folder browser: New folder error: bad name",
+      "kind": "state",
+      "screen": "Folder browser",
+      "state": "New folder error: bad name",
+      "source": "brief: Screens (Folder browser)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Folder verdict: ready git repo with GitHub remote: Add",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "ready git repo with GitHub remote: Add",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Folder verdict: empty or new folder: Create a new project",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "empty or new folder: Create a new project",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Folder verdict: files but no git: Create after review",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "files but no git: Create after review",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Folder verdict: git repo without GitHub remote: create and push history",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "git repo without GitHub remote: create and push history",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Folder verdict: inside another repo: link to the top folder",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "inside another repo: link to the top folder",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Folder verdict: already added as 'x'",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "already added as 'x'",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Folder verdict: Clone from GitHub offered for any folder",
+      "kind": "state",
+      "screen": "Folder verdict",
+      "state": "Clone from GitHub offered for any folder",
+      "source": "brief: Screens (Folder verdict)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "New repo form: default",
+      "kind": "state",
+      "screen": "New repo form",
+      "state": "default",
+      "source": "brief: Screens (New repo form)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "New repo form: name taken on GitHub",
+      "kind": "state",
+      "screen": "New repo form",
+      "state": "name taken on GitHub",
+      "source": "brief: Screens (New repo form)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "New repo form: org picker",
+      "kind": "state",
+      "screen": "New repo form",
+      "state": "org picker",
+      "source": "brief: Screens (New repo form)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "New repo form: starter files open",
+      "kind": "state",
+      "screen": "New repo form",
+      "state": "starter files open",
+      "source": "brief: Screens (New repo form)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "New repo form: public with secret-guard warning",
+      "kind": "state",
+      "screen": "New repo form",
+      "state": "public with secret-guard warning",
+      "source": "brief: Screens (New repo form)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Review and secret guard: clean",
+      "kind": "state",
+      "screen": "Review and secret guard",
+      "state": "clean",
+      "source": "brief: Screens (Review and secret guard)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "Review and secret guard: flagged files",
+      "kind": "state",
+      "screen": "Review and secret guard",
+      "state": "flagged files",
+      "source": "brief: Screens (Review and secret guard)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "Review and secret guard: big file",
+      "kind": "state",
+      "screen": "Review and secret guard",
+      "state": "big file",
+      "source": "brief: Screens (Review and secret guard)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "Review and secret guard: after adding to .gitignore",
+      "kind": "state",
+      "screen": "Review and secret guard",
+      "state": "after adding to .gitignore",
+      "source": "brief: Screens (Review and secret guard)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R26",
+      "text": "Review and secret guard: public repo with stronger warning",
+      "kind": "state",
+      "screen": "Review and secret guard",
+      "state": "public repo with stronger warning",
+      "source": "brief: Screens (Review and secret guard)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R27",
+      "text": "Clone from GitHub: list loading",
+      "kind": "state",
+      "screen": "Clone from GitHub",
+      "state": "list loading",
+      "source": "brief: Screens (Clone from GitHub)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R28",
+      "text": "Clone from GitHub: search results",
+      "kind": "state",
+      "screen": "Clone from GitHub",
+      "state": "search results",
+      "source": "brief: Screens (Clone from GitHub)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R29",
+      "text": "Clone from GitHub: no results",
+      "kind": "state",
+      "screen": "Clone from GitHub",
+      "state": "no results",
+      "source": "brief: Screens (Clone from GitHub)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R30",
+      "text": "Clone from GitHub: pasted URL",
+      "kind": "state",
+      "screen": "Clone from GitHub",
+      "state": "pasted URL",
+      "source": "brief: Screens (Clone from GitHub)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R31",
+      "text": "Clone from GitHub: repo already added",
+      "kind": "state",
+      "screen": "Clone from GitHub",
+      "state": "repo already added",
+      "source": "brief: Screens (Clone from GitHub)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R32",
+      "text": "Progress: running",
+      "kind": "state",
+      "screen": "Progress",
+      "state": "running",
+      "source": "brief: Screens (Progress)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R33",
+      "text": "Progress: step failed with Retry",
+      "kind": "state",
+      "screen": "Progress",
+      "state": "step failed with Retry",
+      "source": "brief: Screens (Progress)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R34",
+      "text": "Progress: resumed after reopening",
+      "kind": "state",
+      "screen": "Progress",
+      "state": "resumed after reopening",
+      "source": "brief: Screens (Progress)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R35",
+      "text": "Progress: done",
+      "kind": "state",
+      "screen": "Progress",
+      "state": "done",
+      "source": "brief: Screens (Progress)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R36",
+      "text": "Kickoff: What are you building? prompt",
+      "kind": "state",
+      "screen": "Kickoff",
+      "state": "What are you building? prompt",
+      "source": "brief: Screens (Kickoff)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R37",
+      "text": "Kickoff: New ticket flow (planner chat, Grill me, board step)",
+      "kind": "state",
+      "screen": "Kickoff",
+      "state": "New ticket flow (planner chat, Grill me, board step)",
+      "source": "brief: Screens (Kickoff)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R38",
+      "text": "Kickoff: run / design / backlog choice",
+      "kind": "state",
+      "screen": "Kickoff",
+      "state": "run / design / backlog choice",
+      "source": "brief: Screens (Kickoff)",
+      "ticket": "T6",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R39",
+      "text": "Folder entries: name, path, is_git, GitHub name, repo_id if added",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R40",
+      "text": "Breadcrumbs, parent and shortcuts (Home, last repo folder, parents of other repos)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R41",
+      "text": "Folder verdict (ready, empty, files_no_git, git_no_remote, inside_repo, added)",
+      "kind": "data",
+      "screen": "Folder verdict",
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R42",
+      "text": "GitHub owners (user and orgs), name availability, repo search results with last push",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R43",
+      "text": "Files to be committed with secret and size flags",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R44",
+      "text": "Job steps with status and error",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R45",
+      "text": "Last owner, visibility and parent folder",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R46",
+      "text": "Browsing and folder creation are refused outside ~ by the server with 403, after resolving symlinks, not just hidden in the UI",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R47",
+      "text": "POST /api/fs/mkdir returns 409 if the name exists and never overwrites",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R48",
+      "text": "Hidden folders only behind the Show hidden toggle",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R49",
+      "text": "Must work on phone and desktop, in light and dark",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R50",
+      "text": "The browser runs on the server because the native picker can't return a full path",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R51",
+      "text": "The path box stays an editable address bar with the current autocomplete",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #6",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R52",
+      "text": "Create and clone run as a resumable job stored per folder, with progress on the bus, retry from the failed step, and no deletion",
+      "kind": "constraint",
+      "screen": "Progress",
+      "state": null,
+      "source": "brief: Constraints #7",
+      "ticket": "T2",
+      "verify": "unit"
+    },
+    {
+      "id": "R53",
+      "text": "New empty repos get no explorer; it runs after the first merged PR",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #8",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R54",
+      "text": "A new repo gets only the default workflow, so Open it in Feature design needs a design workflow seeded when chosen, or the choice hidden",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #9",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R55",
+      "text": "GitHub access goes through the gh transport, with a fake for --fake and tests",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #10",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R56",
+      "text": "CLI: --json with schema, --dry-run, shared exit codes, error: ... next: ... form, regenerated public/agents/cli.md and run SKILL.md",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #11",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R57",
+      "text": "The studio designs the UI; Finish creates the dev tickets, including the server part",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #12",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R58",
+      "text": "Last owner, visibility and parent folder are stored in GlobalSettings",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #13",
+      "ticket": "T1",
+      "verify": "unit"
+    },
+    {
+      "id": "R59",
+      "text": "Any screen · Open ${esc(en.repo_id)}${} → Folder verdict",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f1",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R60",
+      "text": "Any screen · Open ${esc(f.name)} → Folder browser",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f2",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R61",
+      "text": "Any screen · Open it → Folder verdict",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f3",
+      "ticket": "T1",
+      "verify": "e2e"
+    }
+  ]
+}

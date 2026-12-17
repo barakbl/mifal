@@ -1,0 +1,1085 @@
+{
+ "status": "ok",
+ "shots": [
+  {
+   "screen": "New repo form",
+   "state": "default",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-repo-form--default.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "name taken on GitHub",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-repo-form--name-taken-on-github.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "org picker",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-repo-form--org-picker.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "starter files open",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-repo-form--starter-files-open.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "public with secret-guard warning",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-repo-form--public-with-secret-guard-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "default",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-repo-form--default.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "name taken on GitHub",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-repo-form--name-taken-on-github.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "org picker",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-repo-form--org-picker.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "starter files open",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-repo-form--starter-files-open.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "public with secret-guard warning",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-repo-form--public-with-secret-guard-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "default",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-repo-form--default.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "name taken on GitHub",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-repo-form--name-taken-on-github.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "org picker",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-repo-form--org-picker.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "starter files open",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-repo-form--starter-files-open.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "public with secret-guard warning",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-repo-form--public-with-secret-guard-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "default",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-repo-form--default.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "name taken on GitHub",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-repo-form--name-taken-on-github.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "org picker",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-repo-form--org-picker.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "starter files open",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-repo-form--starter-files-open.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New repo form",
+   "state": "public with secret-guard warning",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-repo-form--public-with-secret-guard-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "clean",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review-and-secret-guard--clean.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "flagged files",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review-and-secret-guard--flagged-files.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "big file",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review-and-secret-guard--big-file.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "after adding to .gitignore",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review-and-secret-guard--after-adding-to-gitignore.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "public repo with stronger warning",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review-and-secret-guard--public-repo-with-stronger-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "clean",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review-and-secret-guard--clean.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "flagged files",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review-and-secret-guard--flagged-files.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "big file",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review-and-secret-guard--big-file.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "after adding to .gitignore",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review-and-secret-guard--after-adding-to-gitignore.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "public repo with stronger warning",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review-and-secret-guard--public-repo-with-stronger-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "clean",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review-and-secret-guard--clean.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "flagged files",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review-and-secret-guard--flagged-files.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "big file",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review-and-secret-guard--big-file.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "after adding to .gitignore",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review-and-secret-guard--after-adding-to-gitignore.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "public repo with stronger warning",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review-and-secret-guard--public-repo-with-stronger-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "clean",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review-and-secret-guard--clean.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "flagged files",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review-and-secret-guard--flagged-files.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "big file",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review-and-secret-guard--big-file.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "after adding to .gitignore",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review-and-secret-guard--after-adding-to-gitignore.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review and secret guard",
+   "state": "public repo with stronger warning",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review-and-secret-guard--public-repo-with-stronger-warning.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "list loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "clone-from-github--list-loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "search results",
+   "viewport": "360",
+   "theme": "light",
+   "file": "clone-from-github--search-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "no results",
+   "viewport": "360",
+   "theme": "light",
+   "file": "clone-from-github--no-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "pasted URL",
+   "viewport": "360",
+   "theme": "light",
+   "file": "clone-from-github--pasted-url.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "list loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "clone-from-github--list-loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "search results",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "clone-from-github--search-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "no results",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "clone-from-github--no-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "pasted URL",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "clone-from-github--pasted-url.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "list loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "clone-from-github--list-loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "search results",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "clone-from-github--search-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "no results",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "clone-from-github--no-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "pasted URL",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "clone-from-github--pasted-url.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "list loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "clone-from-github--list-loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "search results",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "clone-from-github--search-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "no results",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "clone-from-github--no-results.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Clone from GitHub",
+   "state": "pasted URL",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "clone-from-github--pasted-url.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "folder with repos and plain folders",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--folder-with-repos-and-plain-folders.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "empty folder",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--empty-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "refused (outside ~)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--refused.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "unreadable",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--unreadable.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "Show hidden on",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--show-hidden-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "long path with overflowing breadcrumbs",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--long-path-with-overflowing-breadcrumbs.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: name exists",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--new-folder-error-name-exists.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: bad name",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-browser--new-folder-error-bad-name.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "folder with repos and plain folders",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--folder-with-repos-and-plain-folders.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "empty folder",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--empty-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "refused (outside ~)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--refused.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "unreadable",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--unreadable.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "Show hidden on",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--show-hidden-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "long path with overflowing breadcrumbs",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--long-path-with-overflowing-breadcrumbs.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: name exists",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--new-folder-error-name-exists.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: bad name",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-browser--new-folder-error-bad-name.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "folder with repos and plain folders",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--folder-with-repos-and-plain-folders.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "empty folder",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--empty-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "refused (outside ~)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--refused.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "unreadable",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--unreadable.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "Show hidden on",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--show-hidden-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "long path with overflowing breadcrumbs",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--long-path-with-overflowing-breadcrumbs.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: name exists",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--new-folder-error-name-exists.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: bad name",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-browser--new-folder-error-bad-name.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--loading.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "folder with repos and plain folders",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--folder-with-repos-and-plain-folders.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "empty folder",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--empty-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "refused (outside ~)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--refused.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "unreadable",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--unreadable.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "Show hidden on",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--show-hidden-on.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "long path with overflowing breadcrumbs",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--long-path-with-overflowing-breadcrumbs.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: name exists",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--new-folder-error-name-exists.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder browser",
+   "state": "New folder error: bad name",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-browser--new-folder-error-bad-name.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "ready git repo with GitHub remote: Add",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--ready-git-repo-with-github-remote-add.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "empty or new folder: Create a new project",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--empty-or-new-folder-create-a-new-project.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "files but no git: Create after review",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--files-but-no-git-create-after-review.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "git repo without GitHub remote: create and push history",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--git-repo-without-github-remote-create-an.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "inside another repo: link to the top folder",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--inside-another-repo-link-to-the-top-fold.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "already added as 'x'",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--already-added-as-x.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "Clone from GitHub offered for any folder",
+   "viewport": "360",
+   "theme": "light",
+   "file": "folder-verdict--clone-from-github-offered-for-any-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "ready git repo with GitHub remote: Add",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--ready-git-repo-with-github-remote-add.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "empty or new folder: Create a new project",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--empty-or-new-folder-create-a-new-project.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "files but no git: Create after review",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--files-but-no-git-create-after-review.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "git repo without GitHub remote: create and push history",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--git-repo-without-github-remote-create-an.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "inside another repo: link to the top folder",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--inside-another-repo-link-to-the-top-fold.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "already added as 'x'",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--already-added-as-x.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "Clone from GitHub offered for any folder",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "folder-verdict--clone-from-github-offered-for-any-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "ready git repo with GitHub remote: Add",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--ready-git-repo-with-github-remote-add.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "empty or new folder: Create a new project",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--empty-or-new-folder-create-a-new-project.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "files but no git: Create after review",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--files-but-no-git-create-after-review.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "git repo without GitHub remote: create and push history",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--git-repo-without-github-remote-create-an.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "inside another repo: link to the top folder",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--inside-another-repo-link-to-the-top-fold.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "already added as 'x'",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--already-added-as-x.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "Clone from GitHub offered for any folder",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "folder-verdict--clone-from-github-offered-for-any-folder.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "ready git repo with GitHub remote: Add",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--ready-git-repo-with-github-remote-add.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "empty or new folder: Create a new project",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--empty-or-new-folder-create-a-new-project.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "files but no git: Create after review",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--files-but-no-git-create-after-review.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "git repo without GitHub remote: create and push history",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--git-repo-without-github-remote-create-an.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "inside another repo: link to the top folder",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--inside-another-repo-link-to-the-top-fold.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "already added as 'x'",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--already-added-as-x.png",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Folder verdict",
+   "state": "Clone from GitHub offered for any folder",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "folder-verdict--clone-from-github-offered-for-any-folder.png",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}

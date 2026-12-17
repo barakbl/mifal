@@ -1,0 +1,56 @@
+[
+ {
+  "id": "f1",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#open-repo",
+    "label": "Open ${esc(en.repo_id)}${}"
+   }
+  },
+  "to": {
+   "screen": "Folder verdict",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found in the demo's code, but the walk did not reach it; available on every screen"
+ },
+ {
+  "id": "f2",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "Open ${esc(f.name)}"
+   }
+  },
+  "to": {
+   "screen": "Folder browser",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found in the demo's code, but the walk did not reach it; available on every screen"
+ },
+ {
+  "id": "f3",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "Open it"
+   }
+  },
+  "to": {
+   "screen": "Folder verdict",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found in the demo's code, but the walk did not reach it; available on every screen"
+ }
+]
