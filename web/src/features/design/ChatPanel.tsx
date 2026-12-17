@@ -57,8 +57,8 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   onSend: (text: string, done: () => void, bring?: string) => void
   /** the other built options of this round: a message can bring an idea over from one of them */
   bringChoices?: { id: string; label: string }[]
-  /** why nothing can be changed here, when it is not just an old version */
-  blocked?: 'needsPick' | 'archived' | 'noVersion'
+  /** why nothing can be changed here, when it is not just an old version (`pickFirst`: the studio's chat, no option picked) */
+  blocked?: 'needsPick' | 'pickFirst' | 'archived' | 'noVersion'
   /** example prompts shown while the chat is empty; a click sends one */
   prompts?: string[]
   /** "Add to changes" on suggestion `index` of an assistant message, with the line as edited */
@@ -144,7 +144,8 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
         </div>
       ) : (
         <p data-testid="chat-blocked" className="text-xs text-muted-foreground">
-          {blocked === 'noVersion' ? 'Chat opens once an option is built.' : blocked === 'needsPick' ? 'Pick this option to chat and pin.' : blocked === 'archived' ? 'Earlier round: view only.' : 'Chat about the latest version to change it.'}
+          {blocked === 'noVersion' ? 'Chat opens once an option is built.' : blocked === 'needsPick' ? 'Pick this option to chat and pin.'
+            : blocked === 'pickFirst' ? 'Pick one of the options to chat: the chat is about the picked one.' : blocked === 'archived' ? 'Earlier round: view only.' : 'Chat about the latest version to change it.'}
         </p>
       )}
     </section>

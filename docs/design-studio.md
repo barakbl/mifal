@@ -758,8 +758,10 @@ On a phone it is a "Chat" button that opens a bottom sheet (the focus view keeps
 what the chat knows: the step, `screen · state` and the inspected element. An empty chat shows example prompts for the step; while the
 agent answers a three-dot bubble shows; a suggested change has a header, "Add to changes" and "Edit first". Nothing joins the changes
 list without the click. The chat endpoints are per option version, so before an option is built (Brief, Options) the dock shows the
-prompts with the input off: "Chat opens once an option is built." The Finish checklist items (`a.cl-item[data-action="nav"]`) still
-open their step, for example the Brief.
+prompts with the input off: "Chat opens once an option is built." With several built options the studio page's chat is about the
+picked one; until one is picked the input is off: "Pick one of the options to chat: the chat is about the picked one." As in the
+focus view, a message can **bring an idea over** from another built option of the round (the "Bring from" select; `bring_from`, see
+Bring over). The Finish checklist items (`a.cl-item[data-action="nav"]`) still open their step, for example the Brief.
 
 ## Options and Build step content
 

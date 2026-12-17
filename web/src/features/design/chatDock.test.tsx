@@ -113,6 +113,38 @@ describe('the chat dock on the studio page', () => {
     await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v1', text, undefined, undefined))
   })
 
+  const threeOptions = (picked: string | null) => ({
+    rounds: [{
+      n: 1, brief_sha: 's', options: ['a', 'b', 'c'].map((id) => ({ id, name: `Name ${id}`, direction: `Direction ${id}`, round: 1 })),
+    }],
+    current: 1, picked, brief_changed: false, build_cap_usd: 5,
+  })
+  const threeBuilt = studio({ options: [{ id: 'a', versions: ['v1'] }, { id: 'b', versions: ['v1'] }, { id: 'c', versions: ['v1'] }] })
+
+  it('brings an idea over from another built option, as the focus view does', async () => {
+    m.getDesign.mockResolvedValue(threeBuilt)
+    m.getOptionsPlan.mockResolvedValue(threeOptions('a'))
+    m.sendDesignChat.mockResolvedValue({ messages: [{ id: 'm1', role: 'user', text: 'x' }], paused: false })
+    const user = userEvent.setup()
+    renderPage()
+    const bring = await screen.findByTestId('bring-select')
+    // the picked option is the one the chat is about: only the others can be brought over
+    expect([...bring.querySelectorAll('option')].map((o) => o.value).filter(Boolean)).toEqual(['b', 'c'])
+    await user.selectOptions(bring, 'c')
+    await user.type(screen.getByTestId('chat-input'), 'Show the CLI commands like C')
+    await user.click(screen.getByTestId('chat-send'))
+    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'Show the CLI commands like C', { option: 'c' }, undefined))
+  })
+
+  it('says to pick an option while several are built and none is picked', async () => {
+    m.getDesign.mockResolvedValue(threeBuilt)
+    m.getOptionsPlan.mockResolvedValue(threeOptions(null))
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('chat-blocked')).toHaveTextContent('Pick one of the options to chat'))
+    expect(screen.queryByTestId('chat-input')).toBeNull()
+    expect(screen.queryByTestId('bring-select')).toBeNull()
+  })
+
   it('shows an answer with a suggested change, "Add to changes" and "Edit first"', async () => {
     m.getDesign.mockResolvedValue(studio({ options: [{ id: 'a', versions: ['v1'] }] }))
     m.getDesignChat.mockResolvedValue({

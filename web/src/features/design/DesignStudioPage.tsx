@@ -32,7 +32,7 @@ import { ApproveGrid } from './ApproveGrid'
 import { Tour, TourButton } from './Tour'
 import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
 import { useAddSuggestion, useBrief, useCloseDesign, useDesign, useDesignChat, useFinishGate, useOptionsPlan, usePickOption, usePins, useScreens, useSendChat } from './hooks'
-import { activeOptions, optionJobState, planFromState } from './options'
+import { activeOptions, bringChoices, optionJobState, planFromState } from './options'
 import { BudgetBar, RaiseBudgetDialog } from './BudgetBar'
 import { FinishChecklist } from './FinishChecklist'
 import { StudioStepper } from './StudioStepper'
@@ -136,10 +136,12 @@ function StepHeading({ step }: { step: StepId }) {
 
 /**
  * The chat dock of the studio: on every step. The chat is about one version of an option, so before one is built (Brief,
- * Options) the dock shows its example prompts with the input off and says why.
+ * Options) the dock shows its example prompts with the input off and says why. `bring` are the other built options of the
+ * round, so a message can bring an idea over from one of them, as in the focus view.
  */
-function StudioChat({ number, option, version, step, screen, state, busy, needsPick }: {
+function StudioChat({ number, option, version, step, screen, state, busy, needsPick, bring }: {
   number: number; option: string | null; version: string; step: StepId; screen: string; state: string; busy: boolean; needsPick: boolean
+  bring: { id: string; label: string }[]
 }) {
   const has = option !== null && version !== ''
   const chat = useDesignChat(number, option ?? '', version, has)
@@ -161,8 +163,8 @@ function StudioChat({ number, option, version, step, screen, state, busy, needsP
         className="border-0 p-0 [&_[role=log]]:max-h-[35dvh]"
         messages={messages} loading={has && chat.isPending} error={chat.isError ? (chat.error instanceof Error ? chat.error.message : 'Could not load the chat') : null}
         editable={has && !busy && !needsPick} sending={send.isPending} paused={chat.data?.paused ?? false}
-        blocked={needsPick ? 'needsPick' : has ? undefined : 'noVersion'} prompts={promptsFor(step)}
-        onSend={(text, done) => send.mutate({ text }, { onSuccess: done })}
+        blocked={needsPick ? 'pickFirst' : has ? undefined : 'noVersion'} prompts={promptsFor(step)}
+        bringChoices={bring} onSend={(text, done, from) => send.mutate({ text, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: done })}
         onAddSuggestion={add} addingSuggestion={addSuggestion.isPending}
       />
     </ChatDock>
@@ -397,6 +399,7 @@ export default function DesignStudioPage() {
               <StudioChat
                 number={number} option={gateOption} version={latest} step={shown} screen={params.get('screen') ?? ''} state={params.get('state') ?? ''}
                 busy={input.busy} needsPick={needsPick}
+                bring={gateOption === null ? [] : bringChoices(plan.data ?? undefined, gateOption, new Set(builtIds))}
               />
             </div>
           )}
