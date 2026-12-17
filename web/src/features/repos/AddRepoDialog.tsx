@@ -9,11 +9,15 @@ import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { REPO_ID_RE } from '@/lib/api/types'
+import { REPO_ID_RE, type FolderVerdict, type FolderVerdictKind, type RepoJobKind } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FolderBrowser } from './browser/FolderBrowser'
-import { isAddable } from './lib'
+import { CloneStep } from './create/CloneStep'
+import { CreateFlow, startErrorText } from './create/CreateFlow'
+import { JobProgress } from './create/JobProgress'
+import { jobKindOf } from './create/lib'
+import { isAddable, tildify } from './lib'
 import { InspectionCard, PathField, usePathInspection } from './PathField'
 
 interface AddRepoDialogState {
@@ -35,7 +39,15 @@ export function validateRepoId(id: string): string | null {
   return null
 }
 
-function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; browsing: boolean; setBrowsing: (b: boolean) => void }) {
+/** What the dialog shows. `form` is the path field; the rest start from the folder browser. */
+export type AddRepoView =
+  | { name: 'form' }
+  | { name: 'browse' }
+  | { name: 'create'; kind: RepoJobKind; path: string; display: string }
+  | { name: 'clone'; path: string; display: string; empty: boolean }
+  | { name: 'progress'; path: string; resumed: boolean }
+
+function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: AddRepoView; setView: (v: AddRepoView) => void }) {
   const autoFocusOk = useAutoFocus()
   const uid = useId()
   const qc = useQueryClient()
@@ -45,6 +57,8 @@ function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; 
   const [name, setName] = useState<string | null>(null)
   const [explore, setExplore] = useState(true)
   const [serverError, setServerError] = useState<string | null>(null)
+  const [browseAt, setBrowseAt] = useState('')
+  const [cloneError, setCloneError] = useState<string | null>(null)
 
   const state = usePathInspection(path)
   const insp = state.inspection
@@ -73,16 +87,68 @@ function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; 
     add.mutate()
   }
 
-  if (browsing) {
+  /** The folder the browser was looking at: its verdict is cached, so no new request. */
+  const folderOf = (p: string) => {
+    const v = qc.getQueryData<FolderVerdict>(qk.fsVerdict(p))
+    return { display: v?.display ?? tildify(p), empty: v?.verdict === 'empty' }
+  }
+  /** A job already going (or failed) for the folder comes back instead of a new form (R34). */
+  const resumeOr = async (p: string, otherwise: () => void) => {
+    const job = await qc.fetchQuery({ queryKey: qk.repoJob(p), queryFn: () => api.getRepoJob(p), staleTime: 0 }).catch(() => null)
+    if (job && job.state !== 'done') setView({ name: 'progress', path: p, resumed: true })
+    else otherwise()
+  }
+  const cloneStart = useMutation({
+    mutationFn: ({ path: p, full, into }: { path: string; full: string; into: boolean }) =>
+      api.startRepoJob({
+        kind: 'clone', path: p, name: full.split('/')[1] ?? full, owner: full.split('/')[0] ?? '', visibility: 'private',
+        description: '', starter: { readme: false, gitignore: 'None', license: 'None' }, clone: full, into_new_folder: into,
+      }),
+    onSuccess: (job, v) => { qc.setQueryData(qk.repoJob(v.path), job); setView({ name: 'progress', path: v.path, resumed: false }) },
+    onError: (e) => setCloneError(startErrorText(e)),
+  })
+
+  if (view.name === 'browse') {
     return (
       <FolderBrowser
-        initialPath={path.trim()}
-        onBack={() => setBrowsing(false)}
+        initialPath={browseAt || path.trim()}
+        onBack={() => setView({ name: 'form' })}
         onNavigate={onClose}
-        onChoose={(display) => { setPath(display); setServerError(null); setBrowsing(false) }}
+        onChoose={(display) => { setPath(display); setServerError(null); setView({ name: 'form' }) }}
+        onCreate={(kind: FolderVerdictKind, p: string) => {
+          const k = jobKindOf(kind)
+          if (!k) return
+          const f = folderOf(p)
+          setBrowseAt(f.display)
+          void resumeOr(p, () => setView({ name: 'create', kind: k, path: p, display: f.display }))
+        }}
+        onClone={(p) => {
+          const f = folderOf(p)
+          setBrowseAt(f.display)
+          setCloneError(null)
+          void resumeOr(p, () => setView({ name: 'clone', path: p, display: f.display, empty: f.empty }))
+        }}
       />
     )
   }
+  const backToBrowser = () => setView({ name: 'browse' })
+  if (view.name === 'create') {
+    return <CreateFlow kind={view.kind} path={view.path} display={view.display} onBack={backToBrowser} onStarted={() => setView({ name: 'progress', path: view.path, resumed: false })} />
+  }
+  if (view.name === 'clone') {
+    return (
+      <CloneStep
+        display={view.display}
+        empty={view.empty}
+        onBack={backToBrowser}
+        onNavigate={onClose}
+        starting={cloneStart.isPending}
+        error={cloneError}
+        onClone={(full, into) => { setCloneError(null); cloneStart.mutate({ path: view.path, full, into }) }}
+      />
+    )
+  }
+  if (view.name === 'progress') return <JobProgress path={view.path} resumed={view.resumed} onNavigate={onClose} />
 
   const label = 'text-sm font-medium'
   return (
@@ -99,7 +165,7 @@ function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; 
               onChange={(v) => { setPath(v); setServerError(null) }}
             />
           </div>
-          <Button type="button" variant="outline" data-testid="add-repo-browse" onClick={() => setBrowsing(true)} className="h-10 shrink-0 md:h-9 pointer-coarse:h-11">
+          <Button type="button" variant="outline" data-testid="add-repo-browse" onClick={() => setView({ name: 'browse' })} className="h-10 shrink-0 md:h-9 pointer-coarse:h-11">
             <FolderSearchIcon aria-hidden />Browse…
           </Button>
         </div>
@@ -174,20 +240,29 @@ function AddRepoForm({ onClose, browsing, setBrowsing }: { onClose: () => void; 
   )
 }
 
+const VIEW_TEXT: Record<AddRepoView['name'], { title: string; description: string }> = {
+  form: { title: 'Add a repo', description: 'Point mifal at a local git repository. Its files stay where they are.' },
+  browse: { title: 'Choose a folder', description: 'Browse the folders under your home folder.' },
+  create: { title: 'Create a repo', description: 'Create the GitHub repo and add it to mifal.' },
+  clone: { title: 'Clone from GitHub', description: 'Pick a repo to clone and add to mifal.' },
+  progress: { title: 'Your repo', description: 'Each step is kept, so a failed one can be retried.' },
+}
+
 /** Mounted once in RootLayout; open it with `useAddRepoDialog.getState().open()`. */
 export function AddRepoDialog() {
   const { isOpen, close } = useAddRepoDialog()
-  const [browsing, setBrowsing] = useState(false)
-  useEffect(() => { if (!isOpen) setBrowsing(false) }, [isOpen])
+  const [view, setView] = useState<AddRepoView>({ name: 'form' })
+  useEffect(() => { if (!isOpen) setView({ name: 'form' }) }, [isOpen])
+  const text = VIEW_TEXT[view.name]
   return (
     <ResponsiveModal
       open={isOpen}
       onOpenChange={(o) => !o && close()}
-      title={browsing ? 'Choose a folder' : 'Add a repo'}
-      description={browsing ? 'Browse the folders under your home folder.' : 'Point mifal at a local git repository. Its files stay where they are.'}
-      wide={browsing}
+      title={text.title}
+      description={text.description}
+      wide={view.name !== 'form'}
     >
-      <AddRepoForm onClose={close} browsing={browsing} setBrowsing={setBrowsing} />
+      <AddRepoForm onClose={close} view={view} setView={setView} />
     </ResponsiveModal>
   )
 }

@@ -85,6 +85,10 @@ export interface GlobalSettings {
   node_name: string
   /** issue authors (GitHub login or email) whose Ready tasks a node takes by itself */
   auto_take_authors: string[]
+  /** the Add repo dialog starts with the last used owner, visibility and parent folder */
+  add_repo_owner?: string
+  add_repo_visibility?: 'private' | 'public'
+  add_repo_parent?: string
 }
 
 export interface ChatSettings {
