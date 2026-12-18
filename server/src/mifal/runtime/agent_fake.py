@@ -961,6 +961,22 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
                 {"title": f"{title}: part two", "summary": "The second part.", "acceptance": ["Part two works"], "context": "", "blocked_by": [0]},
             ],
         }
+    if "The `ground-it` skill" in req.prompt or "started the `ground-it` skill" in req.prompt:
+        em = re.search(r"\[fake:exists=([^\]\s]+)\]", req.prompt)
+        path = em.group(1) if em else "server/src/mifal/skills.py"
+        today = datetime.now(timezone.utc).date().isoformat()
+        return {
+            "board_ops": ops,
+            "reply": f"Found that this already exists in {path}; narrowed the ask to what is missing.",
+            "proposal": {
+                "title": title,
+                "summary": f"Fake grounded summary for: {title}.",
+                "acceptance": ["A test checks the new behaviour", "The existing behaviour in the file above is unchanged",
+                               "Out of scope: anything not named above"],
+                "context": f"**Already exists**\n- `{path}`: the repo already does part of this ask.\n\n"
+                           f"**Facts from the code ({today})**\n- `{path}` holds the code the change touches.",
+            },
+        }
     return {
         "board_ops": ops,
         "reply": "I tidied the title and added acceptance criteria. Please check them.",

@@ -65,7 +65,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
 otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
-outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off; Good, bad & ugly is seeded as approved with `ReadRepo` and On globally; Premortem is seeded as approved with `ReadRepo` and `ReadBrain` and On for the `ticket` chat.
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off; Good, bad & ugly is seeded as approved with `ReadRepo` and On globally; Premortem is seeded as approved with `ReadRepo` and `ReadBrain` and On for the `ticket` chat. Ground it is seeded as approved with `ReadRepo` and `ReadBrain`, On for the `ticket` chat type.
 
 ## Snapshots and pins
 
@@ -264,6 +264,25 @@ the scoring ticket (#1051) reads the table. Ground it's Triage path (#1048) can 
 
 Under `scripts/dev.sh --fake` the fake agent returns three valid risks (`[fake:bad-sign]` in the chat makes the first answer
 invalid, to see the retry).
+
+### Ground it
+
+The built-in skill **Ground it** (`ground-it`, `seeds/skills/ground-it/SKILL.md`, `source_kind=builtin`, icon `search`)
+turns a ticket draft into one the Planner can't misread. It is seeded approved with `ReadRepo` and `ReadBrain`, budget
+$1 a turn, effort `medium`, and a global rule On for the `ticket` chat type (a removed rule stays removed), so it shows
+as a button in the ticket chat. A turn keeps the chat's output contract, so the result is the usual proposal with Apply.
+The person keeps the intent; the skill adds what the code says:
+
+- **Already exists** (first in `context`, only when true): what the repo already does of the ask, with file and function.
+- **Facts from the code (date)**: the files, functions, endpoints, settings and docs the change touches, dated because
+  facts go stale while a ticket waits. Each fact names its file; one that could not be checked is left out.
+- **Decided before**: the brain's decision notes that apply, so the Planner does not reopen them.
+- **Acceptance** rewritten so a test or a look can check each criterion, plus an **Out of scope** line.
+- **`split`** only for differently scoped parts (server before UI).
+
+It does not design the solution or choose between approaches the draft leaves open: it asks, at most 2 questions, as the
+chat's question cards. The reply says in 2 or 3 lines what changed and why. Under `scripts/dev.sh --fake` the fake agent
+answers with an "Already exists" proposal (the file comes from a `[fake:exists=<path>]` marker in the chat).
 
 ## Built-ins on skills-hub.ai
 
