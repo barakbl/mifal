@@ -229,8 +229,8 @@ class SkillUsageReport(BaseModel):
 SKILL_CHAT_TYPES: tuple[str, ...] = ("run", "ticket", "workflow", "telegram", "followups")
 
 
-#: the fixed list of extra tools a skill can ask for; ReadRepo = read-only access to the repo
-SKILL_EXTRA_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch", "ReadRepo")
+#: the fixed list of extra tools a skill can ask for; ReadRepo = read-only access to the repo; ReadBrain = the repo's brain notes and search
+SKILL_EXTRA_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch", "ReadRepo", "ReadBrain")
 
 
 SkillScope = Literal["global", "repo", "chat"]
@@ -239,7 +239,7 @@ SkillScope = Literal["global", "repo", "chat"]
 SkillChatType = Literal["run", "ticket", "workflow", "telegram", "followups"]
 
 
-SkillExtraTool = Literal["WebSearch", "WebFetch", "ReadRepo"]
+SkillExtraTool = Literal["WebSearch", "WebFetch", "ReadRepo", "ReadBrain"]
 
 
 SkillRuleState = Literal["on", "off"]

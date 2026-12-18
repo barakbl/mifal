@@ -60,6 +60,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 | `WebSearch` | search the web |
 | `WebFetch` | fetch a URL |
 | `ReadRepo` | read-only access to the repo |
+| `ReadBrain` | read this repo's brain notes and search them (`mifal brain search`) |
 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
@@ -160,7 +161,7 @@ The New ticket chat, the workflow editor chat, the run chat and the Follow-ups c
   `grill-me` from `seeds/skills/grill-me/`) to `$MIFAL_HOME/skill-scratch/<id>/.claude/skills/<name>/` and runs the agent
   there, so the SDK's project settings are the copied skill and never the repo's own `.claude/`. The dirs the chat read
   before (its run dir) stay readable through `read_dirs`. It adds `Skill` to the chat's tools, plus the extras approved for the
-  skill (`WebSearch`, `WebFetch`, and `ReadRepo` as `Read`/`Grep`/`Glob`). Write tools and `Bash` are never added, `DENIED_TOOLS`
+  skill (`WebSearch`, `WebFetch`, and `ReadRepo` as `Read`/`Grep`/`Glob`). `ReadBrain` adds the brain search command (the one narrow `Bash` pattern the run chat has), `Read`, read access to this repo's notes only (`vault.read_scope`: the repo's notes and the `topics/` shared with it, never another repo's) and the brain section (hub and note menu) at the top of the prompt when the chat does not have it already; with no vault, no repo or no merged note the turn runs without it, never failing. It applies in the ticket, workflow, Follow-ups and run chats and in Telegram skill sessions. Otherwise write tools and `Bash` are never added, `DENIED_TOOLS`
   and the path rules still apply (an approved web tool is lifted from the deny list for that call only), so skill scripts
   do not run. The skill's `model` and `effort` apply when set, otherwise the chat's. `budget_usd` (capped at 5 USD) is the call's
   `max_budget_usd`. The first turn (`resume` false) starts the skill and carries the notes (wrapped as untrusted text); later turns

@@ -101,7 +101,7 @@ describe('Where active tab', () => {
     expect(within(review).getByText('Tidies your notes.')).toBeInTheDocument()
     expect(within(review).getByTestId('skill-risk')).toHaveTextContent('runs run.sh')
     expect(await within(review).findByText('run.sh')).toBeInTheDocument()
-    expect(within(review).getAllByRole('checkbox').map((c) => c.getAttribute('data-testid'))).toEqual(['tool-WebSearch', 'tool-WebFetch', 'tool-ReadRepo'])
+    expect(within(review).getAllByRole('checkbox').map((c) => c.getAttribute('data-testid'))).toEqual(['tool-WebSearch', 'tool-WebFetch', 'tool-ReadRepo', 'tool-ReadBrain'])
     await userEvent.click(within(review).getByTestId('tool-WebFetch'))
     await userEvent.click(within(review).getByTestId('review-approve'))
     await waitFor(() => expect(m.approveSkill).toHaveBeenCalledWith('tidy', { allowed_tools: ['WebFetch'], version: 1 }))

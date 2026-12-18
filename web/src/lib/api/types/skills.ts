@@ -69,8 +69,8 @@ export const MAX_SKILL_BUDGET_USD = 5
 // ---- skill scopes (docs/skills.md)
 export const SKILL_CHAT_TYPES = ['run', 'ticket', 'workflow', 'telegram', 'followups'] as const
 export type SkillChatType = (typeof SKILL_CHAT_TYPES)[number]
-/** the fixed list of extra tools a skill can ask for; ReadRepo = read-only repo */
-export const SKILL_EXTRA_TOOLS = ['WebSearch', 'WebFetch', 'ReadRepo'] as const
+/** the fixed list of extra tools a skill can ask for; ReadRepo = read-only repo, ReadBrain = the repo's brain notes */
+export const SKILL_EXTRA_TOOLS = ['WebSearch', 'WebFetch', 'ReadRepo', 'ReadBrain'] as const
 export type SkillExtraTool = (typeof SKILL_EXTRA_TOOLS)[number]
 export type SkillScope = 'global' | 'repo' | 'chat'
 export type SkillRuleState = 'on' | 'off'
