@@ -6,6 +6,7 @@ import { CheckIcon, CircleAlertIcon, CrosshairIcon, MessageSquareIcon, SparklesI
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import type { Pin, ReviewComment, ReviewImport } from '@/lib/api/types'
 import { STATUS_LABEL, validReason } from './pins'
 
@@ -31,6 +32,7 @@ function Change({ pin, comments, unresolved, editable, busy, refining, onApprove
   pin: Pin; comments: ReviewComment[]; unresolved: Set<string>; editable: boolean; busy: boolean; refining: boolean
   onApprove: () => void; onDecline: (reason: string) => void; onRefine: (text: string) => void; onShow: () => void
 }) {
+  const autoFocusOk = useAutoFocus()
   const [mode, setMode] = useState<'decline' | 'refine' | null>(null)
   const [reason, setReason] = useState('')
   const [reply, setReply] = useState('')
@@ -67,7 +69,7 @@ function Change({ pin, comments, unresolved, editable, busy, refining, onApprove
         <div className="space-y-2">
           <label htmlFor={`fb-why-${pin.id}`} className="text-xs font-medium">Why decline it? One line.</label>
           <Input
-            id={`fb-why-${pin.id}`} data-testid={`fb-reason-${pin.id}`} autoFocus value={reason} maxLength={200} className="max-md:h-11"
+            id={`fb-why-${pin.id}`} data-testid={`fb-reason-${pin.id}`} autoFocus={autoFocusOk} value={reason} maxLength={200} className="max-md:h-11"
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="flex justify-end gap-2">
@@ -83,7 +85,7 @@ function Change({ pin, comments, unresolved, editable, busy, refining, onApprove
         <div className="space-y-2">
           <label htmlFor={`fb-reply-${pin.id}`} className="text-xs font-medium">What should it say instead?</label>
           <Textarea
-            id={`fb-reply-${pin.id}`} data-testid={`fb-reply-${pin.id}`} autoFocus rows={3} value={reply} maxLength={2000}
+            id={`fb-reply-${pin.id}`} data-testid={`fb-reply-${pin.id}`} autoFocus={autoFocusOk} rows={3} value={reply} maxLength={2000}
             onChange={(e) => setReply(e.target.value)}
           />
           <div className="flex justify-end gap-2">
