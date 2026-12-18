@@ -32,7 +32,7 @@ const job = (status: AddJob['status']): AddJob => ({
 
 beforeEach(() => {
   vi.resetAllMocks()
-  stubMatchMedia()
+  stubMatchMedia(true) // the phone layout: the form and the single-list browser
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null, running_total: 0, max_concurrent_total: 5 })
   m.completePath.mockResolvedValue({ prefix: '', entries: [] })
   m.browseFolder.mockResolvedValue({

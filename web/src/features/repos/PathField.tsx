@@ -57,10 +57,12 @@ interface PathFieldProps {
   placeholder?: string
   /** data-testid of the input */
   testId?: string
+  /** a suggestion was picked (Enter or click), not only completed: the value is final */
+  onPick?: (v: string) => void
 }
 
 /** Path input with live directory autocomplete (↑↓ move, Tab/→ complete + "/", Enter pick, Esc close). */
-export function PathField({ value, onChange, id, autoFocus, invalid, describedBy, placeholder = '~/dev/my-project', testId }: PathFieldProps) {
+export function PathField({ value, onChange, id, autoFocus, invalid, describedBy, placeholder = '~/dev/my-project', testId, onPick }: PathFieldProps) {
   const autoFocusOk = useAutoFocus()
   const uid = useId()
   const listId = `${uid}-list`
@@ -103,8 +105,10 @@ export function PathField({ value, onChange, id, autoFocus, invalid, describedBy
     setActive(0)
   }
   const pick = (e: PathEntry) => {
-    onChange((e.display || e.path).replace(/(.)\/$/, '$1'))
+    const v = (e.display || e.path).replace(/(.)\/$/, '$1')
+    onChange(v)
     setDismissed(true)
+    onPick?.(v)
   }
 
   const onKeyDown = (ev: KeyboardEvent<HTMLInputElement>) => {

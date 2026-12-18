@@ -38,8 +38,9 @@ export function renderApp(ui: React.ReactNode, { path = '/', route = '/' }: { pa
   return { router, qc, ...utils }
 }
 
-export function stubMatchMedia() {
+/** `mobile`: the 767px query matches (the phone layout); by default no query matches (desktop). */
+export function stubMatchMedia(mobile = false) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    matches: mobile && q === '(max-width: 767px)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
   })) as unknown as typeof window.matchMedia
 }

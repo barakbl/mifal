@@ -1,26 +1,28 @@
 import { useEffect, useId, useState } from 'react'
-import { useAutoFocus } from '@/hooks/use-mobile'
+import { useAutoFocus, useIsMobile } from '@/hooks/use-mobile'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { FolderSearchIcon, LoaderCircleIcon } from 'lucide-react'
+import { FolderSearchIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { toast } from 'sonner'
 import { create } from 'zustand'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, HttpError, qk } from '@/lib/api/client'
-import { REPO_ID_RE, type FolderVerdict, type FolderVerdictKind } from '@/lib/api/types'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { api, qk } from '@/lib/api/client'
+import type { FolderVerdict, FolderVerdictKind } from '@/lib/api/types'
 import { repoPath, RepoScope } from '@/lib/repo'
 import { NewTicketDialog } from '@/features/board/NewTicketDialog'
 import { Kickoff } from './create/Kickoff'
 import { cn } from '@/lib/utils'
 import { FolderBrowser } from './browser/FolderBrowser'
+import { FolderWorkspace } from './browser/FolderWorkspace'
 import { CloneStep } from './create/CloneStep'
 import { CreateFlow, startErrorText } from './create/CreateFlow'
 import { JobProgress } from './create/JobProgress'
 import { jobKindOf, type RepoJobKind } from './create/lib'
 import { isAddable, tildify } from './lib'
 import { InspectionCard, PathField, usePathInspection } from './PathField'
+import { useAddRepo, validateRepoId } from './useAddRepo'
 
 interface AddRepoDialogState {
   isOpen: boolean
@@ -34,12 +36,7 @@ export const useAddRepoDialog = create<AddRepoDialogState>((set) => ({
   close: () => set({ isOpen: false }),
 }))
 
-export function validateRepoId(id: string): string | null {
-  if (!id) return 'Enter an id.'
-  if (id.length > 40) return 'At most 40 characters.'
-  if (!REPO_ID_RE.test(id)) return 'Lowercase letters, numbers and dashes; start with a letter or number.'
-  return null
-}
+export { validateRepoId }
 
 /** What the dialog shows. `form` is the path field; the rest start from the folder browser. */
 export type AddRepoView =
@@ -54,14 +51,13 @@ export type AddRepoView =
 
 function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: AddRepoView; setView: (v: AddRepoView) => void }) {
   const autoFocusOk = useAutoFocus()
+  const mobile = useIsMobile()
   const uid = useId()
   const qc = useQueryClient()
-  const navigate = useNavigate()
   const [path, setPath] = useState('')
   const [id, setId] = useState<string | null>(null) // null = follow the suggestion
   const [name, setName] = useState<string | null>(null)
   const [explore, setExplore] = useState(true)
-  const [serverError, setServerError] = useState<string | null>(null)
   const [browseAt, setBrowseAt] = useState('')
   const [cloneError, setCloneError] = useState<string | null>(null)
 
@@ -72,24 +68,12 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
   const idError = id !== null || idValue ? validateRepoId(idValue) : null
   const addable = isAddable(insp) && !validateRepoId(idValue)
 
-  const add = useMutation({
-    mutationFn: () => api.addRepo({ path: insp!.path, id: idValue, name: nameValue.trim() || null, explore }),
-    onSuccess: async (res) => {
-      await qc.invalidateQueries({ queryKey: qk.repos })
-      toast.success(`Added ${res.repo.name}`, {
-        description: [res.explore_run ? 'The explorer is running.' : null, ...res.notes].filter(Boolean).join(' ') || undefined,
-      })
-      onClose()
-      navigate(repoPath(res.repo.id))
-    },
-    onError: (e: Error) => setServerError(e instanceof HttpError && e.status >= 500 ? `Server error: ${e.message}` : e.message),
-  })
-
+  const addRepo = useAddRepo(onClose)
+  const serverError = addRepo.error
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!addable || add.isPending) return
-    setServerError(null)
-    add.mutate()
+    if (!addable || addRepo.pending) return
+    addRepo.add({ path: insp!.path, id: idValue, name: nameValue, explore })
   }
 
   /** The folder the browser was looking at: its verdict is cached, so no new request. */
@@ -109,26 +93,33 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
     onError: (e) => setCloneError(startErrorText(e)),
   })
 
+  const onCreate = (kind: FolderVerdictKind, p: string) => {
+    const k = jobKindOf(kind)
+    if (!k) return
+    const f = folderOf(p)
+    setBrowseAt(f.display)
+    void resumeOr(p, () => setView({ name: 'create', kind: k, path: p, display: f.display }))
+  }
+  const onClone = (p: string) => {
+    const f = folderOf(p)
+    setBrowseAt(f.display)
+    setCloneError(null)
+    void resumeOr(p, () => setView({ name: 'clone', path: p, display: f.display, empty: f.empty }))
+  }
+
+  // desktop: the column workspace is both the path field and the browser
+  if (!mobile && (view.name === 'form' || view.name === 'browse')) {
+    return <FolderWorkspace initialPath={browseAt || path.trim()} onClose={onClose} onNavigate={onClose} onCreate={onCreate} onClone={onClone} />
+  }
   if (view.name === 'browse') {
     return (
       <FolderBrowser
         initialPath={browseAt || path.trim()}
         onBack={() => setView({ name: 'form' })}
         onNavigate={onClose}
-        onChoose={(display) => { setPath(display); setServerError(null); setView({ name: 'form' }) }}
-        onCreate={(kind: FolderVerdictKind, p: string) => {
-          const k = jobKindOf(kind)
-          if (!k) return
-          const f = folderOf(p)
-          setBrowseAt(f.display)
-          void resumeOr(p, () => setView({ name: 'create', kind: k, path: p, display: f.display }))
-        }}
-        onClone={(p) => {
-          const f = folderOf(p)
-          setBrowseAt(f.display)
-          setCloneError(null)
-          void resumeOr(p, () => setView({ name: 'clone', path: p, display: f.display, empty: f.empty }))
-        }}
+        onChoose={(display) => { setPath(display); addRepo.clearError(); setView({ name: 'form' }) }}
+        onCreate={onCreate}
+        onClone={onClone}
       />
     )
   }
@@ -169,7 +160,7 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
               testId="add-repo-path"
               value={path}
               autoFocus={autoFocusOk}
-              onChange={(v) => { setPath(v); setServerError(null) }}
+              onChange={(v) => { setPath(v); addRepo.clearError() }}
             />
           </div>
           <Button type="button" variant="outline" data-testid="add-repo-browse" onClick={() => setView({ name: 'browse' })} className="h-10 shrink-0 md:h-9 pointer-coarse:h-11">
@@ -238,8 +229,8 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button type="button" variant="ghost" className="max-md:h-11" onClick={onClose}>Cancel</Button>
-        <Button type="submit" data-testid="add-repo-submit" disabled={!addable || add.isPending} className="max-md:h-11">
-          {add.isPending && <LoaderCircleIcon className="animate-spin" />}
+        <Button type="submit" data-testid="add-repo-submit" disabled={!addable || addRepo.pending} className="max-md:h-11">
+          {addRepo.pending && <LoaderCircleIcon className="animate-spin" />}
           Add repo
         </Button>
       </div>
@@ -260,21 +251,50 @@ const VIEW_TEXT: Record<AddRepoView['name'], { title: string; description: strin
 /** Mounted once in RootLayout; open it with `useAddRepoDialog.getState().open()`. */
 export function AddRepoDialog() {
   const { isOpen, close } = useAddRepoDialog()
+  const mobile = useIsMobile()
   const [view, setView] = useState<AddRepoView>({ name: 'form' })
   useEffect(() => { if (!isOpen) setView({ name: 'form' }) }, [isOpen])
   const text = VIEW_TEXT[view.name]
   const navigate = useNavigate()
+  const workspace = !mobile && (view.name === 'form' || view.name === 'browse')
   return (
     <>
-    <ResponsiveModal
-      open={isOpen && view.name !== 'ticket'}
-      onOpenChange={(o) => !o && close()}
-      title={text.title}
-      description={text.description}
-      wide={view.name !== 'form'}
-    >
-      <AddRepoForm onClose={close} view={view} setView={setView} />
-    </ResponsiveModal>
+    {mobile ? (
+      <ResponsiveModal
+        open={isOpen && view.name !== 'ticket'}
+        onOpenChange={(o) => !o && close()}
+        title={text.title}
+        description={text.description}
+        wide={view.name !== 'form'}
+      >
+        <AddRepoForm onClose={close} view={view} setView={setView} />
+      </ResponsiveModal>
+    ) : (
+      // desktop: a full-window surface. The workspace has its own header; the other steps get a plain one and a centred column.
+      <Dialog open={isOpen && view.name !== 'ticket'} onOpenChange={(o) => !o && close()}>
+        <DialogContent
+          showCloseButton={false}
+          data-testid="add-repo-surface"
+          className="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
+        >
+          {!workspace && (
+            <div className="flex items-start justify-between gap-4 border-b px-4 py-3">
+              <div className="min-w-0">
+                <DialogTitle className="text-lg font-semibold">{text.title}</DialogTitle>
+                <DialogDescription>{text.description}</DialogDescription>
+              </div>
+              <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={close} className="shrink-0"><XIcon aria-hidden /></Button>
+            </div>
+          )}
+          {/* one stable position for the form: switching to Create or Clone must not remount it (it holds the folder to come back to) */}
+          <div className={workspace ? 'flex min-h-0 flex-1 flex-col' : 'min-h-0 flex-1 overflow-y-auto p-6'}>
+            <div className={workspace ? 'flex min-h-0 flex-1 flex-col' : 'mx-auto w-full max-w-2xl'}>
+              <AddRepoForm onClose={close} view={view} setView={setView} />
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    )}
     {view.name === 'ticket' && (
       <RepoScope repo={view.repo}>
         <NewTicketDialog

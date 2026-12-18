@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { addRepoSurface, browseTo } from './add-repo-helpers'
 import type { AddJob, AddJobStep, AddJobStepId, GitHubOwners, GitHubRepoItem } from '../src/lib/api/types'
 
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
@@ -121,7 +122,7 @@ async function shoot(page: Page, requirement: string, screen: string, state: str
       await page.goto('/')
       await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
       await page.getByTestId('overview-add-repo').click()
-      await expect(page.getByTestId('add-repo-form')).toBeVisible()
+      await expect(addRepoSurface(page)).toBeVisible()
       await reach()
       await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
       const file = `${screen}--${state}/${v.name}-${theme}.png`
@@ -134,8 +135,7 @@ async function shoot(page: Page, requirement: string, screen: string, state: str
 
 /** Type the folder's path, Browse… → enter the folder → press the create / clone button of its verdict. */
 const openFolder = (page: Page, name: string, button: 'create-btn' | 'clone-btn' = 'create-btn') => async () => {
-  await page.getByTestId('add-repo-path').fill(`~/${ROOT_NAME}`)
-  await page.getByTestId('add-repo-browse').click()
+  await browseTo(page, `~/${ROOT_NAME}`)
   await page.locator(`[data-testid="folder-entry"][data-entry="${name}"]`).click()
   await page.getByTestId(button).click()
 }
@@ -150,6 +150,11 @@ test.describe('add repo: create, review, clone, progress', () => {
   test('R17 new repo form: default (last used owner and visibility)', async ({ page, request }) => {
     await setLastChoice(request, 'harbor-tools', 'private')
     await mock(page)
+    // specs run in parallel on one server: the kickoff spec's jobs write the "last used" owner as well, so answer it here
+    await page.route('**/api/add/options', async (route) => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...(await res.json()), owner: 'harbor-tools', visibility: 'private' } })
+    })
     await shoot(page, 'R17', 'new-repo-form', 'default', async () => {
       seed('new-idea')
       await openFolder(page, 'new-idea')()

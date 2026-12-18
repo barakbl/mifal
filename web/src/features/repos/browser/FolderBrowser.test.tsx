@@ -205,6 +205,7 @@ describe('Folder verdict', () => {
 
 describe('Add repo dialog', () => {
   it('Browse… opens the browser; Add fills the path field and keeps autocomplete', async () => {
+    stubMatchMedia(true) // the phone layout: the form with Browse…
     m.inspectPath.mockResolvedValue({ input: '', path: `${HOME}/dev`, exists: true, is_dir: true, is_git: true, git_root: `${HOME}/dev`, github: null, suggested_id: 'dev', suggested_name: 'dev', has_mifal: false, conflict: null, error: null })
     m.folderVerdict.mockResolvedValue(verdict({ verdict: 'ready', is_git: true, github: 'oren/dev' }))
     useAddRepoDialog.setState({ isOpen: true })
