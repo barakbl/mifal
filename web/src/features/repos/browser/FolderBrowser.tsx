@@ -19,12 +19,12 @@ import { useFolderBrowser } from './useFolderBrowser'
 
 const row = 'flex w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 min-h-10 pointer-coarse:min-h-11'
 
-function baseName(display: string): string {
+export function baseName(display: string): string {
   return display === '~' ? '~' : display.split('/').filter(Boolean).pop() ?? display
 }
 
 /** Breadcrumbs; a long path collapses its middle into one "…" button that opens them. */
-function Crumbs({ listing, onGo }: { listing: FolderListing; onGo: (p: string) => void }) {
+export function Crumbs({ listing, onGo, homeIcon }: { listing: Pick<FolderListing, 'breadcrumbs'>; onGo: (p: string) => void; /** the first crumb is the home icon even when it is the only one */ homeIcon?: boolean }) {
   const [open, setOpen] = useState(false)
   const crumbs = listing.breadcrumbs
   const collapse = crumbs.length > 4 && !open
@@ -41,6 +41,8 @@ function Crumbs({ listing, onGo }: { listing: FolderListing; onGo: (p: string) =
               <button type="button" aria-label="Show the folders in between" aria-expanded={open} data-testid="crumbs-more" onClick={() => setOpen(true)} className={btn}>
                 <EllipsisIcon aria-hidden className="size-4" />
               </button>
+            ) : last && homeIcon && i === 0 ? (
+              <HomeIcon aria-label={c.name} aria-current="page" className="mx-1.5 size-4" />
             ) : last ? (
               <Hint text={c.name} className="min-w-0"><span aria-current="page" className="min-w-0 max-w-[14rem] truncate px-1.5 text-sm font-medium">{c.name}</span></Hint>
             ) : (

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { moreItem, rp } from './helpers'
+import { addRepoSurface } from './add-repo-helpers'
 
 test.describe('repo switcher', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop popover; mobile sheet is covered in mobile.spec')
@@ -93,7 +94,7 @@ test.describe('repo switcher', () => {
     await expect(page.getByTestId('repo-switcher')).toContainText('All repos')
     await page.getByTestId('repo-switcher').click()
     await page.getByTestId('repo-switcher-add').click()
-    await expect(page.getByTestId('add-repo-form')).toBeVisible()
+    await expect(addRepoSurface(page)).toBeVisible()
   })
 
   test('⌘K palette has a Repos group that switches repo', async ({ page }) => {

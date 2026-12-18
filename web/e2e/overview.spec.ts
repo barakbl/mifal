@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { ALPHA, BETA } from './global-setup'
 import { api } from './helpers'
+import { addRepoSurface } from './add-repo-helpers'
 
 // Beta issue #8 is owned by this spec.
 
@@ -67,8 +68,8 @@ test.describe('overview', () => {
   test('summary strip and add card are present; the add card opens the add dialog', async ({ page }) => {
     await page.goto('/')
     await page.getByTestId('add-repo-card').click()
-    await expect(page.getByTestId('add-repo-form')).toBeVisible()
+    await expect(addRepoSurface(page)).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(page.getByTestId('add-repo-form')).toBeHidden()
+    await expect(addRepoSurface(page)).toBeHidden()
   })
 })

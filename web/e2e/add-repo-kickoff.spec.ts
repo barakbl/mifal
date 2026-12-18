@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { addRepoSurface, browseTo } from './add-repo-helpers'
 
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
 const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
@@ -32,9 +33,8 @@ async function reachDone(page: Page, request: APIRequestContext) {
   project = `pantry-app-${RUN}-${++made}`
   fs.mkdirSync(path.join(ROOT, project), { recursive: true })
   await page.getByTestId('overview-add-repo').click()
-  await expect(page.getByTestId('add-repo-form')).toBeVisible()
-  await page.getByTestId('add-repo-path').fill(`~/${ROOT_NAME}`)
-  await page.getByTestId('add-repo-browse').click()
+  await expect(addRepoSurface(page)).toBeVisible()
+  await browseTo(page, `~/${ROOT_NAME}`)
   await page.locator(`[data-testid="folder-entry"][data-entry="${project}"]`).click()
   await page.getByTestId('create-btn').click()
   await expect(page.getByTestId('name-free')).toBeVisible()
