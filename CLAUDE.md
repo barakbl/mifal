@@ -14,9 +14,10 @@
 - Never wait with `pgrep -f <pattern>` loops: the pattern matches the waiting shell itself and never ends. Run the
   command in the foreground, or in the background and wait for the tool's completion notice.
 
-To hunt a race: `cd server && PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
-(random delays before threads start and at event-loop turns; `--chaos-seed N` replays). The same file ten times
-without the retry: `scripts/stability.py`. Random order: `-p randomly`.
+To hunt a race: `cd server && PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}" uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
+(random delays before threads start and at event-loop turns; `--chaos-seed N` replays). Add `tests` to `PYTHONPATH`,
+never replace it: a mifal agent's shell keeps its test plugin there, and without it pytest stops with "Error importing
+plugin mifal_agent_tests". The same file ten times without the retry: `scripts/stability.py`. Random order: `-p randomly`.
 
 ## Agent-friendly CLI (docs/cli.md, "Adding a command")
 

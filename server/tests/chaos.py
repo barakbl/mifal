@@ -1,6 +1,6 @@
 """A pytest plugin that hunts a race by delaying the code under test at random (docs/flaky-tests.md, "Hunting a race").
 
-    PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py
+    PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}" uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py
 
 With `--chaos-delay S` (seconds; 0 = off, the default) it sleeps a random 0..S seconds
 - before a started thread begins to run (`threading.Thread.run`), and
