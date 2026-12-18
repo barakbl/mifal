@@ -108,3 +108,17 @@ def test_the_digest_lists_the_reason(vault, tmp_path):
 def test_the_retro_prompt_says_the_same():
     assert "Do not propose" in retro.SYSTEM_PROMPT and "takes" in retro.SYSTEM_PROMPT
     assert set(learning_route.REASONS) <= set(learning_gate.REASONS)
+
+
+def test_add_text_redacts_a_secret_before_it_is_kept(engine):
+    flaky.record_flake(engine, NODE, pr=7, head="a1", run_url="", source="check", now=NOW, excerpt="boom")
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    assert flaky.add_text(engine, NODE, f"flaky, log shows token {secret}")
+    from sqlmodel import Session
+
+    from mifal.db import FlakyTest
+
+    with Session(engine) as s:
+        row = s.get(FlakyTest, NODE)
+    assert secret not in "".join(flaky.agent_notes(row))
+    assert secret not in flaky.fix_ticket_body(row)

@@ -222,7 +222,9 @@ def agent_notes(row: FlakyTest) -> list[str]:
 def add_text(engine: Engine, test_id: str, text: str) -> bool:
     """Keep the text of a retro learning about a test the registry knows, on the row's newest occurrence (it moves no
     count). False when the row or its occurrence is not there, or the text is already kept."""
-    text = " ".join(text.split())[:NOTE_CAP]
+    from .runtime.redact import default_redactor  # local: the row text reaches a GitHub issue, so no secret may sit in it
+
+    text = " ".join(default_redactor().text(text).split())[:NOTE_CAP]
     if not text:
         return False
     with Session(engine, expire_on_commit=False) as s:
@@ -526,7 +528,10 @@ def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> s
         lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]
     notes = agent_notes(row)
     if notes:
-        lines += ["", "## What agents noted", "", *(f"- {n}" for n in notes)]
+        from .runtime.redact import default_redactor
+
+        red = default_redactor()
+        lines += ["", "## What agents noted", "", *(f"- {red.text(n)}" for n in notes)]
     lines += ["", marker_of(row.test_id)]
     return "\n".join(lines)
 
