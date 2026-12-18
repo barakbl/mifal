@@ -1,14 +1,17 @@
 // Publishing a demo version (docs/design-studio.md, "Published demos"). Two things:
 //  1. the package of a version, zipped by mifal's own code and opened from disk (file://) in Chromium: the demo runs under the CSP and the
 //     review bar shows;
-//  2. the Refine step with the studio API stubbed (like design-refine.spec.ts): Publish, Download ZIP, the published state after a fake
-//     publish (publishing, then live with the link), and Unpublish. Nothing here waits on a timer: every step awaits what it shows.
+//  2. the Refine step on the fake backend's own studio data (issue 62): Publish, a real Download ZIP, the published state after a fake
+//     publish (only the site publish and the repo's publish settings are faked: no GitHub Pages in e2e), and Unpublish. Nothing here waits on a timer: every step awaits what it shows.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { noHorizontalScroll, rp } from './helpers'
+import { addFakeIssue, api, createWorkflow, noHorizontalScroll, rp, setActive } from './helpers'
+
+const ISSUE = 62 // belongs to this spec (see global-setup.ts)
+const BRIEF = '# Widget list\n<!-- has-ui: true -->\n\n## Goals\n- Find a widget fast\n\n## Screens\n- **Main screen**: the list\n  - Empty\n  - Error\n'
 
 test.describe('design publish', () => {
   test.skip(({ isMobile }) => isMobile, 'one run on the desktop project; the dialog is checked at 360 px inside it')
@@ -33,90 +36,103 @@ test.describe('design publish', () => {
     expect(errors).toEqual([])
   })
 
-  test('Refine: Publish, Download ZIP, the published state and Unpublish', async ({ page }) => {
-    const ISSUE = 1094
-    const T0 = '2026-12-01T10:00:00Z'
-    const version = (id: string) => ({ id, kind: 'build', from_version: null, job: 'j1', cost_usd: 1, summary: '', unreached: [], shots_checked: true, created_at: T0 })
+  test('Refine on the fake backend: Publish, a real Download ZIP, the published state after a fake publish, Unpublish', async ({ page, request }) => {
+    test.setTimeout(240_000)
+    addFakeIssue(ISSUE, 'Design the widget list', ['enhancement'])
+    const wf = await createWorkflow(request, 'template', 'design', 'alpha', 'design')
+    await setActive(request, wf, 1)
+    await expect.poll(async () => (await request.post(`${api()}/issues/${ISSUE}/move`, { data: { to: 'ready', workflow: wf } })).status(), { timeout: 30_000 }).toBeLessThan(300)
+    await expect.poll(async () => {
+      const res = await request.get(`${api()}/issues/${ISSUE}/design`)
+      return res.ok() ? ((await res.json()) as { status: string }).status : res.status()
+    }, { timeout: 60_000 }).toBe('waiting')
+    const approved = await request.post(`${api()}/issues/${ISSUE}/design/brief/approve`, { data: { markdown: BRIEF, has_ui: true } })
+    expect(approved.status(), await approved.text()).toBeLessThan(300)
+
+    // The studio data is the fake backend's own: a real brief, a real built version, a real package. Only what needs GitHub Pages is
+    // faked: the repo's publish settings (the e2e repo has no public/ folder on main) and the site publish and its states.
     let published: Record<string, unknown>[] = []
-    const posts: unknown[] = []
+    const posts: { option: string; version: string; mode: string }[] = []
     const deletes: string[] = []
-    let polls = 0
-    await page.route(new RegExp(`/api/repos/alpha/publish/settings$`), (route) => route.fulfill({
+    let goLive = false // the test lets the fake publish finish, after it has seen it publishing
+    await page.route(/\/api\/repos\/alpha\/publish\/settings$/, (route) => route.fulfill({
       json: { settings: { mode: 'site', dir: 'public', base_url: 'https://x.github.io/r/' }, effective_mode: 'site', reason: null },
     }))
-    await page.route(new RegExp(`/api/repos/alpha/issues/${ISSUE}/design(/.*)?$`), async (route) => {
-      const p = new URL(route.request().url()).pathname.replace(new RegExp(`^.*/issues/${ISSUE}/design`), '')
+    await page.route(new RegExp(`/api/repos/alpha/issues/${ISSUE}/design/(publish|published.*)$`), async (route) => {
       const method = route.request().method()
-      const json = (body: unknown, status = 200) => route.fulfill({ status, json: body })
+      const p = new URL(route.request().url()).pathname.replace(new RegExp(`^.*/issues/${ISSUE}/design`), '')
       if (p === '/publish' && method === 'POST') {
         const body = route.request().postDataJSON() as { option: string; version: string; mode: string }
         posts.push(body)
-        if (body.mode === 'zip') {
-          return route.fulfill({ status: 200, contentType: 'application/zip', headers: { 'content-disposition': 'attachment; filename="1094-saved-a-v2.zip"' }, body: Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'binary') })
-        }
-        published = [{ option: 'a', version: '2', url: 'https://x.github.io/r/demos/1094-saved/a/2/', state: 'publishing', publish_id: 'p1', error: null, removing: false }]
-        return json({ id: 'p1', issue: 3000, target: 'demos/1094-saved/a/2', url: 'https://x.github.io/r/demos/1094-saved/a/2/' }, 201)
+        if (body.mode === 'zip') return route.fallback() // the real package, zipped by the real server
+        const n = body.version.replace(/^v/, '') // the API lists and targets the number
+        const url = `https://x.github.io/r/demos/${ISSUE}-widget/${body.option}/${n}/`
+        published = [{ option: body.option, version: n, url, state: 'publishing', publish_id: 'p1', error: null, removing: false }]
+        return route.fulfill({ status: 201, json: { id: 'p1', issue: 3000, target: `demos/${ISSUE}-widget/${body.option}/${n}`, url } })
       }
       if (p === '/published' && method === 'GET') {
-        // the fake publish goes live on the second look
-        if (published.length && published[0].state === 'publishing' && ++polls >= 2) published = [{ ...published[0], state: 'live' }]
-        return json({ published, folder_url: 'https://x.github.io/r/demos/1094-saved/' })
+        if (published.length && published[0].state === 'publishing' && goLive) published = [{ ...published[0], state: 'live' }]
+        return route.fulfill({ json: { published, folder_url: `https://x.github.io/r/demos/${ISSUE}-widget/` } })
       }
       if (p.startsWith('/published/') && method === 'DELETE') {
         deletes.push(p)
         published = published.map((x) => ({ ...x, removing: true }))
-        return json({ ids: ['p2', 'p3'] }, 202)
+        return route.fulfill({ status: 202, json: { ids: ['p2', 'p3'] } })
       }
-      if (p === '') {
-        return json({ ticket: String(ISSUE), seq: 1, status: 'waiting', stage: 'Design studio', title: 'Saved searches', body: '', budget_usd: 5, spent_usd: 1, remaining_usd: 4, paused: false, jobs: [], options: [{ id: 'a', versions: ['v1', 'v2'] }] })
-      }
-      if (p === '/brief') return json({ markdown: '# Saved searches\n<!-- has-ui: true -->\n\n## Screens\n- **Board**: the list\n  - Default\n', has_ui: true, approved: true, comment_url: null, demos_exist: true })
-      if (p === '/options') return json({ rounds: [{ n: 1, brief_sha: 'x', options: [{ id: 'a', name: 'Side panel', direction: 'A panel', round: 1 }] }], current: 1, picked: 'a', brief_changed: false, build_cap_usd: 5 })
-      if (p.endsWith('/screens')) return json({ screens: [], version: 'v2' })
-      if (p.endsWith('/finish-gate')) return json({ can_finish: false, review_version: 'v2', blockers: [], carried: 0, missing_shots: [], open_questions: 0, unapproved: [] })
-      if (p.endsWith('/pins')) return json([])
-      if (p.endsWith('/review')) return json({ review: null, findings: [], gate: { can_finish: false, review_version: null, blockers: [] }, shots: { status: 'ok', error: '', shots: [], made_at: T0 }, auto: true })
-      if (p.endsWith('/screenshots')) return json({ status: 'ok', error: '', shots: [], made_at: T0 })
-      if (/\/options\/a$/.test(p)) return json({ id: 'a', versions: [version('v1'), version('v2')], building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0 })
-      if (p.endsWith('/chat')) return json({ messages: [], paused: false })
-      if (p.includes('/demo/')) return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Demo</title><p>demo</p>' })
-      return route.fulfill({ status: 404, json: { detail: 'not stubbed' } })
+      return route.fallback()
     })
+
+    await page.goto(rp(`/design/${ISSUE}`))
+    await page.getByTestId('count-1').click()
+    await page.getByTestId('propose-directions').click()
+    await expect(page.getByLabel('Option 1 name')).not.toHaveValue('')
+    await page.getByTestId('build-options').click()
+    await expect(page.getByTestId('demo-frame')).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByTestId('design-working')).toHaveCount(0, { timeout: 90_000 })
 
     await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await page.getByTestId('publish-open').click()
     const dialog = page.getByTestId('publish-dialog')
     await expect(dialog).toBeVisible()
-    await expect(page.getByTestId('publish-version')).toHaveValue('v2')
+    await expect(page.getByTestId('publish-version')).toHaveValue('v1')
     await expect(page.getByTestId('publish-warning')).toContainText('Anyone with the link can open it.')
 
-    // Download ZIP
+    // Download ZIP: the real package of the fake-built version
     const download = page.waitForEvent('download')
     await page.getByTestId('publish-zip').click()
-    expect((await download).suggestedFilename()).toBe('1094-saved-a-v2.zip')
-    expect(posts).toContainEqual({ option: 'a', version: 'v2', mode: 'zip' })
+    const file = await download
+    expect(file.suggestedFilename()).toMatch(/-a-v1\.zip$/)
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mifal-dl-zip-'))
+    const zip = path.join(dir, 'demo.zip')
+    await file.saveAs(zip)
+    const listing = execFileSync('unzip', ['-Z1', zip]).toString().split('\n')
+    expect(listing).toContain('index.html')
+    expect(listing.some((f) => f.endsWith('kit.js'))).toBe(true)
+    expect(listing.some((f) => f.endsWith('pin.js'))).toBe(false)
+    expect(posts).toContainEqual({ option: 'a', version: 'v1', mode: 'zip' })
 
     // Publish to the site: publishing, then live with the link
     await page.getByTestId('publish-site').click()
     const status = dialog.getByTestId('publish-status')
     await expect(status).toHaveAttribute('data-state', 'publishing')
+    goLive = true
     await expect(status).toHaveAttribute('data-state', 'live', { timeout: 20_000 })
-    await expect(dialog.getByTestId('publish-link')).toHaveAttribute('href', 'https://x.github.io/r/demos/1094-saved/a/2/')
+    await expect(dialog.getByTestId('publish-link')).toHaveAttribute('href', `https://x.github.io/r/demos/${ISSUE}-widget/a/1/`)
     await expect(dialog.getByTestId('copy-link')).toBeVisible()
-    expect(posts).toContainEqual({ option: 'a', version: 'v2', mode: 'site' })
+    expect(posts).toContainEqual({ option: 'a', version: 'v1', mode: 'site' })
 
     // Esc closes it; the Refine step and the Versions card show the state
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
-    await expect(page.getByTestId('refine-publish-status')).toContainText('v2 is live')
-    await expect(page.getByTestId('published-v2')).toContainText('Published')
+    await expect(page.getByTestId('refine-publish-status')).toContainText('v1 is live')
+    await expect(page.getByTestId('published-v1')).toContainText('Published')
 
     // Unpublish asks first
-    await page.getByTestId('unpublish-v2').click()
+    await page.getByTestId('unpublish-v1').click()
     expect(deletes).toEqual([])
-    await page.getByTestId('unpublish-yes-v2').click()
-    await expect.poll(() => deletes).toEqual(['/published/a/2'])
-    await expect(page.getByTestId('published-v2')).toContainText('Removing')
+    await page.getByTestId('unpublish-yes-v1').click()
+    await expect.poll(() => deletes).toEqual(['/published/a/1'])
+    await expect(page.getByTestId('published-v1')).toContainText('Removing')
   })
 
   test('the dialog is a bottom sheet with 44 px controls at 360 px', async ({ page }) => {
