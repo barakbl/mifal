@@ -22,6 +22,7 @@ import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { GRILL_SKILL_ID, isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { triageTicketPath, useRepoId } from '@/lib/repo'
+import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { LazyWhiteboard, type WhiteboardHandle } from '@/components/whiteboard/LazyWhiteboard'
 import { MAX_B64, needsImage, summarizeBoard, type SceneElement } from '@/components/whiteboard/whiteboard-model'
 import { useCreateIssue, useCreateIssues, useDraftChat, useSuggestBoard, useUpdateIssue } from '@/hooks/use-runtime'
@@ -1152,6 +1153,7 @@ function ChatPanel({
             >
               {it.content}
             </p>
+            {it.role === 'assistant' && !it.error && <PublishPageButton repo={repo} markdown={it.content} />}
             {it.questions && it.questions.length > 0 && i === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={pending} onSend={onSend} />
             )}

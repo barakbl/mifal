@@ -8,6 +8,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
 import type { ChatMessage, ChatSuggestion } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { useRepoId } from '@/lib/repo'
+import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { BringSelect } from './BringSelect'
 
 function elementChip(m: ChatMessage): string | null {
@@ -66,6 +68,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
   addingSuggestion?: boolean
   className?: string
 }) {
+  const repo = useRepoId()
   const [text, setText] = useState('')
   const [bring, setBring] = useState('')
   const end = useRef<HTMLDivElement>(null)
@@ -106,6 +109,7 @@ export function ChatPanel({ messages, loading, error, editable, sending, paused,
               <p className={cn('max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm', m.role === 'user' ? 'bg-brand text-brand-foreground' : 'bg-muted')}>
                 {m.text}
               </p>
+              {m.role !== 'user' && <PublishPageButton repo={repo} markdown={m.text} />}
               {m.bring_from && <span data-testid={`chat-bring-${m.id}`} className="text-xs text-muted-foreground">from {bringChoices.find((c) => c.id === m.bring_from!.option)?.label ?? `Option ${m.bring_from.option.toUpperCase()}`}</span>}
               {elementChip(m) && <span data-testid={`chat-element-${m.id}`} className="max-w-[90%] truncate text-xs text-muted-foreground">About: {elementChip(m)}</span>}
               {(m.suggestions ?? []).map((sg, i) => (

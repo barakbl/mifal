@@ -5,6 +5,7 @@ import { BotIcon, CheckIcon, LoaderCircleIcon, SendIcon, XIcon } from 'lucide-re
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
 import type { ManagerChatAction, RunChatMessage } from '@/lib/api/types'
@@ -97,6 +98,7 @@ export function ManagerChat({ repo, problemKey, onApplied, onClose }: { repo: st
             >
               {it.content}
             </div>
+            {it.role === 'assistant' && !it.error && <PublishPageButton repo={repo} markdown={it.content} />}
             {it.error && idx > 0 && items[idx - 1]?.role === 'user' && (
               <Button variant="outline" size="xs" data-testid="manager-chat-retry" onClick={() => send(items[idx - 1].content, true)} disabled={chat.isPending}>Try again</Button>
             )}

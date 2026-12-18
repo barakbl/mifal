@@ -236,6 +236,14 @@ export interface PublishSettingsView {
   reason: string | null
 }
 
+/** `POST /publish/report` with `publish: true` (docs/publish.md, "Chat reports") */
+export interface PublishCreated {
+  id: string
+  issue: number
+  target: string
+  url: string | null
+}
+
 export interface WebAccessSettings {
   /** exact hosts or `*.suffix`; grows with "Always allow for this repo" */
   domains: string[]

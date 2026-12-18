@@ -12,6 +12,7 @@ import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActi
 import type { ChatQuestion, FollowUpFixed, FollowUpPick } from '@/lib/api/types'
 import { useMediaQuery } from '@/lib/media'
 import { useRepoId } from '@/lib/repo'
+import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { cn } from '@/lib/utils'
 import { BoardPicker, useBoard } from './Dialogs'
 import { useFollowUps, useFollowUpsChat } from './hooks'
@@ -167,6 +168,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
             >
               {it.content}
             </p>
+            {it.role === 'assistant' && !it.error && <PublishPageButton repo={repo} markdown={it.content} />}
             {it.picks?.map((p, n) => <PickCard key={`${p.source_ids.join('-')}-${n}`} pick={p} index={n} board={board.value} pendingIds={pendingIds} state={it.pickStates?.[n]} onState={(patch) => onPickState(it.id, n, patch)} />)}
             {it.fixed && it.fixed.length > 0 && <FixedList fixed={it.fixed} pendingIds={pendingIds} />}
             {it.questions && it.questions.length > 0 && i === lastIdx && (

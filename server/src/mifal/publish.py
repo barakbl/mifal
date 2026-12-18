@@ -273,6 +273,32 @@ def make_zip(src: Path) -> bytes:
     return buf.getvalue()
 
 
+# ---- chat reports ----------------------------------------------------------------------------------------------
+
+
+def report_target(ctx: "RepoContext", settings: PublishSettings, base: str, title: str, today: str) -> str:
+    """`reports/<today>-<slug>`; `-2`, `-3`... when a publish of it exists (not removed or failed) or the folder is on `base`."""
+    from .report_html import slugify
+
+    name = f"{today}-{slugify(title)}"
+    taken = {r.target for r in records(ctx.project) if not r.remove and state_of(ctx, r) in ("publishing", "live")}
+    target, n = f"reports/{name}", 1
+    while target in taken or folder_on_base(ctx.project, base, f"{settings.dir}/{target}"):
+        n += 1
+        target = f"reports/{name}-{n}"
+    return target
+
+
+def write_report(project: Project, title: str, markdown: str, today: str) -> Path:
+    """Render the report into a fresh `<runtime>/publish-src/<id>/index.html`; returns the folder."""
+    from .report_html import render_page
+
+    folder = project.mifal_dir / "runtime" / "publish-src" / new_id()
+    folder.mkdir(parents=True)
+    atomic_write(folder / "index.html", render_page(title, markdown, today))
+    return folder
+
+
 # ---- the stage -------------------------------------------------------------------------------------------------
 
 

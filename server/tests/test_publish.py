@@ -243,3 +243,48 @@ def test_a_rebase_conflict_fails_the_stage_because_there_is_no_coder(pub):
     stage = stage_records(pub)[n]
     assert stage["status"] == "failed" and stage["category"] == "conflict" and "no Coder" in stage["detail"]
     assert state_of(pub, pr_of(pub, n).number) == "open"
+
+
+# ---- chat reports -----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """A fixed date for the report folder: no wall clock."""
+    monkeypatch.setattr("mifal.api.publish_routes._today", lambda: "2026-12-18")
+
+
+def report(live, title="Weekly findings", markdown="# Heading\n\nSome **text**.\n", **kw):
+    return live.post(f"{R}/publish/report", json={"title": title, "markdown": markdown, **kw})
+
+
+def test_a_report_publish_starts_the_publish_workflow_with_the_report_target(pub, day):
+    r = report(pub, publish=True)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["target"] == "reports/2026-12-18-weekly-findings"
+    from mifal import publish as p
+
+    recs = p.records(ctx_of(pub).project)
+    assert [x.target for x in recs] == [body["target"]] and recs[0].issue == body["issue"]
+    files = sorted(f.relative_to(p.root_of(ctx_of(pub).project) / recs[0].id / p.FILES_DIR).as_posix()
+                   for f in (p.root_of(ctx_of(pub).project) / recs[0].id / p.FILES_DIR).rglob("*") if f.is_file())
+    assert files == ["index.html"]
+
+
+def test_a_second_same_day_report_with_the_same_title_gets_a_suffix(pub, day):
+    assert report(pub, publish=True).json()["target"] == "reports/2026-12-18-weekly-findings"
+    assert report(pub, publish=True).json()["target"] == "reports/2026-12-18-weekly-findings-2"
+    assert report(pub, publish=True).json()["target"] == "reports/2026-12-18-weekly-findings-3"
+
+
+def test_a_report_publish_in_download_mode_is_409(live, day):
+    r = report(live, publish=True)
+    assert r.status_code == 409 and "Download HTML" in r.json()["detail"]
+
+
+def test_download_html_returns_the_one_file_in_either_mode(live, day):
+    r = report(live, title="Q&A: what <now>?")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert 'filename="q-a-what-now.html"' in r.headers["content-disposition"]
+    assert "<h1>Q&amp;A: what &lt;now&gt;?</h1>" in r.text and "2026-12-18" in r.text and "Made with mifal" in r.text

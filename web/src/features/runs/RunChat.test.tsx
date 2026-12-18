@@ -42,6 +42,18 @@ describe('RunChat', () => {
     expect(m.runChat.mock.calls[1][3].messages.map((x: { role: string }) => x.role)).toEqual(['user', 'assistant', 'user'])
   })
 
+  it('has "Publish as page" on the reply, not on the user message or an error', async () => {
+    m.runChat.mockResolvedValueOnce({ reply: 'The coder step failed.', actions: [] })
+    await openChat()
+    await say('what failed?')
+    await screen.findByText('The coder step failed.')
+    expect(screen.getAllByTestId('message-actions')).toHaveLength(1)
+    m.runChat.mockRejectedValueOnce(new Error('boom'))
+    await say('again')
+    await screen.findByText('boom')
+    expect(screen.getAllByTestId('message-actions')).toHaveLength(1)
+  })
+
   it('shows no skill buttons without active skills', async () => {
     await openChat()
     await screen.findByLabelText('Message')
