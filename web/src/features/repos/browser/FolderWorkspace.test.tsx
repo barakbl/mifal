@@ -1,10 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Dialog } from '@/components/ui/dialog'
 import { api, HttpError } from '@/lib/api/client'
 import type { FolderEntry, FolderListing, FolderVerdict } from '@/lib/api/types'
 import { AddRepoDialog, useAddRepoDialog } from '../AddRepoDialog'
 import { makeRepo, renderApp, stubMatchMedia } from '../testUtils'
+import { FolderWorkspace } from './FolderWorkspace'
 import { planColumns } from './useColumns'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -241,6 +243,24 @@ describe('Add repo as a column workspace (desktop)', () => {
     await userEvent.click(entryIn(1, 'trailmap'))
     expect(await screen.findByTestId('folder-panel')).toBeInTheDocument()
     expect(screen.queryByTestId('new-repo-form')).toBeNull()
+  })
+
+  it('a locked workspace (Progress, Kickoff) keeps the folder: a column click moves nothing', async () => {
+    const onLeave = vi.fn()
+    renderApp(
+      <Dialog open>
+        <FolderWorkspace initialPath={`${DEV}/experiments`} onClose={vi.fn()} onNavigate={vi.fn()} panel={<aside data-testid="step-panel" />} onLeavePanel={onLeave} lockColumns />
+      </Dialog>,
+    )
+    await screen.findByTestId('step-panel')
+    await waitFor(() => expect(columns()).toHaveLength(3))
+    const cols = screen.getByTestId('folder-columns')
+    expect(cols).toHaveAttribute('data-locked', 'true')
+    expect(cols).toHaveAttribute('inert')
+    // inert blocks real clicks; a programmatic one must not move the folder either
+    entryIn(1, 'trailmap').click()
+    expect(onLeave).not.toHaveBeenCalled()
+    expect(entryIn(1, 'experiments')).toHaveAttribute('aria-current', 'true')
   })
 
   it('the close button closes the dialog', async () => {

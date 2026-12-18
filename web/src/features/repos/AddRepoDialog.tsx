@@ -141,7 +141,8 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
         onClone={onClone}
         panel={inPanel ? <PanelMode.Provider value>{step}</PanelMode.Provider> : undefined}
         // the job and the kickoff belong to the folder: the columns do not leave them
-        onLeavePanel={view.name === 'progress' || view.name === 'kickoff' ? undefined : () => setView({ name: 'browse' })}
+        onLeavePanel={() => setView({ name: 'browse' })}
+        lockColumns={view.name === 'progress' || view.name === 'kickoff'}
       />
     )
   }

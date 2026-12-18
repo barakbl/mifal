@@ -82,3 +82,23 @@ The differences that hold in every state of #1056 (data, colours, shortcut chips
 
 - R36 prompt: "<name> IS READY" / "What are you building?", the sentence, a text area, Later + "Plan it ›" in the footer. Same as the demo apart from the footer sitting at the bottom of the panel, where the demo puts the buttons under the text area.
 - R37 New ticket flow and R38 run / design / backlog choice: these steps are the New ticket dialog (planner chat, Grill me, board step) over the workspace, as before (#1023); they are not drawn in the right panel. The demo draws them inside the panel. **Difference:** the dialog, not the panel. The Feature-design-hidden state (`kickoff--design-hidden`) is an extra shot.
+
+
+## Phone (360): differences, named
+
+Opened side by side with `screenshots/360-light/`: R17 (new-repo-form--default) and, earlier, R23. The other 360 states and all dark shots were **not** opened one by one; the structural differences below come from the shared step frame, so they hold for every create, review, clone, progress and kickoff state on the phone, and the per-state lines above that describe desktop shots are **not compared** at 360 or in dark unless named here.
+
+- **Container**: the design is a bottom sheet with a grabber, a back chevron and the small-caps context line ABOVE the title ("~/DEV/NEW-IDEA", then "New GitHub repo"). Built keeps the existing modal: a centred "Create a repo" heading with its description, then the step title with the context line BELOW it. No back chevron on the phone (the footer has Cancel / Back).
+- **Footer**: the design pins Cancel and the primary action side by side at the bottom of the sheet. Built stacks them (primary first, Cancel below) at the end of the scrolling body, so on a short phone they are below the fold.
+- **Owner**: the label says "organisation" for an org and "you" only for the user; the design's shot has the user's own account.
+- **Fields**: Description is a one-line input (the design has a taller box); the Starter files row is a collapsible with a chevron and shows "README" only when nothing else is set (the design shows "README · .gitignore Node · MIT"); the "is free" line is green where the design's is blue (theme colour).
+- **CLI block**: in the flow it sits above the actions; in the design it is cut off by the pinned footer.
+- Progress and Kickoff on the phone: compared with the demo's 360 shots (`built/demo/360-*.png`) for structure only; the footer order on Progress is Copy error before Retry, and the done buttons sit in the stacked footer.
+
+## R37 and R38 on desktop: not in the right panel
+
+The kickoff's New ticket flow (planner chat, Grill me, board step, and the run / design / backlog choice) still opens the existing New ticket dialog over the workspace, as in #1023. Its chat needs about 1000 px and its board step about 1200 px; the panel is 480 px, so drawing it there needs a re-layout of the 1,400-line `NewTicketDialog`, which is a separate ticket. The acceptance criterion "every screen of R17–R38 shows in the right panel" is therefore **not met for R37 and R38**; this is declared as a deviation in the hand-over, not only here.
+
+## Columns while Progress or Kickoff is open
+
+The job and the prompt belong to the folder, so the columns, shortcut chips, breadcrumbs and address bar are locked (inert, dimmed) while they show; a click cannot move the highlight. Covered by `FolderWorkspace.test.tsx` ("a locked workspace …").
