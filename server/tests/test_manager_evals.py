@@ -17,20 +17,25 @@ from test_manager_detect import ctx, rt  # noqa: F401  (fixtures)
 
 from mifal.runtime.manager import agent, detect, facts, store
 from mifal.runtime.ports import Ports
+from mifal.schemas import ManagerDecision
 
 CASES = cases()
 BY_NAME = {c["ticket"]: c for c in CASES}
 
 
-def option(action: str, label: str, **params):
-    return {"action": action, "params": params, "label": label, "why": "from the facts in the brief"}
+def option(action: str, label: str, extra: dict | None = None, **params):
+    return {"action": action, "params": params, "label": label, "why": "from the facts in the brief", **(extra or {})}
 
 
 def fake_decide(prompt: str) -> dict:
     """What a careful manager concludes from the brief: the rules of the prompt, applied to the facts."""
     if "NAMED FOR #" in prompt and "mergeStateStatus dirty" in prompt and "(none started)" in prompt:
         return decision(analysis="The PR conflicts with main, so no CI started; the branch carries another ticket's commits.",
-                        options=[option("rebase_onto_base", "Rebase onto main"), option("send_back", "Send back", note="x")],
+                        options=[option("rebase_onto_base", "Rebase onto main", {
+                            "good": ["drops the other ticket's commits, so the conflict goes"], "bad": ["one CI run on the new head"],
+                            "ugly": ["a carried commit after the first own one would be dropped"],
+                            "expect": {"within_min": 20, "sign": "the PR's checks start"}}),
+                                 option("send_back", "Send back", note="x")],
                         recommended=0)
     waiting = "the wait is progressing" in prompt
     load = re.search(r"load average ([\d.]+) on (\d+) CPUs", prompt)
@@ -38,7 +43,10 @@ def fake_decide(prompt: str) -> dict:
     others = len(re.findall(r"^- #\d+ run \d+ running", prompt, re.M)) > 1
     if waiting or (loaded and others):
         return decision(analysis="Nothing is stuck: the step waits for something that is progressing, or the machine is busy.",
-                        options=[option("wait", "Wait and look again", minutes=20), option("cancel_run", "Cancel the run")],
+                        options=[option("wait", "Wait and look again", {
+                            "good": ["keeps the work that is progressing"], "bad": ["the owner looks again in 20 minutes"],
+                            "expect": {"within_min": 20, "sign": "the step's test count moves"}}, minutes=20),
+                                 option("cancel_run", "Cancel the run")],
                         recommended=0)
     return decision(analysis="Unclear.", options=[option("resume", "Resume"), option("cancel_run", "Cancel")], recommended=0)
 
@@ -67,8 +75,16 @@ def test_the_brief_holds_the_deciding_facts_and_a_decision_from_them_is_the_expe
         options = {o["action"] for o in store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, row.key).last_decision_id))["options"]}
         assert case["expected"]["recommended_action"] in options
         assert recommended(ctx.engine, row.key) not in case["expected"]["must_not"]
+        data = store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, row.key).last_decision_id))
+        assert data["options"][data["recommended"]]["expect"] == case["expected"]["expect"]
     finally:
         built.close()
+
+
+def test_the_fake_decisions_carry_good_bad_ugly_and_a_forecast_on_the_recommended_option():
+    for prompt in ("NAMED FOR #1 mergeStateStatus dirty (none started)", "the wait is progressing"):
+        d = ManagerDecision(**fake_decide(prompt))
+        assert d.options[d.recommended].expect is not None and d.options[d.recommended].good
 
 
 def test_every_fixture_names_its_cause_and_what_must_not_be_recommended():
@@ -98,6 +114,14 @@ def test_real_models_decide(ctx, rt, monkeypatch, case):  # noqa: F811
         data = store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, built.row.key).last_decision_id))
         print(f"\n== {case['name']}\nexpected: {case['expected']['recommended_action']} ({case['expected']['cause']})\n"
               f"decided : {got} (confidence {data.get('confidence')}, model {data.get('model')})\n{data.get('analysis')}")
+        for i, o in enumerate(data.get("options") or []):
+            star = "*" if i == data.get("recommended") else " "
+            print(f" {star} {o.get('action')}: {o.get('label')}")
+            for key in ("good", "bad", "ugly"):
+                for line in o.get(key) or []:
+                    print(f"     {key}: {line}")
+            if o.get("expect"):
+                print(f"     expect: within {o['expect'].get('within_min')} min: {o['expect'].get('sign')}")
         assert got not in case["expected"]["must_not"]
     finally:
         built.close()

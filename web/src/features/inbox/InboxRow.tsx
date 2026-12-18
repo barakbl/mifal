@@ -97,7 +97,8 @@ function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { it
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
-        <div key={o.index} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <div key={o.index} className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
           <Button
             type="button" variant={o.recommended ? 'default' : 'outline'} data-testid="manager-option" data-recommended={o.recommended ? 'true' : undefined}
             className={cn(btn, 'sm:shrink-0')} disabled={pending} aria-label={nameFor(item, o.label)} aria-busy={mine(o.index) || undefined} onClick={() => onRun(item, { option: o.index })}
@@ -107,6 +108,8 @@ function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { it
           </Button>
           {o.unable && <span data-testid="manager-unable" className="w-fit shrink-0 rounded border border-status-fail/40 px-1.5 py-0.5 text-xs font-medium text-status-fail-text">Unable</span>}
           {o.why && <span data-testid="manager-why" className="text-xs text-muted-foreground">{o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}</span>}
+        </div>
+        {o.recommended && item.forecast && <span data-testid="manager-forecast" className="text-xs text-muted-foreground">{item.forecast}</span>}
         </div>
       ))}
       {writeOwn && (

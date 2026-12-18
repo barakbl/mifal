@@ -48,6 +48,20 @@ describe('InboxPage manager suggestions', () => {
     for (const b of [...options, row.getByTestId('manager-dismiss')]) expect(b.className).toContain('w-full')
   })
 
+  it('shows the forecast as one line under the recommended option, and none without it', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([{ ...suggestion(), forecast: "Expect within 20 min: the PR's checks start" }]))
+    const { unmount } = open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    const line = row.getByTestId('manager-forecast')
+    expect(line).toHaveTextContent("Expect within 20 min: the PR's checks start")
+    expect(line.previousElementSibling?.querySelector('[data-recommended="true"]')).not.toBeNull()
+    unmount()
+    m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
+    open()
+    await screen.findByTestId('inbox-row')
+    expect(screen.queryByTestId('manager-forecast')).toBeNull()
+  })
+
   it('an option calls the server with its index and shows the result', async () => {
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
     m.applyManagerOption.mockResolvedValue({ ok: true, message: 'Resumed #7: run 2 is queued.' })

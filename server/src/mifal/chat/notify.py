@@ -223,6 +223,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
             item.summary, "",
             *(f"{o.index + 1}. {'⭐ ' if o.recommended else ''}{o.label}" + (f": {o.why}" if o.why else "")
               for o in item.options),
+            *(["", item.forecast] if item.forecast else []),
         ])
     elif item.kind == "needs_review":
         risk = record.risk.level if record is not None and record.risk is not None else "unknown"

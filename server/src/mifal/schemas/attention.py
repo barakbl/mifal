@@ -29,6 +29,9 @@ class AttentionOption(BaseModel):
     why: str = ""
     action: str
     recommended: bool = False
+    good: list[str] = Field(default_factory=list)  # (#1034) what it gets right, what it costs, what could bite later
+    bad: list[str] = Field(default_factory=list)
+    ugly: list[str] = Field(default_factory=list)
     draft: str | None = None  # the answer text of an `answer` option: "Write my own" starts from it
     unable: str | None = None  # why this option cannot fix the cause (the manager kept it, marked, and does not recommend it)
 
@@ -65,6 +68,8 @@ class AttentionItem(BaseModel):
     options: list[AttentionOption] = Field(default_factory=list)
     problem_key: str | None = None
     promotion: AttentionPromotion | None = None
+    #: `manager` items: the recommended option's forecast, one line ("Expect within 20 min: the PR's checks start")
+    forecast: str | None = None
 
 
 class AttentionCounts(BaseModel):

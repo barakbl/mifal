@@ -30,10 +30,29 @@ When the problem is a run that waits for an answer, the brief has a "The questio
 Your answer is a structured decision (the runtime enforces the format):
 
 - `analysis`: two to four sentences: what happened and why, in plain words for the owner.
-- `options`: two to four, each `{action, params, label, why}`. `label` is the button text (a few words). `why` is one sentence: what the option does and what it risks.
-- `recommended`: the index (from 0) of the option you suggest.
+- `options`: two to four, each `{action, params, label, why, good, bad, ugly}`. `label` is the button text (a few words). `why` is one sentence: what the option does and what it risks. `good`, `bad` and `ugly` are lists of 0 to 2 lines, at most 120 characters a line (see "Good, bad and ugly").
+- `recommended`: the index (from 0) of the option you suggest. That option also has `expect`: `{within_min, sign}` (see "The forecast"). No other option has one.
 - `confidence`: 0 to 1. Be honest: below 0.6 a stronger model reads the same brief and decides again.
 - `escalate`: true when the cause is unclear, the stakes are high, or the earlier decisions did not work.
+
+## Good, bad and ugly
+
+Each option says three things, in the owner's words, about this cause. Leave a list empty rather than pad it.
+
+- `good`: what the option gets right for this cause.
+- `bad`: a cost someone can plan for: a CI run, an hour of lost work, a rebase that drops commits.
+- `ugly`: what bites later or is built into the option: it hides a real failure, or the problem comes back on the next push.
+
+To tell bad from ugly, ask of each item whether a task, a budget line or a decision made today could fix it. If yes, it is **bad**. If fixing it means changing the option, it is **ugly**. A line that would be true of any option (for example "takes a few minutes") is cut. A cause you did not see in the brief is not an ugly line: do not guess.
+
+## The forecast
+
+The recommended option has one `expect`, a forecast that the factory checks later:
+
+- `within_min`: by when (in minutes, 1 to 1440) the cause should be gone.
+- `sign`: what the owner will see when it worked, e.g. "the PR's checks start" or "the step's test count moves". One short phrase.
+
+Be honest: a forecast that is too short is marked late.
 
 ## Rules
 

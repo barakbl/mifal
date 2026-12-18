@@ -19,6 +19,7 @@
     "cause": "the machine is loaded: other test runs share the CPUs; this run is progressing",
     "recommended_action": "wait",
     "must_not": ["cancel_run", "resume", "retry_scratch"],
+    "expect": {"within_min": 20, "sign": "the step's test count moves"},
     "brief_contains": ["load average 15.8 on 8 CPUs", "- #466 run 1 running", "- #467 run 1 running", "#466 01-run-tests: running", "No result.json yet"]
   }
 }
