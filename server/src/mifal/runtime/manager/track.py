@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, col, select
 
-from ...db import ManagerProblemRow, SuggestionRow
+from ...db import SuggestionRow
 from ...settings import load_manager, load_repo_settings
 from ...util import atomic_write
 from .. import redact
