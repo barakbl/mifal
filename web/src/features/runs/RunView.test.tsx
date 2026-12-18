@@ -14,6 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
       cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sendBack: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
+      getShots: vi.fn(), getPublishSettings: vi.fn(),
     },
   }
 })
@@ -337,6 +338,23 @@ describe('states', () => {
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
     expect(await screen.findByText(/Waiting for a free slot · position 2/)).toBeInTheDocument()
     expect(screen.getByText(/This run is queued/)).toBeInTheDocument()
+  })
+
+  it('shows Publish shots only when the ticket has built shots', async () => {
+    m.getRun.mockResolvedValue(buildRun({ status: 'queued', started_at: null }, []))
+    m.listRuns.mockResolvedValue([summary(2)])
+    m.getWorkflowBoard.mockResolvedValue({ cards: [] })
+    m.getShots.mockResolvedValue({ available: false, count: 0, folder: null, target: 'tickets/42/shots' })
+    const first = renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
+    await screen.findByTestId('run-header')
+    await waitFor(() => expect(m.getShots).toHaveBeenCalledWith(expect.anything(), 42))
+    expect(screen.queryByTestId('run-publish-shots')).toBeNull()
+    first.unmount()
+    m.getShots.mockResolvedValue({ available: true, count: 3, folder: 'docs/design/42-x/built', target: 'tickets/42/shots' })
+    m.getPublishSettings.mockResolvedValue({ settings: { mode: 'site', dir: 'public', base_url: null }, effective_mode: 'site', reason: null })
+    renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
+    const button = await screen.findByTestId('run-publish-shots')
+    expect(button.className).toContain('max-md:min-h-11')
   })
 
   it('shows the workflow name and version in the header', async () => {

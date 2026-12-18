@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info: {title: Ticket shots publish, version: 1.0.0}
+paths:
+  /api/repos/{repo}/issues/{n}/shots:
+    get:
+      summary: Whether the ticket has built shots
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShotsInfo'}
+              example: {available: true, count: 96, folder: docs/design/1014-add-repo/built, target: tickets/1014/shots}
+  /api/repos/{repo}/issues/{n}/shots/publish:
+    post:
+      summary: Publish the shots page through the publish workflow (target tickets/<n>/shots)
+      responses:
+        '201':
+          description: started
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublishCreated'}
+              example: {id: p1a2b3c4d5, issue: 1103, target: tickets/1014/shots, url: 'https://x.github.io/r/tickets/1014/shots/'}
+        '404': {description: no built/ folder}
+        '409': {description: effective mode is download, or a publish is active}
+  /api/repos/{repo}/issues/{n}/shots/zip:
+    post:
+      summary: The same files as a ZIP
+      responses:
+        '200': {description: application/zip, content: {application/zip: {schema: {type: string, format: binary}, example: shots-1014.zip}}}
+        '404': {description: no built/ folder}
+components:
+  schemas:
+    ShotsInfo:
+      type: object
+      required: [available, count, target]
+      properties:
+        available: {type: boolean}
+        count: {type: integer}
+        folder: {type: [string, 'null']}
+        target: {type: string}
+    PublishCreated:
+      type: object
+      required: [id, issue, target]
+      properties:
+        id: {type: string}
+        issue: {type: integer}
+        target: {type: string}
+        url: {type: [string, 'null']}

@@ -163,7 +163,7 @@ from .sandbox_setup import (
 )
 from .publish import (
     PublishCreated, PublishItem, PublishList, PublishFilesRequest, PublishMode, PublishSettings, PublishSettingsView, PublishState,
-    PublishReportRequest, PublishUploadFile, PublishUploadRequest, PublishZipRequest, RELATIVE_PATH_PATTERN, check_relative_path,
+    PublishReportRequest, PublishUploadFile, PublishUploadRequest, PublishZipRequest, RELATIVE_PATH_PATTERN, ShotsInfo, check_relative_path,
 )
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
@@ -278,7 +278,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "ShotsInfo", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",

@@ -15,12 +15,12 @@ from fastapi.responses import JSONResponse
 
 from .. import publish as pub
 from ..publish_guard import MAX_FILE_BYTES, MAX_TOTAL_BYTES
-from .. import report_html
+from .. import report_html, shots_page
 from ..hub import RepoContext
 from ..repo_base import base_branch_of
 from ..schemas import (
     PublishCreated, PublishList, PublishFilesRequest, PublishReportRequest, PublishSettings, PublishSettingsView, PublishUploadRequest,
-    PublishZipRequest, check_relative_path,
+    PublishZipRequest, ShotsInfo, check_relative_path,
 )
 from ..settings import load_repo_settings
 from ..util import iso
@@ -203,3 +203,59 @@ async def publish_zip(body: PublishZipRequest, request: Request) -> Response:
     data = await asyncio.to_thread(pub.make_zip, source)
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{body.name}.zip"'})
+
+
+# ---- a ticket's built shots as a page (docs/publish.md, "Built-shot pages") -------------------------------------
+
+
+def _shots_target(n: int) -> str:
+    return f"tickets/{n}/shots"
+
+
+def _shots_found(ctx: RepoContext, n: int) -> tuple[Path | None, int]:
+    try:
+        return shots_page.count(ctx.project, n)
+    except shots_page.ShotsUnavailable:
+        return None, 0
+
+
+async def _shots_package(ctx: RepoContext, n: int) -> Path:
+    """Builds the package in its staging folder; 404 when there are no built shots, 422 when the guard would refuse it."""
+    try:
+        dest = shots_page.staging(ctx.project, n)
+        return await asyncio.to_thread(shots_page.build_package, ctx.project, n, dest)
+    except shots_page.ShotsUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except shots_page.ShotsTooBig as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, f"Could not build the shots page: {exc}") from exc
+
+
+@router.get("/issues/{n}/shots")
+async def ticket_shots(n: int, request: Request) -> ShotsInfo:
+    ctx = ctx_of(request)
+    folder, found = await asyncio.to_thread(_shots_found, ctx, n)
+    rel = folder.relative_to(folder.parents[2]).as_posix() + "/built" if folder is not None else None
+    return ShotsInfo(available=found > 0, count=found, folder=rel, target=_shots_target(n))
+
+
+@router.post("/issues/{n}/shots/publish", status_code=201)
+async def publish_ticket_shots(n: int, request: Request) -> PublishCreated:
+    ctx = ctx_of(request)
+    settings = await _settings(ctx)
+    if ctx.runtime is not None:
+        base = await asyncio.to_thread(_base, ctx)
+        mode, reason = await asyncio.to_thread(pub.effective_mode, ctx.project, settings, base)
+        if mode != "site":  # before the build: a download-mode repo gets the same answer as /publish
+            raise HTTPException(409, f"Publishing to a site is not available: {reason} Download the ZIP instead.")
+    package = await _shots_package(ctx, n)
+    return await _create(ctx, _shots_target(n), f"Publish shots #{n}", False, str(package))
+
+
+@router.post("/issues/{n}/shots/zip")
+async def ticket_shots_zip(n: int, request: Request) -> Response:
+    ctx = ctx_of(request)
+    package = await _shots_package(ctx, n)
+    data = await asyncio.to_thread(pub.make_zip, package)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="shots-{n}.zip"'})

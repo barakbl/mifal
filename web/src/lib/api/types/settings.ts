@@ -236,7 +236,15 @@ export interface PublishSettingsView {
   reason: string | null
 }
 
-/** `POST /publish/report` with `publish: true` (docs/publish.md, "Chat reports") */
+/** `GET /issues/{n}/shots`: whether the ticket has built shots to publish */
+export interface ShotsInfo {
+  available: boolean
+  count: number
+  folder: string | null
+  target: string
+}
+
+/** `POST /publish/report` with `publish: true` (docs/publish.md, "Chat reports"), `POST /issues/{n}/shots/publish` */
 export interface PublishCreated {
   id: string
   issue: number

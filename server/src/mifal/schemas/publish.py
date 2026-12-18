@@ -112,3 +112,12 @@ class PublishReportRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     markdown: str = Field(min_length=1, max_length=200_000)
     publish: bool = False
+
+
+class ShotsInfo(BaseModel):
+    """`GET /issues/{n}/shots`: whether the ticket has built shots to publish (docs/publish.md)."""
+
+    available: bool
+    count: int = 0
+    folder: str | None = None
+    target: str

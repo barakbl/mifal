@@ -2,7 +2,7 @@ import { Hint } from '@/components/hint'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon,
+  BookOpenIcon, ChevronDownIcon, CircleAlertIcon, ClockIcon, CoinsIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitPullRequestIcon, ImageIcon,
   HourglassIcon, InfoIcon, MessageSquareReplyIcon, PaletteIcon, PlayIcon, RotateCcwIcon, ScanSearchIcon, SendIcon, SquareIcon, StepForwardIcon, TimerIcon,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
@@ -32,6 +32,7 @@ import { formatCost, formatDuration, formatRelative, formatTokens, formatTokenSp
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { copyText, CopyButton, Tip } from './common'
+import { PublishShotsDialog } from './PublishShotsDialog'
 import { RerunReviewsDialog } from './RerunReviewsDialog'
 import { SendBackDialog } from './SendBackDialog'
 import { sendBackBlock } from '@/features/board/lib'
@@ -131,6 +132,10 @@ export function RunHeader({
   const [replace, setReplace] = useState<ReplaceFacts | null>(null)
   const isIssue = r.kind !== 'explore' && /^\d+$/.test(r.ticket)
   const issueNo = isIssue ? Number(r.ticket) : null
+  const [publishingShots, setPublishingShots] = useState(false)
+  const shots = useQuery({
+    queryKey: qk.ticketShots(repo, issueNo ?? 0), queryFn: () => api.getShots(repo, issueNo!), enabled: issueNo != null, retry: false, staleTime: 30_000,
+  })
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.run(repo, r.ticket, r.seq) })
@@ -358,6 +363,11 @@ export function RunHeader({
         <Button variant="outline" size="sm" onClick={() => void copyText(detail.run_dir, 'Run folder path copied')}>
           <FolderIcon />Copy run folder path
         </Button>
+        {issueNo != null && shots.data?.available && (
+          <Button variant="outline" size="sm" className="max-md:min-h-11" data-testid="run-publish-shots" onClick={() => setPublishingShots(true)}>
+            <ImageIcon />Publish shots
+          </Button>
+        )}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
         {waitingStep && isIssue && inStudio && (
           <Link to={repoPath(repo, `/design/${issueNo}`)} data-testid="run-studio" className={buttonVariants({ size: 'sm' })}>
@@ -449,6 +459,7 @@ export function RunHeader({
         onSent={(run) => { refresh(); onSelectSeq(run.seq) }}
       />
 
+      {issueNo != null && shots.data?.available && <PublishShotsDialog number={issueNo} open={publishingShots} onOpenChange={setPublishingShots} />}
       {canRerun && (
         <RerunReviewsDialog
           open={confirmRerun}

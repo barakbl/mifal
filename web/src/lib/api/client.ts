@@ -3,7 +3,7 @@ import type {
   DesignAcceptance,
   AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion, FolderListing, FolderVerdict, MkdirResult, AddJob, AddJobList, AddJobRequest, AddOptions, GitHubOwners, GitHubRepoList, IgnoreResult, NameFree, ReviewResult, RepoVisibility,
-  PathInspection, PhoneShots, RepoList, PublishCreated, PublishSettingsView, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  PathInspection, PhoneShots, RepoList, PublishCreated, PublishSettingsView, ShotsInfo, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -541,6 +541,22 @@ export const api = {
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'report.html'
     return { blob: await res.blob(), filename: name }
   },
+  /** a ticket's built shots (docs/publish.md, "Built-shot pages"): is there a page to publish */
+  getShots: (repo: string, n: number) => req<ShotsInfo>('GET', r(repo, `/issues/${n}/shots`)),
+  publishShots: (repo: string, n: number) => req<PublishCreated>('POST', r(repo, `/issues/${n}/shots/publish`)),
+  /** the same files as a ZIP: the bytes and the file name */
+  shotsZip: async (repo: string, n: number): Promise<{ blob: Blob; name: string }> => {
+    const res = await fetch(r(repo, `/issues/${n}/shots/zip`), { method: 'POST' })
+    if (!res.ok) {
+      let msg = res.statusText
+      try {
+        const j = (await res.json()) as { detail?: unknown }
+        msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+      } catch { /* keep the status text */ }
+      throw new HttpError(res.status, msg)
+    }
+    return { blob: await res.blob(), name: `shots-${n}.zip` }
+  },
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
   /** production verify (docs/prod.md): setup state, live release, release log */
@@ -780,6 +796,7 @@ export const qk = {
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
   publishSettings: (repo: string) => ['repo', repo, 'publish-settings'] as const,
+  ticketShots: (repo: string, n: number) => ['repo', repo, 'ticket-shots', n] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
   sandboxes: (repo: string) => ['repo', repo, 'sandboxes'] as const,
   sandboxProof: (repo: string, id: string) => ['repo', repo, 'sandboxes', 'proof', id] as const,
