@@ -217,3 +217,33 @@ class ScoreboardRow(BaseModel):
 class Scoreboard(BaseModel):
     days: int
     kinds: list[ScoreboardRow]
+
+
+class PremortemBaseRate(BaseModel):
+    """How many of the repo's last 90 finished runs showed a sign."""
+
+    n: int
+    k: int
+    rate: float | None
+
+
+class PremortemSignRow(BaseModel):
+    """One sign of the Premortem scoreboard (docs/skills.md, "Premortem"). `lift` is the hit rate minus the base rate;
+    null while the hit rate is `few` (under 5 scored risks: show the counts) or the repo has no base rate yet."""
+
+    sign: str
+    predicted: int
+    hits: int
+    false_alarms: int
+    prevented: int
+    pending: int
+    blind_spots: int
+    hit_rate: ScoreRate
+    base_rate: PremortemBaseRate | None = None
+    lift: float | None = None
+
+
+class PremortemScoreboard(BaseModel):
+    days: int
+    tickets: int
+    signs: list[PremortemSignRow]

@@ -341,8 +341,8 @@ def sweep(engine: Engine, at: datetime, project: Project | None = None) -> None:
     """Every pass: windows that ended, rows that are old, rows past retention (their stored briefs go with them)."""
     old = col(SuggestionRow.at) < _stamp(at - timedelta(days=RETENTION_DAYS_LEDGER))
     with Session(engine) as s:
-        for row in s.exec(select(SuggestionRow).where(SuggestionRow.outcome == "pending")).all():
-            _sweep(row, at)
+        for row in s.exec(select(SuggestionRow).where(SuggestionRow.role == ROLE, SuggestionRow.outcome == "pending")).all():
+            _sweep(row, at)  # other roles (premortem, #1051) settle their own rows
             s.add(row)
         gone = [i for i in s.exec(select(SuggestionRow.id).where(old)).all() if i is not None]
         s.exec(delete(SuggestionRow).where(old))

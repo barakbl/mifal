@@ -14,11 +14,12 @@ import json
 import logging
 import re
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import envvars, premortem, skill_runner
+from . import envvars, premortem, premortem_score, skill_runner
 from .config import Project
 from .home import Home
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
@@ -108,6 +109,9 @@ def _premortem_problem(structured: Any) -> str | None:
 def _premortem_inputs(project: Project, engine: Any) -> tuple[str, str]:
     """(the rates section for the prompt, the hash of the skill text). Reads files and the run index: run in a thread."""
     section = premortem.prompt_section(premortem.sign_rates(project, engine) if engine is not None else None)
+    if engine is not None:  # its own track record in this repo, after 10 scored tickets (#1051)
+        record = premortem_score.track_record_section(project, engine, datetime.now(timezone.utc))
+        section = f"{section}\n\n{record}" if record else section
     try:
         text = (skill_runner.SEED_DIR / premortem.PREMORTEM_ID / "SKILL.md").read_text(encoding="utf-8")
     except OSError:

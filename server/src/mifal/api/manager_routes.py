@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import Engine
 
-from .. import manager_chat
+from .. import manager_chat, premortem_score
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime import inspector, integration
 from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, ledger, store
-from ..schemas import Scoreboard, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
+from ..schemas import PremortemScoreboard, Scoreboard, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from ..tailscale import LOGIN_HEADER
@@ -87,15 +87,21 @@ def person_of(request: Request) -> str:
     return request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"
 
 
-@router.get("/manager/scoreboard", response_model=Scoreboard)
-def scoreboard(request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30) -> Scoreboard:
-    """How well the manager's suggestions did over the last `days` days: agreement and outcome, per kind and per kind and
-    model (docs/manager.md, "Scoring"). A rate with `few: true` rests on fewer than 5 rows: show the counts."""
+@router.get("/manager/scoreboard", response_model=Scoreboard | PremortemScoreboard)
+def scoreboard(
+    request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30,
+    role: Annotated[Literal["manager", "premortem"], Query()] = "manager",
+) -> Scoreboard | PremortemScoreboard:
+    """How well the suggestions of `role` did over the last `days` days (docs/manager.md, "Scoring"). `manager`: agreement
+    and outcome, per kind and per kind and model. `premortem`: hits, false alarms and blind spots per sign, with the lift
+    over the repo's usual rate (docs/skills.md). A rate with `few: true` rests on fewer than 5 rows: show the counts."""
     ctx = ctx_of(request)
     try:
         now = apply._runtime(ctx).manager_clock()  # noqa: SLF001
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_scoreboard") from exc
+    if role == "premortem":
+        return PremortemScoreboard.model_validate(premortem_score.scoreboard(ctx.project, ctx.engine, days, now))
     return Scoreboard.model_validate(ledger.scoreboard(ctx.engine, days, now))
 
 

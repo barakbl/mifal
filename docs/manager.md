@@ -281,7 +281,7 @@ and the brain entry is written.
   100; `auto=true` keeps what the manager did by itself, `needs_me=true` the events of problems that wait for the owner,
   `before_id` gives the next page). An `action` or `owner_choice` event also carries the `model` and `cost_usd` of its decision.
 * `GET /api/repos/<repo>/manager/summary?days=14`: per UTC day, newest first, `{day, handled_alone, waiting, cost_usd}`
-* `GET /api/repos/<repo>/manager/scoreboard?days=30` (1 to 365): per kind, and per kind and model, how the suggestions did (see "Scoring")
+* `GET /api/repos/<repo>/manager/scoreboard?days=30&role=manager|premortem` (default `manager`; days 1 to 365): per kind, and per kind and model, how the suggestions did (see "Scoring")
 * `POST /api/repos/<repo>/manager/problems/<key>/apply {option}`: runs the option (404 unknown problem, 409 when it does
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`
@@ -378,6 +378,11 @@ the one applied; calibration (the worked rate in the confidence buckets `<0.6`, 
 (consecutive agreed or overruled rows, newest first, broken by a new `prompt_sha`); how often Opus changed Sonnet's
 recommendation and which of the two worked; and a split per person when more than one person chose. A rate is
 `{n, k, rate, few}`; `few: true` means fewer than 5 rows, so a client shows the counts, not a percentage.
+
+**Other roles.** The ledger is shared: the Premortem skill writes rows with role `premortem` (kind = its sign; outcomes
+`hit`, `false_alarm`, `blind_spot`, `prevented?`, `pending`; docs/skills.md, "Premortem"). The manager's sweep, brief and
+scoreboard only read rows of role `manager`; `GET .../manager/scoreboard?role=premortem` returns the Premortem's scoreboard
+(per sign, with its lift over the repo's usual rate).
 
 **Brief.** `build_brief` adds "Your track record for <kind>" next to "What the owner usually does": the last 30 days,
 only with 3 or more rows, cut to 1,000 characters (how often the recommendation was taken, what was chosen instead, how
