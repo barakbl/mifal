@@ -149,7 +149,7 @@ plain item shows again. Telegram pushes the item with one button per option (the
 `runtime/manager/actions.py` is the catalog. Each action has a name, a parameter schema (validated before it runs), a
 description for the prompt, an `undo` when one is possible, and a call to code that already exists. None has logic of its own.
 
-* Run: `resume`, `retry_scratch`, `send_back(note)`, `answer_environment_retry`, `stop_processes` (the processes a step left running, #487).
+* Run: `resume`, `retry_scratch`, `send_back(note, model?, effort?)` (a model and effort, `sonnet`/`opus` and `low`..`max`, only when the Coder lacked the skill: they set the ticket's model override as the owner's change, #1066; the default level stays, the person decides), `answer_environment_retry`, `stop_processes` (the processes a step left running, #487).
 * CI and merge: `rerun_failed_jobs`, `retry_merge`, `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.

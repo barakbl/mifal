@@ -57,6 +57,8 @@ export interface AttentionItem {
   cause?: string | null
   /** `manager` items: "You picked X in N of the last M items of this kind" (computed from the ledger; 3 or more items) */
   usual_choice?: string | null
+  /** `manager` items at a "not done" review: the stronger model a send-back is preset with (#1066), else null */
+  coder_model?: { model: string | null; effort: string | null } | null
 }
 
 export interface AttentionCounts {

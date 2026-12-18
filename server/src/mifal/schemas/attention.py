@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Literal
 from pydantic import BaseModel, Field
 
+from .model_override import ModelEffort
+
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
     "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring",
@@ -74,6 +76,9 @@ class AttentionItem(BaseModel):
     #: (computed from the ledger, only for runs that wait at a review, only with 3 or more earlier items)
     cause: str | None = None
     usual_choice: str | None = None
+    #: `manager` items at a "not done" review: the stronger model a send-back to the Coder is preset with (#1066; set only
+    #: when it is stronger than the current one; Telegram offers "Send back with Opus")
+    coder_model: ModelEffort | None = None
 
 
 class AttentionCounts(BaseModel):

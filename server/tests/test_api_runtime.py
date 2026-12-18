@@ -229,6 +229,10 @@ def test_send_back_route(api, rt):
     assert rt.calls[-1] == ("send_back", (5, "change X"))
     for bad in ("", "   ", "x" * 5001):
         assert api.post(f"{R}/issues/5/send-back", json={"note": bad}).status_code == 422
+    assert api.post(f"{R}/issues/5/send-back", json={"note": "x", "model": "opus", "effort": "high"}).status_code == 200
+    assert rt.calls[-1] == ("send_back", (5, "x", "opus", "high"))  # #1066
+    assert api.post(f"{R}/issues/5/send-back", json={"note": "x", "model": "gpt"}).status_code == 422
+    assert api.post(f"{R}/issues/5/send-back", json={"note": "x", "effort": "huge"}).status_code == 422
     rt.errors["send_back"] = MoveRefused("run_active", "#5 has a run in progress")
     r = api.post(f"{R}/issues/5/send-back", json={"note": "x"})
     assert r.status_code == 409 and r.json()["code"] == "run_active" and "in progress" in r.text

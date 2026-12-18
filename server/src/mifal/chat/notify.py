@@ -170,7 +170,8 @@ def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked:
         rows = tuple(
             (b(f"{'⭐ ' if o.recommended else ''}{_cut(o.label, 40)}", f"o{o.index}"),) for o in item.options
         )
-        return (*rows, (b("🚫 Dismiss", "d"),))
+        more = ((b("⬆️ Send back with Opus", "m"),),) if item.coder_model is not None else ()
+        return (*rows, *more, (b("🚫 Dismiss", "d"),))
     if item.kind == "web_access":
         return _web_rows(item, asked or [])
     if item.kind == "question":
@@ -606,6 +607,11 @@ async def _manager_act(ctx: Any, item: AttentionItem, act: str, person: str | No
             return await apply.apply_option(ctx, item.problem_key, int(act[1:]), source="telegram", person=person)
         if act == "d" and item.problem_key:
             return apply.dismiss(ctx, item.problem_key, source="telegram", person=person)
+        if act == "m" and item.coder_model is not None and item.issue_number is not None:
+            # #1066: the same answer as the app's "send back to the Coder" with the preset model
+            return await _answer(ctx, item.issue_number, AnswerReviewRequest(
+                answers=["coder"], model=item.coder_model.model, effort=item.coder_model.effort,  # type: ignore[arg-type]
+            ))
     except apply.ApplyError as exc:
         return f"Not done: {exc.message}"
     return HANDLED

@@ -721,3 +721,56 @@ def test_rerun_failed_jobs_refreshes_the_board(env, ctx):
     ctx.bus.board = lambda: (seen.append(1), real())[1]  # type: ignore[method-assign]
     env.tap(env.data_of(msg, "Re-run"))
     assert seen == [1]
+
+
+# ---- #1066: "Send back with Opus" -----------------------------------------------------------------------------
+
+
+def _manager_not_done(ctx, number: int, cause: str) -> None:  # noqa: F811
+    """A "not done" review that waits, and a manager problem about it that names `cause`."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from mifal.runtime.manager import store
+    from mifal.schemas import ManagerSettings, RepoSettings
+    from mifal.settings import save_repo_settings
+
+    save_repo_settings(ctx.project, RepoSettings(manager=ManagerSettings(enabled=True)))
+    issue(ctx, number, title="Fix the scraper")
+    st = step(1, "n1", "Not done?", "review", status="waiting", review=StepReview(kind="not_done"))
+    run(ctx, number, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))
+    now = datetime.now(timezone.utc)
+    options = [{"action": "send_back", "params": {"note": "Try again"}, "label": "Send back", "why": "the finding is open"}]
+    eid = store.add_event(ctx.engine, "decision", "d", at=now, problem_key=f"nd{number}", ticket=number,
+                          data={"analysis": "Stuck at the review", "options": options, "recommended": 0, "cause": cause})
+    store.upsert_problem(ctx.engine, SimpleNamespace(key=f"nd{number}", kind="run_failed", ticket=number, summary="stuck",
+                                                    link="", detail={"options": options}), now)
+    store.set_state(ctx.engine, f"nd{number}", "waiting_owner", last_decision_id=eid)
+
+
+def _manager_message(env) -> dict:
+    """The push of the manager item (the one with a Dismiss button)."""
+    return next(m for m in env.fake.sent(ALLOWED) if any("Dismiss" in b["text"] for b in env.buttons(m)))
+
+
+def test_a_stronger_preset_adds_the_opus_button_and_it_gives_the_same_answer(env, ctx):
+    from mifal import model_override as mo
+
+    _manager_not_done(ctx, 8, "skill")
+    env.push()
+    msg = _manager_message(env)
+    assert "Send back with Opus" in [b["text"] for b in env.buttons(msg)][-2]  # next to the options, before Dismiss
+    reply = env.tap(env.data_of(msg, "Send back with Opus"))
+    assert "Sent" in reply.text
+    assert mo.get_ticket(ctx.engine, 8) == ("opus", "high")
+    rec = ctx.runtime.index.load("8", 1)
+    assert rec.status == "queued" and rec.steps[0].review.answers == ["coder"]
+    [change] = mo.take_pending(ctx.engine, 8)
+    assert change.by == "owner" and change.to.model == "opus"
+
+
+def test_no_opus_button_when_the_preset_is_not_stronger(env, ctx):
+    _manager_not_done(ctx, 9, "missing_input")  # a stronger model would not help
+    env.push()
+    msg = _manager_message(env)
+    assert not any("Opus" in b["text"] for b in env.buttons(msg))

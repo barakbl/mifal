@@ -495,8 +495,8 @@ class StubRuntime:
         self.calls.append(("retry", n, mode))
         return SimpleNamespace(seq=4, status="queued")
 
-    async def send_back(self, n, note):
-        self.calls.append(("send_back", n, note))
+    async def send_back(self, n, note, model=None, effort=None):
+        self.calls.append(("send_back", n, note) if model is None and effort is None else ("send_back", n, note, model, effort))
         return SimpleNamespace(seq=4, status="queued")
 
     async def answer_review(self, n, req):
@@ -516,6 +516,22 @@ def test_send_back_passes_the_managers_note(ctx):
         {"action": "resume", "params": {}, "label": "Resume", "why": "x"}])
     assert "Sent #3 back" in go(apply.apply_option(c, key, 0))
     assert r.calls == [("send_back", 3, "Look at the timeout.")]
+
+
+def test_send_back_passes_a_model_and_effort_and_rejects_a_bad_one(ctx):
+    """#1066: the action takes `model` and `effort` and hands them on; the level stays the person's."""
+    from mifal.runtime.manager import actions
+
+    c, r = stubbed(ctx)
+    key = waiting(ctx, ticket=3, options=[
+        {"action": "send_back", "params": {"note": "Again.", "model": "opus", "effort": "high"}, "label": "Send back",
+         "why": "x"}])
+    assert "Sent #3 back" in go(apply.apply_option(c, key, 0))
+    assert r.calls == [("send_back", 3, "Again.", "opus", "high")]
+    send_back = actions.ACTIONS["send_back"]
+    assert "model" in send_back.description and "effort" in send_back.description
+    assert {"model", "effort", "note"} <= set(send_back.params.model_json_schema()["properties"])
+    assert actions.ACTIONS["send_back"].params.model_validate({"note": "x"}).model is None
 
 
 def test_retry_environment_sends_an_empty_answer(ctx):
