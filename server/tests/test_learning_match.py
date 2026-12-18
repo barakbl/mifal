@@ -15,23 +15,30 @@ from mifal.schemas import IssueRef, RetroLearning, RunRecord
 NOW = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
 
 # The Seen once list of 18 Dec 2026, as (title, body, evidence): each group is one fact. The titles are the ones from the
-# ticket; the bodies and evidence are reconstructed, NOT copied from the vault (it is outside the Coder's reach). The
-# owner can paste the real entries here and retune TITLE_SHARE / TEXT_JACCARD if a pair fails.
+# ticket or the vault. Bodies and evidence are copied from the vault's candidates, notes and run logs where it holds the
+# entry (ARIA[0], SERIAL, PYTHONPATH[0] and [1], SED, ZSH, NPM); the other members are reconstructed (the vault no longer
+# holds them: they were confirmed, merged or dropped), and so is the title of PYTHONPATH[1] (the run log keeps no title).
 ARIA = [
     ("Playwright click on aria-disabled element needs force",
-     "Playwright waits for an aria-disabled element to become enabled, so the click times out. Pass force: true.",
-     ["web/e2e/board.spec.ts: openCard"]),
+     "Playwright's `click()` waits forever on an element with `aria-disabled` (it never becomes actionable). In e2e specs "
+     "use `click({ force: true })` when the disabled state is the thing under test.",
+     ["04-coder", "`npm run e2e` → R21 timed out at 30s until force:true was added (per Coder learning in step 04-coder)"]),
     ("Playwright click on aria-disabled button needs force: true",
      "A click on a button with aria-disabled times out in Playwright; it needs force: true to go through.",
      ["web/e2e/run.spec.ts: openRun"]),
 ]
 SERIAL = [
-    ("Playwright spec that shares one backend must run in serial mode",
-     "The specs of repo-add share a single backend and home. Set test.describe.configure({ mode: 'serial' }).",
-     ["web/e2e/repo-add.spec.ts: describe"]),
-    ("Set serial mode on the repo-add spec: its tests share state",
-     "Tests of the repo-add spec share one backend, so run them in serial mode with test.describe.configure.",
-     ["web/e2e/repo-add.spec.ts: describe"]),
+    ("Playwright serial mode skips tests after a failure",
+     "`web/e2e/brain-map.spec.ts` uses `test.describe.configure({ mode: 'serial' })`, so one failure skips all later tests. "
+     "Run new tests with `-g`. Playwright also clears `web/test-results/` (including `spec-shots`) on each run, so re-run "
+     "the group before looking at screenshots.",
+     ["`npx playwright test e2e/brain-map.spec.ts` → 18 passed, then R8 failed and 21 did not run"]),
+    ("brain-map e2e: serial mode and pointer position",
+     "`web/e2e/brain-map.spec.ts` runs in serial mode, so the first failure skips the rest. Iterate with "
+     "`npx playwright test e2e/brain-map.spec.ts -g \"<name>\"`.\n\nAfter clicking a control such as fit, the pointer stays "
+     "over its panel and a later `mouse.wheel` does nothing. Move the mouse onto the pane first. The canvas's top-left "
+     "(crumb) and bottom-right (zoom bar) are panels, so start drags elsewhere.",
+     ["`npx playwright test e2e/brain-map.spec.ts` → 1 failed, 38 did not run", "04-coder"]),
 ]
 TITLE_ATTR = [
     ("Native title= attribute is not an accessible name",
@@ -45,24 +52,42 @@ TITLE_ATTR = [
      ["web/src/components/Nav.tsx: NavLink"]),
 ]
 PYTHONPATH = [
-    ("PYTHONPATH is preset: append to it, do not replace it",
-     "The runner presets PYTHONPATH. A command that sets PYTHONPATH=tests replaces it and breaks imports.",
-     ["`PYTHONPATH=tests uv run pytest -p chaos` → ModuleNotFoundError"]),
-    ("The chaos command replaced PYTHONPATH",
-     "Running the chaos command with PYTHONPATH=tests replaced the preset PYTHONPATH, so imports failed.",
-     ["`PYTHONPATH=tests uv run pytest -p chaos` → ModuleNotFoundError"]),
+    ("PYTHONPATH is preset: append to it, don't replace it",
+     "In agent sessions `PYTHONPATH` already points at the agent-tests plugin dir. Running `PYTHONPATH=tests uv run pytest "
+     "-p chaos ...` (as written in CLAUDE.md) fails with `Error importing plugin \"mifal_agent_tests\"`. Use "
+     "`PYTHONPATH=tests:$PYTHONPATH` instead.",
+     ["`PYTHONPATH=tests uv run pytest -p nonexist_x` → plugin lookup uses the path (error names the missing module only)",
+      "`uv run pytest tests/test_junit.py -p randomly` → prints `Using --randomly-seed=…`", "CLAUDE.md:1"]),
+    ("The chaos command replaces the preset PYTHONPATH",  # title reconstructed; body and evidence are run 1060's learning
+     "In this environment `PYTEST_ADDOPTS=-p mifal_agent_tests` is set and `PYTHONPATH` points at its plugin folder. "
+     "Running with `PYTHONPATH=tests` alone drops that path and fails with \"No module named 'mifal_agent_tests'\". "
+     "Use `PYTHONPATH=tests:$PYTHONPATH`.",
+     ["`PYTHONPATH=tests uv run pytest -p chaos ...` → plugin import error; with `tests:$PYTHONPATH` → 107 passed."]),
     ("Replacing PYTHONPATH in the chaos command breaks the preset path",
-     "The chaos command sets PYTHONPATH and so replaces the preset one; append to it instead.",
+     "`PYTHONPATH=tests uv run pytest -p chaos` in docs/flaky-tests.md sets PYTHONPATH and so replaces the preset one that "
+     "points at the agent-tests plugin folder; the plugin import fails. Append to it: `PYTHONPATH=tests:$PYTHONPATH`.",
      ["docs/flaky-tests.md: chaos"]),
 ]
-SED = ("BSD sed on macOS needs an empty backup suffix for in-place edits",
-       "On macOS sed -i needs an argument: use sed -i '' for an in-place edit (BSD sed).", ["`sed -i '' s/a/b/ f.txt` → sed: invalid command code"])
+SED = ("BSD sed on macOS: use python for multi-line edits",
+       "The dev machine is macOS (BSD `sed`). `sed -i` needs `-i ''`, and a newline in the replacement text fails with "
+       "`extra characters at the end of p command`. For multi-line edits use a short python script or the Edit tool instead "
+       "of sed.",
+       ["`sed -i packages/eifo-api/src/e...` → sed: 1: \"packages/eifo-api/src/e ...\": extra characters at the end of p command",
+        "03-coder"])
+# the second sighting of the same fact (reconstructed: the ticket names it, the vault holds no second entry)
 SED2 = ("macOS sed -i needs an empty suffix: sed -i ''",
-        "BSD sed (macOS) takes the backup suffix as a separate argument, so sed -i '' edits in place.", ["`sed -i '' s/a/b/ f.txt` → sed: invalid command code"])
-ZSH = ("An unmatched glob is an error in zsh",
-       "zsh stops with 'no matches found' when a glob matches nothing; quote the glob.", ["`grep -rn x *.nothing` → zsh: no matches found"])
-NPM = ("npm ci is needed in a fresh worktree",
-       "A new git worktree has no node_modules: run npm ci before the web tests.", ["`npm ci` → added 400 packages"])
+        "BSD sed (macOS) takes the backup suffix as a separate argument, so sed -i '' edits in place; a newline in the "
+        "replacement fails with extra characters at the end of p command.",
+        ["`sed -i packages/eifo-api/src/e...` → sed: 1: \"packages/eifo-api/src/e ...\": extra characters at the end of p command"])
+ZSH = ("Agent Bash runs under zsh: unmatched globs abort the command",
+       "Agent shells are zsh, so an unquoted pattern like `grep --include=*.py` fails with `no matches found` before grep "
+       "runs. Roles with Bash get a `setopt nonomatch` prefix, but only roles whose tools include Bash (the review fix "
+       "scoped it that way). When writing agent Bash commands, quote globs.",
+       ["04-coder", "34-coder", "`grep --include=*.py` → zsh: no matches found (issue 718 text, 221 calls a week)"])
+NPM = ("Run npm ci in fe before building the UI",
+       "`fe/node_modules` may be absent in a fresh worktree. Run `npm ci` in `fe/` first. Without it, `npm run build` fails "
+       "with `tsc: command not found`.",
+       ["`npm run build` → \"tsc: command not found\" (Coder handoff note, before npm ci)"])
 
 GROUPS = [ARIA, SERIAL, TITLE_ATTR, PYTHONPATH, [SED, SED2], [ZSH], [NPM]]
 
@@ -143,7 +168,7 @@ def machine(t: tuple, **kw) -> RetroLearning:
     })
 
 
-CMDS = "sed -i '' s/a/b/ f.txt ; grep -rn x *.nothing ; npm ci"
+CMDS = "sed -i '' s/a/b/ f.txt ; grep -rn x *.nothing ; npm ci ; sed -i packages/eifo-api/src/e..."
 
 
 @pytest.fixture
