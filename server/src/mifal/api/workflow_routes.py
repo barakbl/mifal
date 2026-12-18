@@ -867,7 +867,8 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest, *, machine: 
     )
     assert ctx.runtime is not None
     await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
-    await asyncio.to_thread(premortem.save_risks, ctx.engine, issue.number, body.premortem)
+    if body.premortem is not None:
+        await asyncio.to_thread(premortem.save_risks, ctx.engine, issue.number, body.premortem)
     await _place(ctx, issue.number, issue.url, workflow, machine=machine)
     if body.start:
         assert workflow is not None
