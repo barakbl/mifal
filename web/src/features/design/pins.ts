@@ -79,7 +79,7 @@ export const STATUS_LABEL: Record<PinStatus, string> = {
 
 export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocking: 'Blocking', should_fix: 'Should fix', nice_to_have: 'Nice to have' }
 export const SEVERITY_ORDER: FindingSeverity[] = ['blocking', 'should_fix', 'nice_to_have']
-export const SOURCE_LABEL: Record<PinSource, string> = { you: 'You', chat: 'Chat', ui: 'UI review', ux: 'UX review', brief: 'Brief' }
+export const SOURCE_LABEL: Record<PinSource, string> = { you: 'You', chat: 'Chat', ui: 'UI review', ux: 'UX review', brief: 'Brief', tester: 'Tester' }
 
 /** Findings by severity, most severe first; one without a severity counts as `should_fix`. */
 export function groupFindings(findings: Pin[]): { severity: FindingSeverity; items: Pin[] }[] {

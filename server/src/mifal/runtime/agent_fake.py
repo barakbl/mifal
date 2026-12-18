@@ -428,6 +428,42 @@ def _merge_default(prompt: str) -> _Base:
     return _Base(text="Fake merge.", structured={"matches": matches})
 
 
+_PRAISE = ("great", "love", "nice", "good", "like", "perfect", "thanks", "awesome")
+
+
+def _feedback_default(prompt: str) -> _Base:
+    """design_feedback.py: one change per distinct comment that asks for something (praise and repeats are skipped).
+    `[fake:feedback-none]`: no change at all. A `# Design feedback refine` prompt appends the person's reply to the change."""
+    if prompt.startswith("# Design feedback refine"):
+        cur = re.search(r"^Current change: (.+)$", prompt, re.M)
+        reply = re.search(r"^Person's reply: (.+)$", prompt, re.M)
+        old = json.loads(cur.group(1)) if cur else ""
+        new = json.loads(reply.group(1)) if reply else ""
+        return _Base(text="Refined.", structured={"text": f"{old} ({new})"})
+    fence = prompt.split("```json", 1)[-1].split("```", 1)[0]
+    comments = []
+    for line in fence.splitlines():
+        if line.startswith('{"id"'):
+            comments.append(json.loads(line))
+    groups: dict[str, list[str]] = {}
+    praise = 0
+    for c in comments:
+        text = str(c.get("text", "")).strip()
+        if not text or text.lower().startswith(_PRAISE):
+            praise += 1
+            continue
+        groups.setdefault(text.lower(), []).append(str(c["id"]))
+    if "[fake:feedback-none]" in prompt:
+        groups = {}
+    texts: dict[str, str] = {}
+    for c in comments:
+        texts.setdefault(str(c.get("text", "")).strip().lower(), str(c.get("text", "")).strip())
+    changes = [{"text": texts[k], "comment_ids": ids} for k, ids in groups.items()]
+    merged = sum(len(ids) - 1 for ids in groups.values())
+    message = f"Fake feedback: {len(changes)} proposed, {praise} praise skipped, {merged} repeats merged."
+    return _Base(text=message, structured={"message": message, "changes": changes})
+
+
 def _design_default(req: AgentRequest) -> _Base | None:
     """The design studio's demo jobs (design_build.py): they key on the header of the prompt. Flags in the prompt:
     `[fake:bad-demo]` (writes a file type a demo may not have), `[fake:inline-script]` (an inline script),
@@ -475,6 +511,8 @@ def _design_default(req: AgentRequest) -> _Base | None:
                 "out_of_scope": [], "blocked_by": ["t1"],
             })
         return _Base(text="Split the design.", structured={"tickets": tickets})
+    if prompt.startswith("# Design feedback"):
+        return _feedback_default(prompt)
     if prompt.startswith("# Design chat"):
         m = re.search(r"version (v\d+)", prompt)
         reply = f"Fake chat reply about {m.group(1) if m else 'this version'}."

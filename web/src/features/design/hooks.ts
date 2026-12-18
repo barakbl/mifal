@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
-  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan,
+  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -206,6 +206,34 @@ export function usePatchPin(number: number, option: string, version: string) {
     mutationFn: ({ id, body }: { id: string; body: PatchPinRequest }) => api.patchPin(repo, number, option, version, id, body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) }),
     onError: (e) => toast.error('Could not change the pin', { description: errText(e) }),
+  })
+}
+
+/** Load a tester's review (#1095): the import, with the agent's proposed changes now on the changes list. */
+export function useImportReview(number: number, option: string, onDone: (imp: ReviewImport) => void) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (file: unknown) => api.importDesignReview(repo, number, file),
+    onSuccess: (imp) => {
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
+      void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+      onDone(imp)
+    },
+  })
+}
+
+/** The agent rewrites one proposed change after the person's reply. */
+export function useRefineReviewChange(number: number, option: string, version: string, importId: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ pin, text }: { pin: string; text: string }) => api.refineReviewChange(repo, number, importId, pin, text),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+    },
+    onError: (e) => toast.error('Could not refine the change', { description: errText(e) }),
   })
 }
 

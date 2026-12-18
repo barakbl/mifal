@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { api } from '@/lib/api/client'
 import type { DesignOptionState, DesignVersion, FinishGate, Pin, ReviewState, ScreensState, ShotsState, StudioJob, StudioState } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
@@ -16,6 +17,7 @@ vi.mock('@/lib/api/client', async (orig) => {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(), getOptionsPlan: vi.fn(),
       getDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), putDesignSettings: vi.fn(), restoreDesignVersion: vi.fn(),
       getFinishGate: vi.fn(), getScreens: vi.fn(), sendDesignChat: vi.fn(), getDesignJobTrace: vi.fn(),
+      importDesignReview: vi.fn(), refineReviewChange: vi.fn(), decideFinding: vi.fn(),
     },
   }
 })
@@ -206,5 +208,34 @@ describe('the Refine step', () => {
     expect(await screen.findByTestId('version-v2')).toHaveTextContent('current')
     await userEvent.click(screen.getByTestId('restore-v1'))
     await waitFor(() => expect(m.restoreDesignVersion).toHaveBeenCalledWith('test', 9, 'a', 'v1'))
+  })
+
+  it('loads a tester review file: the chat opens with the warning, and Approve decides the change', async () => {
+    const imp = {
+      id: 'r1', option: 'a', version: 'v2', reviewed: 'v1', rating: 4, summary: 'Nice', created_at: '', warnings: ['This review is of v1; the demo is now at v2. Some comments may point at things that changed.'],
+      unresolved: ['c2'], message: 'Testers liked the layout.', changes: ['p7'], job: 'j4', paused: false,
+      comments: [
+        { id: 'c1', screen: 'Board', state: '', viewport: { w: 1280, h: 800 }, selector: '#main', rx: 0.4, ry: 0.2, label: 'list', text: 'Wider please', at: '' },
+        { id: 'c2', screen: 'Board', state: '', viewport: { w: 1280, h: 800 }, selector: '#gone', rx: 0.4, ry: 0.2, label: null, text: 'Fix the button', at: '' },
+      ],
+    }
+    m.listPins.mockResolvedValue([pin('p7', { source: 'tester', status: 'proposed', notes: ['c1', 'c2'], screen: 'Board' })])
+    m.importDesignReview.mockResolvedValue(imp)
+    m.decideFinding.mockResolvedValue(pin('p7', { source: 'tester', status: 'approved' }))
+    renderPage()
+    const file = new File([JSON.stringify({ kind: 'mifal-demo-review', schema: 1 })], 'review.json', { type: 'application/json' })
+    await userEvent.upload(await screen.findByTestId('review-file'), file)
+    await waitFor(() => expect(m.importDesignReview).toHaveBeenCalledWith('test', 9, { kind: 'mifal-demo-review', schema: 1 }))
+    expect(await screen.findByTestId('feedback-warning')).toHaveTextContent('This review is of v1; the demo is now at v2.')
+    expect(screen.getByTestId('feedback-message')).toHaveTextContent('Testers liked the layout.')
+    await userEvent.click(screen.getByTestId('fb-approve-p7'))
+    await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p7', { action: 'approve' }))
+  })
+
+  it('refuses a file that is not JSON without asking the server', async () => {
+    renderPage()
+    await userEvent.upload(await screen.findByTestId('review-file'), new File(['{nope'], 'review.json', { type: 'application/json' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not read the review', expect.anything()))
+    expect(m.importDesignReview).not.toHaveBeenCalled()
   })
 })

@@ -116,8 +116,8 @@ class ApproveBriefRequest(BaseModel):
 #: does); `applied` a version made it; `rejected` turned down with a reason (written into the brief as `Decided:`);
 #: `carried` not now: it goes into the dev tickets (not rejected: the dev reviewers may raise it)
 PinStatus = Literal["proposed", "approved", "applied", "rejected", "carried"]
-#: who raised it: `you` (Request change / pin), `chat` (a suggestion you added), `ui` / `ux` (review findings), `brief` (a brief edit)
-PinSource = Literal["you", "chat", "ui", "ux", "brief"]
+#: who raised it: `you` (Request change / pin), `chat` (a suggestion you added), `ui` / `ux` (review findings), `brief` (a brief edit), `tester` (a loaded review)
+PinSource = Literal["you", "chat", "ui", "ux", "brief", "tester"]
 VersionKind = Literal["build", "apply", "restore"]
 
 

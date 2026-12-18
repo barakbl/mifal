@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Pin } from '@/lib/api/types'
 import {
-  applyLabel, applyPreview, boxAnchor, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, validReason,
+  applyLabel, applyPreview, boxAnchor, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, SOURCE_LABEL, validReason,
   type ChangeFilters,
 } from './pins'
 
@@ -89,9 +89,12 @@ describe('pin lists', () => {
       { ...pin('a', 'proposed'), source: 'ui', severity: 'blocking', screen: 'Main' },
       { ...pin('b', 'proposed'), source: 'ux', severity: 'nice_to_have', screen: 'Detail' },
       { ...pin('c', 'approved'), source: 'you' },
+      { ...pin('d', 'proposed'), source: 'tester' },
     ]
     const ids = (f: Partial<ChangeFilters>) => filterChanges(all, { ...NO_FILTERS, ...f }).map((p) => p.id)
-    expect(ids({})).toEqual(['a', 'b', 'c'])
+    expect(ids({})).toEqual(['a', 'b', 'c', 'd'])
+    expect(ids({ source: 'tester' })).toEqual(['d'])
+    expect(SOURCE_LABEL.tester).toBe('Tester')
     expect(ids({ source: 'ux' })).toEqual(['b'])
     expect(ids({ severity: 'blocking' })).toEqual(['a'])
     expect(ids({ screen: 'Detail' })).toEqual(['b'])

@@ -1,18 +1,19 @@
 // The Refine step (#948): the demo with its inspector, the changes list (decide, apply), the job that runs, the automatic review and
 // the versions. The same data and hooks as the overview canvas, laid out as one column in the order of the design.
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { CircleAlertIcon, SparklesIcon, MousePointerClickIcon } from 'lucide-react'
+import { CircleAlertIcon, FileUpIcon, MessageSquareIcon, SparklesIcon, MousePointerClickIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useDemoBridge } from './useDemoBridge'
-import type { Pin, StudioState } from '@/lib/api/types'
+import type { Pin, ReviewImport, StudioState } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { RaiseBudgetDialog } from './BudgetBar'
 import { ChangesPanel } from './ChangesPanel'
 import { DemoCard } from './DemoCard'
+import { FeedbackChat } from './FeedbackChat'
 import {
-  useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, usePatchPin, usePins, useRestoreVersion,
+  useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, useRefineReviewChange, useRestoreVersion,
   useReview, useScreens, useSendChat, useSetAutoReview, useShotOverride, useStartReview, useTakeShots,
 } from './hooks'
 import { Failed, JobsList } from './JobParts'
@@ -29,6 +30,9 @@ import { landedLine, Working } from './Working'
 import { formatCost } from '@/lib/format-run'
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
+
+/** the largest review file the server takes */
+const MAX_REVIEW_BYTES = 1_000_000
 
 const DEMO_FIX_TEXT = (version: string) => `The demo of ${version} does not load: its page fails to open. Find the cause and fix it, so every screen opens again.`
 
@@ -51,6 +55,10 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const [reload, setReload] = useState(0)
   const [raising, setRaising] = useState(false)
   const [askedReview, setAskedReview] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<ReviewImport | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [refiningId, setRefiningId] = useState<string | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
 
   const latest = latestVersion(versions) ?? versions[0]
   const version = picked && versions.includes(picked) ? picked : latest
@@ -78,6 +86,8 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const decide = useDecideFinding(number, option, version)
   const decideMany = useDecideFindings(number, option, version)
   const demo = useDemoLoads(number, option, version, parked)
+  const importReview = useImportReview(number, option, (imp) => { setLoaded(imp); setChatOpen(true) })
+  const refine = useRefineReviewChange(number, option, version, loaded?.id ?? '')
 
   const review = reviewQ.data?.review ?? null
   const reviewRunning = review?.status === 'running'
@@ -118,6 +128,13 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const unreachedFix = (names: string[]) => send.mutate({ text: askDesignerText(names) }, {
     onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }),
   })
+  const onFile = async (file: File | undefined) => {
+    if (!file) return
+    if (file.size > MAX_REVIEW_BYTES) { toast.error('That file is too big', { description: 'A review file is at most 1 MB.' }); return }
+    let data: unknown
+    try { data = JSON.parse(await file.text()) } catch { toast.error('Could not read the review', { description: 'The file is not valid JSON.' }); return }
+    importReview.mutate(data, { onError: (e) => toast.error('Could not load the review', { description: errorText(e, 'The file was refused') }) })
+  }
   const full = repoPath(repo, `/design/${number}/view`) + focusSearch({ option, version })
 
   return (
@@ -174,6 +191,23 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       })()}
       {meta?.summary && meta.kind === 'apply' && <p className="text-xs text-muted-foreground" data-testid="version-summary">{meta.summary}</p>}
 
+      {parked && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="review-load">
+          <input
+            ref={picker} type="file" accept=".json,application/json" className="hidden" data-testid="review-file" aria-label="Review file"
+            onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = '' }}
+          />
+          <Button variant="outline" size="sm" className="max-md:h-11" data-testid="load-review" disabled={!editable || importReview.isPending} onClick={() => picker.current?.click()}>
+            <FileUpIcon /> {importReview.isPending ? 'Reading the review…' : 'Load review'}
+          </Button>
+          {loaded && !chatOpen && (
+            <Button variant="ghost" size="sm" className="max-md:h-11" data-testid="open-review-chat" onClick={() => setChatOpen(true)}>
+              <MessageSquareIcon /> Tester review
+            </Button>
+          )}
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">A tester's file from a published demo: the agent proposes changes to approve, decline or refine.</p>
+        </div>
+      )}
       <div id="changes-list">
         <ChangesPanel
           statusRequest={statusRequest}
@@ -232,6 +266,16 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
             selector: click.click.selector, rx: click.click.rx, ry: click.click.ry, text, screen: sel?.screen, state: sel?.state, viewport: phone ? '360' : 'desktop',
           }, { onSuccess: (pin) => { setClick(null); setFocused(pin.id); toast.success('Added to the changes list') } })}
           onClose={() => setClick(null)}
+        />
+      )}
+      {loaded && chatOpen && (
+        <FeedbackChat
+          imp={loaded} pins={pins} editable={editable} busy={decide.isPending || refine.isPending} refiningId={refiningId}
+          onApprove={(p) => decide.mutate({ id: p.id, body: { action: 'approve' } })}
+          onDecline={(p, reason) => decide.mutate({ id: p.id, body: { action: 'reject', reason } })}
+          onRefine={(p, text) => { setRefiningId(p.id); refine.mutate({ pin: p.id, text }, { onSettled: () => setRefiningId(null) }) }}
+          onShow={(p) => { setSel({ screen: p.screen ?? '', state: p.state ?? '' }); setFocused(p.id); setChatOpen(false) }}
+          onClose={() => setChatOpen(false)}
         />
       )}
       <RaiseBudgetDialog open={raising} onOpenChange={setRaising} number={number} current={state.budget_usd} />

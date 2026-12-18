@@ -7,6 +7,7 @@ directive, so a demo opened in its own tab is still an opaque origin without mif
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from importlib import resources
 from pathlib import Path
@@ -17,6 +18,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import Response
 
 from ..design_build import DesignBuilder
+from ..design_feedback import MAX_BODY_BYTES, DesignFeedback, ReviewRefused
 from ..design_jobtrace import page as job_trace_page
 from ..design_finish import DesignFinisher, GithubFailed
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
@@ -28,6 +30,7 @@ from ..schemas import (
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
+    FeedbackRefineRequest, ReviewImport,
     DirectionsProposal, DirectionsRequest, JobTracePage, OptionsPlan, StartOptionsRequest, DesignSettings, DesignSettingsPatch,
 )
 from ..design_auto_review import read_settings, write_settings
@@ -92,6 +95,10 @@ def _api_error(exc: StudioError) -> ApiError:
 
 def _builder(request: Request) -> DesignBuilder:
     return DesignBuilder(_studio(request))
+
+
+def _feedback(request: Request) -> DesignFeedback:
+    return DesignFeedback(_builder(request))
 
 
 def _reviewer(request: Request) -> DesignReview:
@@ -522,6 +529,49 @@ async def send_chat(
     """Store the message and answer it. At the budget cap the message is kept and `paused` is true."""
     try:
         return await _builder(request).send_chat(number, option, version, body.text, body.bring_from, body.element)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+# -- a tester's review loaded into Refine (design_feedback.py) ---------------------------------------------------
+
+ImportParam = Annotated[str, PathParam(pattern=r"^r[0-9]{1,6}$")]
+
+
+@router.post("/issues/{number}/design/reviews/import")
+async def import_review(number: IssueParam, request: Request) -> ReviewImport:
+    """The review file (JSON body, at most 1 MB): checked, saved, and turned into proposed changes by the feedback agent.
+    A refused file is a `422` that says which rule it breaks. At the run budget the file is kept and `paused` is true."""
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        raise ApiError(422, "the review file is over 1 MB", ReviewRefused.reason)
+    try:
+        raw = json.loads(body)
+    except ValueError as exc:
+        raise ApiError(422, "the review file is not valid JSON", ReviewRefused.reason) from exc
+    try:
+        return await _feedback(request).import_review(number, raw)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/issues/{number}/design/reviews/imports")
+async def list_review_imports(number: IssueParam, request: Request) -> list[ReviewImport]:
+    try:
+        return _feedback(request).list_imports(number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/issues/{number}/design/reviews/imports/{import_id}/changes/{pin_id}/refine")
+async def refine_review_change(
+    number: IssueParam, import_id: ImportParam, pin_id: Annotated[str, PathParam(max_length=16)], body: FeedbackRefineRequest, request: Request,
+) -> Pin:
+    """The person's reply: the agent rewrites that one change. At the run budget: 402 `budget_exhausted`."""
+    try:
+        return await _feedback(request).refine(number, import_id, pin_id, body.text)
+    except StudioBudgetExceeded as exc:
+        raise _paused(exc) from exc
     except StudioError as exc:
         raise _api_error(exc) from exc
 
