@@ -91,4 +91,17 @@ describe('PublishShotsDialog', () => {
     expect(m.shotsZip).toHaveBeenCalledWith('test', 1014)
     expect(URL.createObjectURL).toHaveBeenCalled()
   })
+
+  it('closing forgets the last error, so a reopened dialog starts clean', async () => {
+    m.getPublishSettings.mockResolvedValue(view('site'))
+    m.publishShots.mockRejectedValue(new HttpError(409, 'already running'))
+    const { onOpenChange } = renderDialog()
+    const site = await screen.findByTestId('publish-shots-site')
+    await waitFor(() => expect(site).toBeEnabled())
+    await userEvent.click(site)
+    expect(await screen.findByTestId('publish-shots-error')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('publish-shots-close'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(screen.queryByTestId('publish-shots-error')).not.toBeInTheDocument())
+  })
 })

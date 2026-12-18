@@ -13,7 +13,7 @@ from test_publish import pub, stage_records  # noqa: F401  (fixture)
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import merge_on  # noqa: F401  (fixture)
 
-from mifal import publish_guard, shots_page
+from mifal import md_safe, publish_guard, shots_page
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
 COMPARE = """# Built vs design: Demo (#1097)
@@ -127,7 +127,7 @@ def test_a_file_over_the_guard_limit_is_refused(proj, tmp_path, monkeypatch):
 
 
 def test_the_markdown_renderer_escapes_quotes_and_fences():
-    out = shots_page.render_markdown('```\n<b>"x"</b>\n```\n\n[a](https://x.y/"onmouseover="z)')
+    out = md_safe.render_markdown('```\n<b>"x"</b>\n```\n\n[a](https://x.y/"onmouseover="z)')
     assert "&lt;b&gt;&quot;x&quot;&lt;/b&gt;" in out
     assert "onmouseover" not in re.sub(r"&quot;", "", out).split("<a ")[0]
     assert '"onmouseover="' not in out

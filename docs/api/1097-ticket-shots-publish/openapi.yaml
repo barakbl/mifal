@@ -23,12 +23,16 @@ paths:
               example: {id: p1a2b3c4d5, issue: 1103, target: tickets/1014/shots, url: 'https://x.github.io/r/tickets/1014/shots/'}
         '404': {description: no built/ folder}
         '409': {description: effective mode is download, or a publish is active}
+        '422': {description: a file is over 5 MB or the package is over 50 MB}
+        '500': {description: the package could not be written}
   /api/repos/{repo}/issues/{n}/shots/zip:
     post:
       summary: The same files as a ZIP
       responses:
         '200': {description: application/zip, content: {application/zip: {schema: {type: string, format: binary}, example: shots-1014.zip}}}
         '404': {description: no built/ folder}
+        '422': {description: a file is over 5 MB or the package is over 50 MB}
+        '500': {description: the package could not be written}
 components:
   schemas:
     ShotsInfo:
