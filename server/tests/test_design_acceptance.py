@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,14 +33,33 @@ def _hooks():
     da._ACTIVE.clear()
 
 
+def _sh(*args: str, cwd: Path) -> str:
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def publish_design(h: Harness, files: dict[str, str]) -> None:
+    """Commit `docs/design/<REF>/<name>` files to `origin/main` from a second clone: the harness's working copy stays behind."""
+    other = h.tmp / "other"
+    if not other.exists():
+        _sh("git", "clone", "-q", str(h.bare), str(other), cwd=h.tmp)
+        _sh("git", "config", "user.email", "t@example.com", cwd=other)
+        _sh("git", "config", "user.name", "T", cwd=other)
+    _sh("git", "pull", "-q", "origin", "main", cwd=other)
+    for name, text in files.items():
+        f = other / "docs" / "design" / REF / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    _sh("git", "add", "-A", cwd=other)
+    _sh("git", "commit", "-q", "-m", "design", cwd=other)
+    _sh("git", "push", "-q", "origin", "main", cwd=other)
+
+
 def make(tmp_path, flows_file: str = "flows_499.json", design: bool = True) -> Harness:
     h = Harness(tmp_path, defaults={})
     object.__setattr__(h.project, "home", open_home().root)
     set_features(open_home(), umbrellas=True)
-    if design:
-        folder = h.root / "docs" / "design" / REF
-        folder.mkdir(parents=True)
-        (folder / "flows.json").write_text((DATA / flows_file).read_text())
+    if design:  # on origin/main only: the working copy does not have it
+        publish_design(h, {"flows.json": (DATA / flows_file).read_text()})
     return h
 
 
@@ -271,12 +291,17 @@ def test_replay_of_499_names_the_row_and_the_two_queue_buttons(tmp_path):
     asyncio.run(main())
 
 
-def test_design_ref_of_and_the_flow_map(tmp_path):
+def test_design_ref_on_and_the_flow_map(tmp_path):
     h = make(tmp_path)
-    assert da.design_ref_of(h.rt, "Design: #12\n\n## Tasks") == REF
-    assert da.design_ref_of(h.rt, "Design: #13\n") is None
-    assert da.design_ref_of(h.rt, "no design here") is None
-    assert [f.id for f in load_map(h.root, REF)] == ["f1", "f2", "f3", "f4"]
+    h.git.fetch("main")
+    sha = h.git.rev_parse("origin/main")
+    assert da.design_ref_on(h.git, sha, 12) == REF
+    assert da.design_ref_on(h.git, sha, 13) is None
+    assert da.design_ref_on(h.git, sha, 1) is None  # `1-*` does not match `12-*`
+    assert not (h.root / "docs" / "design").exists()
+    h.git.ensure_detached_worktree(h.tmp / "wt", sha)
+    assert [f.id for f in load_map(h.tmp / "wt", REF)] == ["f1", "f2", "f3", "f4"]
+    h.git.remove_worktree(h.tmp / "wt")
     body = da.fix_body(h.rt, 5, REF, [da.FlowResult("f1", "T", False, "gone")], [], h.root, h.root)
     assert "<!-- mifal:flow f1 -->" in body and "(gone)" in body and json.loads(json.dumps(body)) == body
 
@@ -449,18 +474,16 @@ def test_an_accept_as_is_made_during_the_check_is_not_overwritten_and_opens_no_t
 
 
 def _one_screen_design(h: Harness) -> None:
-    folder = h.root / "docs" / "design" / REF
-    folder.mkdir(parents=True)
-    (folder / "screenshots").mkdir()
-    (folder / "screenshots" / "index.json").write_text("[]")
+    publish_design(h, {"screenshots/index.json": "[]"})
 
 
-def test_design_ref_of_accepts_screenshots_without_flows(tmp_path):
+def test_design_ref_on_accepts_screenshots_without_flows(tmp_path):
     h = make(tmp_path, design=False)
-    assert da.design_ref_of(h.rt, "Design: #12\n") is None
+    h.git.fetch("main")
+    assert da.design_ref_on(h.git, h.git.rev_parse("origin/main"), 12) is None
     _one_screen_design(h)
-    assert da.design_ref_of(h.rt, "Design: #12\n") == REF
-    assert load_map(h.root, REF) == []
+    h.git.fetch("main")
+    assert da.design_ref_on(h.git, h.git.rev_parse("origin/main"), 12) == REF
 
 
 def test_a_design_without_flows_is_checked_on_its_screenshots_only(tmp_path):
@@ -494,9 +517,71 @@ def test_an_umbrella_that_is_not_checked_says_why_once_and_closes(tmp_path):
     asyncio.run(main())
 
 
-def test_an_umbrella_with_the_setting_off_says_so_and_a_plain_one_says_nothing(tmp_path):
-    h = make(tmp_path)
-    assert da.unchecked_reason(h.rt, "Design: #12\n", False) == "design acceptance is off in the settings"
-    assert da.unchecked_reason(h.rt, "Design: #12\n", True) is None
-    assert da.unchecked_reason(h.rt, "Design: #13\n", True) is not None
-    assert da.unchecked_reason(h.rt, "no marker", False) is None
+def test_an_umbrella_with_the_setting_off_says_so_and_a_plain_one_says_nothing():
+    found = da.DesignSource("main", "7d0e491d" + "0" * 32, REF)
+    lacking = da.DesignSource("main", "7d0e491d" + "0" * 32, None)
+    assert da.unchecked_reason(found, "Design: #12\n", False) == "design acceptance is off in the settings"
+    assert da.unchecked_reason(found, "Design: #12\n", True) is None
+    assert da.unchecked_reason(lacking, "Design: #13\n", True) == (
+        "there is no `docs/design/13-*` folder with screenshots or flows on origin/main at 7d0e491d"
+    )
+    assert "could not read `origin/main` (boom)" in da.unchecked_reason(da.DesignSource("main", None, None, "boom"), "Design: #12\n", True)
+    assert da.unchecked_reason(None, "no marker", False) is None
+
+
+def test_a_design_only_in_the_working_copy_is_not_checked_and_the_comment_names_ref_and_commit(tmp_path):
+    async def main():
+        h = make(tmp_path, design=False)
+        folder = h.root / "docs" / "design" / REF
+        folder.mkdir(parents=True)
+        (folder / "flows.json").write_text((DATA / "flows_499.json").read_text())
+        seen: list = []
+        da.WALKER, da.REVIEWER = walker(set(), seen), reviewer([])
+        _, u = await last_child_closes(h)
+        assert h.gh.get_issue(u).state == "closed" and seen == []
+        sha = h.git.rev_parse("origin/main")
+        said = [c for c in comments(h, u) if da.NOT_CHECKED_MARKER in c]
+        assert len(said) == 1 and f"on origin/main at {sha[:8]}" in said[0]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def _worktrees(h: Harness) -> list[str]:
+    return [l for l in _sh("git", "worktree", "list", "--porcelain", cwd=h.root).splitlines() if l.startswith("worktree ")]
+
+
+def _recording(h: Harness, paths: list, mode: str):
+    """A walker that notes the worktree it runs in, and that it is a clean checkout of origin/main."""
+    async def walk(ctx):
+        paths.append(ctx.cwd)
+        assert ctx.cwd != h.root and ctx.cwd.is_dir()
+        assert _sh("git", "rev-parse", "HEAD", cwd=ctx.cwd) == h.git.rev_parse("origin/main")
+        assert (ctx.design / "flows.json").is_file() and ctx.design.is_relative_to(ctx.cwd)
+        if mode == "error":
+            raise RuntimeError("the app fell over")
+        return await walker({"f1"} if mode == "fail" else set())(ctx)
+
+    return walk
+
+
+@pytest.mark.parametrize("mode", ["pass", "fail", "error"])
+def test_the_walk_runs_in_a_worktree_at_origin_main_that_is_removed_afterwards(tmp_path, mode):
+    async def main():
+        h = make(tmp_path)  # the design is on origin/main only; the working copy is behind
+        before = (_sh("git", "rev-parse", "HEAD", cwd=h.root), _sh("git", "status", "--porcelain", cwd=h.root))
+        paths: list[Path] = []
+        da.WALKER, da.REVIEWER = _recording(h, paths, mode), reviewer([])
+        _, u = await last_child_closes(h)
+        st = await finish(h, u)
+        assert st["status"] == {"pass": da.PASSED, "fail": da.FAILED, "error": da.ERROR}[mode]
+        if mode != "error":
+            assert st["base"] == "main" and st["sha"] == h.git.rev_parse("origin/main")
+        assert paths  # an error is tried again on a later sync: every try's worktree goes
+        await wait_for(lambda: not any(p.exists() for p in paths))  # removed once the check is over, not when its verdict is saved
+        await wait_for(lambda: all("worktree-" not in w for w in _worktrees(h)))
+        assert (_sh("git", "rev-parse", "HEAD", cwd=h.root), _sh("git", "status", "--porcelain", cwd=h.root)) == before
+        assert not (h.root / "docs" / "design").exists()
+        await h.rt.stop()
+
+    asyncio.run(main())
