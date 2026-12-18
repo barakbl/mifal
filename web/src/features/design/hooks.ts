@@ -218,8 +218,19 @@ export function useImportReview(number: number, option: string, onDone: (imp: Re
     onSuccess: (imp) => {
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
       void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'review-imports'] })
       onDone(imp)
     },
+  })
+}
+
+/** The reviews loaded for this design, so the chat can be reopened after a reload. */
+export function useReviewImports(number: number, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<ReviewImport[]>({
+    queryKey: ['repo', repo, 'design', number, 'review-imports'],
+    queryFn: () => api.listReviewImports(repo, number),
+    enabled,
   })
 }
 

@@ -110,4 +110,21 @@ describe('FeedbackChat', () => {
     await userEvent.keyboard('{Escape}')
     expect(on.onClose).toHaveBeenCalled()
   })
+
+  it('moves focus into the dialog, keeps Tab inside, and gives focus back on close', async () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = render(
+      <FeedbackChat imp={imp()} pins={[pin('p1')]} editable busy={false} refiningId={null} onApprove={vi.fn()} onDecline={vi.fn()} onRefine={vi.fn()} onShow={vi.fn()} onClose={vi.fn()} />,
+    )
+    expect(screen.getByTestId('feedback-close')).toHaveFocus()
+    await userEvent.tab({ shift: true })
+    expect(screen.getByTestId('feedback-chat')).toContainElement(document.activeElement as HTMLElement)
+    expect(document.body.style.overflow).toBe('hidden')
+    unmount()
+    expect(opener).toHaveFocus()
+    expect(document.body.style.overflow).toBe('')
+    opener.remove()
+  })
 })

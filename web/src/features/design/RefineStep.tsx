@@ -13,7 +13,7 @@ import { ChangesPanel } from './ChangesPanel'
 import { DemoCard } from './DemoCard'
 import { FeedbackChat } from './FeedbackChat'
 import {
-  useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, useRefineReviewChange, useRestoreVersion,
+  useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, useRefineReviewChange, useReviewImports, useRestoreVersion,
   useReview, useScreens, useSendChat, useSetAutoReview, useShotOverride, useStartReview, useTakeShots,
 } from './hooks'
 import { Failed, JobsList } from './JobParts'
@@ -55,7 +55,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const [reload, setReload] = useState(0)
   const [raising, setRaising] = useState(false)
   const [askedReview, setAskedReview] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState<ReviewImport | null>(null)
+  const [justLoaded, setLoaded] = useState<ReviewImport | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
   const [refiningId, setRefiningId] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -87,6 +87,9 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const decideMany = useDecideFindings(number, option, version)
   const demo = useDemoLoads(number, option, version, parked)
   const importReview = useImportReview(number, option, (imp) => { setLoaded(imp); setChatOpen(true) })
+  const imports = useReviewImports(number, parked)
+  // the one just loaded, else the newest earlier import of this option (so the chat reopens after a reload)
+  const loaded = justLoaded && justLoaded.option === option ? justLoaded : ((imports.data ?? []).filter((i) => i.option === option).at(-1) ?? null)
   const refine = useRefineReviewChange(number, option, version, loaded?.id ?? '')
 
   const review = reviewQ.data?.review ?? null

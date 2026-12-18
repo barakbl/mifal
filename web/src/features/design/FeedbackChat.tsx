@@ -1,7 +1,7 @@
 // A tester's review as a chat (#1095): what the feedback agent said, the warnings, and each change it proposed to approve, decline
 // (with a one-line reason) or refine (a reply). A side panel on a desktop, a full-screen sheet on a phone. The text of the comments
 // comes from anyone with the link: it is shown as text, never as markup.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleAlertIcon, CrosshairIcon, MessageSquareIcon, SparklesIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -115,11 +115,37 @@ export function FeedbackChat({ imp, pins, editable, busy, refiningId, onApprove,
   onShow: (pin: Pin) => void
   onClose: () => void
 }) {
+  const dialog = useRef<HTMLElement>(null)
+  const closeBtn = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
+  // a modal: focus moves in, Tab stays inside, the page behind does not scroll, and focus goes back to the button that opened it
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeBtn.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target
+      // Escape in a text box would throw the typed reason away
+      if (e.key === 'Escape') { if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)) closeRef.current(); return }
+      if (e.key !== 'Tab' || !dialog.current) return
+      const items = Array.from(dialog.current.querySelectorAll<HTMLElement>('button, input, textarea, summary, [href], [tabindex]:not([tabindex="-1"])')).filter((el) => !el.hasAttribute('disabled'))
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const at = document.activeElement
+      if (!dialog.current.contains(at)) { e.preventDefault(); first.focus() }
+      else if (e.shiftKey && at === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus() }
+    }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = overflow
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [])
   const unresolved = new Set(imp.unresolved)
   const items = imp.changes.map((id) => pins.find((p) => p.id === id)).filter((p): p is Pin => p !== undefined)
   const byId = new Map(imp.comments.map((c) => [c.id, c]))
@@ -128,7 +154,7 @@ export function FeedbackChat({ imp, pins, editable, busy, refiningId, onApprove,
     <div className="fixed inset-0 z-50 flex md:justify-end" data-testid="feedback-chat-root">
       <div className="hidden flex-1 bg-black/30 md:block" aria-hidden data-testid="feedback-scrim" onClick={onClose} />
       <section
-        role="dialog" aria-modal="true" aria-label="Tester review" data-testid="feedback-chat"
+        ref={dialog} role="dialog" aria-modal="true" aria-label="Tester review" data-testid="feedback-chat"
         className="flex h-full w-full flex-col bg-background md:w-[28rem] md:border-l md:shadow-lg"
       >
         <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
@@ -136,7 +162,7 @@ export function FeedbackChat({ imp, pins, editable, busy, refiningId, onApprove,
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
             Tester review of {imp.reviewed}{imp.rating ? ` · ${imp.rating}/5` : ''}
           </h2>
-          <Button variant="ghost" size="icon" className="size-11 md:size-8" aria-label="Close the review" data-testid="feedback-close" onClick={onClose}><XIcon /></Button>
+          <Button ref={closeBtn} variant="ghost" size="icon" className="size-11 md:size-8" aria-label="Close the review" data-testid="feedback-close" onClick={onClose}><XIcon /></Button>
         </header>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           {imp.warnings.map((w) => (
