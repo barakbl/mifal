@@ -251,11 +251,13 @@ thread is surely done by now" breaks the way a loaded CI runner breaks it. The h
 replays the delays. Off (the default) it does nothing.
 
 ```
-cd server && PYTHONPATH=tests uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py
+cd server && PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}" uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py
 ```
 
-`PYTHONPATH=tests` is needed because `-p` loads the plugin before pytest puts `tests/` on the path. It works with
-`-n auto`. A thread whose class overrides `run` is not delayed.
+`tests` must be on `PYTHONPATH` because `-p` loads the plugin before pytest puts `tests/` on the path. Add it, never
+replace the variable: in a mifal agent's shell `PYTHONPATH` already holds the test-recording plugin
+(`runtime/agent_tests.py`, `PYTEST_ADDOPTS=-p mifal_agent_tests`), and `PYTHONPATH=tests` alone stops pytest with
+"Error importing plugin mifal_agent_tests". It works with `-n auto`. A thread whose class overrides `run` is not delayed.
 
 ### Nightly flake hunt
 
