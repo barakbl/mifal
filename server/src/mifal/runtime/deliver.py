@@ -15,6 +15,7 @@ from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
 from . import integration
+from .commit_msg import FINAL_DETAIL, branch_commit_message
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from ..github.undraft import undraft
 from .ports import Git, GitError, GitHub, GitHubError, is_transient
@@ -558,7 +559,7 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
     worktree = env.paths.project.root / record.worktree
     branch = record.branch or issue_branch(n)
 
-    sha = await _call(git.commit_all, worktree, f"mifal(#{n}): final changes")
+    sha = await _call(git.commit_all, worktree, branch_commit_message(n, issue_title, FINAL_DETAIL))
     if sha:
         env.emit("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
     if not await _call(git.has_diff, worktree, record.base_sha):

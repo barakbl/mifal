@@ -28,14 +28,15 @@ def fake(live):
     return ctx_of(live).runtime.ports.github
 
 
-def write_run_json(live, number: int, seq: int, status: str = "succeeded", replaced=None) -> None:
+def write_run_json(live, number: int, seq: int, status: str = "succeeded", replaced=None, steps=None) -> None:
     """The run's record on disk: the merge gate reads it (a record it cannot read holds the PR for review)."""
     from mifal.runtime.paths import RuntimePaths
     from mifal.schemas import RunRecord
 
     path = RuntimePaths(ctx_of(live).project).run_json(str(number), seq)
     path.parent.mkdir(parents=True, exist_ok=True)
-    rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status=status, created_at="t", replaced=replaced)
+    rec = RunRecord(ticket=str(number), seq=seq, kind="issue", status=status, created_at="t", replaced=replaced,
+                    steps=steps or [])
     path.write_text(rec.model_dump_json(), encoding="utf-8")
 
 
@@ -239,6 +240,66 @@ def test_a_rebase_merge_sends_no_title(live):
     assert fake(live).merge_titles[pr] is None
 
 
+def coder_step(index: int, summary: str, commit: str | None = "abc"):
+    from mifal.schemas import StepRecord
+
+    return StepRecord(id=f"{index:02d}-coder", index=index, node_id="coder", node_type="agent", node_name="Coder",
+                      role="coder", status="succeeded", summary=summary, commit=commit)
+
+
+def seed_with_steps(live, number: int, steps) -> int:
+    pr = seed(live, number, "low")
+    write_run_json(live, number, 1, steps=steps)
+    return pr
+
+
+def test_the_squash_message_is_the_coder_summaries_and_closes(live):
+    pr = seed_with_steps(live, 30, [coder_step(4, "Adds the squash message."), coder_step(9, "Fixes the review notes."),
+                                    coder_step(12, "Nothing changed.", commit=None)])
+    assert merge(live) == {30: "merged"}
+    msg = fake(live).merge_messages[pr]
+    assert msg == "Adds the squash message.\nRound 2: Fixes the review notes.\n\nCloses #30"
+    assert "step" not in msg.lower() and "carried" not in msg.lower()
+
+
+def test_a_run_without_a_coder_summary_sends_closes_alone(live):
+    pr = seed_with_steps(live, 31, [coder_step(4, "")])
+    assert merge(live) == {31: "merged"}
+    assert fake(live).merge_messages[pr] == "Closes #31"
+
+
+def test_a_rebase_merge_sends_no_message(live):
+    pr = seed_with_steps(live, 32, [coder_step(4, "Adds it.")])
+    live.put(f"{R}/workflows/default/merge-rules", json={"levels": {"low": "auto"}, "method": "rebase"})
+    assert merge(live) == {32: "merged"}
+    assert fake(live).merge_messages[pr] is None
+
+
+def test_the_squash_message_has_at_most_15_lines_cut_at_a_word():
+    from mifal import merge_manager
+
+    steps = [coder_step(1, "w " * 300)] + [coder_step(i + 2, f"fix {i}") for i in range(20)]
+
+    class Idx:
+        def __init__(self, *a): ...
+        def load(self, *a):
+            from types import SimpleNamespace
+            return SimpleNamespace(steps=steps)
+
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(merge_manager, "RunIndex", Idx)
+    try:
+        msg = merge_manager.squash_message(object(), None, 33, 1)  # type: ignore[arg-type]
+    finally:
+        mp.undo()
+    body, closes = msg.rsplit("\n\n", 1)
+    lines = body.split("\n")
+    assert closes == "Closes #33" and len(lines) == 15
+    assert len(lines[0]) <= 200 and lines[0].endswith("w") and lines[1] == "Round 2: fix 0"
+
+
 def test_an_empty_pr_title_sends_no_title(live):
     pr = seed(live, 18, "low")
     with fake(live)._mutate() as s:
@@ -308,7 +369,7 @@ def test_mergeable_unknown_is_retried_then_reported(live, monkeypatch):
 def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     seed(live, 21, "low")
 
-    def refuse(self, number, method="squash", sha=None, title=None):
+    def refuse(self, number, method="squash", sha=None, title=None, message=None):
         raise GitHubError("GitHub returned HTTP 405: not mergeable")
 
     monkeypatch.setattr(type(fake(live)), "merge_pr", refuse)

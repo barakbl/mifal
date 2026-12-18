@@ -391,12 +391,15 @@ class GhCliGitHub:
             self.create_comment(number, comment)
         self._run("PATCH", self._repo_path(f"pulls/{number}"), {"state": "closed"})
 
-    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None) -> None:
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None,
+                 message: str | None = None) -> None:
         body: dict[str, Any] = {"merge_method": method}
         if sha:
             body["sha"] = sha
         if title and method in ("squash", "merge"):  # GitHub ignores a title for rebase
             body["commit_title"] = title
+        if message and method in ("squash", "merge"):  # nor a message for rebase
+            body["commit_message"] = message
         self._run("PUT", self._repo_path(f"pulls/{number}/merge"), body)
 
     def list_prs(self, head_prefix: str = "mifal/issue-", state: str = "all", limit: int = 100) -> list[GhPr]:
