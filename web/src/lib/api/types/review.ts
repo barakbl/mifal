@@ -128,7 +128,10 @@ export interface StepReview {
   web_hosts?: WebHostRequest[]
   web_choices?: WebChoice[]
 }
-export interface AnswerReviewRequest { answers: string[]; note: string; web_choices?: WebChoice[] }
+/** `model` and `effort` are read by the `coder` choice of a "not done" review only (#1066) */
+export interface AnswerReviewRequest { answers: string[]; note: string; web_choices?: WebChoice[]; model?: ModelFamily; effort?: Effort }
+/** `GET /issues/{n}/review/coder-model` (#1066): what a send-back to the Coder is preset with, and the round's cost */
+export interface CoderModelPreset { preset: ModelEffort; why: string; current: ModelEffort; estimate: ModelEstimate }
 export interface WebAnswerRequest { answers: WebChoice[] }
 export interface CloseReviewRequest { note: string }
 export interface ResearchAgentRecord {

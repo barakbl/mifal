@@ -460,6 +460,13 @@ def _draft_of(option: dict[str, Any]) -> str | None:
     return text if option.get("action") == "answer" and isinstance(text, str) and text.strip() else None
 
 
+def _note_of(option: dict[str, Any]) -> str | None:
+    """The note a `send_back` option carries: the card's note box starts from it."""
+    params = option.get("params")
+    note = params.get("note") if isinstance(params, dict) else None
+    return note if option.get("action") == "send_back" and isinstance(note, str) and note.strip() else None
+
+
 def _stub_reason_text(resolution: str) -> str:
     """The clause after "waited on #N,": "closed without merging" only for a closed ticket (runtime/stubs.py `_orphan` reasons)."""
     r = (resolution or "").strip()
@@ -587,7 +594,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),
-                    action=str(o.get("action")), recommended=i == recommended, draft=_draft_of(o),
+                    action=str(o.get("action")), recommended=i == recommended, draft=_draft_of(o), note=_note_of(o),
                     good=_lines_of(o, "good"), bad=_lines_of(o, "bad"), ugly=_lines_of(o, "ugly"),
                     unable=str(o["unable"]) if o.get("unable") else None,
                 )

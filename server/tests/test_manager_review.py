@@ -197,3 +197,13 @@ def test_the_attention_item_carries_the_cause_and_the_usual_choice_only_for_revi
     assert by_key["k9"].usual_choice == "You picked resume in 3 of the last 3 items of this kind"
     assert by_key["k10"].usual_choice is None
     assert eid
+
+
+def test_a_send_back_option_carries_its_note_for_the_review_card():
+    from mifal import attention as attention_mod
+
+    note = attention_mod._note_of  # noqa: SLF001
+    assert note({"action": "send_back", "params": {"note": "Fix the failing test"}}) == "Fix the failing test"
+    assert note({"action": "send_back", "params": {"note": "  "}}) is None
+    assert note({"action": "resume", "params": {"note": "x"}}) is None
+    assert note({"action": "send_back"}) is None

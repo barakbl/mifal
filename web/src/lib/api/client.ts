@@ -13,7 +13,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainAskChat, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
@@ -341,6 +341,8 @@ export const api = {
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),
+  /** #1066: the model and effort a send-back to the Coder is preset with (409 not_waiting without a "not done" review) */
+  getCoderModelPreset: (repo: string, n: number) => req<CoderModelPreset>('GET', r(repo, `/issues/${n}/review/coder-model`)),
   /** #713: answer the open web access requests of the issue's run (Allow for this run / Always allow / Deny) */
   answerWebAccess: (repo: string, n: number, body: WebAnswerRequest) =>
     req<{ ticket: string; seq: number; status: string }>('POST', r(repo, `/issues/${n}/web-access`), body),
@@ -729,6 +731,7 @@ export const qk = {
   workflowVersion: (repo: string, id: string, n: number) => ['repo', repo, 'workflow', id, 'version', n] as const,
   autonomy: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'autonomy'] as const,
   issueAutonomy: (repo: string, n: number) => ['repo', repo, 'issue', n, 'autonomy'] as const,
+  coderPreset: (repo: string, n: number) => ['repo', repo, 'issue', n, 'coder-preset'] as const,
   issueModel: (repo: string, n: number) => ['repo', repo, 'issue', n, 'model'] as const,
   decisionsHold: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'decisions-hold'] as const,
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
