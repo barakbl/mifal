@@ -1,0 +1,11 @@
+{
+  "html": "<main id=\"app\"><ul class=\"list\"><li>a</li><li class=\"x y z\">b</li></ul><ul class=\"list\"><li>c</li></ul><button class=\"mifal-review-btn go\">Go</button></main><p>hi</p>",
+  "examples": [
+    {"pick": "main", "selector": "#app"},
+    {"pick": "main > ul:nth-of-type(1)", "selector": "#app > ul.list:nth-of-type(1)"},
+    {"pick": "main > ul:nth-of-type(1) > li:nth-of-type(2)", "selector": "#app > ul.list:nth-of-type(1) > li.x.y:nth-of-type(2)"},
+    {"pick": "main > ul:nth-of-type(2) > li", "selector": "#app > ul.list:nth-of-type(2) > li"},
+    {"pick": "main > button", "selector": "#app > button.go"},
+    {"pick": "body > p", "selector": "body > p"}
+  ]
+}

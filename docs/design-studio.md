@@ -813,3 +813,52 @@ there is no endpoint for them.
 Deviation from the planned split (d2: cards on Build only): once a round exists the cards show on both Options and Build, so a
 person who comes back to Options sees the directions and their state. The cards keep "Rebuild options from brief" and the
 "brief changed" notice (`RebuildOptions.tsx`, shared with `Canvas`). Earlier rounds stay in `Canvas` (Refine step).
+
+## Published demos
+
+A published demo (on the site, or opened from its ZIP) carries a **review bar** (`seeds/design-kit/review.js` and
+`review.css`, classic scripts like `kit.js`; publish copies them into the demo and adds the tags to each `.html`). It
+works at an `https://` URL and from disk (`file://`), and sends nothing anywhere: no `fetch`, no network.
+
+The demo's identity comes from `mifal-demo.js`, which publish writes next to them. It is a classic script (the page's CSP
+blocks `fetch`): `window.mifalDemo = {ticket, slug, option, version, published_at}`.
+
+The bar is fixed at the top and collapses to a small tab. **Comment** turns comment mode on: a click on an element opens a
+box anchored to it and saving adds a numbered marker; **Screen** adds a comment on the whole screen; Esc leaves the mode.
+While it is on, clicks do not reach the demo. **Finish review** opens a panel with a text area for the whole demo, 1 to 5
+stars (optional), the number of comments and **Download**. A comment is edited or deleted from its marker (or, for a screen
+comment, from the panel's list). Markers show only on the screen and state they belong to, and are hidden when the element
+is gone.
+
+**Storage.** `localStorage` key `mifal-review:<slug>:<option>:<version>`, written on every change (value:
+`{rating, summary, comments}`). Only this prefix is used.
+
+**The file** is `review-<slug>-<option>-v<version>.json`, schema 1 (Refine's "Load review" reads exactly this):
+
+```json
+{
+  "kind": "mifal-demo-review", "schema": 1,
+  "ticket": 1014, "slug": "1014-add-repo-browse-folders-create-folders-s", "option": "a", "version": 3,
+  "published_at": "2026-12-18T12:00:00Z", "created_at": "2026-12-18T13:00:00Z",
+  "rating": 4,
+  "summary": "Overall text, at most 4000 characters",
+  "comments": [
+    {"id": "c1", "screen": "browse", "state": "empty", "viewport": {"w": 1280, "h": 800},
+     "selector": "main > ul.list:nth-of-type(1)", "rx": 0.4, "ry": 0.2, "label": "element text, at most 200",
+     "text": "at most 2000 characters", "at": "2026-12-18T12:40:00Z"}
+  ]
+}
+```
+
+- `rating` is an integer 1 to 5, or `null` when no stars were given.
+- `screen` and `state` come from the demo's `#screen=…&state=…` (the slugs of "Names in the demo"; `""` when absent).
+- `viewport` is the window size when the comment was written.
+- An element comment has a `selector` in the studio's subset (`#id`, `tag.class`, `tag:nth-of-type(n)`, joined by ` > `;
+  `design_selector.py`), `rx`/`ry` as fractions (0 to 1) of the element's box, and `label`, its text cut at 200
+  characters. A whole-screen comment has `selector`, `rx`, `ry` and `label` all `null`.
+- `text` is at most 2000 characters, `summary` at most 4000, and there are at most 200 comments. `id` is `c<n>`, unique
+  in the file. `at` and `created_at` are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+- Reviews are anonymous: there is no name field.
+
+Tests: `web/e2e-review/` (Playwright, over `http` and `file://`; `npm run test:review`), `web/src/lib/reviewSelector.test.ts`
+and `server/tests/test_design_review_selector.py` (the builder and the studio's subset agree on fixed examples).
