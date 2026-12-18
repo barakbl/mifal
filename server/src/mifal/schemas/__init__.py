@@ -7,7 +7,7 @@ from .design_settings import DesignSettings, DesignSettingsPatch
 from .dashboard_tips import DashTipGroup, DashTipRun
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
-    KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
+    KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, NO_SECOND_RUN_KINDS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
     Overlap, OverlapKind, PlannerNext, PlannerOutput, CheckStatus, FindingCheck, FindingCheckAnswer, FindingsCheckGroup, FindingsCheckOutput, FindingsCheckReport, RepairFix, RepairOutput, ResearchFinding,
     ResearchItem, ResearchSource, RetroLearning, RetroOutput, Risk, ToggleDecision, VerdictOutput,
 )
@@ -44,7 +44,7 @@ from .board import (
 from .brain import (
     BrainApproveRequest, BrainAutoMerged, BrainChange, BrainNote, BrainNoteType, BrainPending, BrainPendingNote, BrainRetiredNote,
     BrainRawEntry, BrainRawKind, BrainRefusal, BrainRefusalCode, BrainRemoveRequest, BrainSearchHit, BrainView,
-    LearningStats, BrainCandidate,
+    LearningStats, BrainCandidate, KindStats,
 )
 from .brain_ask import BrainAskChat, BrainAskMessage, BrainAskProposal, BrainAskProposeRequest, BrainAskRequest
 from .brain_map import (
@@ -252,7 +252,7 @@ __all__ = [
     "GrillQuestion", "GrillQuestionsRequest", "GrillQuestionsResponse", "GrillResearchRequest",
     "GrillResearchResponse", "Health", "IssueComment", "IssueDetail", "IssueRef", "JoinNode",
     "JoinState", "KnowledgeDestination", "KnowledgePrResult", "LastRepoRequest", "LearningDraft",
-    "LEARNING_KINDS", "LEARNING_TRIGGERS", "LearningKind", "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
+    "KindStats", "LEARNING_KINDS", "LEARNING_TRIGGERS", "NO_SECOND_RUN_KINDS", "LearningKind", "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
     "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
     "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
     "MergeCheckNames", "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageStability", "MergeStageTestTime", "MergeStageRecord",

@@ -7,9 +7,12 @@
    ("dropped: evidence not found").
 2. `failure` and `repair` qualify at once only when a check step of the run failed or a Repair step ran and an
    evidence item points at that step (`points_at_failure`); otherwise the learning is an `observation` (an error in the
-   Coder's own work is not a failed check). `answer` learnings qualify at once. An `observation` becomes a *candidate* in
-   `raw/.candidates.json` and qualifies when a second run reports it (`same_as`); a candidate not confirmed within
-   `EXPIRE_DAYS` expires.
+   Coder's own work is not a failed check). `answer` learnings qualify at once. An `observation` of a kind made once
+   (`NO_SECOND_RUN_KINDS`: decision, convention, architecture) qualifies at once too, when its evidence checks out;
+   the approval of the brain diff is its check. Any other `observation` becomes a *candidate* in `raw/.candidates.json`
+   and qualifies when a second run reports it (`same_as`). A candidate expires when both `EXPIRE_DAYS` and the repo's
+   next `EXPIRE_RUNS` finished runs have passed since it was first seen (`raw/.run-counts.json` counts the runs), and
+   never later than `HARD_CAP_DAYS`. `requalify_open` moves the open candidates of the kinds above once.
 3. Every step is counted in `raw/.learning-events.jsonl`: the counter on the Knowledge page.
 
 Everything here is vault-local state under the git-ignored `raw/`; nothing migrates.
@@ -29,7 +32,7 @@ from typing import Any
 
 from .. import brain_index, features
 from ..brain import Vault
-from ..schemas import LearningStats, RunRecord
+from ..schemas import NO_SECOND_RUN_KINDS, KindStats, LearningStats, RunRecord
 from ..util import atomic_write
 from .paths import TRACE_JSONL, RuntimePaths
 from .redact import Redactor, default_redactor
@@ -38,8 +41,14 @@ log = logging.getLogger("mifal.learning_gate")
 
 CANDIDATES = ".candidates.json"  # under raw/
 EVENTS = ".learning-events.jsonl"  # under raw/
+RUN_COUNTS = ".run-counts.json"  # under raw/: {repo: {"n": finished runs seen by the gate, "last": run key}}
+BAR_MARKER = ".bar-by-kind.json"  # under raw/: the repos whose open candidates were checked against the bar by kind
 EXPIRE_DAYS = 30
+EXPIRE_RUNS = 20  # a candidate also waits for the repo's next 20 finished runs
+HARD_CAP_DAYS = 180  # ... but never longer than this
 STATS_DAYS = 30
+MIN_RATE_COUNT = 5  # a confirmation rate needs at least this many candidates
+STATS_WINDOWS = (30, 90)
 
 _PATH_LINE_RE = re.compile(r"^(?P<path>[\w@+./-]+?):(?P<line>\d+)(?:-\d+)?$")
 _PATH_SYMBOL_RE = re.compile(r"^(?P<path>[\w@+./-]+\.\w+):\s+(?P<name>[A-Za-z_][\w.]*)$")
@@ -477,6 +486,60 @@ def log_event(vault: Vault, kind: str, repo: str | None, title: str, now: dateti
         log.info("learning gate: cannot write the event log: %s", exc)
 
 
+def _kind_of(e: dict[str, Any]) -> str:
+    return str(e.get("learning_kind") or "unknown")
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    v = sorted(values)
+    mid = len(v) // 2
+    return v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2
+
+
+def kind_stats(vault: Vault, repo: str | None = None, now: datetime | None = None) -> dict[str, dict[str, KindStats]]:
+    """Per window (30 and 90 days) and per kind of learning: proposed, candidates, confirmed, expired, the confirmation
+    rate (None below `MIN_RATE_COUNT` candidates) and the median days to confirmation."""
+    events = [
+        e for e in _jsonl(_raw(vault, EVENTS))
+        if (repo is None or e.get("repo") in (repo, None)) and e.get("kind") in ("proposed", "candidate", "confirmed", "expired")
+    ]
+    out: dict[str, dict[str, KindStats]] = {}
+    for days in STATS_WINDOWS:
+        since = _now(now) - timedelta(days=days)
+        rows: dict[str, dict[str, Any]] = {}
+        for e in events:
+            at = _when(str(e.get("ts") or ""))
+            if at is None or at < since:
+                continue
+            row = rows.setdefault(_kind_of(e), {"proposed": 0, "candidate": 0, "confirmed": 0, "expired": 0, "ages": []})
+            row[e["kind"]] += 1
+            if e["kind"] == "confirmed" and isinstance(e.get("age_s"), (int, float)):
+                row["ages"].append(float(e["age_s"]) / 86400)
+        out[str(days)] = {}
+        for k, r in sorted(rows.items()):
+            decided = r["confirmed"] + r["expired"]
+            rate = round(r["confirmed"] / decided, 2) if decided and r["candidate"] >= MIN_RATE_COUNT else None
+            med = _median(r["ages"])
+            out[str(days)][k] = KindStats(
+                proposed=r["proposed"], candidates=r["candidate"], confirmed=r["confirmed"], expired=r["expired"],
+                rate=rate, median_days_to_confirm=round(med, 1) if med is not None else None,
+            )
+    return out
+
+
+def rates_line(vault: Vault, repo: str | None = None, now: datetime | None = None) -> str:
+    """One line for the retro's brief: which kinds of learnings got confirmed over the last 90 days; "" without data."""
+    parts = []
+    for k, s in kind_stats(vault, repo, now).get("90", {}).items():
+        if k == "unknown":
+            continue
+        parts.append(f"{k} {s.confirmed}/{s.confirmed + s.expired} confirmed" if s.rate is not None
+                     else f"{k} {s.candidates} candidates (too few to rate)")
+    return "Confirmation by kind of learning, last 90 days: " + "; ".join(parts) + "." if parts else ""
+
+
 def stats(vault: Vault, repo: str | None = None, days: int = STATS_DAYS, now: datetime | None = None) -> LearningStats:
     """The last `days` days: proposed, dropped (no evidence), candidates waiting now, expired, qualified."""
     since = _now(now) - timedelta(days=days)
@@ -495,19 +558,87 @@ def stats(vault: Vault, repo: str | None = None, days: int = STATS_DAYS, now: da
     return LearningStats(
         proposed=counts["proposed"], dropped=counts["dropped"], candidates=len(open_candidates(vault, repo)),
         expired=counts["expired"], notes=counts["noted"], dropped_by_reason=dict(sorted(by_reason.items())),
-        expiring_this_week=len(expiring(vault, repo, now=now)),
+        expiring_this_week=len(expiring(vault, repo, now=now)), by_kind=kind_stats(vault, repo, now),
     )
 
 
+# ---- the run counter and the expiry --------------------------------------------------------------------
+
+
+def _run_counts(vault: Vault) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(_raw(vault, RUN_COUNTS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def run_count(vault: Vault, repo: str) -> int:
+    """How many finished runs of `repo` the gate has seen."""
+    n = _run_counts(vault).get(repo, {}).get("n")
+    return n if isinstance(n, int) else 0
+
+
+def count_run(vault: Vault, repo: str, run_key: str) -> int:
+    """Count one finished run of `repo` (the same run twice counts once, so a retro retry does not); returns the count."""
+    with vault.lock:
+        counts = _run_counts(vault)
+        row = counts.get(repo, {})
+        n = row.get("n") if isinstance(row.get("n"), int) else 0
+        if row.get("last") != run_key:
+            n += 1
+            counts[repo] = {"n": n, "last": run_key}
+            path = _raw(vault, RUN_COUNTS)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(path, json.dumps(counts, indent=1))
+        return n
+
+
+def runs_left(cand: dict[str, Any], vault: Vault) -> int:
+    """Finished runs of the repo a candidate still has to wait for (`EXPIRE_RUNS` while its run clock has not started)."""
+    base = cand.get("runs_at_first_seen")
+    if not isinstance(base, int):
+        return EXPIRE_RUNS
+    return max(0, EXPIRE_RUNS - (run_count(vault, str(cand.get("repo") or "")) - base))
+
+
 def expires_at(cand: dict[str, Any]) -> datetime | None:
+    """The day a candidate can expire at the earliest (`EXPIRE_DAYS` after first seen); it also needs `runs_left` == 0."""
     seen = _when(str(cand.get("first_seen") or ""))
     return seen + timedelta(days=EXPIRE_DAYS) if seen else None
 
 
+def _is_expired(cand: dict[str, Any], vault: Vault, now: datetime | None) -> bool:
+    seen = _when(str(cand.get("first_seen") or ""))
+    if seen is None:
+        return False
+    age = _now(now) - seen
+    if age >= timedelta(days=HARD_CAP_DAYS):
+        return True
+    return age > timedelta(days=EXPIRE_DAYS) and isinstance(cand.get("runs_at_first_seen"), int) and runs_left(cand, vault) == 0
+
+
+def _start_run_clocks(vault: Vault, items: list[dict[str, Any]]) -> bool:
+    """Candidates from before the run counter get the repo's count as the start of their run clock; True if any changed."""
+    changed = False
+    for c in items:
+        if not isinstance(c.get("runs_at_first_seen"), int):
+            c["runs_at_first_seen"] = run_count(vault, str(c.get("repo") or ""))
+            changed = True
+    return changed
+
+
 def expiring(vault: Vault, repo: str | None = None, days: int = 7, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The open candidates of `repo` that expire within `days` days."""
+    """The open candidates of `repo` that can expire within `days` days: the days are nearly through and so are the runs."""
     limit = _now(now) + timedelta(days=days)
-    return [c for c in open_candidates(vault, repo) if (at := expires_at(c)) is not None and at <= limit]
+    out = []
+    for c in open_candidates(vault, repo):
+        seen = _when(str(c.get("first_seen") or ""))
+        if seen is None:
+            continue
+        if seen + timedelta(days=HARD_CAP_DAYS) <= limit or ((at := expires_at(c)) is not None and at <= limit and runs_left(c, vault) == 0):
+            out.append(c)
+    return out
 
 
 def take_candidate(
@@ -520,40 +651,33 @@ def take_candidate(
         if cand is None:
             return None
         _save_candidates(vault, [c for c in items if c is not cand])
-        log_event(vault, how, repo, str(cand.get("title") or ""), now)
+        log_event(vault, how, repo, str(cand.get("title") or ""), now, learning_kind=cand.get("kind"))
         return cand
 
 
-def _expired_in(items: list[dict[str, Any]], repo: str | None, now: datetime | None, days: int) -> list[dict[str, Any]]:
-    cutoff = _now(now) - timedelta(days=days)
-    return [
-        c for c in items
-        if (repo is None or c.get("repo") == repo) and (_when(str(c.get("first_seen") or "")) or cutoff) < cutoff
-    ]
+def _expired_in(vault: Vault, items: list[dict[str, Any]], repo: str | None, now: datetime | None) -> list[dict[str, Any]]:
+    return [c for c in items if (repo is None or c.get("repo") == repo) and _is_expired(c, vault, now)]
 
 
-def expired_candidates(
-    vault: Vault, repo: str | None = None, now: datetime | None = None, days: int = EXPIRE_DAYS,
-) -> list[dict[str, Any]]:
-    """The candidates (of `repo`, or of every repo) first seen more than `days` days ago. Changes nothing."""
+def expired_candidates(vault: Vault, repo: str | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The candidates (of `repo`, or of every repo) whose waiting window is over. Changes nothing."""
     with vault.lock:
-        return _expired_in(load_candidates(vault), repo, now, days)
+        return _expired_in(vault, load_candidates(vault), repo, now)
 
 
-def expire(
-    vault: Vault, now: datetime | None = None, days: int = EXPIRE_DAYS, repo: str | None = None,
-) -> list[dict[str, Any]]:
-    """Remove candidates first seen more than `days` days ago and not confirmed since; returns them.
-    With `repo`, only that repo's candidates are removed and logged."""
+def expire(vault: Vault, now: datetime | None = None, repo: str | None = None) -> list[dict[str, Any]]:
+    """Remove the candidates whose window is over (`EXPIRE_DAYS` and `EXPIRE_RUNS` runs passed, or `HARD_CAP_DAYS`);
+    returns them. With `repo`, only that repo's candidates are removed and logged."""
     with vault.lock:
         items = load_candidates(vault)
-        gone = _expired_in(items, repo, now, days)
-        if not gone:
+        started = _start_run_clocks(vault, items)
+        gone = _expired_in(vault, items, repo, now)
+        if not gone and not started:
             return []
         keep = [c for c in items if c not in gone]
         _save_candidates(vault, keep)
         for c in gone:
-            log_event(vault, "expired", c.get("repo"), str(c.get("title") or ""), now)
+            log_event(vault, "expired", c.get("repo"), str(c.get("title") or ""), now, learning_kind=c.get("kind"))
         return gone
 
 
@@ -567,7 +691,7 @@ class Qualified:
     runs: int
     trigger: str
     kind: str = ""
-    how: str = ""  # "" | same_as | trace | failure_search: what made a candidate a second run
+    how: str = ""  # "" | same_as | trace | failure_search (a second run) | kind_bar | new_bar (no second run needed)
 
 
 @dataclass
@@ -634,6 +758,11 @@ def confirm_by_trace(items: list[dict[str, Any]], repo: str, run: RunEvidence) -
     return out
 
 
+def _age_s(cand: dict[str, Any], now: datetime | None) -> float:
+    seen = _when(str(cand.get("first_seen") or ""))
+    return max(0.0, (_now(now) - seen).total_seconds()) if seen else 0.0
+
+
 def _candidate_learning(c: dict[str, Any]) -> Any | None:
     from ..schemas import RetroLearning
 
@@ -647,6 +776,41 @@ def _candidate_learning(c: dict[str, Any]) -> Any | None:
         return None
 
 
+def requalify_open(vault: Vault, repo: str, now: datetime | None = None) -> list[Qualified]:
+    """The one-time pass of the bar by kind: the open candidates of `repo` of a kind that no longer waits
+    (`NO_SECOND_RUN_KINDS`) qualify now. Candidates without a `kind` stay. Runs once per repo (`raw/.bar-by-kind.json`)."""
+    with vault.lock:
+        marker = _raw(vault, BAR_MARKER)
+        try:
+            done = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            done = []
+        if not isinstance(done, list):
+            done = []
+        if repo in done:
+            return []
+        items = load_candidates(vault)
+        moved = [c for c in items if c.get("repo") == repo and c.get("kind") in NO_SECOND_RUN_KINDS]
+        out: list[Qualified] = []
+        keep = list(items)
+        for c in moved:
+            lr = _candidate_learning(c)
+            if lr is None:
+                continue
+            keep.remove(c)
+            runs = [r for r in c.get("runs") or [] if isinstance(r, str)]
+            out.append(Qualified(lr, list(c.get("evidence") or []), max(1, len(runs)), "observation", lr.kind, "new_bar"))
+            seen = _when(str(c.get("first_seen") or ""))
+            age_s = max(0.0, (_now(now) - seen).total_seconds()) if seen else 0.0
+            log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
+            log_event(vault, "confirmed", repo, lr.title, now, how="new_bar", learning_kind=lr.kind, age_s=age_s)
+        if len(keep) != len(items):
+            _save_candidates(vault, keep)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(marker, json.dumps([*done, repo]))
+        return out
+
+
 def gate(
     vault: Vault, repo: str, learnings: list[Any], run: RunEvidence, now: datetime | None = None,
     redactor: Redactor | None = None,
@@ -654,6 +818,8 @@ def gate(
     """Check the evidence, apply the bar. Candidates and the event log are updated (under the vault lock)."""
     out = Gated()
     with vault.lock:
+        n_runs = count_run(vault, repo, run.run_key)
+        out.qualified.extend(requalify_open(vault, repo, now))
         out.expired = expire(vault, now, repo=repo)
         items = load_candidates(vault)
         stamp = _iso(_now(now))
@@ -666,10 +832,10 @@ def gate(
             items.remove(cand)
             confirmed_ids.add(cand["id"])
             out.qualified.append(Qualified(lr, list(cand.get("evidence") or []), len(runs), "observation", lr.kind, how))
-            log_event(vault, "noted", repo, lr.title, now)
-            log_event(vault, "confirmed", repo, lr.title, now, how=how)
+            log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
+            log_event(vault, "confirmed", repo, lr.title, now, how=how, learning_kind=lr.kind, age_s=_age_s(cand, now))
         for lr in learnings:
-            log_event(vault, "proposed", repo, lr.title, now)
+            log_event(vault, "proposed", repo, lr.title, now, learning_kind=lr.kind)
             verdict = evaluate(lr, run)
             good = verdict.good
             if not verdict.supported:  # a step id or a trace reference alone proves nothing
@@ -684,22 +850,28 @@ def gate(
                 lr = lr.model_copy(update={"trigger": "observation"})
             if lr.trigger != "observation":
                 out.qualified.append(Qualified(lr, good, 1, lr.trigger, lr.kind))
-                log_event(vault, "noted", repo, lr.title, now)
+                log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
                 continue
             cand = next((c for c in items if c["id"] == lr.same_as and c.get("repo") == repo), None) if lr.same_as else None
             if cand is None:
                 # a restated candidate of this repo by title is the same fact even when the retro forgot `same_as`
                 cid = candidate_id(repo, lr.title)
                 cand = next((c for c in items if c["id"] == cid), None)
+            if cand is None and lr.kind in NO_SECOND_RUN_KINDS:
+                # made once, never seen twice: the checked evidence is the bar, a person's approval of the diff the check
+                out.qualified.append(Qualified(lr, good, 1, "observation", lr.kind, "kind_bar"))
+                log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
+                log_event(vault, "confirmed", repo, lr.title, now, how="kind_bar", learning_kind=lr.kind, age_s=0.0)
+                continue
             if cand is None:
                 items.append({
                     "id": candidate_id(repo, lr.title), "repo": repo, "title": lr.title, "body_md": lr.body_md,
                     "destination": lr.destination, "evidence": good, "runs": [run.run_key], "first_seen": stamp,
-                    "last_seen": stamp, "trigger": lr.trigger, "kind": lr.kind,
+                    "last_seen": stamp, "trigger": lr.trigger, "kind": lr.kind, "runs_at_first_seen": n_runs,
                     "signature": make_signature(lr.title, lr.evidence),
                 })
                 out.waiting.append(lr.title)
-                log_event(vault, "candidate", repo, lr.title, now)
+                log_event(vault, "candidate", repo, lr.title, now, learning_kind=lr.kind)
                 continue
             runs = [r for r in cand.get("runs") or [] if isinstance(r, str)]
             if run.run_key in runs:  # the same run again is not a second run
@@ -710,6 +882,7 @@ def gate(
             merged = list(dict.fromkeys([*(cand.get("evidence") or []), *good]))[:3]
             items.remove(cand)
             out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, "same_as"))
-            log_event(vault, "noted", repo, lr.title, now)
+            log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
+            log_event(vault, "confirmed", repo, lr.title, now, how="same_as", learning_kind=lr.kind, age_s=_age_s(cand, now))
         _save_candidates(vault, items, redactor)
     return out

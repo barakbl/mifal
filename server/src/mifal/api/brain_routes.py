@@ -99,8 +99,9 @@ def _candidates(vault: brain.Vault, repo: str) -> list[BrainCandidate]:
         out.append(BrainCandidate(
             id=c["id"], title=str(c.get("title") or ""), body_md=str(c.get("body_md") or ""), kind=str(c.get("kind") or ""),
             first_seen=str(c.get("first_seen") or ""), expires_at=at.strftime("%Y-%m-%dT%H:%M:%SZ") if at else "",
+            runs_left=learning_gate.runs_left(c, vault),
         ))
-    return sorted(out, key=lambda c: c.expires_at)
+    return sorted(out, key=lambda c: (c.runs_left, c.expires_at))
 
 
 def _view(ctx: RepoContext) -> BrainView:

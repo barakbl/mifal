@@ -5,7 +5,7 @@ import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { UseQueryResult } from '@tanstack/react-query'
-import type { BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, LearningStats } from '@/lib/api/types'
+import type { BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
@@ -504,11 +504,46 @@ function LearningCounter({ stats }: { stats: LearningStats }) {
           Dropped because: {reasons.map(([code, n]) => `${DROP_REASON[code] ?? code} (${n})`).join(', ')}
         </p>
       )}
+      <KindTable byKind={stats.by_kind} />
       {(stats.expiring_this_week ?? 0) > 0 && (
         <p data-testid="expiring-week" className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
           {stats.expiring_this_week} seen once {stats.expiring_this_week === 1 ? 'expires' : 'expire'} this week: keep or drop below.
         </p>
       )}
+    </div>
+  )
+}
+
+/** Per kind of learning over 30 or 90 days: which kinds are worth proposing. The rate shows from 5 candidates; below, the counts. */
+function KindTable({ byKind }: { byKind?: Record<string, Record<string, KindStats>> }) {
+  const [win, setWin] = useState<'30' | '90'>('90')
+  const rows = Object.entries(byKind?.[win] ?? {}).filter(([k]) => k !== 'unknown')
+  if (!byKind || (Object.keys(byKind['30'] ?? {}).length === 0 && Object.keys(byKind['90'] ?? {}).length === 0)) return null
+  return (
+    <div data-testid="kind-stats" className="mt-3 border-t pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">By kind of learning</p>
+        <div role="group" aria-label="Window" className="flex gap-1">
+          {(['30', '90'] as const).map((w) => (
+            <Button key={w} type="button" size="xs" variant={win === w ? 'secondary' : 'ghost'} aria-pressed={win === w} data-testid={`kind-window-${w}`} onClick={() => setWin(w)}>{w} days</Button>
+          ))}
+        </div>
+      </div>
+      {rows.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Nothing in the last {win} days.</p>}
+      <ul className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+        {rows.map(([kind, s]) => (
+          <li key={kind} data-testid={`kind-stat-${kind}`} className="min-w-0 rounded-lg bg-muted/40 px-2.5 py-1.5 text-xs">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <span className="font-medium break-words">{kindLabel(kind)}</span>
+              <span data-testid="kind-rate" className="tabular-nums">{s.rate != null ? `${Math.round(s.rate * 100)}% confirmed` : 'n < 5'}</span>
+            </div>
+            <p className="text-muted-foreground break-words">
+              {s.proposed} proposed · {s.candidates} seen once · {s.confirmed} confirmed · {s.expired} expired
+              {s.median_days_to_confirm != null && ` · median ${s.median_days_to_confirm} days to confirm`}
+            </p>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -519,13 +554,24 @@ const DROP_REASON: Record<string, string> = {
 }
 
 /** "2026-12-20 (in 6 days)": a local date, the days left and the full timestamp as a tooltip. */
-function ExpiryDate({ iso }: { iso: string }) {
+function ExpiryDate({ iso, plain = false }: { iso: string; plain?: boolean }) {
   const [now] = useState(Date.now)
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return <time dateTime={iso}>{iso.slice(0, 10)}</time>
   const days = Math.ceil((t - now) / 86_400_000)
+  if (plain) return <Hint text={new Date(t).toLocaleString()}><time dateTime={iso}>{new Date(t).toLocaleDateString()}</time></Hint>
   const left = days <= 0 ? 'today' : days === 1 ? 'in 1 day' : `in ${days} days`
   return <Hint text={new Date(t).toLocaleString()}><time dateTime={iso}>{new Date(t).toLocaleDateString()} ({left})</time></Hint>
+}
+
+/** "Expires after 14 more runs, not before 3 Jan": the window counts the repo's runs as well as days. */
+function ExpiryRule({ c }: { c: BrainCandidate }) {
+  const runs = c.runs_left ?? 0
+  if (runs <= 0) return <>expires <ExpiryDate iso={c.expires_at} /></>
+  const t = Date.parse(c.expires_at)
+  const daysPassed = !Number.isNaN(t) && t <= Date.now()
+  if (daysPassed) return <>expires after {runs} more {runs === 1 ? 'run' : 'runs'}</>
+  return <>expires after {runs} more {runs === 1 ? 'run' : 'runs'}, not before <ExpiryDate iso={c.expires_at} plain /></>
 }
 
 /** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */
@@ -536,14 +582,14 @@ function SeenOnce({ candidates }: { candidates: BrainCandidate[] }) {
   return (
     <div data-testid="seen-once">
       <h3 className="mb-1 text-sm font-semibold">Seen once <span className="font-normal text-muted-foreground">({candidates.length})</span></h3>
-      <p className="mb-3 text-xs text-muted-foreground">Waiting for a second run. Keep one you already trust, or drop it; the rest expire on the date shown.</p>
+      <p className="mb-3 text-xs text-muted-foreground">Waiting for a second run. Keep one you already trust, or drop it; the rest expire once the days and the runs shown have passed.</p>
       <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Seen once">
         {candidates.map((c) => (
           <li key={c.id} data-testid="candidate" className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium break-words">{c.title}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {c.kind ? `${kindLabel(c.kind)} · ` : ''}expires <ExpiryDate iso={c.expires_at} />
+              <p className="mt-0.5 text-xs break-words text-muted-foreground" data-testid="candidate-expiry">
+                {c.kind ? `${kindLabel(c.kind)} · ` : ''}<ExpiryRule c={c} />
               </p>
               {c.body_md && (
                 <>

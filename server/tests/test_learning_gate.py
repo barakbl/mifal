@@ -284,6 +284,7 @@ def test_expire_with_a_repo_removes_and_logs_only_that_repos_candidates(tmp_path
     learning_gate.gate(vault, REPO, [lr("Mine", trigger="observation")], evidence_of(tmp_path, run_of(1)), now=t0)
     learning_gate.gate(vault, "x/y", [lr("Theirs", trigger="observation")], evidence_of(tmp_path, run_of(2)), now=t0)
     late = t0 + timedelta(days=31)
+    _finish_runs(vault, REPO, learning_gate.EXPIRE_RUNS)
     assert [c["title"] for c in learning_gate.expired_candidates(vault, REPO, now=late)] == ["Mine"]
     assert len(learning_gate.load_candidates(vault)) == 2  # listing removes nothing
     assert [c["title"] for c in learning_gate.expire(vault, now=late, repo=REPO)] == ["Mine"]
@@ -292,12 +293,19 @@ def test_expire_with_a_repo_removes_and_logs_only_that_repos_candidates(tmp_path
     assert learning_gate.stats(vault, "x/y", now=late).expired == 0
 
 
-def test_a_candidate_expires_after_30_days(tmp_path: Path, vault: brain.Vault) -> None:
+def _finish_runs(vault: brain.Vault, repo: str, n: int) -> None:
+    """n more finished runs of the repo, as the gate counts them (a fake run count)."""
+    for i in range(n):
+        learning_gate.count_run(vault, repo, f"filler/{i}-{learning_gate.run_count(vault, repo)}")
+
+
+def test_a_candidate_expires_after_30_days_and_20_runs(tmp_path: Path, vault: brain.Vault) -> None:
     t0 = datetime(2026, 10, 1, tzinfo=timezone.utc)
     learning_gate.gate(vault, REPO, [lr(trigger="observation")], evidence_of(tmp_path, run_of(1)), now=t0)
     assert learning_gate.expire(vault, now=t0 + timedelta(days=29)) == []
     # the next run's gate expires it first: the late confirmation does not count
     late = t0 + timedelta(days=31)
+    _finish_runs(vault, REPO, learning_gate.EXPIRE_RUNS - 1)  # the next run is the 20th
     (cand,) = learning_gate.open_candidates(vault)
     out = learning_gate.gate(
         vault, REPO, [lr("Again", trigger="observation", same_as=cand["id"])], evidence_of(tmp_path, run_of(2)), now=late,

@@ -183,7 +183,7 @@ def rank_titles(titles: list[str], run_text: str, limit: int = MAX_KNOWN_TITLES)
 
 def build_retro_brief(
     record: RunRecord, run_dir: Path, existing_titles: list[str], candidates: list[dict[str, Any]] | None = None,
-    refusals: list[str] | None = None,
+    refusals: list[str] | None = None, rates: str = "",
 ) -> Brief:
     steps, fails, learn = _step_lines(record, run_dir)
     title = record.issue.title if record.issue else "(no issue)"
@@ -207,6 +207,8 @@ def build_retro_brief(
             "as an `observation` with `same_as` set to the id.\n"
             + "\n".join(f"- {c['id']}: {str(c.get('title', ''))[:_CAP_TITLES]}" for c in candidates[:40])
         )
+    if rates:
+        parts.append("## Which kinds of learnings got confirmed\n" + rates)
     if refusals:
         parts.append(
             "## The owner did not want these (do not propose them again)\n" + "\n".join(f"- {r[:_CAP_TITLES]}" for r in refusals[:10])
@@ -310,6 +312,18 @@ def _dropped_listing(gated: learning_gate.Gated, title: str) -> str:
     return f"\n- dropped: evidence not found: {title} ({'; '.join(r.describe() for r in why)})"
 
 
+_HOW_LINES = {
+    "kind_bar": " Qualified by the kind of learning (a decision, convention or architecture needs no second run).",
+    "new_bar": " Qualified by the new bar (an open candidate of a kind that needs no second run).",
+}
+
+
+def _how_line(how: str) -> str:
+    if not how:
+        return ""
+    return _HOW_LINES.get(how) or f" Confirmed by: {how.replace('_', ' ')}."
+
+
 def _gated_parts(gated: learning_gate.Gated) -> list[str]:
     """The digest sections of a gated retro: what qualified (with trigger, evidence and run count), what was dropped,
     what waits as a candidate and what expired (the librarian lists the expired ones in log.md)."""
@@ -318,7 +332,7 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
         parts.append("## Proposed learnings\n" + "\n\n".join(
             f"### {q.learning.title} ({q.learning.destination})\n"
             f"Kind: {q.kind or q.learning.kind}. Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}."
-            f"{' Confirmed by: ' + q.how.replace('_', ' ') + '.' if q.how else ''}\n"
+            f"{_how_line(q.how)}\n"
             f"Evidence: {'; '.join(q.evidence)}\n\n{q.learning.body_md}" for q in gated.qualified))
     if gated.dropped:
         parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - {_dropped_line(gated, t)}" for t in gated.dropped))
@@ -327,7 +341,7 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
             f"- {t} - waiting for a second run (not a note yet)" for t in gated.waiting))
     if gated.expired:
         parts.append("## Candidates expired\n" + "\n".join(
-            f"- {c.get('title', '')} - expired: not confirmed within {learning_gate.EXPIRE_DAYS} days" for c in gated.expired))
+            f"- {c.get('title', '')} - expired: not confirmed within {learning_gate.EXPIRE_DAYS} days and {learning_gate.EXPIRE_RUNS} runs" for c in gated.expired))
     return parts
 
 
@@ -418,6 +432,14 @@ def _open_candidates(vault: brain.Vault, repo: str) -> list[dict[str, Any]]:
     except Exception:  # noqa: BLE001 - the candidate list is a hint; the retro runs without it
         log.exception("could not read the brain's candidates")
         return []
+
+
+def _rates_line(vault: brain.Vault, repo: str) -> str:
+    try:
+        return learning_gate.rates_line(vault, repo)
+    except Exception:  # noqa: BLE001 - a hint; the retro runs without it
+        log.exception("could not read the learning rates")
+        return ""
 
 
 def _gate(
@@ -534,6 +556,7 @@ async def _retro_body(executor: RunExecutor, state: dict[str, bool]) -> None:
     refusals = vault.recent_refusals(repo) if repo else []
     brief = build_retro_brief(
         r, paths.run_dir(r.ticket, r.seq), existing_titles(env, vault, repo), candidates, refusals,
+        _rates_line(vault, repo) if gating and repo else "",
     )
     result = await _ask(executor, retro_dir, redactor, brief, RETRO_BUDGET_USD)
     if result.status != "ok":
